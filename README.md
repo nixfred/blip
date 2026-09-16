@@ -1007,6 +1007,8 @@ read-only rather than guessed.
 search again to add more people. Remove a recipient with the × on their chip.
 Choose **Start conversation** when everyone is selected, then send the first
 message. Selecting just one person opens a direct conversation.
+If exactly one existing group has the same recipients, Blip resumes it. When
+several groups match, choose the intended group from the conversation list.
 
 The first group message uses the Mac's native Messages compose window and
 requires the Mac to be unlocked with Accessibility permission granted. It
