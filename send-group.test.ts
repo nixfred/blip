@@ -15,6 +15,13 @@ test("group drafts never invent a sendable GUID", () => {
   expect(remapPending([{chat:draft.chat,localId:"1"},{chat:"other",localId:"2"}],draft.chat,"chat123"))
     .toEqual([{chat:"chat123",localId:"1"},{chat:"other",localId:"2"}]);
 });
+test("a group that is still a draft starts nothing but its first message", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  expect(view).toContain("function isLiveSendable(t) { return isSendable(t) && !NewConversation.isDraftChat(t.chat) }");
+  // FaceTime sends its link to the conversation's GUID, and a draft has none yet
+  expect(view.split("canStartFaceTime(root.active, root.online, root.isLiveSendable(root.active))").length).toBe(3);
+  expect(view).not.toContain("canStartFaceTime(root.active, root.online, root.isSendable(root.active))");
+});
 test("the first message and recipients travel on bounded stdin, not argv", () => {
   const run:any=(file:string,args:string[],options:any)=>{
     expect(file.endsWith("/bin/imsg-send")).toBe(true);
