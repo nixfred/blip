@@ -790,6 +790,12 @@ rm -f ~/.ssh/blip_ed25519 ~/.ssh/blip_ed25519.pub
 `~/.ssh/config`, but only if that host had none. It is a plain ControlMaster
 block, harmless to keep; remove it by hand if you want it gone.
 
+With `sms_links=on`, `blip-setup` also registered Blip for `sms:` links:
+
+```bash
+rm -f ~/.local/share/applications/blip-sms.desktop
+```
+
 **5. On the Mac.**
 
 ```bash
@@ -944,6 +950,26 @@ Everything that sends or reads message content over IPC (`goto`, `compose`,
 local process could otherwise send as you. Turn it on with `automation=on`
 in `~/.config/blip/bridge.conf` (re-read live). `status`, `open`, `close`,
 `toggle`, `window`, `app` are always available.
+
+### sms: links
+
+Set `sms_links=on` in `~/.config/blip/bridge.conf` and re-run `blip-setup`, and
+Blip becomes the desktop's handler for `sms:` and `smsto:` links. Clicking one in
+a browser, a contact card or a QR-code reader, or running
+`xdg-open sms:+15551234567`, opens the panel on that conversation, or on a new
+one if you have never written to that number.
+
+A link opens a conversation and nothing more. Nothing is sent, and the link's
+`body` is dropped, so the field starts empty: message text stays off argv. The
+link has to name one phone number or short code. A national number gets
+`country_code=` the way a number typed into New Conversation does. A link to
+several people is refused, as is one with an extension; a notification says why.
+
+`blip-setup` writes `~/.local/share/applications/blip-sms.desktop` and makes it
+the default with `xdg-mime`. Remove the key and re-run it to take the entry out
+again. The key also gates the IPC behind the handler, `smslink`, which needs no
+`automation=on`: with the key on, any local process can make Blip show a
+conversation, and showing one marks it read.
 
 ## Design notes worth knowing
 
