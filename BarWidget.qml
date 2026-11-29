@@ -901,8 +901,12 @@ BarWidget {
   // INVALIDATION, no content (BlueFerry's design: session-visible push
   // channels carry "something changed", clients fetch privately). Each ping
   // debounces into the normal refresh, so a burst of messages costs one
-  // fetch. The ssh session rides the same ControlMaster mux as everything
-  // else; if it dies (sleep, network), a timer restarts it and the 6 s poll
+  // fetch. This one call gets its OWN ssh connection and the shim execs it, so
+  // ssh IS this Process: stopping it stops the connection owner and the Mac's
+  // watcher goes with it. Multiplexing it (the old way) leaked one watcher per
+  // restart — a mux is a process nothing here tracks, and it keeps the channel
+  // open, so a watcher blocked by design on the Mac was immortal. If the
+  // session dies (sleep, network), a timer restarts it and the 6 s poll
   // resumes in the meantime.
   property bool watchAlive: false
   property int watchFails: 0

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Blip's long-lived Mac sessions stop when Blip stops.** Two paths held an ssh
+  session open through a `ControlMaster` mux: the channel daemon's `imsg serve`
+  channels, and the push watcher. A mux is a process ssh forks and re-parents to
+  init, so the pid Blip tracks is only a client of it — stopping a channel killed
+  a process that owned nothing, the mux kept the channel open and held the stdin
+  fd, and the remote `imsg serve`/`imsg watch`, blocked by design, never saw the
+  EOF it would exit on. Every 15-minute idle exit and every watcher restart
+  leaked a session: measured on a gateway Mac, 42 leaked `sshd-session` pairs in
+  26 hours, until launchd refused to spawn sshd and the Mac rejected ssh from
+  every host, Blip included. Both paths now take the connection with them: the
+  daemon's channels never multiplex and `kill()` closes stdin before signalling
+  (serve exits on EOF), the daemon also stops itself if the process that started
+  it is gone, and the shim execs ssh for the watcher so the widget's stop lands
+  on the connection owner. One-shot calls keep their warm mux. **Re-run
+  `blip-setup`.**
+
 - **A first-name card beside the full card is one person (#173, Nick, @k7cfo).** One Contacts source with `Alex` and
   `Alex Rivera` on one number counted as two people, so the conversation showed a bare number and no photo. When one
   name's words lead the other's, the fuller name now wins, in either card order; photos follow the same rule. Different

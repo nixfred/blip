@@ -672,6 +672,32 @@ rather than hang:
 ~/bin/imsg chats 1 >/dev/null && echo "gateway reachable"
 ```
 
+### If the Mac starts refusing SSH
+
+Every long-lived Blip session on the Mac is an `imsg serve` or `imsg watch`
+process inside an `sshd-session`, and each is meant to die when the Linux side
+that opened it goes away. When they do not, they pile up until launchd cannot
+spawn another `sshd` — and then the gateway rejects **every** incoming ssh, not
+just Blip's. Blip itself looks fine right up to that point, because it keeps
+working through one-shot calls.
+
+Count them on the Mac:
+
+```bash
+pgrep -fl 'imsg serve|imsg watch'
+ps -axo pid,ppid,lstart,command | grep -E '[i]msg (serve|watch)'
+launchctl print system/com.openssh.sshd | grep 'copy count'
+```
+
+More than a couple, especially any whose parent is `1`, means orphans: the
+Linux process that owned the connection is gone and sshd never signalled the
+child. Kill the stale ones (keep the newest) and ssh recovers immediately;
+turning Remote Login off and on does the same when a process needs root to
+kill. On Linux, `ps -eo pid,ppid,args | grep '[i]msg serve'` should show every
+channel parented to `blip-bridged` — if a `ssh: … [mux]` process owns them,
+the channels belong to a connection nothing is tracking, which is the bug, not
+the workaround.
+
 ## Removing Blip
 
 Blip installs into five places on Linux and one on the Mac. None of this

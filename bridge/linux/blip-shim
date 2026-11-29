@@ -101,17 +101,52 @@ if ((${#imsg_flags[@]})); then
 else
   quoted_flags=""
 fi
+# A LONG-LIVED call never rides the mux. `imsg watch` blocks on the Mac for as
+# long as the widget keeps it up, and a mux is a process the shim does not and
+# cannot track: ssh forks the master and re-parents it to init, so killing the
+# watcher's ssh client (a liveness kill, sleep/wake, a leader change, a shell
+# reload) leaves the MASTER holding that channel open — with the inherited
+# stdin fd, so the remote watcher never even sees the EOF it could exit on.
+# The widget restarts the watcher, so every restart leaked one watcher on the
+# Mac forever, until sshd's process slots ran out and the Mac refused all ssh
+# (measured 2026-11-29: dozens of sessions over a day). ControlPath=none is
+# explicit because blip-setup puts `ControlMaster auto` + ControlPath in the
+# Host block of ~/.ssh/config: left unset is a mux, not no mux. One-shot calls
+# keep the mux — it is what makes a round trip ~47 ms warm — and they are short
+# enough that a killed client's channel dies with the command anyway.
+longlived=0
+if [[ "$tool" == imsg ]]; then
+  # The SUBCOMMAND decides. The first argument that is not a flag is what imsg
+  # runs, so `imsg search watch` — a search for the word — keeps its warm
+  # connection, and only the watcher gives it up.
+  sub=""
+  for arg in "$@"; do
+    [[ "$arg" == -* ]] || { sub="$arg"; break; }
+  done
+  if [[ "$sub" == watch ]]; then
+    longlived=1
+  fi
+fi
 if [[ -r "$key" ]]; then
   # IdentityAgent=none here is correctness, not speed: ssh prefers agent-held keys
   # over on-disk ones whatever the order, so a user ssh_config pinning an agent key
   # for this host would authenticate with THAT key. The forced command lives on the
   # dedicated key's authorized_keys line, so the session would silently get a full
   # shell and the confinement this script relies on would not apply.
-  ssh=(ssh -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none -o ControlMaster=auto
-       -o "ControlPath=$HOME/.ssh/cm-blip-%r@%h:%p" -o ControlPersist=10m)
+  ssh=(ssh -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none)
+  if (( longlived )); then
+    ssh+=(-o ControlMaster=no -o ControlPath=none)
+  else
+    ssh+=(-o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-blip-%r@%h:%p"
+          -o ControlPersist=10m)
+  fi
   remote="$tool$quoted_flags $(shq "$@")"
 else
-  ssh=(ssh)
+  if (( longlived )); then
+    ssh=(ssh -o ControlMaster=no -o ControlPath=none)
+  else
+    ssh=(ssh)
+  fi
   remote="PATH=/opt/homebrew/bin:/usr/local/bin:\$PATH $python $remote_bin/$tool$quoted_flags $(shq "$@")"
 fi
 # NO PREFLIGHT PROBE. There used to be one, and it cost a full ssh round trip
@@ -130,6 +165,19 @@ fi
 # exactly like a shell): apostrophes, spaces, leading dashes survive intact.
 # Not exec: we need the exit code to translate it. stdio is inherited either
 # way, so attachment streaming and --file-stdin are untouched.
+#
+# EXCEPT the long-lived call, which does exec. Whatever started this shim stops
+# THE PROCESS IT STARTED — the bar widget stopping the watcher sends the signal
+# to the shim, and bash forwards nothing to its child: ssh would be orphaned,
+# still holding the channel open, and the watcher on the Mac blocks by design,
+# so it would sit there until sshd ran out of process slots (measured
+# 2026-11-29). exec puts ssh in this process's place, so the stop lands on the
+# process that owns the connection and the Mac's session goes with it. What is
+# given up is only the 255 → 69 translation below, and `watch` has no caller
+# that reads an exit code: the widget restarts it on ANY exit.
+if (( longlived )); then
+  exec "${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -- "$host" "$remote"
+fi
 set +e
 "${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -- "$host" "$remote"
 rc=$?
