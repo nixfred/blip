@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 2.8.1 - 2026-11-30 - the Mac stops filling up with leaked sessions
+
+Everything since 2.8.0: three merged pull requests from three outside people (#172, #173, #175), a fix of mine for a hung
+read push (#171), and a direct fix for sends to older groups. The headline is #175. A day of Blip could leave dozens of idle
+ssh sessions on the gateway Mac until sshd ran out of process slots and the Mac refused ssh from every host, not just
+Blip's. That is fixed, on the Linux side. The entries below are newest first.
+
+**Before you update**
+- **Re-run `blip-setup` on your Linux machine, then restart the shell.** Files changed on both sides: on the Mac `imsg`
+  (names, #173), `imsg-read` (read pushes, #172) and `imsg-send` (group sends); on Linux `blip-bridged` and the
+  `~/bin/imsg*` shims (#175). Copying only the plugin files leaves the old shims and daemon running, and the leak with them.
+- **Already seeing the leak?** Sessions an older version leaked are not closed by this update. The README section "If the
+  Mac starts refusing SSH" shows how to count them on the Mac and clear the stale ones.
+- **Known limit, macOS 27.2.1:** when Blip stops a watcher its ssh session ends at once, but the `imsg watch` on the Mac can
+  take up to about 30 s to notice and exit. It is bounded and it exits on its own; before this release it never did.
 
 - **Blip's long-lived Mac sessions stop when Blip stops (#175, reported as #174, Gerald LaMontagne, @gjlama94).** Two paths held an ssh
   session open through a `ControlMaster` mux: the channel daemon's `imsg serve`
@@ -17,6 +31,13 @@
   it is gone, and the shim execs ssh for the watcher so the widget's stop lands
   on the connection owner. One-shot calls keep their warm mux. **Re-run
   `blip-setup`.**
+
+- **Sends to an older group no longer fail with -1728 (direct fix, Fred Nix).** Messages' AppleScript only knows the
+  ~200 chats it has loaded, so a group that `chat.db` holds in full but Messages had not loaded failed every send with
+  "Can't get chat id", and Blip showed "Not Delivered". `imsg-send` now opens the group in the background
+  (`open -g imessage:open?groupid=...`, no focus steal), waits up to 5 s for the chat to resolve, and retries once; text and
+  file sends both take that path. Measured on macOS 27.2.1: the id resolved on two populated groups that failed before. A
+  group row with no messages at all still cannot be loaded. **Re-run `blip-setup`.**
 
 - **A first-name card beside the full card is one person (#173, Nick, @k7cfo).** One Contacts source with `Alex` and
   `Alex Rivera` on one number counted as two people, so the conversation showed a bare number and no photo. When one
