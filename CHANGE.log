@@ -54,6 +54,16 @@ LAST X POST: CONTRIBUTORS-X-POST.md (2026-09-11). Everything below the
 marker for Post 2 is in the Post 2 draft in X-POSTS.md.
 ------------------------------------------------------------------------
 
+2026-11-30  RELEASE 2.8.1 (tag v2.8.1 on 5eaa55a): three merged PRs from three outside people (#172 Ian Swope, #173 Nick, #175 Gerald
+                 LaMontagne), #171 (ours) and the direct group-send fix. https://github.com/nixfred/blip/releases/tag/v2.8.1. Headline: the Mac no
+                 longer fills up with leaked ssh sessions (#175), which had taken a gateway's sshd down for every host. A patch version, but every
+                 user must re-run blip-setup because bridge files changed on both sides (Mac: imsg, imsg-read, imsg-send; Linux: blip-bridged and the
+                 shims). The release body carries a big thank-you to Gerald LaMontagne (@gjlama94) and credits Ian Swope (@ianfs) and Nick
+                 (github.com/k7cfo, no X account found). Cut by Larry on Fred's order (his answer "Cut 2.8.1 now"): bun test on gus 953 pass 0 fail,
+                 Linux bridge suites 43 and 9, the new Mac send test 5/5, py_compile and bash -n pass, CI green on the release commit (the twelve
+                 QtTest and Python UI suites run there, not by Larry). Tag on origin and forgejo. Live on gus and vic with manifest.json 2.8.1;
+                 after two shell restarts the Mac settled to exactly four imsg processes, none orphaned. Not reproduced: the 42-session pile-up.
+
 2026-11-30  #175 (reported as #174) Blip's long-lived Mac sessions now end when Blip stops them. The daemon's `imsg serve` channels and the
                  push watcher rode an ssh ControlMaster mux, a process ssh forks and re-parents to init, so every restart, idle exit and
                  deadline kill signalled a client that owned nothing and left the Mac-side `imsg serve` / `imsg watch` alive. Gerald
@@ -67,6 +77,12 @@ marker for Post 2 is in the Post 2 draft in X-POSTS.md.
                  (about 1 s for Gerald on 26.1), then it exits; before, the old code left gus's watcher alive behind an orphaned ssh client.
                  Not reproduced: the 42-session pile-up itself. One gap told to the author, `parent_gone()` runs only when accept() has been
                  quiet for 30 s. Bridge change: blip-setup re-run.
+
+2026-11-26  (direct)  Sends to an older group no longer fail with -1728 "Can't get chat id": Messages' AppleScript only knows the ~200 chats it has
+                 loaded, so imsg-send now opens the group in the background (`open -g imessage:open?groupid=...`, no focus steal), waits up to 5 s
+                 for the chat to resolve and retries once. Fred Nix, github.com/nixfred, X https://x.com/nixfred, written by Larry (adec291).
+                 Measured on macOS 27.2.1: the id resolved on two populated groups that failed before; new unit tests. Missed in the CHANGELOG
+                 and here when it landed; added at the 2.8.1 release. Bridge change: blip-setup re-run.
 
 2026-11-25  (direct)  docs/AUTOFILL.md documents the Chrome limits for one-time-code autofill and closes #112; the classifier stays strict.
                  Reported with live evidence by Ian Swope, github.com/ianswope, X https://x.com/ianfs.

@@ -34,7 +34,7 @@ reconstructed on Sunday from memory.
 - From Gerald's #174, for the post: "A gateway Mac that had been running Blip for a day stopped accepting ssh from every host"
   (his words, cut before the dash) and "Blip keeps working right up to the moment it breaks, which is why this looks like a network mystery."
 
-### Mon 30 Nov: #175 merged (unreleased)
+### Mon 30 Nov: #175 merged, and Blip 2.8.1 is out
 
 - **#175 The Mac no longer fills up with leaked ssh sessions.** Gerald LaMontagne (github.com/lama7, X https://x.com/gjlama94,
   handle newly published on his GitHub profile, checked 30 Nov). His third merged PR (#155 and #157 before it), and he filed the
@@ -65,8 +65,14 @@ reconstructed on Sunday from memory.
   on 27.2.1 its Mac-side `imsg watch` stayed roughly 30 s and then exited, where Gerald saw about 1 s on 26.1; bounded, no leak,
   told to him on the PR. Not reproduced: the 42-session pile-up itself. Thank-you comment posted on #175 with these numbers and the
   offer not to tag him.
-- **To update:** re-run `blip-setup` on every Linux host (the shims and `blip-bridged` change), one shell restart. Nothing on the
-  Mac. No release cut yet.
+- **Blip 2.8.1 released the same day** (Fred: "Cut 2.8.1 now"), tag `v2.8.1` on `5eaa55a`, https://github.com/nixfred/blip/releases/tag/v2.8.1.
+  It carries #175 (Gerald LaMontagne, @gjlama94, the headline and a big thank-you), #172 (Ian Swope, @ianfs), #173 (Nick, no X
+  account found), #171 (mine) and the direct `-1728` group-send fix that had been missing from the CHANGELOG. A patch version, but
+  everyone must re-run `blip-setup`: bridge files changed on the Mac (`imsg`, `imsg-read`, `imsg-send`) and on Linux. 953 tests
+  pass on gus, CI green on the release commit. After two real shell restarts on gus and vic the gateway settled to exactly four
+  `imsg` processes with none orphaned, which is the leak fix holding across a restart. For the Sunday post: this is the story.
+- **To update:** re-run `blip-setup` on the Mac and on every Linux host, then restart the shell once. Sessions an older version
+  already leaked are not closed by the update (README, "If the Mac starts refusing SSH").
 
 ## 2026-W48 (Mon 23 Nov to Sun 29 Nov): OPEN, post due Sun 29 Nov
 
