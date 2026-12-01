@@ -57,6 +57,14 @@ reconstructed on Sunday from memory.
 - **A gap, told to Gerald on the PR:** `parent_gone()` is only consulted when `accept()` has been quiet for 30 s, so a daemon
   orphaned while requests keep arriving lives until they pause. Not a regression (the old daemon never exited), and the channel
   leak is fixed regardless. Not changed in the merge; the fix is one line before the accept loop if he wants it.
+- **Deployed Mon 30 Nov to gus and vic** (eight files each, hash-checked against `main`, one shell restart each, `healthy=true`,
+  no QML log errors). Tested live on the macOS 27.2.1 gateway, which is not the 26.1 Gerald used. Before: the old code left gus's
+  watcher alive on the Mac behind an orphaned ssh client, the leak reproduced once. After: the watcher is a direct child of the
+  shell, the daemon and its channel run `ControlMaster=no ControlPath=none`, and the Mac shows one `imsg serve` and one `imsg
+  watch` per desktop. `kill -9` of the daemon: orphaned channel gone in 1 s, the Mac-side serve gone in seconds. A stopped watcher:
+  on 27.2.1 its Mac-side `imsg watch` stayed roughly 30 s and then exited, where Gerald saw about 1 s on 26.1; bounded, no leak,
+  told to him on the PR. Not reproduced: the 42-session pile-up itself. Thank-you comment posted on #175 with these numbers and the
+  offer not to tag him.
 - **To update:** re-run `blip-setup` on every Linux host (the shims and `blip-bridged` change), one shell restart. Nothing on the
   Mac. No release cut yet.
 
