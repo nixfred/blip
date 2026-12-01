@@ -43,7 +43,7 @@ PEOPLE (verified handles)
   edmooredop        github.com/edmooredop   X: none found (checked 2026-10-21; asked Fred)
   Mark B            github.com/Fail-Safe    X https://x.com/_FailSafe (he said so himself on #148, 2026-10-25; checked 2026-10-28: GitHub profile twitter_username AND social accounts now publish it, `x user @_FailSafe` shows name "Mark B", 78 followers. The earlier @Fail_Safe is "Bob Boberson", NOT him)
   Colton Fitzgerald github.com/coltonfitzgerald X: none found (checked 2026-10-28: GitHub profile and social accounts empty, coltonfitzgerald.me did not load, @coltonfitzgerald does not resolve on X; asked him on #146 and Fred)
-  Gerald LaMontagne github.com/lama7        X: none found (checked 2026-11-09: GitHub profile and social accounts empty, his site sahd.lamafam.org lists none, the one X account with his login is named "Lama" with 2 followers and is not guessed; asked him on #157)
+  Gerald LaMontagne github.com/lama7        X https://x.com/gjlama94 (GitHub profile twitter_username AND social accounts, which were empty at our 2026-11-09 check and now publish it; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, checked 2026-11-30; the earlier "Lama" account was rightly not guessed)
   Tim Pearson       github.com/ttiimmaahh   X https://x.com/ttiimmaahh_ (GitHub profile twitter_username AND social accounts; `x user @ttiimmaahh_` resolves it, X name "ttiimmaahh" matches his login, 467 followers, checked 2026-11-23; the trailing underscore is part of the handle)
   Fred Nix          github.com/nixfred      X https://x.com/nixfred
 
@@ -53,6 +53,17 @@ Earlier contributors and their handles: CONTRIBUTORS-X-POST.md.
 LAST X POST: CONTRIBUTORS-X-POST.md (2026-09-11). Everything below the
 marker for Post 2 is in the Post 2 draft in X-POSTS.md.
 ------------------------------------------------------------------------
+
+2026-11-30  #175 (reported as #174) Blip's long-lived Mac sessions now end when Blip stops them. The daemon's `imsg serve` channels and the
+                 push watcher rode an ssh ControlMaster mux, a process ssh forks and re-parents to init, so every restart, idle exit and
+                 deadline kill signalled a client that owned nothing and left the Mac-side `imsg serve` / `imsg watch` alive. Gerald
+                 LaMontagne measured 42 leaked sshd-session pairs in 26 hours on his gateway, until launchd stopped spawning sshd and the
+                 Mac refused ssh from every host. Fix: channels never multiplex (ControlPath=none), kill() closes stdin first, the daemon
+                 stops itself when its parent is gone, the shim execs ssh for `watch`. Gerald LaMontagne, github.com/lama7, X
+                 https://x.com/gjlama94 (handle newly published on his GitHub profile, checked 2026-11-30). His third PR (#155, #157
+                 before), and he filed the issue with measurements. Larry read the whole diff; 43 + 9 bridge tests pass, bun test 951 pass
+                 and 1 fail that fails identically on main (needs ffmpeg). Not verified by Larry: the leak itself on a live gateway (the author
+                 did); one gap told to the author, `parent_gone()` runs only when accept() has been quiet for 30 s. Bridge change: blip-setup re-run.
 
 2026-11-25  (direct)  docs/AUTOFILL.md documents the Chrome limits for one-time-code autofill and closes #112; the classifier stays strict.
                  Reported with live evidence by Ian Swope, github.com/ianswope, X https://x.com/ianfs.

@@ -25,6 +25,41 @@ reconstructed on Sunday from memory.
 
 ---
 
+## 2026-W49 (Mon 30 Nov to Sun 6 Dec): OPEN, post due Sun 6 Dec
+
+### What people said this week (quote with attribution in the post)
+
+- Comment sweep Mon 30 Nov (since 25 Nov, every PR and issue): no new comment from anyone. The week opens with Gerald LaMontagne's
+  report #174 and his fix #175, which arrived together.
+- From Gerald's #174, for the post: "A gateway Mac that had been running Blip for a day stopped accepting ssh from every host"
+  (his words, cut before the dash) and "Blip keeps working right up to the moment it breaks, which is why this looks like a network mystery."
+
+### Mon 30 Nov: #175 merged (unreleased)
+
+- **#175 The Mac no longer fills up with leaked ssh sessions.** Gerald LaMontagne (github.com/lama7, X https://x.com/gjlama94,
+  handle newly published on his GitHub profile, checked 30 Nov). His third merged PR (#155 and #157 before it), and he filed the
+  issue himself (#174) with the numbers. After a day of Blip his gateway Mac stopped accepting ssh from every host: 42 stale
+  `imsg serve` and `imsg watch` processes in 42 sshd sessions over 26 hours, until launchd gave up spawning sshd
+  (`last exit code = 8`). He found the cause instead of guessing: Blip's long-lived sessions rode an ssh ControlMaster mux, ssh
+  forks the mux master and re-parents it to init, so the pid Blip stops owns nothing, and the command on the Mac never even sees
+  the end-of-input it would exit on. He ruled out his own first suspects (KeepAlive, the forced command) by test, and measured
+  that with `ControlPath=none` sshd kills its child about 1 s after the client dies, even under `kill -9`. The fix is four
+  changes on the Linux side only: the daemon's channels never multiplex; `kill()` closes stdin first and signals only if that is
+  not enough; the daemon stops itself when its parent is gone; the shim `exec`s ssh for `watch` so the widget's stop lands on the
+  connection. One-shot calls keep the warm mux (that is where the 47 ms comes from). He left out an idle timeout inside
+  `imsg serve` on purpose (it belongs to the vendored bridge and only papers over the client bug) and offered it as a separate
+  conversation. For the post: one ownership rule fixed two leaks, and the report came with its own measurements.
+- **Verified by me:** read the whole diff. Bridge suites 43 + 9 pass, `shellcheck -S warning` clean, bun test 951 pass, 1 skip, 1
+  fail (the audio ffmpeg test fails identically on main: this VM has no ffmpeg), CI green. The widget's `onExited` ignores the exit
+  code and restarts the watcher on any exit, so giving up the 255 to 69 translation costs nothing. **Gerald verified** on a live
+  gateway: after `kill -9` of the daemon no channel is left on Linux and the Mac is back to one `imsg serve`; after stopping the
+  watcher, exactly one `imsg watch`.
+- **A gap, told to Gerald on the PR:** `parent_gone()` is only consulted when `accept()` has been quiet for 30 s, so a daemon
+  orphaned while requests keep arriving lives until they pause. Not a regression (the old daemon never exited), and the channel
+  leak is fixed regardless. Not changed in the merge; the fix is one line before the accept loop if he wants it.
+- **To update:** re-run `blip-setup` on every Linux host (the shims and `blip-bridged` change), one shell restart. Nothing on the
+  Mac. No release cut yet.
+
 ## 2026-W48 (Mon 23 Nov to Sun 29 Nov): OPEN, post due Sun 29 Nov
 
 ### What people said this week (quote with attribution in the post)
@@ -276,7 +311,7 @@ reconstructed on Sunday from memory.
   17k lines. Say nothing in the post until a split PR lands.
 
 ### Handles Fred still needs to answer (9 Nov)
-- **Gerald LaMontagne** (github.com/lama7, #155 and #157): nothing published. Asked him on #157. If Fred knows him, ask.
+- **Gerald LaMontagne** (github.com/lama7, #155 and #157): ANSWERED by his own GitHub profile, seen 30 Nov: X https://x.com/gjlama94 (profile field and social accounts; `x user` resolves it, name "Gerry LaMontagne"). Nothing for Fred to answer.
 - **Marcus Vorwaller** (github.com/marcus): ANSWERED 12 Nov on #163, no X account. He asked to be credited by his GitHub handle and said we may point to haplab.com. Write "Marcus Vorwaller (github.com/marcus)" in the posts. Nothing for Fred to answer.
 
 ---

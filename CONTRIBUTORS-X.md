@@ -41,6 +41,7 @@ tags are at the bottom.
 | Jason Alexander | jasona | https://x.com/jasona | 1 | GitHub profile twitter_username AND social accounts; `x user` resolves it and the name matches, 2026-11-16 (#165) |
 | Curtis Chambers | curtisc | NONE KNOWN | 1 | nothing on his GitHub profile; ask him (#167, merged 2026-11-16). Credit by GitHub handle until he answers |
 | Tim Pearson | ttiimmaahh | https://x.com/ttiimmaahh_ | 2 | GitHub profile twitter_username AND social accounts; `x user @ttiimmaahh_` resolves it, X name "ttiimmaahh" matches his login, 467 followers, 2026-11-23 (#169, #170, merged 2026-11-23; first PRs). The handle ends in an underscore. Offered the chance to opt out on #170 |
+| Gerald LaMontagne | lama7 | https://x.com/gjlama94 | 3 (+ issue #174) | GitHub profile twitter_username AND social accounts, both empty at our 2026-11-09 check and published since; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, 2026-11-30 (#155, #157, #175). Reported the ssh leak himself (#174) with measurements |
 
 ## Likely, waiting on Fred
 
@@ -56,7 +57,6 @@ Nobody right now.
 | cw228 | cw228 | 1 | nothing published; asked on the PR 2026-09-18 |
 | David Benedic | daveyb | 1 (cherry-picked) | nothing published; asked on #131 2026-10-04 |
 | Marcus Vorwaller | marcus | 6 (#158, #159, #160, #161, #162, #163) | NO X ACCOUNT TO TAG. Marcus said so himself on #163 (2026-11-12): "he can tag my GitHub handle and if he wants, point to haplab.com". Write "Marcus Vorwaller (github.com/marcus)" and optionally link haplab.com; never guess an X handle for him |
-| Gerald LaMontagne | lama7 | 2 | nothing on his GitHub profile or social accounts, his site sahd.lamafam.org lists no X, the one X account with his login is named "Lama" with 2 followers and is not guessed, 2026-11-09; asked on #157 |
 | Colton Fitzgerald | coltonfitzgerald | 1 | nothing on his GitHub profile or social accounts, coltonfitzgerald.me did not load, @coltonfitzgerald does not resolve on X, 2026-10-28; asked on #146 |
 | Nick | k7cfo | 1 | nothing on his GitHub profile or social accounts, no X link seen on qrz.com/db/k7cfo, 2026-11-25; asked on #173 (merged 2026-11-25, first PR) |
 | "Unhook Dev" | tolewis | 1 | nothing published, 2026-09-25 |
@@ -72,7 +72,7 @@ on GitHub, no name or site (checked 2026-10-21); Fred asked.
 ## Paste block
 
 ```
-@ianfs @jondkinney @jefehoser @adamgamble @zachwilke_1 @jmythoren @gjouret @damonjanis @tlehmanifold @joshuaswarren @ezachrisen @jethrojones @bbishdotdev @badenpiland @followbl @StudioXRadio @chadstovern @GreyforgeLabs @bndnsmth @jaredmoody @brightball @jzetterman @_FailSafe @MattDbrow @jmeller @jasona @ttiimmaahh_
+@ianfs @jondkinney @jefehoser @adamgamble @zachwilke_1 @jmythoren @gjouret @damonjanis @tlehmanifold @joshuaswarren @ezachrisen @jethrojones @bbishdotdev @badenpiland @followbl @StudioXRadio @chadstovern @GreyforgeLabs @bndnsmth @jaredmoody @brightball @jzetterman @_FailSafe @MattDbrow @jmeller @jasona @ttiimmaahh_ @gjlama94
 ```
 
 Plus by name: Erik Fillipsveen (github.com/Fileri), joshhattan,
