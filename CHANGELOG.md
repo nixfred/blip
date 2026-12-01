@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **An orphaned daemon leaves on the next request, not the next lull (#175 follow-up, Gerald LaMontagne, @gjlama94).**
+  `parent_gone()` was only consulted when `accept()` had been quiet for 30 s, so a shell reload that took the daemon's owner
+  away while requests kept arriving left it answering on the socket its replacement was already binding — same socket, stale
+  code, channels the new daemon cannot claim. The parent is now checked after every accept, and a connection accepted in
+  that window is dropped rather than served: the client gets no usable frame and takes the one-shot path, which is the
+  contract anyway. Measured on the live gateway: a daemon orphaned with a request every 300 ms left 0.4 s later, with no
+  channel left on Linux and no process left on the Mac. `test_bridged.py` pins the per-accept check, the dropped
+  connection, the quiet paths, and that a lull is still measured from the last request.
+  **Re-install `~/bin/blip-bridged`** — re-running `blip-setup` does it. Nothing changed on the Mac.
+
 ## 2.8.1 - 2026-11-30 - the Mac stops filling up with leaked sessions
 
 Everything since 2.8.0: three merged pull requests from three outside people (#172, #173, #175), a fix of mine for a hung

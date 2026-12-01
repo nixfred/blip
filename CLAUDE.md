@@ -750,8 +750,9 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # gus's were from 12 Oct and vic's from 4 Oct (no IdentityAgent=none, and on vic no argument quoting). After a
 # change under bridge/linux/, on EVERY host: install -m 0755 bridge/linux/blip-shim ~/bin/{imsg,imsg-send,imsg-read,
 # imsg-react,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
-# restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices within ~30 s of
-# losing its parent and exits with its Mac channels, but the fast way is still to find it with
+# restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices on the next request
+# it accepts — and within 30 s of losing its parent when idle — and exits with its Mac channels, but the fast way is still
+# to find it with
 # `ps -eo pid,ppid,args | awk '$2=="python3" && $3 ~ /blip-bridged$/'` (its name is python3, so pgrep -x finds
 # nothing) and SIGTERM that pid; the widget starts the new one within ~10 s (its parent must be quickshell).
 # Verify with sha256sum against `git show origin/main:bridge/linux/<file>`, not with "healthy=true".
