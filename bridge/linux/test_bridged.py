@@ -11,6 +11,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -39,6 +40,13 @@ def load():
 bridged = load()
 UID = os.getuid()
 
+# kill() gives a channel real seconds to close on its own before anything
+# signals it. The fake peer agrees the instant it is asked, so the suite must
+# not sit through the real graces.
+bridged.CHANNEL_EOF_GRACE = 0.05
+bridged.CHANNEL_TERM_GRACE = 0.05
+bridged.CHANNEL_KILL_GRACE = 0.05
+
 
 def conf(**overrides) -> dict:
     base = {"host": "you@your-mac", "key": "/nonexistent/blip_ed25519",
@@ -52,8 +60,15 @@ def conf(**overrides) -> dict:
 
 class FakeProc:
     """The ssh child, minus ssh: two real pipes. `mode` is what the Mac does:
-    "silent" never speaks, "stall" says ready and then nothing, "serve"
-    answers every request line with a frame echoing the request."""
+    "silent" reads stdin but never speaks, "stall" says ready and then nothing,
+    "serve" answers every request line with a frame echoing the request,
+    "wedged" ignores a closed stdin (the stalled channel kill() exists for —
+    only signals reach it), "stubborn" ignores SIGTERM as well.
+
+    A dead channel is `dead` with the reason in `status` and any signal it took
+    in `signals`, and only then reaps. That is the whole point of these tests:
+    a teardown that has to fall back to a signal is a channel whose connection
+    is being dropped rather than closed."""
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -63,13 +78,27 @@ class FakeProc:
         self.stdout = os.fdopen(from_child_r, "rb", buffering=0)
         self._peer_in = os.fdopen(to_child_r, "rb", buffering=0)
         self._peer_out = os.fdopen(from_child_w, "wb", buffering=0)
-        self.killed = False
+        self.dead = threading.Event()
+        self.signals: list[str] = []
+        self.status = 0
         self.reaped = False
         self.requests: list[dict] = []
-        if mode in ("stall", "serve"):
+        if mode in ("stall", "serve", "wedged", "stubborn"):
             self._peer_out.write(b"ready\n")
         if mode == "serve":
             threading.Thread(target=self._serve, daemon=True).start()
+        elif mode in ("stall", "silent"):
+            threading.Thread(target=self._drain_stdin, daemon=True).start()
+
+    def _drain_stdin(self) -> None:
+        """A Mac-side `imsg serve` reads stdin until EOF and exits: closing
+        stdin is a teardown the peer agrees to."""
+        try:
+            for _ in self._peer_in:
+                pass
+        except OSError:
+            pass
+        self._die(0)
 
     def _serve(self) -> None:
         try:
@@ -80,12 +109,23 @@ class FakeProc:
                 self._peer_out.write(json.dumps({"status": 0, "len": len(body)}).encode() + b"\n" + body)
         except (OSError, ValueError):
             pass
+        self._die(0)
+
+    def _die(self, status: int) -> None:
+        self.status = status
+        self.dead.set()
 
     def poll(self):
-        return -9 if self.killed else None
+        return self.status if self.dead.is_set() else None
+
+    def terminate(self) -> None:
+        self.signals.append("terminate")
+        if self.mode != "stubborn":
+            self._die(-15)
 
     def kill(self) -> None:
-        self.killed = True
+        self.signals.append("kill")
+        self._die(-9)
         for f in (self._peer_in, self._peer_out):
             try:
                 f.close()
@@ -93,8 +133,10 @@ class FakeProc:
                 pass
 
     def wait(self, timeout=None):
+        if not self.dead.wait(5 if timeout is None else timeout):
+            raise subprocess.TimeoutExpired("ssh", timeout)
         self.reaped = True
-        return -9
+        return self.status
 
 
 class Spawner:
@@ -119,14 +161,14 @@ def payload(argv=("--json", "recent", "5")) -> bytes:
 # ------------------------------------------------------------ deadlines
 
 class Deadlines(unittest.TestCase):
-    def test_a_silent_peer_at_spawn_is_killed_and_reaped(self):
+    def test_a_silent_peer_at_spawn_is_torn_down_and_reaped(self):
         spawn = Spawner("silent")
         ch = bridged.Channel(popen=spawn, spawn_timeout=0.2)
         t0 = time.monotonic()
         with self.assertRaises(bridged.ChannelTimeout):
             ch.request(payload(), conf(), time.monotonic() + 5)
         self.assertLess(time.monotonic() - t0, 2)
-        self.assertTrue(spawn.procs[0].killed)
+        self.assertTrue(spawn.procs[0].dead.is_set())
         self.assertTrue(spawn.procs[0].reaped)
         self.assertIsNone(ch.proc)
 
@@ -139,7 +181,7 @@ class Deadlines(unittest.TestCase):
         with self.assertRaises(bridged.ChannelTimeout):
             ch.request(payload(), conf(), time.monotonic() + 0.3)
         self.assertLess(time.monotonic() - t0, 2)
-        self.assertTrue(spawn.procs[0].killed and spawn.procs[0].reaped)
+        self.assertTrue(spawn.procs[0].dead.is_set() and spawn.procs[0].reaped)
         self.assertIsNone(ch.proc)
 
     def test_the_next_request_reconnects(self):
@@ -152,8 +194,8 @@ class Deadlines(unittest.TestCase):
         self.assertEqual(json.loads(head)["status"], 0)
         self.assertEqual(json.loads(body)["argv"], ["--json", "recent", "5"])
         self.assertEqual(len(spawn.procs), 2)
-        self.assertTrue(spawn.procs[0].killed)
-        self.assertFalse(spawn.procs[1].killed)
+        self.assertTrue(spawn.procs[0].dead.is_set())
+        self.assertFalse(spawn.procs[1].dead.is_set())
         # and the live channel is reused, not respawned
         ch.request(payload(), conf(), time.monotonic() + 5)
         self.assertEqual(len(spawn.procs), 2)
@@ -167,14 +209,14 @@ class Deadlines(unittest.TestCase):
             ch.request(payload(), conf(), time.monotonic() + 5)
         self.assertIsNone(ch.proc)
 
-    def test_an_implausible_header_kills_the_channel(self):
+    def test_an_implausible_header_takes_the_channel_down(self):
         spawn = Spawner("stall")
         ch = bridged.Channel(popen=spawn)
         ch._spawn(conf(), time.monotonic() + 5)
         spawn.procs[0]._peer_out.write(b'{"status":0,"len":"lots"}\n')
         with self.assertRaises(bridged.ChannelError):
             ch.request(payload(), conf(), time.monotonic() + 5)
-        self.assertTrue(spawn.procs[0].killed)
+        self.assertTrue(spawn.procs[0].dead.is_set())
 
     def test_an_edited_bridge_conf_respawns_the_channel(self):
         spawn = Spawner("serve", "serve")
@@ -182,7 +224,7 @@ class Deadlines(unittest.TestCase):
         ch.request(payload(), conf(), time.monotonic() + 5)
         ch.request(payload(), conf(host="other@your-mac"), time.monotonic() + 5)
         self.assertEqual(len(spawn.procs), 2)
-        self.assertTrue(spawn.procs[0].killed)
+        self.assertTrue(spawn.procs[0].dead.is_set())
         self.assertIn("other@your-mac", spawn.commands[1])
 
     def test_the_serve_channel_carries_keepalives_and_a_connect_timeout(self):
@@ -200,6 +242,85 @@ class Deadlines(unittest.TestCase):
             cmd = bridged.ssh_command(conf(key=key.name))
         self.assertIn("IdentityAgent=none", cmd)
         self.assertEqual(cmd[-1], "imsg serve")
+
+    def test_a_channel_owns_its_connection_and_is_never_a_mux_client(self):
+        # ControlMaster/ControlPersist makes ssh fork a mux master and
+        # re-parent IT to init, so the pid we track is only a client: kill()
+        # then leaves the master — and the `imsg serve` behind it, blocked on a
+        # stdin the master still holds — alive on the Mac forever. ControlPath
+        # has to be named ("none" is how ssh says no sharing): blip-setup puts
+        # `ControlMaster auto` and a ControlPath in the Host block of
+        # ~/.ssh/config, so leaving the option out means a mux, not no mux.
+        for label, c in (("general key", conf()), ("dedicated key", conf(key=__file__))):
+            with self.subTest(label):
+                cmd = bridged.ssh_command(c)
+                self.assertIn("ControlPath=none", cmd)
+                self.assertIn("ControlMaster=no", cmd)
+                self.assertFalse([a for a in cmd if a.startswith("ControlPersist")],
+                                 f"{label}: a persisted master outlives every kill we make")
+                self.assertFalse([a for a in cmd if a.startswith("ControlPath=") and a != "ControlPath=none"])
+
+
+class Teardown(unittest.TestCase):
+    """How a channel dies decides what is left on the Mac: close it and the
+    remote process, its sshd-session and the connection all go. Signal it and
+    the TCP session is dropped — which only works because a channel owns its
+    connection rather than riding a mux (see the test above)."""
+
+    def channel(self, mode: str) -> tuple:
+        spawn = Spawner(mode)
+        ch = bridged.Channel(popen=spawn)
+        ch._spawn(conf(), time.monotonic() + 5)
+        return ch, spawn.procs[0]
+
+    def test_kill_closes_stdin_and_never_needs_a_signal(self):
+        ch, proc = self.channel("serve")
+        ch.kill()
+        self.assertEqual(proc.signals, [])          # EOF was enough
+        self.assertEqual((proc.status, proc.reaped), (0, True))
+
+    def test_a_channel_that_ignores_eof_is_terminated(self):
+        ch, proc = self.channel("wedged")
+        ch.kill()
+        self.assertEqual(proc.signals, ["terminate"])
+        self.assertTrue(proc.reaped)
+
+    def test_a_channel_that_ignores_SIGTERM_is_killed(self):
+        ch, proc = self.channel("stubborn")
+        ch.kill()
+        self.assertEqual(proc.signals, ["terminate", "kill"])
+        self.assertEqual((proc.status, proc.reaped), (-9, True))
+
+    def test_killing_an_empty_channel_is_a_no_op(self):
+        bridged.Channel(popen=Spawner("serve")).kill()
+
+
+class ItsOwnLifetime(unittest.TestCase):
+    """A daemon that outlives the widget that started it keeps answering on the
+    socket with stale code, and keeps Mac channels the next daemon cannot
+    claim. A shell restart does not always signal us, so both the signals we
+    do get and the parent we lost have to end us the same way."""
+
+    def test_losing_our_parent_is_detected(self):
+        self.assertFalse(bridged.parent_gone(4321, getppid=lambda: 4321))
+        self.assertTrue(bridged.parent_gone(4321, getppid=lambda: 1))
+
+    def test_a_signal_unwinds_instead_of_stranding_channels(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                self.assertRaises(SystemExit, bridged._quit_on_signal, sig, None)
+
+    def test_the_signals_are_actually_installed(self):
+        wanted = {}
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            wanted[sig] = signal.getsignal(sig)
+        bridged.install_exit_handlers()
+        try:
+            for sig, before in wanted.items():
+                self.assertIsNot(signal.getsignal(sig), before)
+        finally:
+            for sig, handler in wanted.items():
+                signal.signal(sig, handler)
 
 
 class PoolLimits(unittest.TestCase):
@@ -322,6 +443,101 @@ class FilterParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"HOME": tmp, "BLIP_BRIDGE_CONF": os.path.join(tmp, "none"), "BLIP_MAC_HOST": "you@other-mac"}
             self.assertEqual(bridged.read_conf(env)["host"], "you@other-mac")
+
+
+class ShimTransport(unittest.TestCase):
+    """The shim multiplexes one-shot calls, where a warm round trip of ~47 ms
+    is the whole point. It must NEVER multiplex the long-lived watcher: a mux
+    is a process ssh forks and re-parents to init, so when the widget stops
+    the watcher (liveness kill, sleep/wake, leader change, shell reload) the
+    killed ssh client leaves the master holding that channel open — with the
+    inherited stdin fd, so the remote `imsg watch`, which blocks by design, is
+    immortal on the Mac. The widget restarts the watcher on every hiccup,
+    which is how a gateway ran out of sshd process slots and started refusing
+    ssh from every host."""
+
+    def ssh_argv_logger(self, tmp: str) -> str:
+        """The fake ssh used by ssh_args."""
+        log = os.path.join(tmp, "ssh.log")
+        with open(os.path.join(tmp, "ssh"), "w") as fh:
+            fh.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{log}"\n')
+        os.chmod(os.path.join(tmp, "ssh"), 0o755)
+        return log
+
+    def ssh_args(self, args: list[str], dedicated_key: bool = True) -> list[str]:
+        """The options the real shim would pass to ssh, read back from a fake
+        ssh that only records them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(HERE / "blip-shim", os.path.join(tmp, "imsg"))
+            os.chmod(os.path.join(tmp, "imsg"), 0o755)
+            log = self.ssh_argv_logger(tmp)
+            key = os.path.join(tmp, "blip_ed25519")
+            if dedicated_key:
+                with open(key, "w") as fh:
+                    fh.write("not a real key\n")
+            else:
+                key = os.path.join(tmp, "no-key")     # blip-setup never enrolled it
+            with open(os.path.join(tmp, "bridge.conf"), "w") as fh:
+                fh.write(f"host=you@your-mac\nkey={key}\n")
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "HOME": tmp,
+                   "BLIP_BRIDGE_CONF": os.path.join(tmp, "bridge.conf")}
+            subprocess.run([os.path.join(tmp, "imsg"), *args], env=env, check=True)
+            with open(log) as fh:
+                return [shlex.split(line)[0] for line in fh if line.strip()]
+
+    def ssh_parent_comm(self, args: list[str]) -> str:
+        """WHO runs ssh. A wrapper in between is the bug: whatever starts the
+        shim stops the process it started, bash forwards nothing to its child,
+        and an orphaned ssh goes on holding the Mac's session open."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(HERE / "blip-shim", os.path.join(tmp, "imsg"))
+            os.chmod(os.path.join(tmp, "imsg"), 0o755)
+            log = os.path.join(tmp, "ssh.log")
+            with open(os.path.join(tmp, "ssh"), "w") as fh:
+                fh.write(f'#!/bin/sh\ncat /proc/$PPID/comm > "{log}" 2>/dev/null\n')
+            os.chmod(os.path.join(tmp, "ssh"), 0o755)
+            with open(os.path.join(tmp, "bridge.conf"), "w") as fh:
+                fh.write(f"host=you@your-mac\nkey={tmp}/no-key\n")
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "HOME": tmp,
+                   "BLIP_BRIDGE_CONF": os.path.join(tmp, "bridge.conf")}
+            subprocess.run([os.path.join(tmp, "imsg"), *args], env=env, check=True)
+            with open(log) as fh:
+                return fh.read().strip()
+
+    def test_the_watcher_is_not_behind_a_wrapper(self):
+        # exec, so the stop lands on ssh itself and the Mac's session goes.
+        self.assertNotEqual(self.ssh_parent_comm(["watch"]), "bash")
+
+    def test_a_one_shot_call_keeps_the_shim_to_translate_its_exit_code(self):
+        self.assertEqual(self.ssh_parent_comm(["--json", "recent", "5"]), "bash")
+
+    def test_a_one_shot_call_rides_the_warm_mux(self):
+        args = self.ssh_args(["--json", "recent", "5"])
+        self.assertIn("ControlMaster=auto", args)
+        self.assertIn("ControlPersist=10m", args)
+
+    def test_the_watcher_never_rides_a_mux(self):
+        args = self.ssh_args(["watch"])
+        self.assertIn("ControlMaster=no", args)
+        self.assertIn("ControlPath=none", args)
+        self.assertFalse([a for a in args if a.startswith("ControlPersist")])
+
+    def test_the_watcher_drops_the_mux_on_the_general_key_path_too(self):
+        # blip-setup writes `ControlMaster auto` + ControlPath into the Host
+        # block of ~/.ssh/config, so "no mux" has to be said out loud there too.
+        args = self.ssh_args(["watch"], dedicated_key=False)
+        self.assertIn("ControlPath=none", args)
+        self.assertNotIn("ControlMaster=auto", args)
+
+    def test_a_query_that_happens_to_say_watch_still_multiplexes(self):
+        # Only the subcommand decides: a search for the word "watch" is not a
+        # watcher, and it would lose its warm connection for nothing.
+        args = self.ssh_args(["--json", "search", "watch"])
+        self.assertIn("ControlMaster=auto", args)
+
+    def test_a_flag_before_the_watch_subcommand_still_drops_the_mux(self):
+        args = self.ssh_args(["--json", "--rich", "watch"])
+        self.assertIn("ControlPath=none", args)
 
 
 # ------------------------------------------------------------ socket trust

@@ -53,6 +53,13 @@ free again; ssh's ServerAlive probes catch a dead link on the idle channel.
 At most MAX_QUEUED clients wait for a slot; the rest are told to fall back at
 once instead of queueing behind a stall.
 
+The pid we spawn for a channel OWNS its connection: no ControlMaster, no
+ControlPersist, ControlPath=none. A channel that multiplexes is only a client
+of a mux master ssh forks and re-parents to init, so kill() reaches a process
+that does not hold the TCP socket — and the `imsg serve` behind it, blocked on
+a stdin the mux still holds open, is then immortal on the Mac. See
+ssh_command() for the measured failure this rule exists to prevent.
+
 This daemon is an accelerator and never a dependency. If it is not running,
 cannot start, or dies mid-flight, the shim's ordinary one-shot ssh path still
 answers — the client falls back on any error at all. That is also why it may
@@ -91,6 +98,10 @@ SPAWN_TIMEOUT = 12.0            # ssh connect + two Python starts + "ready"
 REQUEST_TIMEOUT = 12.0          # queue wait + spawn + write + the complete reply
 CLIENT_IO_TIMEOUT = 5.0         # reading the request line from the local client
 REPLY_IO_TIMEOUT = 10.0         # writing the reply back to it
+CHANNEL_EOF_GRACE = 0.5         # a live `serve` obeys a closed stdin in
+CHANNEL_TERM_GRACE = 1.5        # milliseconds, so these waits are the wedged-
+CHANNEL_KILL_GRACE = 2.0        # channel path — and each one is a pool slot
+                                # kept from the next request while it waits
 MAX_REQUEST = 1 << 20           # a request line is argv (+ a search's stdin)
 MAX_BODY = 256 << 20            # a reply header claiming more is a desync
 FALLBACK_STATUS = 75            # EX_TEMPFAIL, only ever inside a fallback frame
@@ -285,22 +296,37 @@ def ssh_command(conf: dict) -> list[str]:
     validate_conf(conf)
     if os.access(conf["key"], os.R_OK):
         # The dedicated key is enrolled with command="blip-dispatch", so the
-        # remote command is bare and dispatch execs the tool. Its own
-        # ControlMaster socket: sharing the general key's master would
-        # silently bypass the forced command. IdentityAgent=none for the same
-        # reason as blip-shim: an agent-held key outranks -i whatever the order.
+        # remote command is bare and dispatch execs the tool. IdentityAgent=none
+        # for the same reason as blip-shim: an agent-held key outranks -i
+        # whatever the order, and that session would silently get a full shell
+        # instead of the forced command.
         ssh = ["ssh", "-i", conf["key"], "-o", "IdentitiesOnly=yes",
-               "-o", "IdentityAgent=none", "-o", "ControlMaster=auto",
-               "-o", f"ControlPath={os.path.expanduser('~')}/.ssh/cm-blip-%r@%h:%p",
-               "-o", "ControlPersist=10m"]
+               "-o", "IdentityAgent=none"]
         remote = "imsg serve"
     else:
         ssh = ["ssh"]
         remote = (f"PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "
                   f"{conf['python']} {conf['remote_bin']}/imsg serve")
+    # NO MULTIPLEXING ON A CHANNEL — and ControlPath=none is what says so:
+    # blip-setup writes `ControlMaster auto` plus a ControlPath into the Host
+    # block of ~/.ssh/config, so an option simply left out means a mux, not no
+    # mux. A channel must be the process that OWNS its TCP connection. With
+    # ControlMaster/ControlPersist, ssh forks a mux master and re-parents it to
+    # init the moment the channel starts, so the pid this daemon tracks is only
+    # a CLIENT of it. kill() then closes nothing on the Mac: the mux holds the
+    # channel open and holds the inherited stdin fd, so `imsg serve` never sees
+    # even the EOF it would exit on. Measured on a gateway Mac (2026-11-29):
+    # every deadline kill and every idle exit leaked a mux + sshd-session +
+    # `imsg serve` set that outlived the daemon forever — 42 of them in 26 h —
+    # until launchd stopped spawning sshd and the Mac refused ALL ssh, from
+    # every host. A dedicated long-lived connection gains nothing from sharing,
+    # and owning it is what makes teardown work: close stdin, serve exits by
+    # design, and a SIGKILL of the owner really does drop the TCP session.
+    #
     # ServerAlive: a link that dies while the channel sits idle is noticed by
     # ssh itself, not by the next request's deadline.
-    return ssh + ["-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "BatchMode=yes",
+    return ssh + ["-o", "ControlMaster=no", "-o", "ControlPath=none",
+                  "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "BatchMode=yes",
                   "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
                   "--", conf["host"], remote]
 
@@ -380,21 +406,41 @@ class Channel:
             raise ChannelError("serve channel did not come up")
 
     def kill(self) -> None:
-        """Kill AND reap the ssh child, so a stalled channel leaves nothing
-        behind but a free slot."""
+        """Take the channel down and reap it, so a stalled one leaves nothing
+        behind but a free slot.
+
+        EOF first, signals only if EOF is not enough: `imsg serve` exits when
+        its stdin closes, which is the protocol-native way to end a channel —
+        the Mac's process, its sshd-session and the connection all go on their
+        own, with nothing left holding a session there. A wedged channel (the
+        reason for most kills here) ignores that, so SIGTERM and then SIGKILL
+        follow. Either way the pid we signal is the connection's owner (see
+        ssh_command), so killing it does drop the TCP session.
+        """
         proc, self.proc = self.proc, None
         self.spawned_with = None
         self.buf.clear()
         if proc is None:
             return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
         try:
-            proc.kill()
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=2)
+            proc.wait(timeout=CHANNEL_EOF_GRACE)
         except Exception:
-            pass
+            for signal_the_channel, grace in ((proc.terminate, CHANNEL_TERM_GRACE),
+                                              (proc.kill, CHANNEL_KILL_GRACE)):
+                try:
+                    signal_the_channel()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=grace)
+                    break
+                except Exception:
+                    continue
         for f in (proc.stdin, proc.stdout):
             try:
                 if f is not None:
@@ -467,6 +513,39 @@ class Pool:
     def shutdown(self) -> None:
         for ch in self.channels:
             ch.kill()
+
+
+# ------------------------------------------------------------ our own lifetime
+
+def parent_gone(owner_ppid: int, getppid=os.getppid) -> bool:
+    """True once the process that started us is no longer the one above us.
+
+    The bar widget should be the only owner. A shell restart or a plugin
+    reload does not always signal us: the old daemon is re-parented to init,
+    keeps answering on the same socket with stale code, and holds Mac channels
+    the new widget's daemon can never claim. Leaving through the finally takes
+    those channels with us instead of leaving them on the Mac.
+    """
+    try:
+        return getppid() != owner_ppid
+    except OSError:
+        return False
+
+
+def _quit_on_signal(_signum, _frame) -> None:
+    """Unwind through main()'s finally: kill the channels, drop the socket."""
+    raise SystemExit(0)
+
+
+def install_exit_handlers() -> None:
+    """TERM, INT and HUP all have to leave the same clean state. SIGTERM was
+    the only one trapped before; a stop from the widget, a closed session and
+    a Ctrl-C are three different ways to stop the same daemon."""
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(sig, _quit_on_signal)
+        except (OSError, ValueError):       # not the main thread: not fatal
+            pass
 
 
 # ------------------------------------------------------------ the socket
@@ -590,11 +669,13 @@ def main() -> None:
         print(f"blip-bridged: not starting — {e}", file=sys.stderr)
         sys.exit(1)
 
-    # The bar widget stops us with SIGTERM on a shell restart: unwind through
-    # the finally below so the ssh children die with us instead of lingering.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # The bar widget stops us with a signal on a shell restart, and a restart
+    # can also just take our parent away: either way, unwind through the
+    # finally below so the channels die with us instead of lingering on the Mac.
+    install_exit_handlers()
     pool = Pool()
     admitted = threading.BoundedSemaphore(POOL_SIZE + MAX_QUEUED)
+    owner_ppid = os.getppid()
     last_seen = time.time()
     srv.settimeout(30)
     try:
@@ -602,6 +683,8 @@ def main() -> None:
             try:
                 conn, _ = srv.accept()
             except socket.timeout:
+                if parent_gone(owner_ppid):
+                    break               # a reload/restart orphaned us: hand the socket over
                 if time.time() - last_seen > IDLE_EXIT_SECONDS:
                     break               # nothing wants us; the bar widget restarts us
                 continue

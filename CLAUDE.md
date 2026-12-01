@@ -650,12 +650,28 @@ what it is handed. Keep it that way.
   contract.** `blip-bridged` (Linux, started by the LEADER BarWidget) holds
   two `imsg serve` channels open over ssh, so a query costs the query instead
   of ~90 ms of startup. The dedicated key still runs a bare `imsg serve`
-  (dispatch's forced-command gate is unchanged) on its own ControlMaster
-  socket — sharing the general key's master would silently bypass the gate.
-  When that key is absent, `python`/`remote_bin` are interpolated into the
-  remote command only after the shim's path allowlist accepts them. There is
-  still no `ssh -n` preflight on this path either (a probe without `-n` would
-  eat stdin; a probe at all would pay the toll this channel exists to avoid).
+  (dispatch's forced-command gate is unchanged), and it does so on its OWN
+  connection — `ControlMaster=no -o ControlPath=none`, spelled out because
+  blip-setup puts `ControlMaster auto` and a ControlPath in the Host block of
+  `~/.ssh/config`, so an option left out means a mux, not no mux.
+  **A channel is never a mux client.** With `ControlPersist` ssh forks a mux
+  master and re-parents IT to init the moment the channel starts, so the pid
+  the daemon tracks is only a client of it; killing that pid closes nothing on
+  the Mac, because the mux holds the channel open and holds the inherited
+  stdin fd — so `imsg serve` never sees even the EOF it would exit on, and its
+  sshd-session lives forever. Every deadline kill and every 15-minute idle
+  exit leaked one set (2026-11-29: 42 over 26 h, until launchd refused to
+  spawn sshd and the gateway rejected ssh from every host). So `kill()` closes
+  stdin first — `serve` exits on EOF, and the connection goes with it — then
+  SIGTERM, then SIGKILL, and the pid it signals is the connection's owner.
+  `test_bridged.py` pins the flags, the EOF-first order, and that the daemon
+  exits when the process that started it is gone: a shell reload otherwise
+  leaves it answering on the socket with stale code, holding channels the next
+  daemon cannot claim. When the key is absent, `python`/`remote_bin` are
+  interpolated into the remote command only after the shim's path allowlist
+  accepts them. There is still no `ssh -n` preflight on this path either (a
+  probe without `-n` would eat stdin; a probe at all would pay the toll this
+  channel exists to avoid).
   `bridgeRun()` in collector.ts routes through it and
   falls back to the one-shot shim (`bridgeFor(chat, "imsg")`, so `bin_dir=`
   and source routing hold; a conversation another source owns never rides the
@@ -734,7 +750,8 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # gus's were from 12 Oct and vic's from 4 Oct (no IdentityAgent=none, and on vic no argument quoting). After a
 # change under bridge/linux/, on EVERY host: install -m 0755 bridge/linux/blip-shim ~/bin/{imsg,imsg-send,imsg-read,
 # imsg-react,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
-# restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); find it with
+# restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices within ~30 s of
+# losing its parent and exits with its Mac channels, but the fast way is still to find it with
 # `ps -eo pid,ppid,args | awk '$2=="python3" && $3 ~ /blip-bridged$/'` (its name is python3, so pgrep -x finds
 # nothing) and SIGTERM that pid; the widget starts the new one within ~10 s (its parent must be quickshell).
 # Verify with sha256sum against `git show origin/main:bridge/linux/<file>`, not with "healthy=true".
