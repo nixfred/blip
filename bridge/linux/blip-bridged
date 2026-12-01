@@ -63,7 +63,10 @@ ssh_command() for the measured failure this rule exists to prevent.
 This daemon is an accelerator and never a dependency. If it is not running,
 cannot start, or dies mid-flight, the shim's ordinary one-shot ssh path still
 answers — the client falls back on any error at all. That is also why it may
-exit freely when idle.
+exit freely when idle, and why it leaves as soon as the process that started
+it is gone: checked on every accept it serves and on every 30 s lull, so a
+shell reload cannot leave an orphan answering on the socket its replacement is
+binding. See accept_loop().
 """
 from __future__ import annotations
 
@@ -537,6 +540,44 @@ def _quit_on_signal(_signum, _frame) -> None:
     raise SystemExit(0)
 
 
+def accept_loop(srv, owner_ppid: int, on_client, *, getppid=os.getppid,
+                clock=time.time, idle_exit: float = IDLE_EXIT_SECONDS,
+                timeout: float = 30.0) -> str:
+    """Accept until there is no reason left to: returns "parent" or "idle".
+
+    The parent is checked after EVERY accept, not only on the timeout. A busy
+    daemon — one request after another — never sees the timeout, so a reload
+    that took our owner away would go unnoticed for as long as traffic kept
+    arriving, and the old daemon would keep answering on the socket the new
+    widget's daemon is already binding. `getppid()` is a syscall against this
+    loop's other work, which is an ssh round trip, so it costs nothing to ask
+    every time.
+
+    A connection accepted just as the parent went is dropped, not served: the
+    client gets no usable frame and takes the one-shot path, which is the
+    contract anyway, while the widget's new daemon comes up.
+
+    `srv` needs settimeout() and accept(); the timeout is set here because
+    without one the parent check on the quiet path could never run either.
+    """
+    srv.settimeout(timeout)
+    last_seen = clock()
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            if parent_gone(owner_ppid, getppid=getppid):
+                return "parent"
+            if clock() - last_seen > idle_exit:
+                return "idle"
+            continue
+        last_seen = clock()
+        if parent_gone(owner_ppid, getppid=getppid):
+            conn.close()
+            return "parent"
+        on_client(conn)
+
+
 def install_exit_handlers() -> None:
     """TERM, INT and HUP all have to leave the same clean state. SIGTERM was
     the only one trapped before; a stop from the widget, a closed session and
@@ -676,24 +717,16 @@ def main() -> None:
     pool = Pool()
     admitted = threading.BoundedSemaphore(POOL_SIZE + MAX_QUEUED)
     owner_ppid = os.getppid()
-    last_seen = time.time()
-    srv.settimeout(30)
+
+    def on_client(conn) -> None:
+        if not admitted.acquire(blocking=False):
+            turn_away(conn, uid)
+            return
+        threading.Thread(target=serve_client, args=(conn, pool, uid, admitted),
+                         daemon=True).start()
+
     try:
-        while True:
-            try:
-                conn, _ = srv.accept()
-            except socket.timeout:
-                if parent_gone(owner_ppid):
-                    break               # a reload/restart orphaned us: hand the socket over
-                if time.time() - last_seen > IDLE_EXIT_SECONDS:
-                    break               # nothing wants us; the bar widget restarts us
-                continue
-            last_seen = time.time()
-            if not admitted.acquire(blocking=False):
-                turn_away(conn, uid)
-                continue
-            threading.Thread(target=serve_client, args=(conn, pool, uid, admitted),
-                             daemon=True).start()
+        accept_loop(srv, owner_ppid, on_client)
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:

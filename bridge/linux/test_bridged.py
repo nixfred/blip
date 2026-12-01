@@ -295,6 +295,41 @@ class Teardown(unittest.TestCase):
         bridged.Channel(popen=Spawner("serve")).kill()
 
 
+class FakeConn:
+    """A connection the accept loop is deciding about. Nothing is read from it;
+    what matters is whether the loop handed it over or closed it unheard."""
+
+    def __init__(self, tag: int) -> None:
+        self.tag = tag
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeServer:
+    """`script` is one entry per accept(): a FakeConn to hand out, or an
+    exception to raise (socket.timeout is the lull an idle daemon sits in).
+    Running out of script raises socket.timeout forever, which is what a quiet
+    daemon sees — so a test that expects more accepts than it queued fails on
+    its assertions instead of spinning."""
+
+    def __init__(self, script=()) -> None:
+        self.script = list(script)
+        self.timeout = None
+
+    def settimeout(self, seconds) -> None:
+        self.timeout = seconds
+
+    def accept(self):
+        if self.script:
+            step = self.script.pop(0)
+            if isinstance(step, BaseException):
+                raise step
+            return (step, ("local", 0))
+        raise socket.timeout()
+
+
 class ItsOwnLifetime(unittest.TestCase):
     """A daemon that outlives the widget that started it keeps answering on the
     socket with stale code, and keeps Mac channels the next daemon cannot
@@ -304,6 +339,64 @@ class ItsOwnLifetime(unittest.TestCase):
     def test_losing_our_parent_is_detected(self):
         self.assertFalse(bridged.parent_gone(4321, getppid=lambda: 4321))
         self.assertTrue(bridged.parent_gone(4321, getppid=lambda: 1))
+
+    def test_a_busy_daemon_notices_a_gone_parent_on_the_very_next_request(self):
+        # The check used to live on the accept timeout alone, so a daemon
+        # orphaned while requests kept arriving lived until they paused — and
+        # a shell reload can land between two requests. It keeps answering on
+        # the socket the new widget's daemon is binding, which is the state
+        # this whole guard exists to end.
+        state = {"parent": 4321, "checks": 0}
+        served = []
+
+        def getppid() -> int:
+            state["checks"] += 1
+            return state["parent"]
+
+        def on_client(conn) -> None:
+            served.append(conn.tag)
+            if len(served) == 2:
+                state["parent"] = 1          # the reload lands mid-traffic
+
+        conns = [FakeConn(i) for i in range(4)]
+        srv = FakeServer(conns)
+        self.assertEqual(
+            bridged.accept_loop(srv, 4321, on_client, getppid=getppid), "parent")
+        self.assertEqual(served, [0, 1])     # the third request is never served
+        self.assertTrue(conns[2].closed)     # ...it is dropped, not answered
+        self.assertFalse(conns[3].closed)    # never accepted at all
+        self.assertEqual(state["checks"], 3)  # asked after every accept
+        self.assertEqual(srv.timeout, 30.0)   # and the quiet path stays bounded
+
+    def test_a_quiet_daemon_still_leaves_when_its_parent_goes(self):
+        def never(conn):                     # nothing is queued to accept
+            self.fail("a connection nobody offered")
+
+        reason = bridged.accept_loop(FakeServer(), 4321, never,
+                                     getppid=lambda: 1, idle_exit=999,
+                                     timeout=0.05)
+        self.assertEqual(reason, "parent")
+
+    def test_a_quiet_daemon_with_a_living_owner_leaves_on_the_idle_timer(self):
+        def never(conn):
+            self.fail("a connection nobody offered")
+
+        t = iter([0.0, 999.0])
+        reason = bridged.accept_loop(FakeServer(), 4321, never,
+                                     getppid=lambda: 4321, idle_exit=10.0,
+                                     clock=lambda: next(t), timeout=0.05)
+        self.assertEqual(reason, "idle")
+
+    def test_traffic_keeps_flowing_and_the_idle_timer_resets(self):
+        served = []
+        t = iter([0.0, 0.1, 0.2, 999.0])
+        reason = bridged.accept_loop(FakeServer([FakeConn(0), FakeConn(1),
+                                                 socket.timeout()]),
+                                     4321, lambda conn: served.append(conn.tag),
+                                     getppid=lambda: 4321, idle_exit=10.0,
+                                     clock=lambda: next(t), timeout=0.05)
+        self.assertEqual(reason, "idle")
+        self.assertEqual(served, [0, 1])     # lulls are measured from the last one
 
     def test_a_signal_unwinds_instead_of_stranding_channels(self):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
