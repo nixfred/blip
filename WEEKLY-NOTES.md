@@ -34,6 +34,14 @@ reconstructed on Sunday from memory.
 - From Gerald's #174, for the post: "A gateway Mac that had been running Blip for a day stopped accepting ssh from every host"
   (his words, cut before the dash) and "Blip keeps working right up to the moment it breaks, which is why this looks like a network mystery."
 
+- Comment sweep Tue 1 Dec (since 30 Nov, every PR and issue): one comment from a person, Gerald's reply on #175 (04:37 UTC), and no one
+  else. Open PRs: #176. Open issues unchanged: #129 (mikev1963, a setup question) and #78 (ianswope, deleting a message).
+- From Gerald on #175, for the post: "the tag is fine, `@gjlama94` is correct (the GitHub handle is `@lama7`), and I'd be glad to be named
+  in the weekly post." On the gap I told him about: "A busy daemon never reaches the 30 s accept timeout, so a reload that landed
+  mid-traffic would have been invisible for as long as the widget kept asking" (his words, cut before the dash). On the retest: "especially
+  for re-testing it on 27.2.1 rather than taking my 26.1 numbers on trust." On filing two things: "the measurements should stand on their
+  own even if the patch was wrong".
+
 ### Mon 30 Nov: #175 merged, and Blip 2.8.1 is out
 
 - **#175 The Mac no longer fills up with leaked ssh sessions.** Gerald LaMontagne (github.com/lama7, X https://x.com/gjlama94,
@@ -73,6 +81,28 @@ reconstructed on Sunday from memory.
   `imsg` processes with none orphaned, which is the leak fix holding across a restart. For the Sunday post: this is the story.
 - **To update:** re-run `blip-setup` on the Mac and on every Linux host, then restart the shell once. Sessions an older version
   already leaked are not closed by the update (README, "If the Mac starts refusing SSH").
+
+### Tue 1 Dec: #176 merged, Gerald closes the gap I told him about
+
+- **#176 A busy bridge daemon notices a reload at once.** Gerald LaMontagne (github.com/lama7, X https://x.com/gjlama94, handle now
+  confirmed by him on #175, and he said he is glad to be named in this post). His fourth merged PR. On Monday I told him on #175 that
+  `parent_gone()` ran only when `accept()` had been quiet for 30 s, so a daemon orphaned by a shell reload while requests kept
+  arriving would live on, answering on the socket with stale code. Within hours the fix was up: the loop became `accept_loop()`, which
+  asks after every accept, drops the connection accepted as the parent goes (the client falls back to the one-shot path, the contract
+  anyway) and unwinds through the same exit as a signal, so the Mac channels go with it. Four new tests, and he showed the busy test
+  is not vacuous by running it against a copy with the check removed. For the post: a gap named in a review on Monday was a merged
+  fix on Tuesday, from the same person who filed the original report.
+- **Verified by me:** read the diff and the merged `main()`, ran the same mutation (check removed: `served == [0, 1, 2, 3]` instead of
+  `[0, 1]`), bridge suites 47 + 9, `shellcheck -S warning` clean, bun test 952 pass 0 fail, CI green. One change in the merge: his
+  CHANGELOG said the replacement daemon "was already binding" the socket, but a replacement finds a live daemon in `_claim_socket`
+  and exits, so the entry says that.
+- **Deployed Tue 1 Dec to gus and vic**, `blip-bridged` only (sha256-checked, backups kept), no shell restart: the old daemon got
+  SIGTERM and the widget respawned it from the new file after its 30 s timer, status `healthy=true`, no QML log errors. Tested live
+  on the macOS 27.2.1 gateway with an isolated copy of the real daemon, orphaned while a client hit it every 300 ms. On gus it
+  answered until the wrapper exited at t=8.0 s, dropped the next request and was gone at t=8.3 s; on vic it was gone at t=8.3 s too.
+  No ssh channel left on Linux, and the Mac at four `imsg` processes before and after.
+- **Not released.** The CHANGELOG "Unreleased" section holds this one fix and 2.8.1 stays the current release. Anyone who wants it now
+  re-installs `~/bin/blip-bridged` (re-running `blip-setup` does it).
 
 ## 2026-W48 (Mon 23 Nov to Sun 29 Nov): OPEN, post due Sun 29 Nov
 

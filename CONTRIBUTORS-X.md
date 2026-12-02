@@ -41,7 +41,7 @@ tags are at the bottom.
 | Jason Alexander | jasona | https://x.com/jasona | 1 | GitHub profile twitter_username AND social accounts; `x user` resolves it and the name matches, 2026-11-16 (#165) |
 | Curtis Chambers | curtisc | NONE KNOWN | 1 | nothing on his GitHub profile; ask him (#167, merged 2026-11-16). Credit by GitHub handle until he answers |
 | Tim Pearson | ttiimmaahh | https://x.com/ttiimmaahh_ | 2 | GitHub profile twitter_username AND social accounts; `x user @ttiimmaahh_` resolves it, X name "ttiimmaahh" matches his login, 467 followers, 2026-11-23 (#169, #170, merged 2026-11-23; first PRs). The handle ends in an underscore. Offered the chance to opt out on #170 |
-| Gerald LaMontagne | lama7 | https://x.com/gjlama94 | 3 (+ issue #174) | GitHub profile twitter_username AND social accounts, both empty at our 2026-11-09 check and published since; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, 2026-11-30 (#155, #157, #175). Reported the ssh leak himself (#174) with measurements |
+| Gerald LaMontagne | lama7 | https://x.com/gjlama94 | 4 (+ issue #174) | GitHub profile twitter_username AND social accounts, both empty at our 2026-11-09 check and published since; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, 2026-11-30 (#155, #157, #175, #176). Confirmed by Gerald himself on #175, 2026-12-01 ("`@gjlama94` is correct"), and he is glad to be named in the weekly post. Reported the ssh leak himself (#174) with measurements |
 
 ## Likely, waiting on Fred
 

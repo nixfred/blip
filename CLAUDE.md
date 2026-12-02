@@ -754,7 +754,11 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # it accepts — and within 30 s of losing its parent when idle — and exits with its Mac channels, but the fast way is still
 # to find it with
 # `ps -eo pid,ppid,args | awk '$2=="python3" && $3 ~ /blip-bridged$/'` (its name is python3, so pgrep -x finds
-# nothing) and SIGTERM that pid; the widget starts the new one within ~10 s (its parent must be quickshell).
+# nothing) and SIGTERM that pid; the widget starts the new one when its 30 s `bridgeRestart` timer fires (measured 26 to 30 s;
+# its parent must be quickshell). A change to blip-bridged ALONE needs no shell restart: install it beside and `mv` it over, then
+# SIGTERM the daemon. To test the orphan path live without touching the production daemon, run a second copy under a wrapper that
+# exits, with its own XDG_RUNTIME_DIR (a fresh 0700 dir), and ask its socket {"argv":["session"]} (read-only, allowed on the Mac,
+# no message text).
 # Verify with sha256sum against `git show origin/main:bridge/linux/<file>`, not with "healthy=true".
 # MANDATORY after every deploy — a QML syntax error kills BOTH surfaces silently (2.1.4 shipped one):
 qs log /run/user/1000/quickshell/by-id/$(basename $(readlink /run/user/1000/quickshell/by-pid/$(pgrep -x quickshell)))/log.qslog -t 400 | grep -iE 'nixfred.blip.*(error|warn|unavailable|token)'

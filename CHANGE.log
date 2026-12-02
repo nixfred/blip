@@ -43,7 +43,7 @@ PEOPLE (verified handles)
   edmooredop        github.com/edmooredop   X: none found (checked 2026-10-21; asked Fred)
   Mark B            github.com/Fail-Safe    X https://x.com/_FailSafe (he said so himself on #148, 2026-10-25; checked 2026-10-28: GitHub profile twitter_username AND social accounts now publish it, `x user @_FailSafe` shows name "Mark B", 78 followers. The earlier @Fail_Safe is "Bob Boberson", NOT him)
   Colton Fitzgerald github.com/coltonfitzgerald X: none found (checked 2026-10-28: GitHub profile and social accounts empty, coltonfitzgerald.me did not load, @coltonfitzgerald does not resolve on X; asked him on #146 and Fred)
-  Gerald LaMontagne github.com/lama7        X https://x.com/gjlama94 (GitHub profile twitter_username AND social accounts, which were empty at our 2026-11-09 check and now publish it; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, checked 2026-11-30; the earlier "Lama" account was rightly not guessed)
+  Gerald LaMontagne github.com/lama7        X https://x.com/gjlama94 (GitHub profile twitter_username AND social accounts, which were empty at our 2026-11-09 check and now publish it; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, checked 2026-11-30; the earlier "Lama" account was rightly not guessed; CONFIRMED by Gerald himself on #175, 2026-12-01: "`@gjlama94` is correct", and he is glad to be named in the weekly post)
   Tim Pearson       github.com/ttiimmaahh   X https://x.com/ttiimmaahh_ (GitHub profile twitter_username AND social accounts; `x user @ttiimmaahh_` resolves it, X name "ttiimmaahh" matches his login, 467 followers, checked 2026-11-23; the trailing underscore is part of the handle)
   Fred Nix          github.com/nixfred      X https://x.com/nixfred
 
@@ -53,6 +53,25 @@ Earlier contributors and their handles: CONTRIBUTORS-X-POST.md.
 LAST X POST: CONTRIBUTORS-X-POST.md (2026-09-11). Everything below the
 marker for Post 2 is in the Post 2 draft in X-POSTS.md.
 ------------------------------------------------------------------------
+
+2026-12-01  #176 (follow-up to #175) An orphaned bridge daemon now leaves on the next request, not the next lull. #175 made blip-bridged exit
+                 when its parent is gone, but `parent_gone()` ran only when accept() had been quiet for 30 s, so a shell reload that landed
+                 while requests kept arriving left an orphan answering on the socket with stale code (the widget's replacement finds a live
+                 daemon in _claim_socket and gives up). The loop is now `accept_loop()`: it asks after EVERY accept, drops a connection accepted
+                 as the parent goes (the client takes the one-shot path, the contract anyway) and unwinds through the same finally, so the Mac
+                 channels go with it. Gerald LaMontagne, github.com/lama7, X https://x.com/gjlama94 (CONFIRMED by him on #175, 2026-12-01, and
+                 he is glad to be named in the weekly post). His fourth PR (#155, #157, #175 before), up within hours of my telling him the gap
+                 on #175. Larry read the whole diff and the merged main(); bridge suites 47 + 9 pass, shellcheck clean, bun test 952 pass 0 fail,
+                 CI green. Mutation check: with the post-accept check removed the new busy test fails with served == [0, 1, 2, 3], as he said.
+                 Changed in the merge: the CHANGELOG entry (two em dashes out, and "the socket its replacement was already binding" corrected,
+                 because a replacement finds a live daemon and exits). Deployed 1 Dec to gus and vic, ~/bin/blip-bridged only (sha256 31a3b71d
+                 checked, backups in ~/.local/state/omarchy/plugin-backups/), no shell restart: SIGTERM to the old daemon, the widget respawned
+                 it after its 30 s bridgeRestart timer (gus 3282520 -> 3557436, vic 3266038 -> 3341653), status healthy=true, no QML log errors,
+                 Mac gateway at 4 imsg processes before and after. Live on the macOS 27.2.1 gateway, an isolated copy of the real daemon
+                 (own XDG_RUNTIME_DIR) orphaned while a client hit it every 300 ms: on gus it answered until the wrapper exited at t=8.0 s,
+                 dropped the next request (connection reset, client falls back) and was gone at t=8.3 s; on vic it was gone at t=8.3 s too;
+                 no ssh channel left on Linux on either, Mac 4 -> 4. In the CHANGELOG under "Unreleased", no release cut for it.
+                 Bridge change: re-install ~/bin/blip-bridged (blip-setup).
 
 2026-11-30  RELEASE 2.8.1 (tag v2.8.1 on 5eaa55a): three merged PRs from three outside people (#172 Ian Swope, #173 Nick, #175 Gerald
                  LaMontagne), #171 (ours) and the direct group-send fix. https://github.com/nixfred/blip/releases/tag/v2.8.1. Headline: the Mac no
