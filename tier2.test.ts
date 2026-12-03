@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
 import { CACHE_DIR, bakeOrientation, cacheFileName, rewrapCaf, exifOrientation, fetchAttachment, imageMetrics, isAnimatedMime, isImageMime, jpegtranArgs, lruEvictions, sanitizeName, wantsJpeg } from "./fetch";
-import { extFor, existingLocalFile, firstFileUri, localFileFromPayload, pickFileType, pickImageType, snapshotClipboard } from "./paste";
+import { extFor, existingLocalFile, firstFileUri, gcDrafts, localFileFromPayload, pickFileType, pickImageType, snapshotClipboard } from "./paste";
 import { resolveTarget, sendFile } from "./send-file";
 import { linkHost, linkify, normalizeLink, selectThread } from "./thread";
 import {
   decodeEntities,
+  fetchPinned,
   hostOf,
   isPrivateAddress,
   parseCard,
@@ -15,7 +16,8 @@ import {
   sniffImage,
 } from "./linkpreview";
 import { AVATAR_DIR, AVATAR_NONE_TTL_MS, AVATAR_RETRY_MS, AVATAR_TTL_MS, avatarArgs, avatarKey, fetchAvatar, fetchAvatarBatch } from "./avatar";
-import { readFileSync, readdirSync, writeFileSync, unlinkSync, utimesSync, mkdtempSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, unlinkSync, utimesSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
+import * as http from "node:http";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -554,6 +556,38 @@ describe("paste type picking", () => {
     expect(snap.path).toBe(file);
     unlinkSync(file);
   });
+
+  test("gcDrafts only removes stale draft-*.<ext> regular files and spares bridge.sock/other files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "blip-gc-"));
+    try {
+      const oldMs = Date.now() - 2 * 3600_000;
+      const oldDate = new Date(oldMs);
+      const sockPlaceholder = join(dir, "bridge.sock");
+      const contactsDump = join(dir, "contacts-dump.json");
+      const oldDraft = join(dir, "draft-1700000000000-42.png");
+      const freshDraft = join(dir, "draft-1700000009999-42.jpg");
+      const target = join(dir, "keep-target.txt");
+      const linkDraft = join(dir, "draft-1700000000001-42.png");
+      writeFileSync(sockPlaceholder, "");
+      writeFileSync(contactsDump, "{}");
+      writeFileSync(oldDraft, "old");
+      writeFileSync(freshDraft, "fresh");
+      writeFileSync(target, "keep");
+      symlinkSync(target, linkDraft);
+      for (const p of [sockPlaceholder, contactsDump, oldDraft, target]) utimesSync(p, oldDate, oldDate);
+
+      gcDrafts(dir, Date.now());
+
+      expect(existsSync(oldDraft)).toBe(false);
+      expect(existsSync(freshDraft)).toBe(true);
+      expect(existsSync(sockPlaceholder)).toBe(true);
+      expect(existsSync(contactsDump)).toBe(true);
+      expect(existsSync(linkDraft)).toBe(true);
+      expect(existsSync(target)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("rich-link cards", () => {
@@ -784,10 +818,13 @@ describe("link previews for URLs Messages never decorated", () => {
 
   test("the LAN is never fetched — loopback, RFC1918, metadata, tailnet, v6", () => {
     for (const ip of ["127.0.0.1", "10.0.0.239", "192.168.1.1", "172.16.0.1", "169.254.169.254",
-                      "100.115.139.100", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1"]) {
+                      "100.115.139.100", "0.0.0.0", "::", "::1", "fe80::1", "fe90::1", "febf::1",
+                      "fec0::1", "fc00::1", "fd00::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:7f00:1",
+                      "::127.0.0.1", "::7f00:1", "64:ff9b::169.254.169.254", "64:ff9b:1::1",
+                      "2002:7f00:1::", "2001::1", "2001:db8::1", "100::1"]) {
       expect(isPrivateAddress(ip)).toBe(true);
     }
-    for (const ip of ["1.1.1.1", "140.82.114.4", "2606:4700::1111"]) {
+    for (const ip of ["1.1.1.1", "140.82.114.4", "2606:4700::1111", "::ffff:1.1.1.1", "::ffff:101:101"]) {
       expect(isPrivateAddress(ip)).toBe(false);
     }
   });
@@ -800,8 +837,73 @@ describe("link previews for URLs Messages never decorated", () => {
     expect(await safeUrl("http://user:pw@example.com/", never)).toBe("credentials in url");
     expect(await safeUrl("http://127.0.0.1/x", never)).toBe("private address");
     expect(await safeUrl("http://[::1]/x", never)).toBe("private address");
+    expect(await safeUrl("http://[::7f00:1]/x", never)).toBe("private address");
+    expect(await safeUrl("http://[::127.0.0.1]/x", never)).toBe("private address");
     expect(await safeUrl("http://localhost:8765/", never)).toBe("private host");
+    expect(await safeUrl("http://localhost.:8765/", never)).toBe("private host");
     expect(await safeUrl("http://nas.local/", never)).toBe("private host");
+    expect(await safeUrl("http://nas.local./", never)).toBe("private host");
+    expect(await safeUrl("http://sub.internal../", never)).toBe("private host");
+  });
+
+  test("fetchPinned pins the vetted IP so DNS rebinding cannot reach another address", async () => {
+    let pubHits = 0;
+    let lanHits = 0;
+    let seenHost = "";
+    const srvPub = http.createServer((req, res) => {
+      pubHits++;
+      seenHost = String(req.headers.host || "");
+      if (req.url === "/redir") {
+        res.writeHead(302, { Location: "/secret" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<title>Pinned</title>");
+    });
+    const srvLan = http.createServer((_req, res) => {
+      lanHits++;
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<title>Internal Secret</title>");
+    });
+    await new Promise<void>((r) => srvPub.listen(0, "127.0.0.1", r));
+    const port = (srvPub.address() as { port: number }).port;
+    await new Promise<void>((r) => srvLan.listen(port, "127.0.0.2", r));
+    try {
+      let lookups = 0;
+      const flipping = (async () => {
+        lookups++;
+        return [{ address: lookups === 1 ? "127.0.0.1" : "127.0.0.2", family: 4 }];
+      }) as never;
+      const isPrivate = (ip: string) => ip !== "127.0.0.1";
+
+      // Single request: resolver called once, socket connects to 127.0.0.1, Host header preserved
+      const ok = await fetchPinned(`http://rebind.example:${port}/page`, {
+        cap: 4096,
+        resolver: flipping,
+        isPrivate,
+      });
+      expect(ok).not.toBeNull();
+      expect(new TextDecoder().decode(ok!.body)).toContain("Pinned");
+      expect(seenHost).toBe(`rebind.example:${port}`);
+      expect(lookups).toBe(1);
+      expect(pubHits).toBe(1);
+      expect(lanHits).toBe(0);
+
+      // Redirect hop re-validates DNS and blocks when the second lookup flips private
+      lookups = 0;
+      const blocked = await fetchPinned(`http://rebind.example:${port}/redir`, {
+        cap: 4096,
+        resolver: flipping,
+        isPrivate,
+      });
+      expect(blocked).toBeNull();
+      expect(lookups).toBe(2);
+      expect(lanHits).toBe(0);
+    } finally {
+      srvPub.close();
+      srvLan.close();
+    }
   });
 
   test("a public name is allowed, and a name resolving into the LAN is not", async () => {

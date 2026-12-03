@@ -88,13 +88,16 @@ export function localFileFromPayload(mime: string, payload: string): string {
   }
 }
 
-function gcDrafts(): void {
-  const now = Date.now();
+const DRAFT_NAME = /^draft-\d+-\d+\.[a-z0-9]+$/;
+
+export function gcDrafts(dir = DRAFT_DIR, now = Date.now()): void {
   try {
-    for (const f of readdirSync(DRAFT_DIR)) {
-      const p = join(DRAFT_DIR, f);
+    for (const f of readdirSync(dir)) {
+      if (!DRAFT_NAME.test(f)) continue;
+      const p = join(dir, f);
       try {
-        if (now - statSync(p).mtimeMs > DRAFT_GC_MS) unlinkSync(p);
+        const st = lstatSync(p);
+        if (st.isFile() && now - st.mtimeMs > DRAFT_GC_MS) unlinkSync(p);
       } catch { /* ignore */ }
     }
   } catch { /* no dir yet */ }

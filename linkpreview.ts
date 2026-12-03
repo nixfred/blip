@@ -29,6 +29,8 @@
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
+import * as http from "node:http";
+import * as https from "node:https";
 import { isIP } from "node:net";
 import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
@@ -73,52 +75,131 @@ export function previewKey(url: string): string {
   return createHash("sha256").update(url.trim()).digest("hex").slice(0, 32);
 }
 
+function isPrivateIPv4Octets(a: number, b: number, c: number, d: number): boolean {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;   // CGNAT / tailnet
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;                            // multicast + reserved
+  return false;
+}
+
+function parseIPv6Hextets(raw: string): number[] | null {
+  let s = raw.toLowerCase().replace(/^\[|\]$/g, "");
+  if (s === "" || s.includes("%")) return null;
+  const parts = s.split("::");
+  if (parts.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (side === "") return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1 || isIP(tok) !== 4) return null;
+        const oct = tok.split(".").map(Number);
+        if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push(((oct[0]! << 8) | oct[1]!) >>> 0, ((oct[2]! << 8) | oct[3]!) >>> 0);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const left = parseSide(parts[0]!);
+  if (!left) return null;
+  if (parts.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(parts[1]!);
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
 /**
  * True when this address must never be fetched. Blocks loopback, private,
- * link-local (169.254.169.254 is the cloud metadata service), unique-local
- * and unspecified ranges — an incoming message must not make Blip probe the
+ * link-local (169.254.169.254 is the cloud metadata service), unique-local,
+ * multicast, transition prefixes (NAT64/6to4/Teredo/IPv4-compatible) and
+ * unspecified ranges — an incoming message must not make Blip probe the
  * LAN it runs on.
  */
 export function isPrivateAddress(ip: string): boolean {
-  const v = isIP(ip);
+  const bare = String(ip || "").replace(/^\[|\]$/g, "");
+  const v = isIP(bare);
   if (v === 4) {
-    const p = ip.split(".").map(Number);
-    if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b] = p as [number, number, number, number];
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;   // CGNAT / tailnet
-    if (a >= 224) return true;                            // multicast + reserved
-    return false;
+    const p = bare.split(".").map(Number);
+    if (p.length !== 4) return true;
+    return isPrivateIPv4Octets(p[0]!, p[1]!, p[2]!, p[3]!);
   }
   if (v === 6) {
-    const s = ip.toLowerCase().replace(/^\[|\]$/g, "");
-    if (s === "::" || s === "::1") return true;
-    if (s.startsWith("fe80") || s.startsWith("fc") || s.startsWith("fd")) return true;
-    if (s.startsWith("::ffff:")) return isPrivateAddress(s.slice(7));
+    const h = parseIPv6Hextets(bare);
+    if (!h) return true;
+    const z04 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+    if (z04 && h[5] === 0) return true;                                     // ::/96 (::, ::1, deprecated IPv4-compat)
+    if (z04 && h[5] === 0xffff) {                                           // ::ffff:0:0/96 IPv4-mapped
+      return isPrivateIPv4Octets((h[6]! >> 8) & 0xff, h[6]! & 0xff, (h[7]! >> 8) & 0xff, h[7]! & 0xff);
+    }
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) return true; // ::ffff:0:0:0/96
+    if (h[0] === 0x0064 && h[1] === 0xff9b && ((h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) || h[2] === 0x0001)) return true; // NAT64 64:ff9b::/96 & 64:ff9b:1::/48
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // 100::/64 discard
+    if (h[0] === 0x2001 && (h[1] === 0 || h[1] === 0x0db8 || (h[1]! & 0xfff0) === 0x0010 || (h[1]! & 0xfff0) === 0x0020)) return true; // Teredo, doc, ORCHID
+    if (h[0] === 0x2002) return true;                                       // 6to4 2002::/16
+    if ((h[0]! & 0xfe00) === 0xfc00) return true;                           // fc00::/7 ULA
+    if ((h[0]! & 0xffc0) === 0xfe80) return true;                           // fe80::/10 link-local
+    if ((h[0]! & 0xffc0) === 0xfec0) return true;                           // fec0::/10 site-local
+    if ((h[0]! & 0xff00) === 0xff00) return true;                           // ff00::/8 multicast
     return false;
   }
   return true;   // not an IP at all
 }
 
+export interface PinnedAddress { address: string; family: 4 | 6 }
+
+/** Validate URL syntax, protocol, credentials, private hostnames, and DNS
+ *  resolution, returning the exact vetted address list so the HTTP client can
+ *  pin its socket directly without a second DNS lookup (blocks DNS rebinding). */
+export async function resolveSafeUrl(
+  raw: string,
+  resolver = lookup,
+  isPrivate: (ip: string) => boolean = isPrivateAddress,
+): Promise<{ error: string; url?: URL; host?: string; pinned?: PinnedAddress[] }> {
+  let u: URL;
+  try { u = new URL(raw); } catch { return { error: "not a url" }; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "only http(s)" };
+  if (u.username || u.password) return { error: "credentials in url" };
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!host) return { error: "private host" };
+  const literalFamily = isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    if (isPrivate(host)) return { error: "private address" };
+    return { error: "", url: u, host, pinned: [{ address: host, family: literalFamily }] };
+  }
+  if (/^(localhost|.*\.local|.*\.internal|.*\.localhost)$/i.test(host)) return { error: "private host" };
+  try {
+    const all = await resolver(host, { all: true, verbatim: true } as never) as unknown as Array<{ address: string; family?: number }>;
+    const list = Array.isArray(all) ? all : [all as unknown as { address: string; family?: number }];
+    if (list.length === 0) return { error: "does not resolve" };
+    const pinned: PinnedAddress[] = [];
+    for (const a of list) {
+      const addr = String(a?.address ?? "").replace(/^\[|\]$/g, "");
+      const fam = isIP(addr);
+      if ((fam !== 4 && fam !== 6) || isPrivate(addr)) return { error: "private address" };
+      pinned.push({ address: addr, family: fam });
+    }
+    return { error: "", url: u, host, pinned };
+  } catch { return { error: "does not resolve" }; }
+}
+
 /** http(s), a resolvable PUBLIC host, no credentials in the URL. */
 export async function safeUrl(raw: string, resolver = lookup): Promise<string> {
-  let u: URL;
-  try { u = new URL(raw); } catch { return "not a url"; }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return "only http(s)";
-  if (u.username || u.password) return "credentials in url";
-  const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host)) return isPrivateAddress(host) ? "private address" : "";
-  if (/^(localhost|.*\.local|.*\.internal|.*\.localhost)$/i.test(host)) return "private host";
-  try {
-    const all = await resolver(host, { all: true, verbatim: true } as never) as unknown as Array<{ address: string }>;
-    const list = Array.isArray(all) ? all : [all as unknown as { address: string }];
-    if (list.length === 0) return "does not resolve";
-    if (list.some((a) => isPrivateAddress(String(a.address)))) return "private address";
-  } catch { return "does not resolve"; }
-  return "";
+  return (await resolveSafeUrl(raw, resolver)).error;
 }
 
 function meta(html: string, keys: string[]): string {
@@ -204,58 +285,133 @@ function writeAtomic(path: string, bytes: Uint8Array | string): void {
   renameSync(tmp, path);
 }
 
-async function get(url: string, timeout: number): Promise<{ res: Response; timer: ReturnType<typeof setTimeout> } | null> {
-  let current = url;
-  for (let hop = 0; hop <= MAX_HOPS; hop++) {
-    const why = await safeUrl(current);
-    if (why) return null;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeout);
-    let res: Response;
-    try {
-      res = await fetch(current, {
-        redirect: "manual",
-        signal: ctl.signal,
-        headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5" },
-      });
-    } catch { clearTimeout(timer); return null; }
-    if (res.status >= 300 && res.status < 400) {
-      clearTimeout(timer);
-      const loc = res.headers.get("location");
-      if (!loc) return null;
-      try { current = new URL(loc, current).href; } catch { return null; }
-      continue;                       // re-checked against the private ranges next loop
-    }
-    if (!res.ok) { clearTimeout(timer); return null; }
-    // The deadline stays armed until the BODY is consumed: a server that sends
-    // headers promptly and then holds the stream open used to park this process
-    // forever, and the widget's preview queue behind it (Astra #20).
-    return { res, timer };
-  }
-  return null;
+export interface PinnedResponse {
+  status: number;
+  url: string;
+  contentType: string;
+  body: Uint8Array;
 }
 
-async function readCapped(res: Response, cap: number): Promise<Uint8Array | null> {
-  const len = Number(res.headers.get("content-length") ?? "0");
-  if (len > cap) return null;
-  const reader = res.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.length;
-      if (total > cap) { await reader.cancel().catch(() => {}); return null; }
-      chunks.push(value);
+/** Fetch a URL over node:http/https with DNS pinned on every redirect hop to
+ *  the exact IP list vetted by resolveSafeUrl(). Enforces both redirect hop
+ *  limit and byte cap under a single per-hop deadline. */
+export async function fetchPinned(
+  url: string,
+  opts: {
+    timeout?: number;
+    cap: number;
+    acceptContentType?: (ctype: string) => boolean;
+    resolver?: typeof lookup;
+    isPrivate?: (ip: string) => boolean;
+  },
+): Promise<PinnedResponse | null> {
+  const timeout = opts.timeout ?? FETCH_TIMEOUT_MS;
+  const resolver = opts.resolver ?? lookup;
+  const isPrivate = opts.isPrivate ?? isPrivateAddress;
+  let current = url;
+
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    const vetted = await resolveSafeUrl(current, resolver, isPrivate);
+    if (vetted.error || !vetted.url || !vetted.pinned?.length) return null;
+    const u = vetted.url;
+    const pinned = vetted.pinned;
+    const sniHost = isIP(vetted.host ?? "") ? undefined : vetted.host;
+
+    const step = await new Promise<
+      | { kind: "redirect"; location: string }
+      | { kind: "ok"; res: PinnedResponse }
+      | { kind: "fail" }
+    >((resolve) => {
+      let settled = false;
+      const finish = (v: { kind: "redirect"; location: string } | { kind: "ok"; res: PinnedResponse } | { kind: "fail" }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(v);
+      };
+
+      const mod = u.protocol === "https:" ? https : http;
+      const req = mod.request(u, {
+        method: "GET",
+        headers: {
+          "user-agent": UA,
+          accept: "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5",
+          "accept-encoding": "identity",
+        },
+        ...(u.protocol === "https:" && sniHost ? { servername: sniHost } : {}),
+        lookup: (_hostname, lookupOpts, cb) => {
+          if ((lookupOpts as { all?: boolean } | undefined)?.all) {
+            (cb as (err: null, addresses: PinnedAddress[]) => void)(null, pinned);
+          } else {
+            (cb as (err: null, address: string, family: number) => void)(null, pinned[0]!.address, pinned[0]!.family);
+          }
+        },
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          const rawLoc = res.headers.location;
+          const loc = Array.isArray(rawLoc) ? rawLoc[0] : rawLoc;
+          res.destroy();
+          if (!loc) return finish({ kind: "fail" });
+          return finish({ kind: "redirect", location: loc });
+        }
+        if (status < 200 || status >= 300) {
+          res.destroy();
+          return finish({ kind: "fail" });
+        }
+        const rawCt = res.headers["content-type"];
+        const contentType = (Array.isArray(rawCt) ? rawCt[0] : rawCt ?? "").toLowerCase();
+        if (opts.acceptContentType && !opts.acceptContentType(contentType)) {
+          res.destroy();
+          return finish({ kind: "fail" });
+        }
+        const rawLen = res.headers["content-length"];
+        const len = Number(Array.isArray(rawLen) ? rawLen[0] : rawLen ?? "0");
+        if (Number.isFinite(len) && len > opts.cap) {
+          res.destroy();
+          return finish({ kind: "fail" });
+        }
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | Uint8Array | string) => {
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          total += buf.length;
+          if (total > opts.cap) {
+            res.destroy();
+            req.destroy();
+            return finish({ kind: "fail" });
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          if (!res.complete) return finish({ kind: "fail" });
+          const body = new Uint8Array(total);
+          let at = 0;
+          for (const c of chunks) { body.set(c, at); at += c.length; }
+          finish({ kind: "ok", res: { status, url: current, contentType, body } });
+        });
+        res.on("error", () => finish({ kind: "fail" }));
+        res.on("aborted", () => finish({ kind: "fail" }));
+      });
+
+      // The deadline stays armed until the BODY is consumed: a server that sends
+      // headers promptly and then holds the stream open used to park this process
+      // forever, and the widget's preview queue behind it (Astra #20).
+      const timer = setTimeout(() => {
+        req.destroy(new Error("timeout"));
+        finish({ kind: "fail" });
+      }, timeout);
+      req.on("error", () => finish({ kind: "fail" }));
+      req.end();
+    });
+
+    if (step.kind === "redirect") {
+      try { current = new URL(step.location, current).href; } catch { return null; }
+      continue;                       // re-checked against the private ranges next loop
     }
-  } catch { return null; }            // the deadline fired mid-body
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
-  return out;
+    return step.kind === "ok" ? step.res : null;
+  }
+  return null;
 }
 
 export async function fetchPreview(url: string): Promise<Preview> {
@@ -273,30 +429,29 @@ export async function fetchPreview(url: string): Promise<Preview> {
   }
   if (fresh(noneFile, PREVIEW_NONE_TTL_MS)) return fail(u, "no card");
 
-  const got = await get(u, FETCH_TIMEOUT_MS);
-  const res = got?.res ?? null;
-  const ctype = (res?.headers.get("content-type") ?? "").toLowerCase();
-  if (!res || !got || !/^(text\/html|application\/xhtml)/.test(ctype)) {
-    if (got) clearTimeout(got.timer);
+  const got = await fetchPinned(u, {
+    timeout: FETCH_TIMEOUT_MS,
+    cap: HTML_MAX_BYTES,
+    acceptContentType: (ct) => /^(text\/html|application\/xhtml)/.test(ct),
+  });
+  if (!got) {
     writeAtomic(noneFile, "");
     return fail(u, "no card");
   }
-  const body = await readCapped(res, HTML_MAX_BYTES);
-  clearTimeout(got.timer);
-  if (!body) { writeAtomic(noneFile, ""); return fail(u, "no card"); }
-  const card = parseCard(new TextDecoder("utf-8", { fatal: false }).decode(body), res.url || u);
+  const card = parseCard(new TextDecoder("utf-8", { fatal: false }).decode(got.body), got.url || u);
 
   let image = "";
   if (card.image) {
-    const igot = await get(card.image, FETCH_TIMEOUT_MS);
-    const ires = igot?.res ?? null;
-    if (ires && (ires.headers.get("content-type") ?? "").toLowerCase().startsWith("image/")) {
-      const bytes = await readCapped(ires!, IMAGE_MAX_BYTES);
-      if (igot) clearTimeout(igot.timer);
-      const ext = bytes ? sniffImage(bytes) : "";
-      if (bytes && ext) {
+    const igot = await fetchPinned(card.image, {
+      timeout: FETCH_TIMEOUT_MS,
+      cap: IMAGE_MAX_BYTES,
+      acceptContentType: (ct) => ct.startsWith("image/"),
+    });
+    if (igot) {
+      const ext = sniffImage(igot.body);
+      if (ext) {
         const file = `${base}.${ext}`;
-        writeAtomic(file, bytes);
+        writeAtomic(file, igot.body);
         image = pathToFileURL(file).href;
       }
     }
