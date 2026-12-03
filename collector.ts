@@ -2556,11 +2556,13 @@ export function checkMacSession(runner = spawnSync, path = MAC_SESSION_PATH, now
   return state;
 }
 
-/** A failed bulk read may only retry the conversations and timestamps the
- * original click covered. Later explicit gestures win, including aliases. */
-export function expandFailedMarkAll(pending: ReadIntents, snapshot: ReadSnapshot): ReadIntents {
+/** A failed or overtaken bulk read may only retry the conversations and
+ * timestamps the original click covered. Later explicit gestures win,
+ * including aliases. `force` expands even an unattempted (`attempts === 0`)
+ * mark-all when a newer unread arrived before it could run. */
+export function expandFailedMarkAll(pending: ReadIntents, snapshot: ReadSnapshot, force = false): ReadIntents {
   const all = pending["*"];
-  if (!all || all.attempts === 0 || !all.seen) return pending;
+  if (!all || (!force && all.attempts === 0) || !all.seen) return pending;
   const next = { ...pending };
   delete next["*"];
   const unaddressable: string[] = [];
@@ -2619,13 +2621,26 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     return null;
   };
   const outstanding = readPush === "off" ? null : settle(state);
+  const hasNewerUnread = (snapshot: ReadSnapshot, seen: string) =>
+    Boolean(seen) && Object.values(snapshot).some(r => r.unread > 0 && r.latest > seen);
   const remoteReads = fetchReadSnapshot();
   if (remoteReads) {
     // Per-chat expansion opens each conversation on the Mac (--chat brings
     // Messages forward). Only push_read=thread promises that; under `all` a
-    // failed mark-all stays one bounded --all and the global read mark holds.
+    // failed mark-all stays one bounded --all (and drops if newer mail arrived
+    // so an unbounded --all never wipes post-click unreads).
     // A mark-all still running has attempts > 0 but has not failed.
-    if (readPush === "thread" && outstanding?.chat !== "*") pendingReads = expandFailedMarkAll(pendingReads, remoteReads);
+    const bulk = pendingReads["*"];
+    if (bulk && outstanding?.chat !== "*") {
+      const newer = !markRead && hasNewerUnread(remoteReads, bulk.seen);
+      if (readPush === "thread" && (bulk.attempts > 0 || newer)) {
+        pendingReads = expandFailedMarkAll(pendingReads, remoteReads, newer);
+      } else if (readPush === "all" && newer) {
+        const next = { ...pendingReads };
+        delete next["*"];
+        pendingReads = next;
+      }
+    }
     pendingReads = reconcileReadIntents(pendingReads, remoteReads);
   }
   // Per-chat catch-up. A single global oldest-unread cutoff made every poll
@@ -2788,6 +2803,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // blink into two between a deep run and the next poll).
   const chatAliases = { ...(chats ? aliasesFromChats(chats) : state.chatAliases) };
   for (const [chat, row] of Object.entries(remoteReads ?? {})) {
+    // read_state.py clusters 1:1 DMs only and emits retired group rows as
+    // top-level keys with aliases:[]; never wipe group aliases from imsg chats.
+    if (isGroupChat(chat)) continue;
     delete chatAliases[chat];
     for (const alias of row.aliases ?? []) chatAliases[alias] = chat;
   }
@@ -2921,9 +2939,17 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   if (persisted && readPush !== "off") {
     if (!settle(nextState)) {
       // An attempted bulk action needs a complete snapshot before it can be
-      // expanded safely. Never repeat an unbounded --all, even after a restart.
+      // expanded (push_read=thread) or retried safely (push_read=all, only
+      // when no unread newer than all.seen has arrived). Never repeat an
+      // unbounded --all blindly or over newer arrivals.
       const all = pendingReads["*"];
-      const candidates = all && all.attempts === 0 ? [["*", all] as const]
+      const canRunBulk = Boolean(
+        all && !all.chats && (
+          all.attempts === 0 ||
+          (readPush === "all" && remoteReads && !hasNewerUnread(remoteReads, all.seen))
+        ),
+      );
+      const candidates = canRunBulk ? [["*", all!] as const]
         : Object.entries(pendingReads).filter(([chat]) => chat !== "*");
       const due = candidates.filter(([, r]) => r.retryAt <= Date.now())
         .sort((a, b) => a[1].retryAt - b[1].retryAt)[0];

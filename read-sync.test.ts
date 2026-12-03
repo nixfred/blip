@@ -332,17 +332,100 @@ describe("failed mark-all recovery", () => {
     expect(f.run().unread).toBe(0);
   }, 15000);
 
-  test("push_read=all never expands a failed mark-all into per-chat --chat runs", () => {
+  test("push_read=all retries a failed mark-all safely and never expands into --chat runs", () => {
     const f = fixture(); f.run();
     writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=all\n");
     f.put("control.json", { fail: true });
     f.run("--mark-read");
+    expect(f.state().pendingReads["*"]?.attempts).toBe(1);
     f.put("control.json", {});
     const st = f.state(); for (const k of Object.keys(st.pendingReads)) st.pendingReads[k].retryAt = 0; f.save(st);
-    f.run(); f.run();
+    const out = f.run();
+    expect(f.actions()).toEqual([["--all"], ["--all"]]);
     expect(f.actions().every((a: string[]) => a[0] === "--all")).toBe(true);
     expect(f.actions().some((a: string[]) => a.includes("--chat"))).toBe(false);
+    expect(f.state().pendingReads).toEqual({});
+    expect(out.readSync).toBeUndefined();
+    expect(out.error).toBe("");
   }, 15000);
+
+  test("push_read=all drops a failed mark-all instead of wedging if a newer unread arrives", () => {
+    const f = fixture(); f.run();
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=all\n");
+    f.put("control.json", { fail: true });
+    f.run("--mark-read");
+    expect(f.state().pendingReads["*"]?.attempts).toBe(1);
+    const later = new Date(Date.now() + 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const other = "+15557654321";
+    f.put("remote.json", { version: 1, chats: [
+      { chat, unread: 1, oldest: old, latest: old },
+      { chat: other, unread: 1, oldest: later, latest: later },
+    ] });
+    f.put("control.json", {});
+    const st = f.state(); st.pendingReads["*"].retryAt = 0; f.save(st);
+    const out = f.run();
+    expect(f.actions()).toEqual([["--all"]]); // never retried --all over the newer unread
+    expect(f.state().pendingReads).toEqual({});
+    expect(out.readSync).toBeUndefined();
+    expect(out.unread).toBe(1); // newer arrival stays unread; older row covered by readMark
+  });
+
+  test("offline mark-all never fires unbounded --all over newer arrivals on reconnect", () => {
+    const other = "+15557654321";
+    const later = new Date(Date.now() + 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // push_read=thread: expands to bounded --chat for old row only, skips newer arrival
+    const f1 = fixture(); f1.run();
+    f1.put("control.json", { offline: true });
+    f1.run("--mark-read");
+    expect(f1.state().pendingReads["*"]?.attempts).toBe(0);
+    f1.put("remote.json", { version: 1, chats: [
+      { chat, unread: 1, oldest: old, latest: old },
+      { chat: other, unread: 1, oldest: later, latest: later },
+    ] });
+    f1.put("control.json", {});
+    const out1 = f1.run();
+    expect(f1.actions()).toEqual([["--chat", chat, "--through", old]]);
+    expect(out1.unread).toBe(1);
+    expect(out1.unreadCounts[other]).toBe(1);
+
+    // push_read=all: drops stale --all so the newer arrival is never wiped
+    const f2 = fixture(); f2.run();
+    writeFileSync(join(f2.home, ".config/blip/bridge.conf"), "push_read=all\n");
+    f2.put("control.json", { offline: true });
+    f2.run("--mark-read");
+    f2.put("remote.json", { version: 1, chats: [
+      { chat, unread: 1, oldest: old, latest: old },
+      { chat: other, unread: 1, oldest: later, latest: later },
+    ] });
+    f2.put("control.json", {});
+    const out2 = f2.run();
+    expect(f2.actions()).toEqual([]);
+    expect(f2.state().pendingReads).toEqual({});
+    expect(out2.unreadCounts[other]).toBe(1);
+  });
+
+  test("remoteReads never wipes re-keyed group aliases cached in chatAliases", () => {
+    const f = fixture(0);
+    f.run();
+    const oldGroup = "chat6703";
+    const liveGroup = "chat2244";
+    f.save({ ...f.state(), chatAliases: { [oldGroup]: liveGroup } });
+    // read_state.py emits retired group rows as top-level keys with aliases:[]
+    f.put("remote.json", { version: 1, chats: [
+      { chat, unread: 0, oldest: "", latest: old, aliases: [] },
+      { chat: oldGroup, unread: 1, oldest: old, latest: old, aliases: [] },
+      { chat: liveGroup, unread: 0, oldest: "", latest: recent, aliases: [] },
+    ] });
+    // Shallow poll (without --deep): chatAliases comes from state.chatAliases
+    const res = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts")], {
+      encoding: "utf8", env: { ...process.env, HOME: f.home, XDG_RUNTIME_DIR: f.home }, timeout: 10000,
+    });
+    expect(res.status).toBe(0);
+    const out = JSON.parse(res.stdout);
+    expect(f.state().chatAliases[oldGroup]).toBe(liveGroup);
+    expect(out.unreadCounts[liveGroup]).toBe(1);
+    expect(out.unreadCounts[oldGroup]).toBeUndefined();
+  });
 
   test("messages arriving after a failed bulk read stay unread", () => {
     const f = fixture(); f.run(); f.put("control.json", { fail: true });
