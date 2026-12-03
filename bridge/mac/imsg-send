@@ -97,6 +97,223 @@ AUTOMATION_TIMEOUT = (
     "Messages did not answer. On the Mac, allow Automation for the process "
     "that runs Blip, then send again."
 )
+# Messages' AE.framework holds a serial queue (designatedCodeRequirementsCacheQueue)
+# across TCCAccessRequestIndirect. While ANY app has an unanswered Automation
+# prompt for Messages open in UserNotificationCenter, every AppleEvent to
+# Messages -- even from an already-authorized client -- blocks until AppleScript's
+# 120 s default timeout fires (-1712).
+APPLEEVENT_TIMEOUT_RE = re.compile(r"(?:^|[^\d])-1712(?:\D|$)")
+_PROMPT_QUOTED_RE = re.compile(
+    r'“([^”]{1,120})”|"([^"]{1,120})"|«([^»]{1,120})»|„([^“]{1,120})“|「([^」]{1,120})」'
+)
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def is_appleevent_timeout(err: str) -> bool:
+    return bool(APPLEEVENT_TIMEOUT_RE.search(err or ""))
+
+
+def _sanitize_app_name(name: str) -> str:
+    cleaned = " ".join(_CONTROL_RE.sub(" ", name).split()).replace('"', "'")
+    return cleaned[:80]
+
+
+def parse_messages_prompt(texts: list[str]) -> str | None:
+    """Return the requesting app name (or "" when unnamed) if any
+    UserNotificationCenter text is a permission prompt targeting Messages;
+    None when none of the texts is about controlling Messages."""
+    for text in texts:
+        quoted = [
+            next(g for g in m.groups() if g is not None).strip()
+            for m in _PROMPT_QUOTED_RE.finditer(text)
+        ]
+        if len(quoted) < 2:
+            continue
+        requester, target = quoted[0], quoted[1]
+        if target.lower() not in ("messages", "messages.app"):
+            continue
+        if requester.lower() in ("messages", "messages.app"):
+            continue
+        return _sanitize_app_name(requester)
+    return None
+
+
+def _unc_pids() -> list[int]:
+    """PIDs of this user's UserNotificationCenter (macOS TCC dialog host)."""
+    try:
+        r = subprocess.run(
+            ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "UserNotificationCenter"],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    out: list[int] = []
+    for tok in r.stdout.split():
+        try:
+            pid = int(tok)
+            if pid > 0:
+                out.append(pid)
+        except ValueError:
+            continue
+    return out
+
+
+def _read_ax_static_texts(pids: list[int]) -> list[str]:
+    """Read AXStaticText strings from UserNotificationCenter windows directly
+    via Accessibility (no osascript, no System Events, never prompts). Returns
+    [] when not on macOS, Accessibility is not granted, or AX fails."""
+    if not pids:
+        return []
+    try:
+        import ctypes
+
+        ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        vp = ctypes.c_void_p
+
+        ax.AXIsProcessTrusted.restype = ctypes.c_bool
+        if not ax.AXIsProcessTrusted():
+            return []
+
+        ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]
+        ax.AXUIElementCreateApplication.restype = vp
+        ax.AXUIElementSetMessagingTimeout.argtypes = [vp, ctypes.c_float]
+        ax.AXUIElementSetMessagingTimeout.restype = ctypes.c_int32
+        ax.AXUIElementCopyAttributeValue.argtypes = [vp, vp, ctypes.POINTER(vp)]
+        ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+
+        cf.CFStringCreateWithCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringCreateWithCString.restype = vp
+        cf.CFRelease.argtypes = [vp]
+        cf.CFArrayGetCount.argtypes = [vp]
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetValueAtIndex.argtypes = [vp, ctypes.c_long]
+        cf.CFArrayGetValueAtIndex.restype = vp
+        cf.CFGetTypeID.argtypes = [vp]
+        cf.CFGetTypeID.restype = ctypes.c_ulong
+        cf.CFStringGetTypeID.restype = ctypes.c_ulong
+        cf.CFArrayGetTypeID.restype = ctypes.c_ulong
+        cf.CFStringGetCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetLength.argtypes = [vp]
+        cf.CFStringGetLength.restype = ctypes.c_long
+
+        kUTF8 = 0x08000100
+        str_tid = cf.CFStringGetTypeID()
+        arr_tid = cf.CFArrayGetTypeID()
+
+        def cfstr(s: str):
+            return cf.CFStringCreateWithCString(None, s.encode("utf-8"), kUTF8)
+
+        def to_str(ref) -> str | None:
+            if not ref or cf.CFGetTypeID(ref) != str_tid:
+                return None
+            n = cf.CFStringGetLength(ref) * 4 + 1
+            buf = ctypes.create_string_buffer(n)
+            return buf.value.decode("utf-8", "replace") if cf.CFStringGetCString(ref, buf, n, kUTF8) else None
+
+        def attr(el, name: str):
+            k = cfstr(name)
+            if not k:
+                return None
+            out = vp()
+            try:
+                rc = ax.AXUIElementCopyAttributeValue(el, k, ctypes.byref(out))
+            finally:
+                cf.CFRelease(k)
+            return out if rc == 0 and out.value else None
+
+        texts: list[str] = []
+
+        def walk(el, depth: int = 0) -> None:
+            if depth > 8 or len(texts) >= 64:
+                return
+            role = attr(el, "AXRole")
+            rname = to_str(role) if role else None
+            if role:
+                cf.CFRelease(role)
+            if rname == "AXStaticText":
+                val = attr(el, "AXValue")
+                if val:
+                    s = to_str(val)
+                    if s:
+                        texts.append(s)
+                    cf.CFRelease(val)
+            children = attr(el, "AXChildren")
+            if children:
+                try:
+                    if cf.CFGetTypeID(children) == arr_tid:
+                        count = min(cf.CFArrayGetCount(children), 64)
+                        for i in range(count):
+                            child = cf.CFArrayGetValueAtIndex(children, i)
+                            if child:
+                                walk(vp(child), depth + 1)
+                finally:
+                    cf.CFRelease(children)
+
+        for pid in pids[:4]:
+            app = ax.AXUIElementCreateApplication(pid)
+            if not app:
+                continue
+            try:
+                ax.AXUIElementSetMessagingTimeout(app, 1.0)
+                wins = attr(app, "AXWindows")
+                if wins:
+                    try:
+                        if cf.CFGetTypeID(wins) == arr_tid:
+                            count = min(cf.CFArrayGetCount(wins), 8)
+                            for i in range(count):
+                                win = cf.CFArrayGetValueAtIndex(wins, i)
+                                if win:
+                                    walk(vp(win))
+                    finally:
+                        cf.CFRelease(wins)
+            finally:
+                cf.CFRelease(app)
+        return texts
+    except Exception:
+        return []
+
+
+def messages_prompt_blocker(pids_fn=None, texts_fn=None) -> str | None:
+    """Return the blocking app name (or "" when unnamed) if a
+    UserNotificationCenter permission prompt targeting Messages is open on the
+    Mac; None otherwise. Fails open (None) when Accessibility is unavailable."""
+    pids = (_unc_pids if pids_fn is None else pids_fn)()
+    if not pids:
+        return None
+    return parse_messages_prompt((_read_ax_static_texts if texts_fn is None else texts_fn)(pids))
+
+
+def format_prompt_blocked(requester: str) -> str:
+    if requester:
+        return (
+            f'Messages is blocked on the Mac by a permission prompt for '
+            f'"{requester}". Answer it on the Mac, then send again.'
+        )
+    return (
+        "Messages is blocked on the Mac by a permission prompt. "
+        "Answer it on the Mac, then send again."
+    )
+
+
+def explain_appleevent_timeout(pids_fn=None, texts_fn=None) -> str:
+    """Turn AppleScript -1712 into a plain-English diagnosis."""
+    pids = (_unc_pids if pids_fn is None else pids_fn)()
+    if pids:
+        requester = parse_messages_prompt((_read_ax_static_texts if texts_fn is None else texts_fn)(pids))
+        if requester is not None:
+            return format_prompt_blocked(requester)
+        return (
+            "Messages did not answer on the Mac: a permission prompt is open "
+            "there. Answer it on the Mac, then send again."
+        )
+    return (
+        "Messages did not answer on the Mac (timed out). "
+        "Check Messages on the Mac, then send again."
+    )
 
 
 def run_osascript(args: list[str], script: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -124,7 +341,10 @@ def list_services() -> list[dict]:
     """
     proc = run_osascript(["osascript", "-e", src])
     if proc.returncode != 0:
-        sys.exit(f"osascript error: {proc.stderr.strip()}")
+        err = proc.stderr.strip()
+        if is_appleevent_timeout(err):
+            sys.exit(explain_appleevent_timeout())
+        sys.exit(f"osascript error: {err}")
     services = []
     for line in proc.stdout.splitlines():
         if "|" in line:
@@ -530,6 +750,9 @@ def main() -> None:
     args = p.parse_args()
 
     if args.list_services:
+        blocker = messages_prompt_blocker()
+        if blocker is not None:
+            sys.exit(format_prompt_blocked(blocker))
         for s in list_services():
             print(f"  {s['type']:<10}  id={s['id']}")
         return
@@ -566,6 +789,13 @@ def main() -> None:
                 file=sys.stderr,
             )
             text = cleaned
+
+    # Fail fast before any AppleEvent to Messages if another app's unanswered
+    # Automation prompt is already holding Messages' serial verification queue.
+    if args.yes or not args.chat_id:
+        blocker = messages_prompt_blocker()
+        if blocker is not None:
+            sys.exit(format_prompt_blocked(blocker))
 
     # Resolve the recipient once; text and file sends share it.
     handle = service_id = None
@@ -623,6 +853,8 @@ def main() -> None:
         rc, out, err = send_script(build("file", staged), args.chat_id)
         if rc != 0:
             unstage(staged)
+            if is_appleevent_timeout(err):
+                sys.exit(explain_appleevent_timeout())
             parts_failed.append(f"file ({err})")
         else:
             # osascript returning 0 proves NOTHING for files — failures
@@ -644,7 +876,13 @@ def main() -> None:
         consent_banner(recipient, text)
         rc, out, err = send_script(build("text", text), args.chat_id)
         if rc != 0:
-            parts_failed.append(f"text ({err})")
+            if is_appleevent_timeout(err):
+                msg = explain_appleevent_timeout()
+                if not args.file_stdin:
+                    sys.exit(msg)
+                parts_failed.append(f"text ({msg})")
+            else:
+                parts_failed.append(f"text ({err})")
         else:
             if out:
                 print(out)

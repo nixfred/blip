@@ -137,6 +137,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('modelData.pending === true ? "Sending…"');
     // the read watermark never takes a pending bubble's local-clock stamp
     expect(panel).toContain("if (list[k].pending === true || list[k].scheduled === true) continue");
+    // failure reasons wrap at word boundaries (not mid-word via WrapAnywhere)
+    expect(panel).not.toContain("wrapMode: Text.WrapAnywhere");
   });
 
   test("message text leaves this machine on stdin, never in argv (audit #4)", () => {

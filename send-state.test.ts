@@ -55,11 +55,28 @@ test("a Messages launch failure (-10810) says nobody is logged in on the Mac", (
   expect(markSendFailed([{localId: "1"}], "1", plain)[0]).toMatchObject({failureReason: plain});
 });
 
+// 2026-12-03: another app's unanswered Automation prompt in UserNotificationCenter held Messages'
+// serial AE verification queue, so every Blip send hit AppleScript's 120 s timeout (-1712).
+test("an AppleEvent timeout (-1712) points at a permission prompt or hung Messages on the Mac", async () => {
+  const runtime = await import("./SendState.mjs");
+  for (const raw of [
+    "osascript error: 59:213: execution error: Messages got an error: AppleEvent timed out. (-1712)",
+    "send failed: text (35:37: execution error: Messages got an error: AppleEvent timed out. (-1712))",
+  ]) {
+    const plain = friendlySendError(raw);
+    expect(plain).toBe("Messages did not answer on the Mac (timed out). Check for a permission prompt or hung Messages app on the Mac, then send again.");
+    expect(plain).not.toContain("1712");
+    expect(plain.length).toBeLessThan(240);
+    expect(runtime.friendlySendError(raw)).toBe(plain);
+  }
+});
+
 test("every other send error text passes through untouched", () => {
   for (const raw of [
     "osascript error: 59:213: execution error: Messages got an error: Can't get participant. (-1728)",
     "message too long", "not authorized", "send failed (exit 1)", "",
     "code 1081012 and -108100 are not it", "error -108101",
+    "code 1712 and -17120 are not it", "error -17121",
   ]) expect(friendlySendError(raw)).toBe(raw);
 });
 

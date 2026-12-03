@@ -137,6 +137,16 @@ what it is handed. Keep it that way.
   logs error 4 on plain SMS it relays to an RCS contact and the iPhone delivers it anyway. Thread loads
   are `--rich` and carry the receipt. The collector's `recent` rows are not, so its failure toast still
   fires for that SMS.
+- **An unanswered Mac permission prompt for Messages deadlocks EVERY Messages AppleEvent (`-1712`).**
+  `Messages.app`'s `AE.framework` holds its serial `designatedCodeRequirementsCacheQueue` across
+  `TCCAccessRequestIndirect`, so any app with an open `UserNotificationCenter` Automation prompt targeting
+  Messages blocks even already-authorized callers until AppleScript's 120 s default timeout fires (before
+  `imsg-send`'s 150 s `OSASCRIPT_TIMEOUT`). Before calling `osascript`, `imsg-send` checks `pgrep -x -U <uid>
+  UserNotificationCenter` and reads window `AXStaticText` directly via `AXUIElementCreateApplication` (zero
+  `osascript`, zero System Events, never prompts, fails open when Accessibility is absent) to fail fast and name
+  the blocking app; any `-1712` that still arrives is diagnosed by `explain_appleevent_timeout()` on the Mac and
+  mapped by `friendlySendError()` in `send-state.ts` for older bridges. Keep `OSASCRIPT_TIMEOUT = 150` so Blip's
+  own first-run prompt is never cut short (#36).
 - **A Mac that is signed out READS fine and cannot SEND.** Reads are sqlite over ssh and need no login; a send
   needs Messages, and Launch Services starts an app only inside a GUI session, so at the login window every send
   dies with -10810 (`friendlySendError` says it in plain words). `imsg session` is the read-only probe

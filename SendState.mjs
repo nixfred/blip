@@ -13,7 +13,13 @@ function sendServiceArg(chat, group, listService, loadedChat, loadedService) {
   return svc === "SMS" && /^\+?[0-9]{3,15}$/.test(chat) ? svc : "";
 }
 function friendlySendError(raw) {
-  return /(^|[^\d])-10810(\D|$)/.test(raw) ? "Messages can't start on the Mac: nobody is logged in there. Log in on the Mac, then send again." : raw;
+  if (/(^|[^\d])-10810(\D|$)/.test(raw)) {
+    return "Messages can't start on the Mac: nobody is logged in there. Log in on the Mac, then send again.";
+  }
+  if (/(^|[^\d])-1712(\D|$)/.test(raw)) {
+    return "Messages did not answer on the Mac (timed out). Check for a permission prompt or hung Messages app on the Mac, then send again.";
+  }
+  return raw;
 }
 var REPLY_NOT_STARTED = -2;
 function replyExitCode(code, status) {

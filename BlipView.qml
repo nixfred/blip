@@ -4252,7 +4252,7 @@ FocusScope {
                     Layout.rightMargin: bubbleRow.mine ? Style.space(6) : 0
                     Layout.leftMargin: bubbleRow.mine ? 0 : Style.space(6)
                     Layout.maximumWidth: Math.max(1, content.width * 0.78)
-                    wrapMode: Text.WrapAnywhere
+                    wrapMode: Text.Wrap
                     text: [modelData.failed === true ? (modelData.failureReason === "Check Messages before sending again" ? "⚠ Delivery unconfirmed" : "⚠ Not Delivered") : "",
                            modelData.failed === true ? String(modelData.failureReason || "")
                              : modelData.pending === true ? "Sending…"

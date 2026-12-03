@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Sends fail fast and name the culprit when a Mac permission dialog is blocking Messages (`-1712`), and failure reasons wrap on word boundaries.**
+  On macOS, `Messages.app`'s `AE.framework` holds a serial queue (`designatedCodeRequirementsCacheQueue`) across
+  `TCCAccessRequestIndirect`: while any app has an unanswered Automation consent dialog for Messages open in
+  `UserNotificationCenter`, every AppleEvent to Messages — including from Blip's already-authorized bridge —
+  blocks until AppleScript's 120 s default timeout fires (`-1712`), before `imsg-send`'s 150 s subprocess timeout
+  can fire. `imsg-send` now checks for a `UserNotificationCenter` prompt targeting Messages directly via
+  Accessibility (`AXUIElementCreateApplication`, no `osascript`, no System Events, never prompts) and fails fast
+  naming the blocking app; if Accessibility is unavailable or `-1712` still occurs, `imsg-send` turns `-1712` into
+  a plain diagnosis (and skips retrying the caption when a file send times out). `friendlySendError()` in
+  `send-state.ts` / `SendState.mjs` also maps raw `-1712` for older Mac bridges, and the bubble error label in
+  `BlipView.qml` uses `Text.Wrap` instead of `Text.WrapAnywhere` so error text stops splitting words mid-word.
+  **Deploy:** copy `bridge/mac/imsg-send` to `~/.blip/bin/` on the Mac (or re-run `blip-setup`) and update the
+  plugin files (`BlipView.qml`, `SendState.mjs`, `send-state.ts`).
 - **An orphaned daemon leaves on the next request, not the next lull (#176, #175 follow-up, Gerald LaMontagne, @gjlama94).**
   `parent_gone()` was only consulted when `accept()` had been quiet for 30 s, so a shell reload that took the daemon's owner
   away while requests kept arriving left it answering on the socket with stale code. The replacement the widget starts
