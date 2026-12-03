@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  canTapback, initialTapbackCursor, moveTapbackCursor, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
+  canTapback, confOn, confValue, initialTapbackCursor, moveTapbackCursor, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
   tapbackSettled, tapbacksOn, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
@@ -126,6 +126,20 @@ test("tapbacks= is off unless it says on/yes/true/1", () => {
   expect(tapbacksOn("tapbacks=onward")).toBe(false);
   expect(tapbacksOn("tapbacks=on\ntapbacks=off\n")).toBe(false);
   expect(tapbacksOn("# tapbacks=on\n")).toBe(false);
+});
+
+test("bridge.conf helpers apply last-line-wins and strip inline # comments", async () => {
+  expect(confOn("automation=on\nautomation=off\n", "automation")).toBe(false);
+  expect(confOn("automation=off\nautomation=on # temporary\n", "automation")).toBe(true);
+  expect(confOn("# automation=on\n", "automation")).toBe(false);
+  expect(confOn("otp_autofill=on # inline comment\n", "otp_autofill")).toBe(true);
+  expect(confOn("otp_autofill=on\notp_autofill=off\n", "otp_autofill")).toBe(false);
+  expect(confOn("smooth_scroll=on\nsmooth_scroll=off\n", "smooth_scroll")).toBe(false);
+  expect(confValue("ui_font=theme\nui_font=sf\n", "ui_font")).toBe("sf");
+  expect(confValue("ui_font = 'theme' # comment\n", "ui_font")).toBe("theme");
+  const runtime = await import("./TapbackActions.mjs");
+  expect(runtime.confOn("automation=on\nautomation=off\n", "automation")).toBe(false);
+  expect(runtime.confValue("ui_font=theme\nui_font=sf\n", "ui_font")).toBe("sf");
 });
 
 test("the deployed QML module agrees with tapback-actions.ts", async () => {

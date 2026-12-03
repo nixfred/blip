@@ -41,21 +41,51 @@ function bubbleIndexByGuid(bubbles, guid) {
     return -1;
   return (bubbles || []).findIndex((b) => String(b?.guid || "") === guid);
 }
+var SAFE_ATTACHMENT_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/apng",
+  "image/heic",
+  "image/heif",
+  "image/tiff",
+  "image/bmp",
+  "video/mp4",
+  "video/quicktime",
+  "video/x-m4v",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/amr",
+  "audio/x-caf",
+  "application/pdf",
+  "text/plain",
+  "text/vcard",
+  "text/calendar"
+];
 function saveableMime(mime) {
-  const m = String(mime || "").toLowerCase();
-  return m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/") || m === "application/pdf" || m === "text/plain" || m === "text/vcard" || m === "text/calendar";
+  const m = String(mime || "").trim().toLowerCase();
+  return SAFE_ATTACHMENT_MIMES.indexOf(m) >= 0;
+}
+function openableMime(mime) {
+  return saveableMime(mime);
 }
 function attachmentActions(att) {
   const id = String(att?.id ?? "");
   if (!id)
     return { open: false, copy: false, save: false, saveLabel: "" };
-  const image = String(att?.mime || "").toLowerCase().startsWith("image/");
-  return { open: true, copy: image, save: saveableMime(att?.mime), saveLabel: image ? "Save image…" : "Save…" };
+  const safe = saveableMime(att?.mime);
+  const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
+  return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
 export {
+  SAFE_ATTACHMENT_MIMES,
   attachmentActions,
   bubbleIndexByGuid,
   canReply,
+  openableMime,
   quoteText,
   quotedDraft,
   replyTarget,

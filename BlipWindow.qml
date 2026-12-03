@@ -54,11 +54,13 @@ FloatingWindow {
   function pushReload() { view.pushReload() }
   function cityStatus() { return view.cityStatus() }
   function navText(event) {
-    if (event.key === Qt.Key_Slash) return "/"
+    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+      return ""
+    if (event.key === Qt.Key_Slash && !(event.modifiers & Qt.ShiftModifier)) return "/"
     if (event.key === Qt.Key_N) return "n"
     var typed = event.text
     if (typed && typed.length > 0) return typed
-    if (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+    if (event.modifiers & Qt.ShiftModifier)
       return ""
     if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) return String.fromCharCode(event.key)
     return typed

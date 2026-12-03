@@ -70,15 +70,26 @@ export function repliesOn(conf: string): boolean {
   return confOn(conf, "replies");
 }
 
-function confOn(conf: string, key: string): boolean {
+/** Last-line-wins value for one `key=value` entry in bridge.conf: `#` comments
+ *  and whitespace dropped, one pair of quotes stripped — matching blip-shim's
+ *  parser verbatim so later overrides (e.g. `automation=off` after
+ *  `automation=on`) always win. */
+export function confValue(conf: string, key: string): string {
   let v = "";
+  const want = String(key || "").toLowerCase();
   for (const raw of String(conf || "").split("\n")) {
     const line = raw.replace(/#.*/, "").replace(/\s+/g, "");
     const eq = line.indexOf("=");
-    if (eq < 0 || line.slice(0, eq) !== key) continue;
+    if (eq < 0 || line.slice(0, eq).toLowerCase() !== want) continue;
     v = line.slice(eq + 1).replace(/^"/, "").replace(/"$/, "").replace(/^'/, "").replace(/'$/, "");
   }
-  return ["on", "yes", "true", "1"].includes(v.toLowerCase());
+  return v;
+}
+
+/** Boolean key in bridge.conf: last line wins, on/yes/true/1 in any case. */
+export function confOn(conf: string, key: string): boolean {
+  const v = confValue(conf, key).toLowerCase();
+  return v === "on" || v === "yes" || v === "true" || v === "1";
 }
 
 /** Same rule as imsg-react's LINK: a link turns the bubble into a preview

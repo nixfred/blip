@@ -47,6 +47,7 @@ FocusScope {
       return typeof person === "string" ? textField(person, 320)
         : { handle: textField(person.handle, 320), name: textField(person.name, 160) }
     })
+    selectedCard = null; savingHandle = ""; error = ""; notice = ""
     model = null; overview = null; opened = true
     request("review", { conversation: data })
     forceActiveFocus()

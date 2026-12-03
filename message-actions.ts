@@ -93,20 +93,35 @@ export interface AttachmentActions {
   saveLabel: string;
 }
 
-/** Only what Blip would hand to xdg-open is offered for saving: media,
- *  PDF and the plain text/vCard/calendar types. The same list as
- *  openableMime in BlipView, so anything a sender could make executable is
- *  never written out under a name of their choosing. */
+/** Explicit safe media/document MIME allowlist matching fetch.ts MIME_EXT.
+ *  Every entry caches under a fixed non-executable extension (never .bin,
+ *  never image/svg+xml), so xdg-open never falls back to magic-byte sniffing. */
+export const SAFE_ATTACHMENT_MIMES: readonly string[] = [
+  "image/png", "image/jpeg", "image/gif", "image/webp", "image/apng",
+  "image/heic", "image/heif", "image/tiff", "image/bmp",
+  "video/mp4", "video/quicktime", "video/x-m4v",
+  "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/amr", "audio/x-caf",
+  "application/pdf", "text/plain", "text/vcard", "text/calendar",
+];
+
+/** Only what Blip would hand to xdg-open is offered for saving: exact safe
+ *  media, PDF and plain text/vCard/calendar types (never wildcard prefixes
+ *  that let unmapped .bin payloads or SVG reach xdg-open). */
 export function saveableMime(mime: unknown): boolean {
-  const m = String(mime || "").toLowerCase();
-  return m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/") ||
-    m === "application/pdf" || m === "text/plain" || m === "text/vcard" || m === "text/calendar";
+  const m = String(mime || "").trim().toLowerCase();
+  return SAFE_ATTACHMENT_MIMES.indexOf(m) >= 0;
+}
+
+/** Shared single source of truth for BlipView.openableMime(). */
+export function openableMime(mime: unknown): boolean {
+  return saveableMime(mime);
 }
 
 /** The menu rows for a right-clicked attachment. No attachment, no rows. */
 export function attachmentActions(att: MenuAttachment | null | undefined): AttachmentActions {
   const id = String(att?.id ?? "");
   if (!id) return { open: false, copy: false, save: false, saveLabel: "" };
-  const image = String(att?.mime || "").toLowerCase().startsWith("image/");
-  return { open: true, copy: image, save: saveableMime(att?.mime), saveLabel: image ? "Save image…" : "Save…" };
+  const safe = saveableMime(att?.mime);
+  const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
+  return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }

@@ -218,7 +218,9 @@ describe("message menu: tapbacks", () => {
     expect(exited.indexOf("{ done: true })")).toBeLessThan(exited.indexOf("root.requestThreadLoad(chat)"));
     const failed = exited.slice(exited.indexOf("} else {"));
     expect(failed).toContain("root.pendingTapback = null");
-    expect(failed).toContain("if (root.active && String(root.active.chat) === chat) root.note = root.hostWidget.takeTapbackFailure(chat)");
+    // A hidden surface (closed popout) must never steal takeTapbackFailure from the visible window.
+    expect(failed).toContain("if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat)");
+    expect(failed).toContain("root.hostWidget.takeTapbackFailure(chat)");
     // opening the conversation later, in either surface, says it there
     const show = view.slice(view.indexOf("function showThread"), view.indexOf("clearAttachments()", view.indexOf("function showThread")));
     expect(show.indexOf('note = ""')).toBeLessThan(show.indexOf("hostWidget.takeTapbackFailure(String(t.chat))"));

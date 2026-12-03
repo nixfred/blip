@@ -13,14 +13,15 @@
  *
  * BarWidget.qml carries the same regex; this module is the tested twin.
  */
+import { confOn, confValue } from "./tapback-actions";
+
 export const SCROLL_GAIN_MIN = 0.05;
 export const SCROLL_GAIN_MAX = 10;
 
 function parseGain(conf: string, key: string): number {
-  const re = new RegExp("^\\s*" + key + "\\s*=\\s*['\"]?(\\d*\\.?\\d+)", "im");
-  const m = String(conf || "").match(re);
-  if (!m) return 1;
-  const n = Number(m[1]);
+  const val = confValue(conf, key);
+  if (!/^\d*\.?\d+$/.test(val)) return 1;
+  const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return 1;
   return Math.min(SCROLL_GAIN_MAX, Math.max(SCROLL_GAIN_MIN, n));
 }
@@ -36,8 +37,7 @@ export function parseTouchpadScrollGain(conf: string): number {
 }
 
 /** `smooth_scroll=on` → mouse-wheel notches glide (#115). OFF unless the key
- *  says on/true/1/yes: two animated wheel schemes died under MX Master hi-res
- *  floods, so animation is opt-in until proven on that mouse. */
+ *  says on/true/1/yes (last line wins, comments stripped). */
 export function parseSmoothScroll(conf: string): boolean {
-  return /^\s*smooth_scroll\s*=\s*['"]?(on|true|1|yes)\b/im.test(String(conf || ""));
+  return confOn(conf, "smooth_scroll");
 }

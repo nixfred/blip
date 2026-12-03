@@ -84,7 +84,7 @@ export function sanitizeName(name: string): string {
 
 /** The extension xdg-open dispatches on comes from the MIME we gated on, never
  *  from the sender's filename: "image/png" + "evil.desktop" caches as .png. */
-const MIME_EXT: Record<string, string> = {
+export const MIME_EXT: Record<string, string> = {
   "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
   "image/apng": "png",
   "image/heic": "jpg", "image/heif": "jpg", "image/tiff": "tiff", "image/bmp": "bmp",

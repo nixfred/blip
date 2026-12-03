@@ -39,13 +39,15 @@ test("shipping reply completion hands words back only on proven refusals", () =>
   let end=begin, depth=0;
   for(;end<view.length;end++){if(view[end]==="{")depth++;else if(view[end]==="}" && --depth===0)break;}
   const handler=view.slice(start,end+1);
-  for(const code of [-2,-1,0,1,2,9,15,64,65,69,70,75,76,77,78,127,137,255]) for(const draft of ["", "newer synthetic draft"]) for(const sameChat of [true,false]){
-    const root:any={inThread:true,active:{chat:sameChat ? "synthetic" : "other"},requestThreadLoad(){}}, composeField={text:draft};
+  for(const code of [-2,-1,0,1,2,9,15,64,65,69,70,75,76,77,78,127,137,255]) for(const draft of ["", "newer synthetic draft"]) for(const sameChat of [true,false]) for(const surfaceOpen of [true,false]){
+    let loads = 0;
+    const root:any={surfaceOpen,inThread:true,active:{chat:sameChat ? "synthetic" : "other"},requestThreadLoad(){loads++;}}, composeField={text:draft};
     const done=new Function("root","composeField","SendState",handler+";return onReplyExited;")(root,composeField,SendState);
     done({chat:"synthetic",text:"synthetic words",reply:{guid:"G"}},code,SendState.replyFailure(code,""));
-    const restored = sameChat && draft === "" && [-2,1,64,65,75,77,78].includes(code);
+    const restored = surfaceOpen && sameChat && draft === "" && [-2,1,64,65,75,77,78].includes(code);
     expect(composeField.text).toBe(restored ? "synthetic words" : draft);
     expect(root.replyTarget).toEqual(restored ? {guid:"G"} : undefined);
+    expect(loads).toBe(surfaceOpen && sameChat ? 1 : 0);
   }
 });
 

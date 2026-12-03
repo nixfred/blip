@@ -454,8 +454,11 @@ FocusScope {
   property var sendQueue: []
   // Files still to ship for the send in flight: one part per file, in order.
   // The caption rides the FIRST part only — repeating it on each would post
-  // the same sentence five times.
+  // the same sentence five times. Keep fileSendChat/fileSendText separate
+  // from sendChat/sendText so concurrent text and file sends never clobber.
   property var fileQueue: []
+  property string fileSendChat: ""
+  property string fileSendText: ""
   property string sendCaption: ""
   // The service is captured when the batch STARTS, never re-read per part:
   // root.active can change under a multi-part send, and a later part must not
@@ -601,6 +604,8 @@ FocusScope {
   /** Back to the list view, scrolled to top — the host calls this on open. */
   function resetToList() {
     clearThread()
+    contactReview.selectedCard = null
+    contactReview.savingHandle = ""
     contactReview.opened = false
     cursor = -1
     composeField.text = ""
@@ -646,8 +651,9 @@ FocusScope {
     // is no longer on screen. Found by driving the live panel, 2026-09-07.
     closeShare()
     // Enter on the row already peeked commits it (the compose field's focus
-    // handler marks it read) without reloading what is on screen.
-    if (!(peeking && isShowing(t))) { peeking = false; showThread(t) }
+    // handler marks it read) without reloading what is on screen — unless the
+    // peeked load failed, in which case reload it.
+    if (!(peeking && isShowing(t) && (rendered || loading))) { peeking = false; showThread(t) }
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
   /** peekTimer fired (split view only): show the cursor row's thread the way
@@ -661,13 +667,21 @@ FocusScope {
   function commitPeek() {
     if (!peeking) return
     peeking = false
-    // A load still running marks it on completion (peeking is false by then).
-    if (!loading) markRead(String(active.chat), seenTs)
+    // A load still running marks it on completion (peeking is false by then);
+    // a failed load (!rendered) must never mark unread messages read unseen.
+    if (!loading && rendered) markRead(String(active.chat), seenTs)
   }
   /** The one gate for "this thread was looked at": a surface that marks read,
    *  and not a thread merely peeked. */
   function markRead(chat, seen, act) {
     if (hostWidget && readActive && !peeking) hostWidget.markThreadRead(chat, seen, act)
+  }
+  /** Explicit "Mark as Read" from the conversation context menu: marks ONLY
+   *  that row and clears peeking only if that same row is the one peeked. */
+  function markContextRead(t) {
+    if (!t) return
+    if (isShowing(t)) peeking = false
+    if (hostWidget) hostWidget.markThreadRead(String(t.chat), String(t.last_ts || ""), isDmChat(t) ? "read" : "")
   }
   function showThread(t) {
     messageMenu.close()
@@ -1221,13 +1235,10 @@ FocusScope {
   }
   Component.onDestruction: root.stopAudio()
 
-  /** Only media/documents are handed to xdg-open. Anything a sender could
-   *  make executable (scripts, .desktop, unknown blobs) is saved and named,
-   *  never launched (Codex audit #10). */
+  /** Only safe allowlisted media/documents are handed to xdg-open (never .bin
+   *  fallbacks or SVG). Shares the exact list with MessageActions.saveableMime. */
   function openableMime(m) {
-    m = String(m || "").toLowerCase()
-    return m.indexOf("image/") === 0 || m.indexOf("video/") === 0 || m.indexOf("audio/") === 0 ||
-           m === "application/pdf" || m === "text/plain" || m === "text/vcard" || m === "text/calendar"
+    return MessageActions.openableMime(m)
   }
 
   /** action: "" = just cache it, "open" = xdg-open when it lands, "copy" =
@@ -1372,7 +1383,7 @@ FocusScope {
 
   function clearAttachments() {
     root.attachDrafts = []
-    root.fileQueue = []
+    if (!fileSendProc.running && !fileSendProc.continueBatch) root.fileQueue = []
   }
 
   function startPaste() {
@@ -1743,18 +1754,18 @@ FocusScope {
     }
 
     if (root.attachCount > 0) {
-      if (sendProc.running || fileSendProc.running) {
+      if (sendProc.running || fileSendProc.running || fileSendProc.continueBatch) {
         note = "a message is already sending"
         return
       }
-      sendChat = String(root.active.chat)
-      sendText = text
+      root.fileSendChat = String(root.active.chat)
+      root.fileSendText = text
       // One part per file, in the order they were queued; the caption goes
       // with the first only. fileSendProc is a single Process, so they ship
-      // strictly one at a time — pumpFileSend() starts the next as each lands.
+      // strictly one at a time — onExited pumps the next part via Qt.callLater.
       root.fileQueue = root.attachDrafts.map(function(d) { return d.path })
       root.sendCaption = trimmed
-      root.sendService = root.sendServiceFor(root.sendChat)
+      root.sendService = root.sendServiceFor(root.fileSendChat)
       pumpFileSend()
       return
     }
@@ -1877,9 +1888,14 @@ FocusScope {
     root.fileQueue = root.fileQueue.slice(1)
     root.sendDraftPath = path
     var left = root.fileQueue.length
-    root.note = left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…"
+    if (root.inThread && String(root.active.chat) === root.fileSendChat) {
+      root.note = left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…"
+    }
     // send-file.ts owns target resolution (group guid or DM handle).
-    fileSendProc.command = ["bun", root.sendFileScript, root.sendChat, path, "--caption-stdin"]
+    fileSendProc.sawResult = false
+    fileSendProc.sawExit = false
+    fileSendProc.continueBatch = false
+    fileSendProc.command = ["bun", root.sendFileScript, root.fileSendChat, path, "--caption-stdin"]
       .concat(root.sendService !== "" ? ["--service", root.sendService] : [])
     fileSendProc.stdinEnabled = true
     fileSendProc.running = true
@@ -2085,7 +2101,7 @@ FocusScope {
     target: root.hostWidget
     function onReplyPendingChanged() { root.pendingRevision++ }
     function onReplyExited(job, code, reason) {
-      if (root.inThread && String(root.active.chat) === job.chat) {
+      if (root.surfaceOpen && root.inThread && String(root.active.chat) === job.chat) {
         root.note = reason
         if (SendState.replyCanRestore(code) && composeField.text === "") {
           composeField.text = job.text
@@ -2101,11 +2117,14 @@ FocusScope {
         else if (root.pendingTapback) {
           root.pendingTapback = Object.assign({}, root.pendingTapback, { done: true })
           // the tool saw the row in chat.db before it exited: load now, not after reloadTimer
-          root.requestThreadLoad(chat)
+          if (root.surfaceOpen) root.requestThreadLoad(chat)
         }
       } else {
         root.pendingTapback = null
-        if (root.active && String(root.active.chat) === chat) root.note = root.hostWidget.takeTapbackFailure(chat)
+        if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat) {
+          var why = root.hostWidget.takeTapbackFailure(chat)
+          if (why !== "") root.note = why
+        }
       }
     }
   }
@@ -2158,7 +2177,7 @@ FocusScope {
               if (d.audio && d.audio.externalDemuxer)
                 root.playExternalAudio(d.audio.externalDemuxer, String(d.path || ""))
               else root.note = "Audio format unavailable — right-click to save"
-            } else if (root.openableMime(root.fetchJobMime)) {
+            } else if (!String(d.path || "").endsWith(".bin") && root.openableMime(d.renderMime || root.fetchJobMime)) {
               Quickshell.execDetached(["xdg-open", String(d.url || "")])
             } else {
               root.note = "saved, not opened (" + (root.fetchJobMime || "unknown type") + "): " + String(d.path || "")
@@ -2222,9 +2241,13 @@ FocusScope {
   // File send via send-file.ts (target resolution + stdin transfer live there).
   Process {
     id: fileSendProc
+    property bool sawResult: false
+    property bool sawExit: false
+    property bool continueBatch: false
     stdout: StdioCollector {
       onStreamFinished: {
-        var belongsHere = root.inThread && String(root.active.chat) === root.sendChat
+        fileSendProc.sawResult = true
+        var belongsHere = root.inThread && String(root.active.chat) === root.fileSendChat
         var ok = false, err = "file send failed"
         try {
           var d = JSON.parse(text.trim())
@@ -2236,17 +2259,19 @@ FocusScope {
           // queued another file while this one was in flight.
           root.removeAttachment(root.sendDraftPath)
           root.sendDraftPath = ""
-          root.reloadChat = root.sendChat
+          root.reloadChat = root.fileSendChat
           reloadTimer.restart()
           if (root.fileQueue.length > 0) {
-            // More parts to go: keep sendChat/sendText, do NOT clear the
-            // field or hand focus back mid-batch.
-            root.pumpFileSend()
+            // More parts to go: keep fileSendChat/fileSendText, do NOT clear the
+            // field or hand focus back mid-batch. Pump from onExited once the
+            // process actually finishes (or immediately if onExited ran first).
+            if (fileSendProc.running) fileSendProc.continueBatch = true
+            else Qt.callLater(root.pumpFileSend)
             return
           }
           if (belongsHere) {
             root.note = ""
-            if (composeField.text === root.sendText) composeField.text = ""
+            if (composeField.text === root.fileSendText) composeField.text = ""
           }
         } else if (belongsHere) {
           // Stop the batch: the parts still queued stay attached, so the user
@@ -2256,12 +2281,62 @@ FocusScope {
           root.fileQueue = []
           root.sendDraftPath = ""
         }
+        fileSendProc.continueBatch = false
         root.fileQueue = []
+        root.sendDraftPath = ""
         root.sendCaption = ""
         root.sendService = ""
-        root.sendChat = ""
-        root.sendText = ""
+        root.fileSendChat = ""
+        root.fileSendText = ""
         if (belongsHere) composeField.forceActiveFocus()
+      }
+    }
+    onExited: function(code, status) {
+      fileSendProc.sawExit = true
+      if (fileSendProc.continueBatch) {
+        fileSendProc.continueBatch = false
+        Qt.callLater(root.pumpFileSend)
+        return
+      }
+      Qt.callLater(function() {
+        if (fileSendProc.sawResult) {
+          if (fileSendProc.continueBatch) {
+            fileSendProc.continueBatch = false
+            root.pumpFileSend()
+          }
+          return
+        }
+        if (root.fileSendChat === "" && root.fileQueue.length === 0) return
+        var belongsHere = root.inThread && String(root.active.chat) === root.fileSendChat
+        if (belongsHere) {
+          var left = root.fileQueue.length
+          var err = "file send failed (exit " + code + ")"
+          root.note = left > 0 ? err + " — " + (left + 1) + " still attached" : err
+        }
+        root.fileQueue = []
+        root.sendDraftPath = ""
+        root.sendCaption = ""
+        root.sendService = ""
+        root.fileSendChat = ""
+        root.fileSendText = ""
+        if (belongsHere) composeField.forceActiveFocus()
+      })
+    }
+    onRunningChanged: {
+      if (!running && !fileSendProc.sawExit && root.fileSendChat !== "") {
+        Qt.callLater(function() {
+          if (fileSendProc.running || fileSendProc.sawExit || fileSendProc.sawResult) return
+          if (root.fileSendChat === "" && root.fileQueue.length === 0) return
+          var belongsHere = root.inThread && String(root.active.chat) === root.fileSendChat
+          if (belongsHere) root.note = "file send failed — could not start helper"
+          fileSendProc.continueBatch = false
+          root.fileQueue = []
+          root.sendDraftPath = ""
+          root.sendCaption = ""
+          root.sendService = ""
+          root.fileSendChat = ""
+          root.fileSendText = ""
+        })
       }
     }
   }
@@ -2537,12 +2612,14 @@ FocusScope {
     return false
   }
   function catchNavText(text) {
-    if (contactReview.opened) return false
+    if (contactReview.opened || emojiPopup.visible || messageMenu.visible || contactMenu.visible || shareUrl !== "")
+      return false
     var jump = text === "/" || text === "n" || text === "N"
       || text === "u" || text === "U"
       || (text >= "1" && text <= "9")
     if (!jump) return false
     if (searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null) return false
+    if ((text === "u" || text === "U") && composeField.activeFocus) return false
     if (composeField.activeFocus && (composeField.text.length > 0 || root.attachCount > 0))
       return false
     return handleTextKey(text) === true
@@ -4874,12 +4951,7 @@ FocusScope {
       height: visible ? implicitHeight : 0
       text: "Mark as Read"
       icon.source: root.menuIcon("read")
-      onTriggered: {
-        var t = root.contactContext
-        if (!t) return
-        root.peeking = false
-        root.markRead(String(t.chat), String(t.last_ts || ""), root.isDmChat(t) ? "read" : "")
-      }
+      onTriggered: if (root.contactContext) root.markContextRead(root.contactContext)
     }
     MenuItem {
       text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"

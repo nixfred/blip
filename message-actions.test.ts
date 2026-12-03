@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { attachmentActions, bubbleIndexByGuid, canReply, quotedDraft, quoteText, replyTarget, saveableMime } from "./message-actions";
+import { MIME_EXT } from "./fetch";
+import { attachmentActions, bubbleIndexByGuid, canReply, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -41,13 +42,24 @@ test("a right-clicked picture offers open, copy and save; a document open and sa
     .toEqual({ open: true, copy: false, save: true, saveLabel: "Save…" });
   expect(attachmentActions({ id: "9", mime: "video/quicktime" }).save).toBe(true);
   // anything openableMime would not hand to xdg-open is not written out either
-  for (const mime of ["application/x-desktop", "application/octet-stream", "text/x-shellscript", ""])
+  for (const mime of [
+    "application/x-desktop", "application/octet-stream", "text/x-shellscript",
+    "image/svg+xml", "image/x-custom", "video/webm", "audio/x-evil", "",
+  ]) {
+    expect(saveableMime(mime)).toBe(false);
+    expect(openableMime(mime)).toBe(false);
     expect(attachmentActions({ id: "10", mime })).toEqual({ open: true, copy: false, save: false, saveLabel: "Save…" });
+  }
   for (const att of [null, undefined, {}, { id: "", mime: "image/png" }])
     expect(attachmentActions(att as any)).toEqual({ open: false, copy: false, save: false, saveLabel: "" });
   expect(saveableMime("IMAGE/PNG")).toBe(true);
+  expect(openableMime("IMAGE/PNG")).toBe(true);
+  // single source of truth: every allowlisted MIME matches fetch.ts MIME_EXT (no .bin fallback)
+  expect([...SAFE_ATTACHMENT_MIMES].sort()).toEqual(Object.keys(MIME_EXT).sort());
   const runtime = await import("./MessageActions.mjs");
   expect(runtime.attachmentActions({ id: "7", mime: "image/png" }).copy).toBe(true);
+  expect(runtime.openableMime("image/svg+xml")).toBe(false);
+  expect(runtime.openableMime("image/png")).toBe(true);
 });
 
 test("replies are offered only where imsg-react's sibling tool has been proven", () => {

@@ -1264,10 +1264,10 @@ BarWidget {
   // watcher waits for the first load so it never spawns from the wrong place.
   property string binDir: root.home + "/bin"
   property bool bridgeConfLoaded: false
-  /** One gain key: unset, empty or nonsense reads as 1; clamped to 0.05–10. */
-  function parseGain(t, re) {
-    var m = t.match(re)
-    var g = m ? parseFloat(m[1]) : 1
+  /** One gain key: unset, empty or nonsense reads as 1; clamped to 0.05–10 (last line wins). */
+  function parseGain(t, key) {
+    var val = TapbackActions.confValue(t, key)
+    var g = /^\d*\.?\d+$/.test(val) ? parseFloat(val) : 1
     return (!isFinite(g) || g <= 0) ? 1 : Math.min(10, Math.max(0.05, g))
   }
   readonly property string automationOff: "blip: automation=off — set automation=on in ~/.config/blip/bridge.conf to allow ipc send/read"
@@ -1279,17 +1279,17 @@ BarWidget {
     onFileChanged: reload()
     onLoaded: {
       var t = text()
-      root.otpAutofill = /^\s*otp_autofill\s*=\s*on\s*$/mi.test(t)
+      root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
-      root.automationOn = /^\s*automation\s*=\s*['"]?(on|true|1|yes)\b/mi.test(t)
+      root.automationOn = TapbackActions.confOn(t, "automation")
       // ui_font=theme keeps Omarchy's family even where SF Pro is installed.
-      root.uiFontTheme = /^\s*ui_font\s*=\s*['"]?theme\b/mi.test(t)
-      var sm = t.match(/^\s*ui_font_size\s*=\s*['"]?(\d+)/mi)
-      var n = sm ? parseInt(sm[1], 10) : 0
+      root.uiFontTheme = TapbackActions.confValue(t, "ui_font").toLowerCase() === "theme"
+      var sf = TapbackActions.confValue(t, "ui_font_size")
+      var n = /^\d+$/.test(sf) ? parseInt(sf, 10) : 0
       root.uiFontSize = (!isFinite(n) || n <= 0) ? 0 : Math.min(24, Math.max(9, n))
-      root.scrollGain = root.parseGain(t, /^\s*scroll_gain\s*=\s*['"]?(\d*\.?\d+)/mi)
-      root.touchpadScrollGain = root.parseGain(t, /^\s*touchpad_scroll_gain\s*=\s*['"]?(\d*\.?\d+)/mi)
-      root.smoothScroll = /^\s*smooth_scroll\s*=\s*['"]?(on|true|1|yes)\b/mi.test(t)
+      root.scrollGain = root.parseGain(t, "scroll_gain")
+      root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
+      root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
       root.bridgeConfLoaded = true
