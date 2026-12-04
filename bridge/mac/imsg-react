@@ -615,7 +615,7 @@ class NativeAX:
     is released together after the bounded operation; borrowed children remain
     alive while their containing arrays are retained.
     """
-    def __init__(self, deadline):
+    def __init__(self, deadline, require_app: bool = True):
         import ctypes as C
         self.C, self.deadline, self.refs, self.keys = C, deadline, [], {}
         P, L = C.c_void_p, C.c_long
@@ -657,13 +657,19 @@ class NativeAX:
         self.flags_state = bind(self.ax, "CGEventSourceFlagsState", C.c_ulonglong, [C.c_int])
         create = bind(self.ax, "AXUIElementCreateApplication", P, [C.c_int])
         set_timeout = bind(self.ax, "AXUIElementSetMessagingTimeout", C.c_int, [P, C.c_float])
-        pids = subprocess.check_output(["/usr/bin/pgrep", "-x", "Messages"], timeout=2).splitlines()
-        if len(pids) != 1:
-            raise RuntimeError("Messages process is not unique")
-        self.pid = int(pids[0])
-        self.app = self.own(create(self.pid))
-        self.system = self.own(bind(self.ax, "AXUIElementCreateSystemWide", P, [])())
-        set_timeout(self.app, 0.5)
+        self.pid = None
+        self.app = None
+        self.system = None
+        if require_app:
+            pids = subprocess.check_output(
+                ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "Messages"], timeout=2
+            ).splitlines()
+            if len(pids) != 1:
+                raise RuntimeError("Messages process is not unique")
+            self.pid = int(pids[0])
+            self.app = self.own(create(self.pid))
+            self.system = self.own(bind(self.ax, "AXUIElementCreateSystemWide", P, [])())
+            set_timeout(self.app, 0.5)
 
     def check(self):
         if time.monotonic() >= self.deadline:
@@ -1037,7 +1043,7 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
     request = {"text": target["text"], "from_me": target["from_me"], "hhmm": target["hhmm"],
                "ordinal": target["ordinal"], "newest": target["newest"], "actions": ACTIONS + [action],
                "action": action, "frame": "", "mode": "perform", "picture": bool(target.get("picture"))}
-    down = up = settles = 0
+    down = up = settles = empty_waits = 0
     looked_again = bottom_seen = False
     while True:
         r = run(request)
@@ -1051,6 +1057,13 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
             return r
         if late:
             return dict(r, detail=f"still not found after {RUN_LIMIT:.0f} s")
+        # A freshly opened conversation can expose 0 transcript rows while
+        # Messages finishes hydrating; wait and re-scan instead of immediately
+        # trying to page an empty transcript (which aborts with no-bubbles).
+        if r.get("seen") == 0 and empty_waits < 4:
+            empty_waits += 1
+            time.sleep(0.8)
+            continue
         bottom_seen = bottom_seen or bool(r.get("atBottom"))
         if not bottom_seen and down < MAX_PAGES_DOWN:
             direction = "down"
@@ -1068,6 +1081,14 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
             return r
         paged = run({**request, "mode": "page", "direction": direction})
         if not paged.get("ok"):
+            if paged.get("error") == "no-bubbles" and empty_waits < 4:
+                empty_waits += 1
+                if direction == "down":
+                    down -= 1
+                else:
+                    up -= 1
+                time.sleep(0.8)
+                continue
             return {"ok": False, "error": "not-rendered", "detail": paged.get("error")}
         if paged.get("atBottom"):
             bottom_seen = True   # nothing below: look again rather than page
@@ -1103,7 +1124,10 @@ def _pid_of(name: str):
     """PID of the running process with exactly this name, or None (pgrep: no
     LaunchServices, which ssh sessions on 27.2 cannot use)."""
     try:
-        out = subprocess.run(["/usr/bin/pgrep", "-x", name], capture_output=True, text=True, timeout=2).stdout.split()
+        out = subprocess.run(
+            ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), name],
+            capture_output=True, text=True, timeout=2,
+        ).stdout.split()
         return int(out[0]) if out else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -1235,7 +1259,7 @@ def react(con, target: dict, kind: int, remove: bool, self_handles: list, ui, ru
         if version < (27, 2):
             raise Stop("unsupported-version", EX_UNSUPPORTED, "picker reactions require macOS 27.2 or newer; nothing was sent")
         if emoji:
-            ax = NativeAX(time.monotonic() + RUN_LIMIT)
+            ax = NativeAX(time.monotonic() + RUN_LIMIT, require_app=False)
             try:
                 if not ax.preflight_post():
                     raise Stop("event-access-denied", EX_NOPERM, "event-posting permission is missing for the bridge process; nothing was sent")
@@ -1387,16 +1411,20 @@ def main(argv=None) -> int:
             self_handles = []
         con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
         con.row_factory = sqlite3.Row
-        target = resolve(con, imsg, a.guid, self_handles)
-        action, kind = (custom["emoji"], 6) if a.emoji_stdin else TAPBACKS[a.tapback]
-        if not a.yes:
-            rows = my_rows(con, target["guids"], self_handles)
-            expected = emoji_plan(rows, custom["emoji"], a.remove) if a.emoji_stdin else plan(current_kind(rows), kind, a.remove)
-            would = "unchanged" if expected is None else ("remove" if expected >= 3000 else "add")
-            return emit({"ok": True, "result": "dry-run", "would": would, "action": action})
-        ui = sibling("imsg-read")
-        with ui.messages_ui_lock():
-            return emit(react(con, target, kind, a.remove, self_handles, ui, **custom))
+        with contextlib.closing(con):
+            action, kind = (custom["emoji"], 6) if a.emoji_stdin else TAPBACKS[a.tapback]
+            if not a.yes:
+                target = resolve(con, imsg, a.guid, self_handles)
+                rows = my_rows(con, target["guids"], self_handles)
+                expected = emoji_plan(rows, custom["emoji"], a.remove) if a.emoji_stdin else plan(current_kind(rows), kind, a.remove)
+                would = "unchanged" if expected is None else ("remove" if expected >= 3000 else "add")
+                return emit({"ok": True, "result": "dry-run", "would": would, "action": action})
+            ui = sibling("imsg-read")
+            with ui.messages_ui_lock():
+                # Re-resolve inside the lock so messages arriving while waiting
+                # never shift the bubble's ordinal.
+                target = resolve(con, imsg, a.guid, self_handles)
+                return emit(react(con, target, kind, a.remove, self_handles, ui, **custom))
     except Stop as stop:
         return emit(stop)
     except TimeoutError as exc:   # the Messages lock; before OSError, which it is

@@ -215,8 +215,8 @@ export interface PendingTapback { chat: string; guid: string; kind: string; remo
 /** Loads after imsg-react exited 0 before chat.db has the last word anyway.
  *  In a self-thread Messages writes a second copy of each tapback, an echo
  *  from your own address, a moment after the first; until it lands the old
- *  state still shows. At the view's 600 ms reload, about five seconds. */
-export const SETTLE_TRIES = 8;
+ *  state still shows. At the view's 250 ms reload, 20 tries = 5 seconds. */
+export const SETTLE_TRIES = 20;
 
 export function pendingTapback(chat: string, guid: string, kind: string, current: string): PendingTapback {
   return { chat, guid, kind, remove: current === kind, done: false, tries: 0 };

@@ -501,10 +501,12 @@ FocusScope {
 
   readonly property bool contactsOpen: contactReview.opened
   readonly property bool inThread: active !== null && !contactReview.opened
-  // last_ts of the open conversation as of its last load — the push watcher
-  // refreshes the thread list, and when OUR thread advances, the bubbles
+  // last_ts and activity_ts of the open conversation as of its last load — the
+  // push watcher and polls refresh the thread list, and when OUR thread advances
+  // (including a tapback/sticker that leaves last_ts unchanged), the bubbles
   // reload themselves. The guard makes unchanged refreshes free.
   property string activeLastTs: ""
+  property string activeActivityTs: ""
   onThreadsChanged: {
     // LIST view: a rebuilt Repeater collapses contentHeight for a frame and
     // StopAtBounds clamps contentY to 0 — the reader's place in a long list
@@ -524,8 +526,10 @@ FocusScope {
     for (var i = 0; i < threads.length; i++) {
       var t = threads[i]
       if (String(t.chat) !== String(active.chat)) continue
-      if (String(t.last_ts) !== activeLastTs) {
+      var curActivity = String(t.activity_ts || t.last_ts || "")
+      if (String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs) {
         activeLastTs = String(t.last_ts)
+        activeActivityTs = curActivity
         active = t              // fresher name/guid too (a group can BECOME sendable)
         // The push ping usually started this exact load already — don't
         // stack a second one behind it.
@@ -589,6 +593,8 @@ FocusScope {
     peekTimer.stop()
     peeking = false
     active = null
+    activeLastTs = ""
+    activeActivityTs = ""
     bubbles = []
     note = ""
     loading = false
@@ -689,6 +695,7 @@ FocusScope {
     if (root.pendingTapback && root.pendingTapback.done) root.pendingTapback = null
     active = t
     activeLastTs = String(t.last_ts || "")
+    activeActivityTs = String(t.activity_ts || t.last_ts || "")
     bubbles = []
     bubblesJson = ""
     rendered = false
@@ -1675,7 +1682,7 @@ FocusScope {
   function pushReload() {
     if (!inThread || !surfaceOpen) return
     if (!flick.stick) { pushPending = true; return }
-    if (threadProc.running && pendingThreadChat !== "") return
+    if (threadProc.running && pendingThreadChat === String(active.chat)) return
     pinToBottom = true
     requestThreadLoad(String(active.chat))
   }
@@ -2013,7 +2020,10 @@ FocusScope {
             if (j === root.bubblesJson) {
               // Nothing changed — do NOT rebuild the Repeater (a rebuild
               // resets scroll and re-decodes every image). Push pings mostly
-              // produce identical content; this makes them free.
+              // produce identical content; this makes them free. Clear
+              // pinToBottom so a later image decode never yanks a reader who
+              // scrolled up after this no-op reload.
+              root.pinToBottom = false
               root.rendered = true
               root.seenTs = seen
               root.markRead(root.threadRunningChat, seen)
@@ -3639,7 +3649,13 @@ FocusScope {
           // selecting text in a bubble is; a slightly-moving click on a link
           // became a flick instead of an activation.
           interactive: false
-          ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+          ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+            onPressedChanged: {
+              if (pressed) { flick.stick = false; root.pinToBottom = false }
+              else flick.stick = flick.atYEnd
+            }
+          }
           // stick-to-bottom (BlueFerry's pattern): once pinned, KEEP the
           // view at the bottom through late content growth — async images
           // finishing their decode were pushing the newest bubble below
@@ -3866,9 +3882,9 @@ FocusScope {
                         convGlide.shift(d)
                     }
                     readonly property string attId: String(modelData.id || "")
-                    // the pill lands here when the message has no text bubble to carry it
-                    readonly property bool pillHere: index === 0 && String(bubbleRow.modelData.text || "") === ""
-                                                     && (bubbleRow.modelData.tapbacks || []).length > 0
+                    // the pill lands here when neither the text bubble nor link card carries it
+                    readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible
+                                                     && bubbleRow.shownTapbacks.length > 0
                     // undefined = not fetched, "" = failed, else file:// url
                     readonly property var fileUrl: root.attFiles[chipRow.attId]
                     readonly property bool failed: chipRow.fileUrl === ""
@@ -3907,7 +3923,7 @@ FocusScope {
                         onOpenRequested: function(att) { root.activateSticker(att) }
                         onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
                       }
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.modelData.tapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                       visible: chipRow.showImage
                       readonly property bool animated: root.isAnimatedMime(chipRow.modelData.mime)
                       readonly property var view: animated ? attAnimated : attStill
@@ -4056,7 +4072,7 @@ FocusScope {
                       TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                     } } }
                     Rectangle {
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.modelData.tapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                       visible: !chipRow.showImage && !chipRow.isSticker && (!chipRow.isAudio || audioPlayback.status === Loader.Error)
                       Layout.preferredWidth: Math.ceil(chipText.implicitWidth) + Style.space(18)
                       Layout.preferredHeight: Math.ceil(chipText.implicitHeight) + Style.space(12)
@@ -4097,11 +4113,14 @@ FocusScope {
                   // fetched for the bare URL in this message.
                   readonly property string bareUrl: modelData.link ? "" : root.firstUrl(modelData.text)
                   readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
+                  // URL-only messages hide textBubbleRow, so the link card carries the pill.
+                  readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
                   Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl)
                   onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
-                  Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
+                  Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
+                                    + (linkRow.pillHere ? Style.space(12) : 0)
                   spacing: 0
                   // same anchoring as the chips: a card image completing ABOVE
                   // the viewport must not shove the reader's position.
@@ -4116,85 +4135,92 @@ FocusScope {
                       convGlide.shift(d)
                   }
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  Rectangle {
-                    id: linkCard
-                    readonly property var link: modelData.link || linkRow.fetched || ({})
-                    // Apple's preview is an attachment id fetched over ssh;
-                    // ours is already a file on disk.
-                    readonly property string imgUrl: modelData.link
-                      ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
-                      : String((linkRow.fetched && linkRow.fetched.image) || "")
+                  // Non-clipped wrapper: linkCard clips its rounded image, so
+                  // TapbackPill sits on this outer container and is never clipped.
+                  Item {
+                    id: linkCardWrap
                     Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
                     Layout.preferredHeight: linkCol.implicitHeight
-                    radius: Style.space(14)
-                    clip: true
-                    color: bubbleRow.mine ? root.mineFill : root.theirsFill
-                    ColumnLayout {
-                      id: linkCol
-                      width: parent.width
-                      spacing: 0
-                      Image {
-                        id: linkImage
-                        visible: linkCard.imgUrl !== "" && status === Image.Ready
-                        Layout.fillWidth: true
-                        // Link artwork is often portrait or square. Preserve
-                        // its natural aspect ratio instead of clipping every
-                        // preview to the old shallow 220-unit banner.
-                        Layout.preferredHeight: visible && implicitWidth > 0
-                          ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
-                          : 0
-                        source: linkCard.imgUrl
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectFit
-                        autoTransform: true
-                        sourceSize.width: 960
-                        sourceSize.height: 960
-                      }
+                    Rectangle {
+                      id: linkCard
+                      anchors.fill: parent
+                      readonly property var link: modelData.link || linkRow.fetched || ({})
+                      // Apple's preview is an attachment id fetched over ssh;
+                      // ours is already a file on disk.
+                      readonly property string imgUrl: modelData.link
+                        ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
+                        : String((linkRow.fetched && linkRow.fetched.image) || "")
+                      radius: Style.space(14)
+                      clip: true
+                      color: bubbleRow.mine ? root.mineFill : root.theirsFill
                       ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.margins: Style.space(10)
-                        spacing: Style.space(2)
-                        Text {
+                        id: linkCol
+                        width: parent.width
+                        spacing: 0
+                        Image {
+                          id: linkImage
+                          visible: linkCard.imgUrl !== "" && status === Image.Ready
                           Layout.fillWidth: true
-                          visible: text !== ""
-                          text: String(linkCard.link.title || "")
-                          textFormat: Text.PlainText
-                          wrapMode: Text.Wrap
-                          maximumLineCount: 2
-                          elide: Text.ElideRight
-                          color: bubbleRow.mine ? root.mineText : root.theirsText
-                          font.family: root.fontFamily
-                          font.pixelSize: root.fontBody
-                          font.bold: true
+                          // Link artwork is often portrait or square. Preserve
+                          // its natural aspect ratio instead of clipping every
+                          // preview to the old shallow 220-unit banner.
+                          Layout.preferredHeight: visible && implicitWidth > 0
+                            ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
+                            : 0
+                          source: linkCard.imgUrl
+                          asynchronous: true
+                          fillMode: Image.PreserveAspectFit
+                          autoTransform: true
+                          sourceSize.width: 960
+                          sourceSize.height: 960
                         }
-                        Text {
+                        ColumnLayout {
                           Layout.fillWidth: true
-                          visible: text !== ""
-                          text: String(linkCard.link.summary || "")
-                          textFormat: Text.PlainText
-                          wrapMode: Text.Wrap
-                          maximumLineCount: 2
-                          elide: Text.ElideRight
-                          color: bubbleRow.mine ? root.mineText : root.theirsText
-                          opacity: 0.85
-                          font.family: root.fontFamily
-                          font.pixelSize: root.fontBodySmall
-                        }
-                        Text {
-                          Layout.fillWidth: true
-                          text: root.linkHost(String(linkCard.link.url || ""))
-                          textFormat: Text.PlainText
-                          elide: Text.ElideRight
-                          color: bubbleRow.mine ? root.mineText : root.theirsText
-                          opacity: 0.6
-                          font.family: root.fontFamily
-                          font.pixelSize: root.fontBodySmall
+                          Layout.margins: Style.space(10)
+                          spacing: Style.space(2)
+                          Text {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: String(linkCard.link.title || "")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            color: bubbleRow.mine ? root.mineText : root.theirsText
+                            font.family: root.fontFamily
+                            font.pixelSize: root.fontBody
+                            font.bold: true
+                          }
+                          Text {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: String(linkCard.link.summary || "")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            color: bubbleRow.mine ? root.mineText : root.theirsText
+                            opacity: 0.85
+                            font.family: root.fontFamily
+                            font.pixelSize: root.fontBodySmall
+                          }
+                          Text {
+                            Layout.fillWidth: true
+                            text: root.linkHost(String(linkCard.link.url || ""))
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: bubbleRow.mine ? root.mineText : root.theirsText
+                            opacity: 0.6
+                            font.family: root.fontFamily
+                            font.pixelSize: root.fontBodySmall
+                          }
                         }
                       }
+                      HoverHandler { cursorShape: Qt.PointingHandCursor }
+                      TapHandler { onTapped: root.openLink(String(linkCard.link.url || "")) }
+                      TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
                     }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: root.openLink(String(linkCard.link.url || "")) }
-                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
+                    TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                   }
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }

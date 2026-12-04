@@ -2619,3 +2619,26 @@ test("conversationAct surfaces the Mac's reason when a write cannot be verified"
   expect(r.ok).toBe(false);
   expect(r.error).toContain("cannot confirm");
 });
+
+test("buildThreads and foldThreadAliases carry activity_ts when a tapback is newer than last_ts", () => {
+  const { foldThreadAliases } = require("./collector") as typeof import("./collector");
+  const dm = "+15550100099";
+  const alias = "alias@example.com";
+  const [plain] = buildThreads([msg({ chat: dm, handle: dm, ts: "2026-12-03T10:00:00Z", text: "hi" })], "");
+  expect(plain!.activity_ts).toBeUndefined();
+
+  const [reacted] = buildThreads([
+    msg({ chat: dm, handle: dm, ts: "2026-12-03T10:00:00Z", activity_ts: "2026-12-03T10:05:00Z", text: "hi" }),
+    msg({ chat: dm, handle: dm, ts: "2026-12-03T10:02:00Z", text: "later" }),
+  ], "");
+  expect(reacted!.last_ts).toBe("2026-12-03T10:02:00Z");
+  expect(reacted!.activity_ts).toBe("2026-12-03T10:05:00Z");
+
+  const folded = foldThreadAliases([
+    { ...plain!, chat: dm, last_ts: "2026-12-03T10:02:00Z" },
+    { ...plain!, chat: alias, last_ts: "2026-12-03T10:00:00Z", activity_ts: "2026-12-03T10:06:00Z" },
+  ], { [alias]: dm });
+  expect(folded).toHaveLength(1);
+  expect(folded[0]!.last_ts).toBe("2026-12-03T10:02:00Z");
+  expect(folded[0]!.activity_ts).toBe("2026-12-03T10:06:00Z");
+});

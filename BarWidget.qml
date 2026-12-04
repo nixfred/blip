@@ -109,17 +109,38 @@ BarWidget {
     // A Process that fails to start emits no exited (see the collector):
     // without this the pill would stay dimmed and the menu busy for good.
     property bool sawExit: false
+    property bool sawStderr: false
+    property bool pendingFail: false
+    property int exitCode: 0
     onRunningChanged: {
-      if (running) { sawExit = false; return }
+      if (running) { sawExit = false; sawStderr = false; pendingFail = false; exitCode = 0; return }
       Qt.callLater(function() {
         if (!reactProc.sawExit && !reactProc.running) root.tapbackFailed(root.tapbackChat, TapbackActions.TAPBACK_NOT_STARTED)
       })
     }
-    stderr: StdioCollector { onStreamFinished: reactProc.lastErr = text }
+    stderr: StdioCollector {
+      onStreamFinished: {
+        reactProc.lastErr = text
+        reactProc.sawStderr = true
+        if (reactProc.pendingFail) {
+          reactProc.pendingFail = false
+          root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(reactProc.exitCode, reactProc.lastErr))
+        }
+      }
+    }
     onExited: function(code, status) {
       reactProc.sawExit = true
       if (code === 0) root.tapbackExited(root.tapbackChat, true)
-      else root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))
+      else if (reactProc.sawStderr) root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))
+      else {
+        reactProc.exitCode = code
+        reactProc.pendingFail = true
+        Qt.callLater(function() {
+          if (!reactProc.pendingFail) return
+          reactProc.pendingFail = false
+          root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))
+        })
+      }
     }
   }
 

@@ -1116,13 +1116,23 @@ test("a thread response taken before a local send or failure cannot replace bubb
    expect(panel).toContain('active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""');
    expect(panel).toContain('String(root.active.chat) === String(thread.chat)) root.focusDefault()');
  });
-// A picture-only message has no text bubble, so its tapback pill must live on
-// the picture (or file chip) itself, through the one shared TapbackPill.
-test("tapbacks on picture-only messages get a pill on the picture", () => {
+// A picture-only or link-card-only message has no text bubble, so its tapback
+// pill must live on the link card, picture, sticker, audio, or file chip itself,
+// through the one shared TapbackPill bound to shownTapbacks.
+test("tapbacks render on every bubble shape (text, link card, picture, sticker, audio, file chip)", () => {
   expect(panel).toContain("component TapbackPill: Rectangle {");
-  expect(panel.split("TapbackPill {").length - 1).toBe(5);   // text bubble, picture, file chip, standalone sticker
-  expect(panel).toContain('readonly property bool pillHere: index === 0 && String(bubbleRow.modelData.text || "") === ""');
+  expect(panel.split("TapbackPill {").length - 1).toBe(6);   // text bubble, link card, picture, sticker, audio, file chip
+  expect(panel).not.toContain("tapbacks: bubbleRow.modelData.tapbacks");
+  expect(panel).toContain("readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible");
+  expect(panel).toContain("readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0");
+  expect(panel).toContain("id: linkCardWrap");
   expect(panel).toContain("+ (pillHere ? Style.space(12) : 0)");
+  expect(panel).toContain("+ (linkRow.pillHere ? Style.space(12) : 0)");
+  // Live reaction activity reloads the open thread even when last_ts did not advance
+  expect(panel).toContain("property string activeActivityTs:");
+  expect(panel).toContain("String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs");
+  // Dragging the conversation scrollbar updates flick.stick so deferred reloads fire
+  expect(panel).toContain("else flick.stick = flick.atYEnd");
 });
  test("composer boundary arrows use visual lines and preserve modified keys", () => {
    const source = readFileSync(new URL("./ComposerInput.qml", import.meta.url), "utf8");

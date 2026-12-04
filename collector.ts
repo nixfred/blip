@@ -119,6 +119,9 @@ export interface Thread {
   handle: string;
   service: string;
   last_ts: string;
+  /** Newest reaction/sticker timestamp when newer than last_ts (triggers live
+   *  thread reloads on poll without reordering the sidebar). */
+  activity_ts?: string;
   last_text: string;
   last_from_me: boolean;
   count: number;       // messages for this chat inside the fetched window
@@ -816,6 +819,10 @@ export function buildThreads(
     const sorted = [...list].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
     const sent = sorted.filter((m) => m.scheduled !== true);
     const last = sent.length ? sent[sent.length - 1]! : sorted[sorted.length - 1]!;
+    let activityTs = last.ts;
+    for (const m of sorted) {
+      if (m.activity_ts && m.activity_ts > activityTs) activityTs = m.activity_ts;
+    }
     const unread = unreadCounts
       ? unreadCounts[chat] ?? 0
       : sorted.filter((m) => {
@@ -830,6 +837,7 @@ export function buildThreads(
       handle: String(last.handle || chat),
       service: isGroupChat(chat) ? last.service : sendServiceForMessages(sorted, preferImessage, chat),
       last_ts: last.ts,
+      ...(activityTs > last.ts ? { activity_ts: activityTs } : {}),
       last_text: messagePreview(last.text, last.attachments?.[0]),
       last_from_me: last.from_me,
       count: sorted.length,
@@ -2192,12 +2200,16 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
     }
     const prev = out[seen]!;
     const newer = t.last_ts > prev.last_ts ? t : prev;
+    const prevAct = prev.activity_ts ?? prev.last_ts;
+    const nextAct = t.activity_ts ?? t.last_ts;
+    const bestAct = nextAct > prevAct ? nextAct : prevAct;
     out[seen] = {
       ...newer,
       chat: canon,
       guid: prev.guid || t.guid,
       count: prev.count + t.count,
       unread: prev.unread + t.unread,
+      ...(bestAct > newer.last_ts ? { activity_ts: bestAct } : {}),
     };
   }
   return out.map((t) => {

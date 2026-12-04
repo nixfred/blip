@@ -204,7 +204,8 @@ describe("message menu: tapbacks", () => {
     expect(view).not.toContain("id: reactProc");
     const proc = widget.slice(widget.indexOf("id: reactProc"), widget.indexOf("// ------------------------------------------------------------ toasts"));
     expect(proc).toContain("if (code === 0) root.tapbackExited(root.tapbackChat, true)");
-    expect(proc).toContain("else root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))");
+    expect(proc).toContain("root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))");
+    expect(proc).toContain("reactProc.sawStderr = true");
     // a tool that never started emits no exited: caught the way the collector is
     expect(proc).toContain("reactProc.sawExit = true");
     expect(proc).toContain("if (!reactProc.sawExit && !reactProc.running) root.tapbackFailed(root.tapbackChat, TapbackActions.TAPBACK_NOT_STARTED)");

@@ -2792,13 +2792,15 @@ def cmd_watch(con, args):
 
     def sig():
         try:
-            s = os.stat(DB_PATH).st_mtime_ns
+            st = os.stat(DB_PATH)
+            s = (st.st_mtime_ns, st.st_size)
         except OSError:
             return None
         try:
-            w = os.stat(wal).st_mtime_ns
+            wst = os.stat(wal)
+            w = (wst.st_mtime_ns, wst.st_size)
         except OSError:
-            w = 0
+            w = (0, 0)
         return (s, w)
 
     last = sig()

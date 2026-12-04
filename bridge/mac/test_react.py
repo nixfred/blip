@@ -672,6 +672,22 @@ class Paging(unittest.TestCase):
             self.assertEqual(react.perform(self.TARGET, "Heart", run=run), OK)
         self.assertEqual([r["frame"] for r in requests], ["", "0,500,100,30", "0,300,100,30"])
 
+    def test_waits_for_empty_transcript_to_hydrate_before_paging(self):
+        # A freshly opened conversation can report seen=0 (or no-bubbles on page)
+        # while Messages finishes drawing; perform() waits and re-scans instead of
+        # aborting on the first iteration with not-rendered.
+        empty = {"ok": False, "error": "not-rendered", "atBottom": False, "seen": 0}
+        result, pages = self.perform([dict(empty), dict(empty), OK])
+        self.assertEqual((result, pages), (OK, []))
+
+    def test_retries_after_no_bubbles_page_error_then_succeeds(self):
+        missing = {"ok": False, "error": "not-rendered"}
+        result, pages = self.perform(
+            [dict(missing), OK],
+            pages=[{"ok": False, "error": "no-bubbles"}],
+        )
+        self.assertEqual((result, pages), (OK, ["down"]))
+
     def test_other_errors_end_the_search(self):
         self.assertEqual(self.perform([{"ok": False, "error": "ambiguous"}])[0]["error"], "ambiguous")
 
@@ -1100,12 +1116,21 @@ class EarlyGateTests(unittest.TestCase):
         from unittest.mock import Mock
         ui, ax = Mock(), Mock()
         ax.preflight_post.return_value = False
-        with patch.object(react, "my_rows", return_value=[]), patch.object(react.platform, "mac_ver", return_value=("27.2", (), "")), patch.object(react, "NativeAX", return_value=ax):
+        with patch.object(react, "my_rows", return_value=[]), patch.object(react.platform, "mac_ver", return_value=("27.2", (), "")), patch.object(react, "NativeAX", return_value=ax) as mk_ax:
             with self.assertRaises(react.Stop) as err:
                 react.react(None, {"guids":["G"]}, 0, False, [], ui, emoji="🪿")
         self.assertIn("nothing was sent", str(err.exception))
         self.assertEqual(ui.mock_calls, [])
+        mk_ax.assert_called_once()
+        self.assertEqual(mk_ax.call_args.kwargs.get("require_app"), False)
         ax.close.assert_called_once()
+
+    def test_pid_of_scopes_pgrep_to_current_user(self):
+        from unittest.mock import Mock
+        res = Mock(stdout="4242\n")
+        with patch.object(react.subprocess, "run", return_value=res) as run_mock:
+            self.assertEqual(react._pid_of("Messages"), 4242)
+        self.assertEqual(run_mock.call_args.args[0], ["/usr/bin/pgrep", "-x", "-U", str(react.os.getuid()), "Messages"])
 
 
 if __name__ == "__main__":

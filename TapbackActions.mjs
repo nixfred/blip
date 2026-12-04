@@ -4168,7 +4168,7 @@ function tapbackRequest(guid, kind, current) {
     stdin: JSON.stringify({ emoji: kind.slice(6), name: EMOJI_NAMES.get(kind.slice(6)) || "" })
   };
 }
-var SETTLE_TRIES = 8;
+var SETTLE_TRIES = 20;
 function pendingTapback(chat, guid, kind, current) {
   return { chat, guid, kind, remove: current === kind, done: false, tries: 0 };
 }
