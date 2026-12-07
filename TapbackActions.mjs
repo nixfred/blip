@@ -4006,6 +4006,9 @@ function tapbacksOn(conf) {
 function repliesOn(conf) {
   return confOn(conf, "replies");
 }
+function unsendOn(conf) {
+  return confOn(conf, "unsend");
+}
 function confValue(conf, key) {
   let v = "";
   const want = String(key || "").toLowerCase();
@@ -4208,11 +4211,24 @@ function tapbackFailure(code, stderr) {
   const why = line.replace(/^imsg-react:\s*/, "").slice(0, 200);
   return "tapback: " + (why || "imsg-react exit " + code);
 }
+var UNSEND_NOT_STARTED = "unsend: imsg-unsend did not start; re-run blip-setup";
+function unsendFailure(code, stderr) {
+  if (code < 0)
+    return UNSEND_NOT_STARTED;
+  const err = String(stderr || "");
+  const line = err.split(`
+`).map((l) => l.trim()).filter((l) => l !== "").pop() || "";
+  if (code === 255 || code === 69 && (err.includes(SHIM_UNREACHABLE) || !/^imsg-unsend:/m.test(err)))
+    return "unsend: Mac unreachable";
+  const why = line.replace(/^imsg-unsend:\s*/, "").slice(0, 200);
+  return "unsend: " + (why || "imsg-unsend exit " + code);
+}
 export {
   EMOJI_GROUPS,
   SETTLE_TRIES,
   TAPBACKS,
   TAPBACK_NOT_STARTED,
+  UNSEND_NOT_STARTED,
   canTapback,
   confOn,
   confValue,
@@ -4233,5 +4249,7 @@ export {
   tapbackRequest,
   tapbackSettled,
   tapbacksOn,
+  unsendFailure,
+  unsendOn,
   validReactionEmoji
 };

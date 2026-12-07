@@ -12,7 +12,7 @@ treating a Mac as the gateway. Read this before touching anything.
               blip-dispatch         forced-command gate for ~/.ssh/blip_ed25519: only the tools in its TOOLS set run.
                                     imsg: sqlite read of chat.db, `--rich` (tapbacks/read_at/reply_to/
                                     attachments/error), `watch`, `attachment`, `chats`; Recently Deleted hidden.
-(Linux side)  bridge/linux/blip-shim installed as ~/bin/{imsg,imsg-send,imsg-read,imsg-react,contacts,contact-save} by scripts/blip-setup
+(Linux side)  bridge/linux/blip-shim installed as ~/bin/{imsg,imsg-send,imsg-read,imsg-react,imsg-unsend,contacts,contact-save} by scripts/blip-setup
                                     (bin_dir= in bridge.conf moves them; bin-dir.ts parses it);
                                     reads ~/.config/blip/bridge.conf (host=, remote_bin='$HOME/.blip/bin'
                                     — single-quoted, expands on the MAC). `ssh -n` preflight; exit 69 offline.
@@ -433,7 +433,7 @@ what it is handed. Keep it that way.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
-  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`,
+  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
   `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
@@ -520,6 +520,15 @@ what it is handed. Keep it that way.
   withdraws only the sent copy and the echo keeps its text — the echo shape
   inverted — so `dedupeSelfEcho` keeps the retracted outbound row and drops
   the echo, instead of the other way round.
+  Outbound Undo Send is opt-in (`unsend=on`, default off) through `imsg-unsend`:
+  own plain-text messages, refused at two minutes before Messages is touched,
+  and `chat.db` is the referee. A self-thread success does not prove the other
+  phone shows a tombstone. On macOS 27.0.1 the bubble's AX action is `Undo Send`
+  (measured 2026-12-06), offered only on the sent copy and only inside the two
+  minutes, beside `Tapback Details…` and none of the six inline tapbacks; that is
+  why `live()` counts the requested action, not just the six. Two self-thread
+  round trips (conversation open, and opened cold) withdrew the row in 6.5-6.9 s.
+  An unknown name is `not-offered` and nothing is pressed.
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
 - **Announcements are not messages.** Joins, leaves, renames and location-sharing
@@ -759,7 +768,7 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # installed by scripts/blip-setup, so a plugin-only copy leaves them at whatever was last set up. On 2026-11-12
 # gus's were from 12 Oct and vic's from 4 Oct (no IdentityAgent=none, and on vic no argument quoting). After a
 # change under bridge/linux/, on EVERY host: install -m 0755 bridge/linux/blip-shim ~/bin/{imsg,imsg-send,imsg-read,
-# imsg-react,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
+# imsg-react,imsg-unsend,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
 # restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices on the next request
 # it accepts — and within 30 s of losing its parent when idle — and exits with its Mac channels, but the fast way is still
 # to find it with
@@ -812,6 +821,10 @@ to whatever has focus otherwise.
   above as a claim that outbound tapbacks ship.
 - Pin, mute, and mark-unread on a GROUP. Those menu items address a
   handle. A group read already uses Messages' `imessage:open?groupid=` link.
+- Edit, and typing indicators. Undo Send is separate and opt-in (`unsend=on`):
+  `imsg-unsend` presses Messages' bubble action (`Undo Send`, measured on
+  macOS 27.0.1) and checks `chat.db`. An unknown name is reported and nothing
+  is pressed.
 
 ## Things that ARE possible (verified)
 

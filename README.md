@@ -570,6 +570,35 @@ newest message can take a tapback; an older one is refused with that reason.
 A run takes 15–20 seconds. Each run's outcome (code and exit status, never
 text) is appended to `~/.blip/react.log` on the Mac.
 
+**Undo Send (experimental).** Right-click a message you sent in the last two
+minutes, or select it and press `Ctrl+E`: the menu offers Undo Send. Off
+unless you turn it on:
+
+```
+# ~/.config/blip/bridge.conf
+unsend=on
+```
+
+From a terminal:
+
+```sh
+imsg-unsend --guid <message GUID>          # dry run: says what it would do
+imsg-unsend --guid <message GUID> --yes    # does it, then waits for chat.db
+```
+
+The tool refuses anything two minutes old or older before it touches Messages.
+Success is the sent row withdrawn in `chat.db`. A press that does not move
+that row fails and is not retried. It works on your own plain-text messages
+in a 1:1 (no groups, pictures, links or cards). On the conversation with
+yourself, Undo Send withdraws the sent copy and the copy Messages keeps for
+you can still show the text, so that test does not prove the other phone
+shows a tombstone. Messages comes to the front while it runs, the same way a
+tapback does. It needs the same grants as tapbacks and does not ask for a new
+one. Each run's outcome (code and exit status, never text) is appended to
+`~/.blip/unsend.log` on the Mac. The bubble's action name has not been
+measured on a live Mac; if Messages names it something else, the tool reports
+that and presses nothing.
+
 **Two or more monitors:** one bar widget per screen is normal; only the one
 on the first screen polls and owns the app window, the others show the
 badge and forward clicks to it.
@@ -812,7 +841,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
 | thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open its attachment or link · copy its text, or the picture itself when the bubble is only a picture · quote it into the compose field (`> …`) |
 | thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
-| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) |
+| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |

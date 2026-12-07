@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   canTapback, confOn, confValue, initialTapbackCursor, moveTapbackCursor, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
-  tapbackSettled, tapbacksOn, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
+  tapbackSettled, tapbacksOn, unsendFailure, unsendOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 
@@ -118,6 +118,24 @@ test("a 69 from imsg-react itself says its reason, not 'Mac unreachable'", () =>
     .toBe("tapback: Mac unreachable");
 });
 
+test("unsend= is its own key, off unless it says on/yes/true/1", () => {
+  expect(unsendOn("")).toBe(false);
+  expect(unsendOn("tapbacks=on\nreplies=on\n")).toBe(false);
+  expect(unsendOn("unsend=on")).toBe(true);
+  expect(unsendOn("unsend = 'YES'  # enabled\n")).toBe(true);
+  expect(unsendOn("unsend=on\nunsend=off\n")).toBe(false);
+  expect(unsendOn("# unsend=on\n")).toBe(false);
+  expect(unsendFailure(-1, "")).toBe(UNSEND_NOT_STARTED);
+  expect(unsendFailure(255, "")).toBe("unsend: Mac unreachable");
+  expect(unsendFailure(69, "ssh failed\nimsg-unsend: you@your-mac unreachable — the iMessage bridge is offline.\n"))
+    .toBe("unsend: Mac unreachable");
+  expect(unsendFailure(69, "")).toBe("unsend: Mac unreachable");
+  expect(unsendFailure(69, "imsg-unsend: the Mac's screen is locked\n"))
+    .toBe("unsend: the Mac's screen is locked");
+  expect(unsendFailure(65, "imsg-unsend: too-old\n")).toBe("unsend: too-old");
+  expect(unsendFailure(75, "")).toBe("unsend: imsg-unsend exit 75");
+});
+
 test("tapbacks= is off unless it says on/yes/true/1", () => {
   expect(tapbacksOn("")).toBe(false);
   expect(tapbacksOn("host=mac\n")).toBe(false);
@@ -151,6 +169,10 @@ test("the deployed QML module agrees with tapback-actions.ts", async () => {
   expect(runtime.myTapback({ tapbacks: [{ emoji: "❤", from_me: true }] })).toBe("love");
   expect(runtime.tapbackFailure(1, "imsg-react: x")).toBe(tapbackFailure(1, "imsg-react: x"));
   expect(runtime.TAPBACK_NOT_STARTED).toBe(TAPBACK_NOT_STARTED);
+  expect(runtime.unsendOn("unsend=on")).toBe(true);
+  expect(runtime.unsendOn("tapbacks=on")).toBe(false);
+  expect(runtime.unsendFailure(65, "imsg-unsend: too-old")).toBe(unsendFailure(65, "imsg-unsend: too-old"));
+  expect(runtime.UNSEND_NOT_STARTED).toBe(UNSEND_NOT_STARTED);
 });
 
 describe("a tapback on its way", () => {

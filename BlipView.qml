@@ -925,6 +925,21 @@ FocusScope {
     if (root.canReplyTo(b)) root.startReply(b)
     else root.quoteBubble(b)
   }
+  // ---- undo send: unsend=on in bridge.conf, the Mac's imsg-unsend. The menu
+  // offers it; the tool refuses past two minutes before it touches Messages.
+  // No optimistic tombstone: the bubble changes when chat.db says it did.
+  readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false
+  readonly property bool unsendBusy: hostWidget ? hostWidget.unsendRunning === true : false
+  function canUnsendTo(b) {
+    return root.unsendOn && root.online && !!root.active && MessageActions.canUnsend(b, root.activeIsGroup, Date.now())
+  }
+  function sendUnsend(message) {
+    if (!hostWidget || root.unsendBusy || !root.canUnsendTo(message)) return
+    var chat = String(root.active.chat)
+    var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
+    root.note = "Undoing send…"
+    if (!hostWidget.runUnsend(chat, argv)) root.note = ""
+  }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
     composeField.cursorPosition = composeField.length
@@ -2136,6 +2151,13 @@ FocusScope {
           if (why !== "") root.note = why
         }
       }
+    }
+    function onUnsendExited(chat, code, reason) {
+      if (!root.inThread || !root.active || String(root.active.chat) !== chat) return
+      if (code === 0) {
+        if (root.note === "Undoing send…") root.note = ""
+        root.requestThreadLoad(chat)
+      } else root.note = reason
     }
   }
 
@@ -4905,6 +4927,9 @@ FocusScope {
     tapbacksBusy: root.tapbacksBusy
     myTapback: TapbackActions.myTapback(root.messageContext)
     onTapbackRequested: function(kind) { if (root.messageContext) root.sendTapback(root.messageContext, kind) }
+    canUnsend: root.canUnsendTo(root.messageContext)
+    unsendBusy: root.unsendBusy
+    onUnsendRequested: if (root.messageContext) root.sendUnsend(root.messageContext)
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null

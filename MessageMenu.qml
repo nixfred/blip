@@ -26,9 +26,14 @@ Menu {
   property bool canReply: false
   property bool canQuote: false
   property bool canCopy: false
+  /** Undo Send: own plain text, inside two minutes, and unsend=on. Hidden on
+   *  link and attachment menus (textRowsShown). */
+  property bool canUnsend: false
+  property bool unsendBusy: false
   signal replyRequested()
   signal quoteRequested()
   signal copyRequested()
+  signal unsendRequested()
   signal openRequested(string url)
   signal copyLinkRequested(string url)
   signal shareRequested(string url)
@@ -118,6 +123,13 @@ Menu {
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canCopy
     onTriggered: menu.copyRequested()
+  }
+  MenuItem {
+    text: "Undo Send"
+    visible: menu.canUnsend && menu.textRowsShown
+    height: visible ? implicitHeight : 0
+    enabled: visible && !menu.unsendBusy
+    onTriggered: menu.unsendRequested()
   }
   MenuItem {
     text: "Open in browser"

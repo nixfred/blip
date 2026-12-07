@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""imsg-unsend: retract one message you sent, through Messages. Dry run unless --yes.
+
+    imsg-unsend --guid GUID [--yes]
+
+Undo Send is Messages' own action. This asks Messages to perform it and then
+reads chat.db. It never writes chat.db.
+
+Refused before Messages is touched:
+
+  - not a message you sent
+  - already retracted (nothing is pressed)
+  - sent two minutes ago or longer — a hard refusal, not an attempt that
+    silently does nothing
+  - a shape imsg-react cannot point at exactly: groups, attachments, links,
+    cards, empty text. Those are unproven, so the action is not guessed.
+
+The action name is the English bubble action "Undo Send". If Messages does
+not offer that exact name, nothing is pressed and the run says so.
+
+chat.db is the referee. The sent row is read before the action. Success is
+that row, and only that row, gaining an unsend (`rp` in message_summary_info,
+or date_retracted). A press that withdraws a different message is reported
+and not taken back. A press that chat.db does not record fails, and is not
+retried: a late write must not be pressed a second time.
+
+The self-thread is the safe place to try this and the one place it is not
+representative. Messages withdraws only the sent copy there; the echo keeps
+its text. A confirmed row does not prove someone else's phone shows a
+tombstone.
+
+Enabled from Linux by unsend=on in bridge.conf. The shim refuses otherwise.
+Over ssh this refuses unless Automation → System Events is already granted,
+the same check imsg-react makes, so it never raises a prompt.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def _load(name: str):
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(HERE, name))
+    spec = spec_from_loader(loader.name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+rx = _load("imsg-react")
+Stop = rx.Stop
+
+WINDOW_S = 120
+NEIGHBOUR_NS = 180 * 10**9
+ACTION = "Undo Send"
+CONFIRM_S = 15
+POLL_S = 0.25
+LOG = os.path.expanduser("~/.blip/unsend.log")
+GUID = re.compile(r"[A-Za-z0-9:/_-]{1,128}\Z")
+
+
+def age_s(apple_ns: int, now: float) -> float:
+    """Seconds since the row's Apple date, on `now`'s Unix clock."""
+    return now - (apple_ns / 1e9 + rx.APPLE_EPOCH)
+
+
+def _referee(con) -> tuple:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(message)")}
+    if "date_edited" not in cols or "message_summary_info" not in cols:
+        raise Stop("unsupported", rx.EX_UNSUPPORTED,
+                   "this chat.db cannot show whether an unsend landed; nothing was done")
+    retracted = "m.date_retracted" if "date_retracted" in cols else "0"
+    return retracted
+
+
+def fetch(con, guid: str):
+    retracted = _referee(con)
+    return con.execute(
+        f"""SELECT {rx.MSG_COLS}, m.date_edited AS date_edited, {retracted} AS date_retracted,
+                   m.message_summary_info AS message_summary_info, c.chat_identifier
+              FROM message m
+              JOIN chat_message_join j ON j.message_id = m.ROWID
+              JOIN chat c ON c.ROWID = j.chat_id
+             WHERE m.guid = ?""", (guid,)).fetchone()
+
+
+def retracted(imsg, row) -> bool:
+    return bool(imsg._edit_flags(row["date_edited"], row["date_retracted"], row["message_summary_info"]).get("retracted"))
+
+
+def sent_of(con, imsg, row, self_handles: list):
+    """The copy Undo Send withdraws. In the self-thread that is the sent row,
+    even when the guid handed in is the echo."""
+    if row["is_from_me"]:
+        return row
+    if row["chat_identifier"] not in self_handles:
+        raise Stop("not-mine", rx.EX_UNSUPPORTED, "Undo Send only applies to a message you sent; nothing was done")
+    text = rx.norm(imsg.message_text(row))
+    ids = imsg.chat_cluster_ids(con, row["chat_identifier"])
+    chats = [r[0] for r in con.execute(
+        f"SELECT ROWID FROM chat WHERE chat_identifier IN ({','.join('?' * len(ids))})", ids)]
+    twins = [t for t in rx.bubbles(con, chats, "m.is_from_me = 1 AND ABS(m.date - ?) < ?",
+                                   "m.date, m.ROWID", (row["date"], rx.SELF_TWIN_NS))
+             if rx.norm(imsg.message_text(t)) == text]
+    if len(twins) != 1:
+        code = "ambiguous" if twins else "not-mine"
+        why = ("two copies of that message look alike; nothing was done" if twins
+               else "Undo Send only applies to a message you sent; nothing was done")
+        raise Stop(code, rx.EX_TEMPFAIL if twins else rx.EX_UNSUPPORTED, why)
+    sent = fetch(con, twins[0]["guid"])
+    if sent is None or not sent["is_from_me"]:
+        raise Stop("not-mine", rx.EX_UNSUPPORTED, "Undo Send only applies to a message you sent; nothing was done")
+    return sent
+
+
+def prepare(con, imsg, guid: str, self_handles: list, now: float) -> dict:
+    """The decision from chat.db alone. No Messages."""
+    row = fetch(con, guid)
+    if row is None:
+        raise Stop("no-such-message", rx.EX_UNSUPPORTED, "no message with that GUID")
+    sent = sent_of(con, imsg, row, self_handles)
+    if retracted(imsg, sent):
+        return {"would": "unchanged", "sent_guid": sent["guid"]}
+    remaining = WINDOW_S - age_s(sent["date"], now)
+    if remaining <= 0:
+        raise Stop("too-old", rx.EX_UNSUPPORTED, "that message is past the two-minute window; nothing was done")
+    target = rx.resolve(con, imsg, guid, self_handles)
+    return {"would": "unsend", "sent_guid": sent["guid"], "target": target,
+            "floor": sent["date"] - NEIGHBOUR_NS, "remaining": remaining}
+
+
+def retracted_guids(con, imsg, chats: list, floor: int) -> set:
+    """Guids in this conversation, at or after `floor`, that an unsend has withdrawn."""
+    con.commit()
+    retracted_col = _referee(con)
+    rows = con.execute(
+        f"""SELECT m.guid AS guid, m.date_edited AS date_edited, {retracted_col} AS date_retracted,
+                   m.message_summary_info AS message_summary_info
+              FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
+             WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?""", (*chats, floor))
+    return {r["guid"] for r in rows if retracted(imsg, r)}
+
+
+def commit(con, imsg, prepared: dict, ui, perform=None, consent=None,
+           sleep=time.sleep, monotonic=time.monotonic) -> dict:
+    """Press Undo Send once, then wait until chat.db records that one row."""
+    if prepared["would"] != "unsend":
+        return {"ok": True, "result": "unchanged"}
+    why = (consent or rx.system_events_consent)()
+    if why:
+        raise Stop("consent", rx.EX_NOPERM, why)
+    why = ui.ensure_messages()
+    if why:
+        raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+    why = ui.accessibility()
+    if why:
+        raise Stop("accessibility", rx.EX_NOPERM, why)
+    press = perform or (lambda target, action, deadline=None: rx.perform(target, action, deadline=deadline))
+    prev = ui.frontmost()
+    started = monotonic()
+    try:
+        why = ui.select_chat(prepared["target"]["chat"])
+        if why:
+            raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+        before = retracted_guids(con, imsg, prepared["target"]["chats"], prepared["floor"])
+        if prepared["sent_guid"] in before:
+            return {"ok": True, "result": "unchanged"}
+        deadline = monotonic() + min(rx.RUN_LIMIT, prepared["remaining"])
+        result = press(prepared["target"], ACTION, deadline=deadline)
+        if not result.get("ok") and result.get("error") not in rx.MAYBE_PERFORMED:
+            raise rx.failure(result, ACTION)
+        end = monotonic() + CONFIRM_S
+        while True:
+            gained = retracted_guids(con, imsg, prepared["target"]["chats"], prepared["floor"]) - before
+            if gained == {prepared["sent_guid"]}:
+                return {"ok": True, "result": "unsent", "seconds": round(monotonic() - started, 1)}
+            if gained:
+                raise Stop("stray", rx.EX_TEMPFAIL, "a different message was withdrawn; it was not taken back")
+            if monotonic() >= end:
+                break
+            sleep(POLL_S)
+        if not result.get("ok"):
+            raise rx.failure(result, ACTION)
+        raise Stop("no-row", rx.EX_TEMPFAIL, "Undo Send was performed but chat.db did not record it")
+    finally:
+        ui.restore_front(prev)
+
+
+def log_outcome(code: str, exit_code: int, seconds=None) -> None:
+    """One line: when, the outcome code, the exit status. Never a GUID or
+    message text."""
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 65536:
+            os.replace(LOG, LOG + ".1")
+        line = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {code} exit={exit_code}"
+        if seconds is not None:
+            line += f" {seconds}s"
+        with open(LOG, "a") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def emit(result) -> int:
+    if isinstance(result, Stop):
+        log_outcome(str(result.result.get("code", "?")), result.exit_code)
+        if result.why:
+            sys.stderr.write(f"imsg-unsend: {result.why}\n")
+        print(json.dumps(result.result, ensure_ascii=False))
+        return result.exit_code
+    log_outcome(str(result.get("result", "ok")), 0, result.get("seconds"))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="imsg-unsend", description="Retract one message you sent. Dry run unless --yes.")
+    parser.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
+    parser.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return rx.EX_USAGE if exc.code else 0
+    if not GUID.fullmatch(args.guid):
+        return emit(Stop("usage", rx.EX_USAGE, "that is not a message GUID"))
+    try:
+        imsg = rx.sibling("imsg")
+        try:
+            self_handles = rx.sibling("imsg-send").detect_self_handles()
+        except Exception:
+            self_handles = []
+        con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
+        con.row_factory = sqlite3.Row
+        prepared = prepare(con, imsg, args.guid, self_handles, time.time())
+        if not args.yes or prepared["would"] == "unchanged":
+            result = "unchanged" if prepared["would"] == "unchanged" else "dry-run"
+            return emit({"ok": True, "result": result, "would": prepared["would"]})
+        ui = rx.sibling("imsg-read")
+        with ui.messages_ui_lock():
+            return emit(commit(con, imsg, prepared, ui))
+    except Stop as stop:
+        return emit(stop)
+    except TimeoutError as exc:
+        return emit(Stop("busy", rx.EX_TEMPFAIL, str(exc)))
+    except (sqlite3.Error, OSError) as exc:
+        return emit(Stop("unavailable", rx.EX_UNAVAILABLE, str(exc)))
+    except Exception as exc:
+        return emit(Stop("error", rx.EX_SOFTWARE, f"{type(exc).__name__}: {exc}"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

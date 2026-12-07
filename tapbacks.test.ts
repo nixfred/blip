@@ -47,6 +47,18 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     expect(r.log).toContain("imsg-reply '--guid' 'ABC'");
   });
 
+  test("undo send has its own gate, and tapbacks=on does not open it", () => {
+    for (const conf of ["", "unsend=off\n", "tapbacks=on\n", "replies=on\n"]) {
+      const r = run("imsg-unsend", conf);
+      expect(r.code).toBe(78);
+      expect(r.err).toContain("unsend=on");
+      expect(r.log).toBe("");
+    }
+    const r = run("imsg-unsend", "unsend=on\n");
+    expect(r.code).toBe(0);
+    expect(r.log).toContain("imsg-unsend '--guid' 'ABC'");
+  });
+
   test("tapbacks=on passes it through like any bridge tool", () => {
     for (const conf of ["tapbacks=on\n", "tapbacks=ON\n", 'tapbacks="yes"\n', "tapbacks=1\n"]) {
       const r = run("imsg-react", conf);
@@ -74,8 +86,10 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
   test("the confined key's dispatch knows the tool", () => {
     const dispatch = readFileSync(new URL("./bridge/mac/blip-dispatch", import.meta.url), "utf8");
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-react"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
+    expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
   });
 });
 
@@ -127,6 +141,17 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("root.tapbacks = TapbackActions.tapbacksOn(t)");
     expect(widget).toContain("root.tapbacks = false;");
     expect(view).toContain("readonly property bool tapbacksOn: hostWidget ? hostWidget.tapbacks === true : false");
+    expect(widget).toContain("property bool unsend: false");
+    expect(widget).toContain("root.unsend = TapbackActions.unsendOn(t)");
+    expect(widget).toContain("root.unsend = false;");
+    expect(view).toContain("readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false");
+    expect(view).toContain('SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir)');
+    expect(view).toContain('concat(["--guid", String(message.guid || ""), "--yes"])');
+    expect(view).toContain('root.note = "Undoing send…"');
+    expect(menu).toContain('text: "Undo Send"');
+    expect(menu).toContain("visible: menu.canUnsend && menu.textRowsShown");
+    expect(menu).toContain("enabled: visible && !menu.unsendBusy");
+    expect(menu.indexOf('text: "Copy message"')).toBeLessThan(menu.indexOf('text: "Undo Send"'));
   });
 
   test("offered only for a bubble the tool acts on, and one at a time until chat.db has answered", () => {

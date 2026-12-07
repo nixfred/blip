@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MIME_EXT } from "./fetch";
-import { attachmentActions, bubbleIndexByGuid, canReply, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -92,4 +92,33 @@ test("the QML runtime's reply rules are the same build", async () => {
   const runtime = await import("./MessageActions.mjs");
   expect(runtime.canReply({ guid: "G", text: "hello" }, false)).toBe(true);
   expect(runtime.replyTarget({ guid: "G", text: "x" }).guid).toBe("G");
+});
+
+test("undo send is offered only for your own recent plain text", async () => {
+  const now = Date.parse("2026-11-27T18:00:00Z");
+  const mine = { guid: "G", from_me: true, text: "hello", ts: "2026-11-27T17:59:00Z" };
+  expect(canUnsend(mine, false, now)).toBe(true);
+  expect(canUnsend(mine, true, now)).toBe(false);
+  expect(canUnsend({ ...mine, from_me: false }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, guid: "" }, false, now)).toBe(false);
+  expect(canUnsend(null, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "see https://example.com" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "www.example.com" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, link: { url: "https://example.com" } }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "\uFFFC" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "  \uFFFC hello  " }, false, now)).toBe(true);
+  for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
+    expect(canUnsend({ ...mine, [flag]: true }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, attachments: [{ mime: "image/png" }] }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "not-a-stamp" }, false, now)).toBe(false);
+  expect(canUnsend(mine, false, Number.NaN)).toBe(false);
+  // exactly two minutes is too old; a minute of future skew is still inside
+  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00.001Z" }, false, now)).toBe(true);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T18:01:00Z" }, false, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T18:00:59.999Z" }, false, now)).toBe(true);
+  const runtime = await import("./MessageActions.mjs");
+  expect(runtime.canUnsend(mine, false, now)).toBe(canUnsend(mine, false, now));
+  expect(runtime.canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
 });
