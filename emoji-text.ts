@@ -52,6 +52,9 @@ const ASTRAL = [
   0x1f900, 0x1faff,
 ];
 
+// Anything that can begin or end an emoji. One test of this spares the walk for
+// every message without one, which is nearly all of them.
+const MAYBE = /[\u00a9\u00ae\u203c-\u3299\ud83c-\ud83e]/;
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 
 function within(table: readonly number[], cp: number): boolean {
@@ -135,9 +138,166 @@ export function jumboEmoji(text: string): number {
   return n;
 }
 
-// Anything that can begin or end an emoji. One test of this spares the walk for
-// every message without one, which is nearly all of them.
-const MAYBE = /[©®‼-㊙\ud83c-\ud83e]/;
+/** [start, end, start, end, …]: every run of adjacent emoji in the text. */
+export function emojiRuns(text: string): number[] {
+  const t = str(text);
+  const runs: number[] = [];
+  if (!MAYBE.test(t)) return runs;
+  for (let i = 0; i < t.length; ) {
+    let j = emojiEnd(t, i);
+    if (j === i) { i++; continue; }
+    for (let next = emojiEnd(t, j); next !== j; next = emojiEnd(t, j)) j = next;
+    runs.push(i, j);
+    i = j;
+  }
+  return runs;
+}
+
+/** Is position i inside one of the runs? */
+function inRuns(runs: readonly number[], i: number): boolean {
+  for (let r = 0; r < runs.length; r += 2) {
+    if (i < runs[r]!) return false;
+    if (i < runs[r + 1]!) return true;
+  }
+  return false;
+}
+
+/** Stretches of a draft to resize, as flat [start, end, …] lists, and where the
+ *  next plain keystroke needs nothing (`settled`, -1 when nowhere). */
+export interface SizeEdits { big: number[]; plain: number[]; settled: number }
+
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/** One stretch per character of t[from, to): emoji to `big`, the rest to `plain`. */
+function eachCharacter(t: string, runs: readonly number[], from: number, to: number, plainToo: boolean, out: SizeEdits): void {
+  for (let i = from; i < to; ) {
+    const j = isHigh(t.charCodeAt(i)) && i + 1 < to && isLow(t.charCodeAt(i + 1)) ? i + 2 : i + 1;
+    if (inRuns(runs, i)) out.big.push(i, j);
+    else if (plainToo) out.plain.push(i, j);
+    i = j;
+  }
+}
+
+/**
+ * Every character of the draft on its own. For when nothing is known about
+ * what size each has: after the font changed, or after an edit that cannot be
+ * placed. `sized` false means nothing has ever been made large, so only the
+ * emoji need anything.
+ */
+export function sizeAll(text: string, sized: boolean): SizeEdits {
+  const t = str(text);
+  const out: SizeEdits = { big: [], plain: [], settled: -1 };
+  const runs = emojiRuns(t);
+  if (sized || runs.length > 0) eachCharacter(t, runs, 0, t.length, sized, out);
+  return out;
+}
+
+/**
+ * The DRAFT is an editable field, and there a size is a property of the document:
+ * it has to be put on each stretch of text, and text typed afterwards takes the
+ * size the caret carries. After an edit turned `prev` into `next`, this says
+ * which stretches of `next` to make emoji-sized (`big`) and which word-sized
+ * (`plain`). Every emoji of `prev` is taken to be emoji-sized and nothing else,
+ * which the caller keeps true by applying each answer.
+ *
+ * `fresh`: the text was assigned whole. It arrives in ONE size, and not always
+ * the size of words: Qt gives a newly assigned text the size the caret carried,
+ * so a draft restored after one that ended in an emoji arrives large throughout.
+ * `sized`: something in this field has ever been emoji-sized. Until then every
+ * character is word-sized, and only new emoji need anything.
+ * `selStart`/`selEnd`: the selection (the caret, when they are equal) BEFORE the
+ * edit, and `caret` the caret after it. They place the edit. The texts alone do
+ * not: an "a" typed between an emoji and an "a" looks like one typed after it.
+ * This rests on every edit being made at the caret or over the selection, as
+ * every edit Blip makes is (keys, paste, the picker, a `:name:`). One made
+ * somewhere else that moves the caret exactly as typing would cannot be told
+ * from typing.
+ * `settled`: what the last answer returned.
+ *
+ * What Qt does, all of it measured in QtTest, and what each rule is for:
+ *   - It applies a size to a selection only when the selection's LAST character
+ *     lacks it. So every stretch returned is uniform: text the edit put in is
+ *     never in one stretch with text that was there. Text typed at the caret
+ *     arrives with one size and is split only into emoji and the rest. Anything
+ *     over a selection goes character by character, because Blip's paste inserts
+ *     at the caret and leaves a selection standing.
+ *   - New text takes the caret's size, which is the size of the character before
+ *     it only while the caret has been moved or typed since. After a deletion
+ *     the caret keeps the size of what was deleted (Backspace an emoji, type a
+ *     letter: a large letter), and at the start of a line it takes after what
+ *     follows. So new text is always set, with one exception that saves a
+ *     selection per keystroke: typing on from where the last typed text ended
+ *     (`settled`), behind a character that is not an emoji.
+ *   - Setting a size a character already has is free: no undo step.
+ *   - An emptied field is no exception: the caret still carries a size into it.
+ * An edit that cannot be placed sets every character.
+ */
+export function sizeEdits(
+  prev: string, next: string, sized: boolean, fresh: boolean,
+  selStart = -1, selEnd = -1, caret = -1, settled = -1,
+): SizeEdits {
+  const a = str(prev);
+  const b = str(next);
+  const out: SizeEdits = { big: [], plain: [], settled: -1 };
+  const now = emojiRuns(b);
+  if (!sized && now.length === 0) return out;
+  if (fresh) {
+    out.big = now;
+    if (sized) for (let r = 0, at = 0; r <= now.length; r += 2) {
+      const end = r < now.length ? now[r]! : b.length;
+      if (end > at) out.plain.push(at, end);
+      at = r < now.length ? now[r + 1]! : end;
+    }
+    return out;
+  }
+  if (a === b) return out;
+  const shift = b.length - a.length;
+  // "`cut` characters at `at` became `put` characters" accounts for the whole change,
+  // and cuts no surrogate pair in half: a selection never does, so a claim that
+  // does only happens to fit, and would give half an emoji a size of its own.
+  const halves = (t: string, i: number) => i > 0 && i < t.length && isLow(t.charCodeAt(i)) && isHigh(t.charCodeAt(i - 1));
+  const fits = (at: number, cut: number, put: number) =>
+    at >= 0 && cut >= 0 && put >= 0 && at + cut <= a.length && at + put <= b.length &&
+    !halves(a, at) && !halves(a, at + cut) && !halves(b, at) && !halves(b, at + put) &&
+    a.slice(0, at) === b.slice(0, at) && a.slice(at + cut) === b.slice(at + put);
+  let p = -1;
+  let q = -1;
+  let typed = false;                               // put in at a bare caret: one size throughout
+  if (selEnd > selStart) {
+    if (fits(selStart, selEnd - selStart, shift + selEnd - selStart)) { p = selStart; q = selEnd + shift; }
+  } else if (selStart >= 0 && selEnd === selStart) {
+    if (shift > 0 && caret === selStart + shift && fits(selStart, 0, shift)) { p = selStart; q = caret; typed = true; }
+    // Backspace takes what lies between the new caret and the old, Delete what follows a caret that stays
+    else if (shift < 0 && (caret === selStart || selStart - caret === -shift) && fits(caret, -shift, 0)) p = q = caret;
+  }
+  if (p < 0) return sizeAll(b, sized);
+  const was = sized ? emojiRuns(a) : [];
+  const typingOn = typed && settled === p && p > 0 && b.charCodeAt(p - 1) !== 0x0a && !inRuns(was, p - 1);
+  if (typed) out.settled = q;
+  else eachCharacter(b, now, p, q, sized, out);
+  let start = 0;
+  let kind = 0;                                    // 0 leave, 1 big, 2 plain
+  let zone = 0;
+  for (let i = 0; i <= b.length; i++) {
+    let k = 0;
+    const z = i < p ? 0 : i < q ? 1 : 2;
+    if (i < b.length) {
+      const want = inRuns(now, i);
+      if (z === 1) k = !typed ? 0 : want ? 1 : sized && !typingOn ? 2 : 0;
+      else if (inRuns(was, z === 0 ? i : i - shift) !== want) k = want ? 1 : 2;
+    }
+    if (k !== kind || z !== zone || i === b.length) {
+      if (kind === 1) out.big.push(start, i);
+      else if (kind === 2) out.plain.push(start, i);
+      start = i;
+      kind = k;
+      zone = z;
+    }
+  }
+  return out;
+}
+
 const ESCAPES: { [c: string]: string } = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** thread.ts's escapeHtml, which this file cannot import (it would drag the
  *  collector into the QML module); the test holds the two equal. */

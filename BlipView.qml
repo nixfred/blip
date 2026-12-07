@@ -4833,7 +4833,8 @@ FocusScope {
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignBottom
             Layout.preferredHeight: {
-              var line = Math.ceil(composeField.font.pixelSize * 1.35)
+              // a line is tall enough for an emoji, so typing one does not move the draft
+              var line = Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
               var pad = composeField.topPadding + composeField.bottomPadding
               var h = composeField.contentHeight + pad
               return Math.round(Math.min(Math.max(h, line + pad), line * 5 + pad))
@@ -4885,6 +4886,8 @@ FocusScope {
 
               /** Keep the caret inside the viewport, both directions. */
               function showCaret() {
+                // not after the selections that set an emoji's size: the caret comes back
+                if (composeField.sizing) return
                 var c = composeField.cursorRectangle
                 var max = Math.max(0, contentHeight - height)
                 if (c.y < contentY) contentY = Math.max(0, c.y)
@@ -4903,6 +4906,7 @@ FocusScope {
                 height: Math.max(composeFlick.height, contentHeight + topPadding + bottomPadding)
                 background: null
                 onCursorRectangleChanged: composeFlick.showCaret()
+                onSizingChanged: if (!sizing) composeFlick.showCaret()
                 wrapMode: TextEdit.Wrap
                 // Every edit is kept under the open conversation, so switching
                 // threads does not lose it. A send clears the field and with it
@@ -4925,6 +4929,7 @@ FocusScope {
                 selectedTextColor: root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: root.fontBody
+                emojiPixelSize: root.fontEmoji
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
@@ -4998,9 +5003,16 @@ FocusScope {
             }
           }
 
+          // The glyph is drawn large and the box is the send circle's, with no
+          // padding of its own: a Button's padding around a glyph this size made
+          // a box taller than the draft beside it.
           Button {
             text: "☺"
             fontSize: Math.round(root.fontEmoji * 1.2)
+            horizontalPadding: 0
+            verticalPadding: 0
+            Layout.preferredWidth: Style.space(28)
+            Layout.preferredHeight: Style.space(28)
             Layout.alignment: Qt.AlignBottom
             enabled: root.online && root.inThread
             Accessible.name: "Choose emoji"

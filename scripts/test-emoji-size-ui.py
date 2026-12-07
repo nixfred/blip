@@ -47,8 +47,8 @@ Item {
   property int fontBody: 12
   property int fontBodySmall: 11
   property int fontCaption: 10
-  property int fontEmoji: 16
-  property int fontEmojiJumbo: 36
+  property int fontEmoji: 18
+  property int fontEmojiJumbo: 54
   property bool bubbleFocused: false
   property bool surfaceOpen: true
   property var attFiles: ({})
@@ -161,10 +161,11 @@ Item {
       compare(r.textItem.textFormat, TextEdit.RichText)
       compare(r.textItem.getText(0, r.textItem.length), "😥 face")
       verify(r.textItem.contentWidth > plainTwin.contentWidth + 2)
-      // ...without the line it is on standing apart from the others: none taller
-      // in the theme's monospace font, a pixel or two in a tighter one
-      verify(r.textItem.contentHeight - plainTwin.contentHeight <= 2)
-      verify(r.bubbleItem.height - row(0).bubbleItem.height <= 2)
+      // ...and the line it is on is no taller than the emoji needs: a pixel more
+      // than a line of words in the theme's monospace font, three in a tight one
+      var grown = Math.max(0, root.fontEmoji - plainTwin.contentHeight) + 1
+      verify(r.textItem.contentHeight - plainTwin.contentHeight <= grown)
+      verify(r.bubbleItem.height - row(0).bubbleItem.height <= grown)
       verify(Qt.colorEqual(r.bubbleItem.color, root.theirsFill))
     }
     function test_spaces_and_lines_survive_the_rich_path() {

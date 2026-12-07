@@ -628,17 +628,33 @@ what it is handed. Keep it that way.
 - **Emoji have two sizes, and `emoji-text.ts` decides where they are.** Qt draws an emoji at the size of
   the words beside it, where it reads small, and it has no size per glyph. So a bubble asks `EmojiText.mjs`
   (built from `emoji-text.ts`; rebuild it after touching that file). `jumboEmoji` says a message is one to
-  three emoji and NOTHING else: those are drawn at `fontEmojiJumbo` (three times the text) with no bubble,
-  as Messages does. The Rectangle stays, clear, because the tapback pill and the stickers hang on it.
-  `emojiHtml` wraps every other message's emoji runs in a sized span (`fontEmoji`, 1.35 times the text) and
+  three emoji and NOTHING else: those are drawn at `fontEmojiJumbo` (three times `fontEmoji`: Messages
+  triples the emoji's own inline size, not the words') with no bubble, as Messages does. The Rectangle
+  stays, clear, because the tapback pill and the stickers hang on it.
+  `emojiHtml` wraps every other message's emoji runs in a sized span (`fontEmoji`, 1.5 times the text; the
+  emoji font is bitmaps and only changes every other pixel, so 16 and 17 px draw alike) and
   returns "" when there are none, so a message without emoji keeps the plain-text path. Three things to
   keep. It is the SECOND place untrusted text becomes markup (the first is `linkify` in thread.ts): text is
   escaped there and only the text of an already linkified message is touched, never a tag.
   `white-space:pre-wrap` is what keeps runs of spaces, which rich text otherwise collapses. And a character
   that is text by default (a copyright sign, an arrow, a bare heart) is an emoji only with U+FE0F, because
-  the theme font draws the bare one itself. The DRAFT is not sized: an editable TextArea takes a size per
-  run only as a document format change, and each of those is an undo step, so sizing as you type would put
-  a format change under every Ctrl+Z. `scripts/test-emoji-size-ui.py` runs the shipping bubble.
+  the theme font draws the bare one itself. `scripts/test-emoji-size-ui.py` runs the shipping bubble.
+  **The DRAFT is sized too, and that is a different mechanism.** An editable TextArea takes a size only as a
+  format on a stretch of its document (`select()` then `cursorSelection.font`, Qt 6.7), so `sizeEdits` in
+  `emoji-text.ts` says which stretches after each edit and `ComposerInput.qml` applies them. Everything
+  Qt does here was measured in QtTest, and each rule exists because the obvious version was wrong:
+  a size reaches a selection only when its LAST character lacks it, so old and new text are never set in one
+  stretch; new text takes the size the CARET carries, which after Backspace is the size of what was deleted
+  and after `text = …` is the size the last draft ended in (send a message ending in an emoji and the next
+  one arrived large), so `emojiSized` never resets; the caret moves before `textChanged`, so the selection
+  before an edit is recorded while the document still equals the text last sized (`noteSelection`); and
+  setting a size fires `textChanged` with the text unchanged, which the handler must ignore or a paste
+  holding an emoji reads as a keystroke and opens the `:name` matches. Each size is also a step in Qt's
+  history that changes no text, so Ctrl+Z and redo are taken by `undoTyping`/`redoTyping`, which walk
+  until the TEXT changes and never set a size while walking (a new step would drop everything there is
+  to redo). An edit that cannot be placed from the selection sets every character (`sizeAll`). The fuzz
+  in `emoji-text.test.ts` models those rules and is the thing to extend before changing any of them;
+  `scripts/test-composer-emoji-ui.py` reads the sizes off the real field.
 
 - **Latency is startup, not work — measure before tuning.** Every bridge call
   pays a fixed tax while the SQL underneath is ~1 ms: ssh round trip 16 ms,

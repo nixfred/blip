@@ -248,6 +248,7 @@ var ASTRAL = [
   129280,
   129791
 ];
+var MAYBE = /[\u00a9\u00ae\u203c-\u3299\ud83c-\ud83e]/;
 var str = (v) => v === undefined || v === null ? "" : String(v);
 function within(table, cp) {
   for (let i = 0;i < table.length; i += 2) {
@@ -334,7 +335,125 @@ function jumboEmoji(text) {
   }
   return n;
 }
-var MAYBE = /[©®‼-㊙\ud83c-\ud83e]/;
+function emojiRuns(text) {
+  const t = str(text);
+  const runs = [];
+  if (!MAYBE.test(t))
+    return runs;
+  for (let i = 0;i < t.length; ) {
+    let j = emojiEnd(t, i);
+    if (j === i) {
+      i++;
+      continue;
+    }
+    for (let next = emojiEnd(t, j);next !== j; next = emojiEnd(t, j))
+      j = next;
+    runs.push(i, j);
+    i = j;
+  }
+  return runs;
+}
+function inRuns(runs, i) {
+  for (let r = 0;r < runs.length; r += 2) {
+    if (i < runs[r])
+      return false;
+    if (i < runs[r + 1])
+      return true;
+  }
+  return false;
+}
+var isHigh = (c) => c >= 55296 && c <= 56319;
+var isLow = (c) => c >= 56320 && c <= 57343;
+function eachCharacter(t, runs, from, to, plainToo, out) {
+  for (let i = from;i < to; ) {
+    const j = isHigh(t.charCodeAt(i)) && i + 1 < to && isLow(t.charCodeAt(i + 1)) ? i + 2 : i + 1;
+    if (inRuns(runs, i))
+      out.big.push(i, j);
+    else if (plainToo)
+      out.plain.push(i, j);
+    i = j;
+  }
+}
+function sizeAll(text, sized) {
+  const t = str(text);
+  const out = { big: [], plain: [], settled: -1 };
+  const runs = emojiRuns(t);
+  if (sized || runs.length > 0)
+    eachCharacter(t, runs, 0, t.length, sized, out);
+  return out;
+}
+function sizeEdits(prev, next, sized, fresh, selStart = -1, selEnd = -1, caret = -1, settled = -1) {
+  const a = str(prev);
+  const b = str(next);
+  const out = { big: [], plain: [], settled: -1 };
+  const now = emojiRuns(b);
+  if (!sized && now.length === 0)
+    return out;
+  if (fresh) {
+    out.big = now;
+    if (sized)
+      for (let r = 0, at2 = 0;r <= now.length; r += 2) {
+        const end = r < now.length ? now[r] : b.length;
+        if (end > at2)
+          out.plain.push(at2, end);
+        at2 = r < now.length ? now[r + 1] : end;
+      }
+    return out;
+  }
+  if (a === b)
+    return out;
+  const shift = b.length - a.length;
+  const halves = (t, i) => i > 0 && i < t.length && isLow(t.charCodeAt(i)) && isHigh(t.charCodeAt(i - 1));
+  const fits = (at2, cut, put) => at2 >= 0 && cut >= 0 && put >= 0 && at2 + cut <= a.length && at2 + put <= b.length && !halves(a, at2) && !halves(a, at2 + cut) && !halves(b, at2) && !halves(b, at2 + put) && a.slice(0, at2) === b.slice(0, at2) && a.slice(at2 + cut) === b.slice(at2 + put);
+  let p = -1;
+  let q = -1;
+  let typed = false;
+  if (selEnd > selStart) {
+    if (fits(selStart, selEnd - selStart, shift + selEnd - selStart)) {
+      p = selStart;
+      q = selEnd + shift;
+    }
+  } else if (selStart >= 0 && selEnd === selStart) {
+    if (shift > 0 && caret === selStart + shift && fits(selStart, 0, shift)) {
+      p = selStart;
+      q = caret;
+      typed = true;
+    } else if (shift < 0 && (caret === selStart || selStart - caret === -shift) && fits(caret, -shift, 0))
+      p = q = caret;
+  }
+  if (p < 0)
+    return sizeAll(b, sized);
+  const was = sized ? emojiRuns(a) : [];
+  const typingOn = typed && settled === p && p > 0 && b.charCodeAt(p - 1) !== 10 && !inRuns(was, p - 1);
+  if (typed)
+    out.settled = q;
+  else
+    eachCharacter(b, now, p, q, sized, out);
+  let start = 0;
+  let kind = 0;
+  let zone = 0;
+  for (let i = 0;i <= b.length; i++) {
+    let k = 0;
+    const z = i < p ? 0 : i < q ? 1 : 2;
+    if (i < b.length) {
+      const want = inRuns(now, i);
+      if (z === 1)
+        k = !typed ? 0 : want ? 1 : sized && !typingOn ? 2 : 0;
+      else if (inRuns(was, z === 0 ? i : i - shift) !== want)
+        k = want ? 1 : 2;
+    }
+    if (k !== kind || z !== zone || i === b.length) {
+      if (kind === 1)
+        out.big.push(start, i);
+      else if (kind === 2)
+        out.plain.push(start, i);
+      start = i;
+      kind = k;
+      zone = z;
+    }
+  }
+  return out;
+}
 var ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 function escapeText(s) {
   return s.replace(/[&<>"']/g, (c) => ESCAPES[c]).replace(/\n/g, "<br>");
@@ -392,7 +511,10 @@ function emojiHtml(text, html, px) {
   return any ? out : "";
 }
 export {
+  sizeEdits,
+  sizeAll,
   jumboEmoji,
+  emojiRuns,
   emojiHtml,
   emojiEnd,
   JUMBO_MAX

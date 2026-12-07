@@ -60,11 +60,14 @@ QtObject {
   readonly property int fontBodySmall: Math.max(1, Math.round(Style.font.bodySmall * uiFontScale))
   readonly property int fontBody: Math.max(1, Math.round(Style.font.body * uiFontScale))
   // An emoji comes out of the emoji font at the size of the words beside it and
-  // reads small there; Messages draws one about a third larger. Bubble text is
-  // the `body` step, so 1.35 of that: 16 px beside 12 px text, which gives a
-  // line holding one a pixel more in the theme's monospace font (JetBrains
-  // Mono: 16 px to 17).
-  readonly property int fontEmoji: Math.max(1, Math.round(fontBody * 1.35))
-  // A message of one to three emoji and nothing else, as Messages shows it.
-  readonly property int fontEmojiJumbo: fontBody * 3
+  // reads small there, so one among words is drawn larger: 1.5 times, 18 px
+  // beside 12 px text. That costs a line holding one two pixels of height in
+  // the theme's monospace font (JetBrains Mono: 16 px to 18). The emoji font is
+  // bitmaps and only changes size every other pixel (16 and 17 px draw alike,
+  // so do 18 and 19), which is why the previous 1.35 looked no larger than
+  // 1.27, and why 1.45 of today's body step would draw no larger than 1.35.
+  readonly property int fontEmoji: Math.max(1, Math.round(fontBody * 1.5))
+  // A message of one to three emoji and nothing else. Messages draws those
+  // three times the size an emoji has among words, not three times the words.
+  readonly property int fontEmojiJumbo: fontEmoji * 3
 }
