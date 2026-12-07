@@ -1421,7 +1421,8 @@ describe("type ramp", () => {
   test("bubble text and the composer read at body size", () => {
     const bubble = panel.indexOf("selectedTextColor: bubbleRow.mine");
     expect(bubble).toBeGreaterThan(-1);
-    expect(panel.slice(bubble, bubble + 200)).toContain("font.pixelSize: root.fontBody\n");
+    // words read at body size; a message that is only emoji is drawn large (emoji-text.ts)
+    expect(panel.slice(bubble, bubble + 260)).toContain("font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody\n");
     const compose = panel.indexOf("placeholderText: root.attachCount > 0");
     expect(compose).toBeGreaterThan(-1);
     expect(panel.slice(compose, compose + 700)).toContain("font.pixelSize: root.fontBody\n");

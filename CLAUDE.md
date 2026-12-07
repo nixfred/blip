@@ -26,6 +26,8 @@ contact-review.ts                   bounded read-only contact broker, view model
 ContactReview.qml                   compact review and scan, opened from conversations.
 collector.ts                        poll → {threads, unread, toast}. Pure functions + one spawn.
 thread.ts                           one conversation → decorated bubbles. Pure + one spawn.
+emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
+                                    emoji alone large and bare, and emoji among words larger than the words.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
@@ -623,6 +625,20 @@ what it is handed. Keep it that way.
   right-aligned element rendered off-panel, invisible, with no QML warning.
   Attachment chips are one per row for this reason. Debug trick: log
   `bubbleRow.width` per delegate; 1136 in a 560 panel = this bug.
+- **Emoji have two sizes, and `emoji-text.ts` decides where they are.** Qt draws an emoji at the size of
+  the words beside it, where it reads small, and it has no size per glyph. So a bubble asks `EmojiText.mjs`
+  (built from `emoji-text.ts`; rebuild it after touching that file). `jumboEmoji` says a message is one to
+  three emoji and NOTHING else: those are drawn at `fontEmojiJumbo` (three times the text) with no bubble,
+  as Messages does. The Rectangle stays, clear, because the tapback pill and the stickers hang on it.
+  `emojiHtml` wraps every other message's emoji runs in a sized span (`fontEmoji`, 1.35 times the text) and
+  returns "" when there are none, so a message without emoji keeps the plain-text path. Three things to
+  keep. It is the SECOND place untrusted text becomes markup (the first is `linkify` in thread.ts): text is
+  escaped there and only the text of an already linkified message is touched, never a tag.
+  `white-space:pre-wrap` is what keeps runs of spaces, which rich text otherwise collapses. And a character
+  that is text by default (a copyright sign, an arrow, a bare heart) is an emoji only with U+FE0F, because
+  the theme font draws the bare one itself. The DRAFT is not sized: an editable TextArea takes a size per
+  run only as a document format change, and each of those is an undo step, so sizing as you type would put
+  a format change under every Ctrl+Z. `scripts/test-emoji-size-ui.py` runs the shipping bubble.
 
 - **Latency is startup, not work — measure before tuning.** Every bridge call
   pays a fixed tax while the SQL underneath is ~1 ms: ssh round trip 16 ms,

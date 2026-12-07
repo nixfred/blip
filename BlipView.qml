@@ -1,3 +1,4 @@
+import "EmojiText.mjs" as EmojiText
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
@@ -80,6 +81,8 @@ FocusScope {
   readonly property int fontCaption: appearance.fontCaption
   readonly property int fontBodySmall: appearance.fontBodySmall
   readonly property int fontBody: appearance.fontBody
+  readonly property int fontEmoji: appearance.fontEmoji
+  readonly property int fontEmojiJumbo: appearance.fontEmojiJumbo
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
@@ -1015,7 +1018,7 @@ FocusScope {
       anchors.centerIn: parent
       text: root.tapbackRow(pill.tapbacks)
       textFormat: Text.PlainText
-      font.pixelSize: root.fontBodySmall
+      font.pixelSize: root.fontEmoji
     }
   }
 
@@ -4459,10 +4462,17 @@ FocusScope {
                   Rectangle {
                     id: bubble
                     readonly property real maxInner: Math.round(content.width * 0.78) - Style.space(22)
-                    Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + Style.space(22)
-                    Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + Style.space(14)
+                    // One to three emoji and nothing else: Messages draws them
+                    // three times the size and without a bubble (emoji-text.ts
+                    // decides which messages those are). The Rectangle stays, clear,
+                    // because the tapback pill and the stickers hang on it.
+                    readonly property bool jumbo: EmojiText.jumboEmoji(String(modelData.text || "")) > 0
+                    readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
+                    readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
+                    Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + padX * 2
+                    Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
-                    color: bubbleRow.mine ? root.mineFill : root.theirsFill
+                    color: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
 
                     // iMessage squares off the corner nearest the sender on the
                     // last bubble of a run — the "tail" without drawing a tail.
@@ -4477,18 +4487,24 @@ FocusScope {
                     // can be highlighted and Ctrl+C'd like any other text.
                     TextEdit {
                       id: bubbleText
-                      x: Style.space(11); y: Style.space(7)
+                      x: bubble.padX; y: bubble.padY
                       width: bubble.maxInner
                       // html is pre-escaped + linkified in thread.ts (tested);
                       // plain messages keep the cheap PlainText path.
                       readonly property bool hasLink: String(modelData.html || "") !== ""
-                      text: hasLink
+                      // Emoji among words are drawn larger than the words, which
+                      // Qt can only do as rich text: emoji-text.ts escapes the
+                      // message and sizes its emoji, or returns "" when it has none.
+                      readonly property string emojiHtml: bubble.jumbo ? ""
+                        : EmojiText.emojiHtml(String(modelData.text || ""), String(modelData.html || ""), root.fontEmoji)
+                      readonly property bool rich: hasLink || emojiHtml !== ""
+                      text: rich
                         ? root.richMessageHtml(
-                            modelData.html,
+                            emojiHtml !== "" ? emojiHtml : modelData.html,
                             bubbleRow.mine ? root.mineText : root.theirsText
                           )
                         : String(modelData.text || "")
-                      textFormat: hasLink ? TextEdit.RichText : TextEdit.PlainText
+                      textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
                       // No onLinkActivated: the TapHandler below opens links (it
                       // survives selectByMouse); having both opened every link twice.
                       wrapMode: TextEdit.Wrap
@@ -4499,7 +4515,7 @@ FocusScope {
                       selectionColor: bubbleRow.mine ? "#ffffff" : root.mineFill
                       selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
                       font.family: root.fontFamily
-                      font.pixelSize: root.fontBody
+                      font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody
                       onActiveFocusChanged: root.bubbleFocused = activeFocus
                       Keys.onEscapePressed: { deselect(); composeField.forceActiveFocus() }
                       // Ctrl+C through wl-copy: Qt's own clipboard does not reliably
@@ -4984,6 +5000,7 @@ FocusScope {
 
           Button {
             text: "☺"
+            fontSize: Math.round(root.fontEmoji * 1.2)
             Layout.alignment: Qt.AlignBottom
             enabled: root.online && root.inThread
             Accessible.name: "Choose emoji"
