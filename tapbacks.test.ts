@@ -98,12 +98,17 @@ describe("imsg-react: bubble label matching", () => {
     expect(matches("Ann, ok, 18:03", "ok")).toBe(true);
     expect(matches("Ann, ok, 2 reactions, You laughed at this, 18:03", "ok")).toBe(true);
     expect(matches("Ann, ok, 1 reaction, Bo loved this, 6:03 PM", "ok")).toBe(true);
+    expect(matches("Ann, ok, 3 reactions, Latest: Bo loved this, 18:03", "ok")).toBe(true);
+    expect(matches("Ann, ok, 3 reactions, 2 hearts, 1 thumb up, 18:03", "ok")).toBe(true);
+    expect(matches("Ann, ok, 2 reactions, 1 sticker, Bo reacted with 🔥, 18:03", "ok")).toBe(true);
     expect(matches("Ann, a, b, 18:03", "a, b")).toBe(true);
   });
 
   test("never a longer text that starts the same way", () => {
     expect(matches("Ann, ok, see you, 18:03", "ok")).toBe(false);
     expect(matches("Ann, ok, I loved this, 18:03", "ok")).toBe(false);
+    expect(matches("Ann, ok, Latest: I loved this, 18:03", "ok")).toBe(false);
+    expect(matches("Ann, ok, 2 hearts, 18:03", "ok")).toBe(false);
     expect(matches("Ann, ok, 2 reactions, and more, 18:03", "ok")).toBe(false);
     expect(matches("Ann, okay, 18:03", "ok")).toBe(false);
   });

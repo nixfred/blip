@@ -145,14 +145,12 @@ class Resolve(unittest.TestCase):
         return stop.exception.why
 
     def test_refuses_what_it_cannot_find_on_screen(self):
-        add(self.con, 3, "G", "in a group", False, T0)
         add(self.con, 1, "A", "a picture", False, T0, cache_has_attachments=1)
         add(self.con, 1, "C", "a card", False, T0, balloon_bundle_id="com.apple.messages.URLBalloonProvider")
         add(self.con, 1, "E", "", False, T0)
         add(self.con, 1, "L", "look https://example.com/x", False, T0)
         add(self.con, 1, "W", "see www.example.com", False, T0)
         row = tapback(self.con, 1, "E", 2000)
-        self.assertIn("groups", self.refused("G"))
         self.assertIn("attachments", self.refused("A"))
         self.assertIn("cards", self.refused("C"))
         self.assertIn("no text", self.refused("E"))
@@ -160,6 +158,35 @@ class Resolve(unittest.TestCase):
         self.assertIn("link", self.refused("W"))
         self.assertIn("not a message bubble", self.refused(row))
         self.assertIn("no message", self.refused("NOPE"))
+
+    def test_group_message_resolves_and_counts_same_side_twins_across_senders(self):
+        self.con.execute("INSERT INTO handle VALUES (3, '+15550000003')")
+        self.con.execute("INSERT INTO chat_handle_join VALUES (3, 3)")
+        add(self.con, 3, "G1", "lol", False, T0, handle=2)
+        add(self.con, 3, "G2", "lol", False, T0 + 1_000_000_000, handle=3)
+        add(self.con, 3, "GM", "lol", True, T0 + 2_000_000_000)
+        t1 = self.resolve("G1", [ME])
+        t2 = self.resolve("G2", [ME])
+        tm = self.resolve("GM", [ME])
+        self.assertEqual((t1["chat"], t1["self_thread"], t1["from_me"], t1["ordinal"]), ("chat900", False, False, 1))
+        self.assertEqual((t2["chat"], t2["self_thread"], t2["from_me"], t2["ordinal"]), ("chat900", False, False, 0))
+        self.assertEqual((tm["chat"], tm["self_thread"], tm["from_me"], tm["ordinal"]), ("chat900", False, True, 0))
+
+    def test_rekeyed_group_opens_canonical_chat_and_scans_full_cluster(self):
+        # Re-keyed group: same display_name and sorted members split across a
+        # retired chat row (3, chat900) and the live canonical row (4, hex32).
+        canon_id = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        self.con.execute("INSERT INTO chat VALUES (4, ?, 'c4', 'Group', 43, NULL, NULL)", (canon_id,))
+        self.con.execute("INSERT INTO chat_handle_join VALUES (4, 2)")
+        add(self.con, 3, "OLD", "same", False, T0)
+        add(self.con, 4, "NEW_TWIN", "same", False, T0 + 2_000_000_000)
+        add(self.con, 4, "LATEST", "latest msg", True, T0 + MINUTE)
+        t = self.resolve("OLD", [ME])
+        self.assertEqual(t["chat"], canon_id)
+        self.assertEqual(sorted(t["chats"]), [3, 4])
+        self.assertEqual(t["ordinal"], 1)
+        self.assertEqual(t["newest"]["text"], "latest msg")
+        self.assertFalse(t["self_thread"])
 
     def test_a_later_bubble_that_reads_like_the_target_reacted_to_is_counted_a_neighbour_is_not(self):
         # In the transcript a reacted "ok" reads "ok, Ann loved this", so a later bubble with
@@ -376,10 +403,33 @@ class React(unittest.TestCase):
 
     def test_the_reacted_label_grammar_measured_on_macos27(self):
         for suffix in ("2 reactions, You laughed at this", "Ann loved this", "Ann reacted with \U0001FABF", "1 reaction",
-                       "2 reactions, You laughed at this, Ann loved this"):
+                       "2 reactions, You laughed at this, Ann loved this",
+                       "3 reactions, Latest: Ann loved this", "3 reactions, 2 hearts, 1 thumb up",
+                       "2 reactions, 1 sticker, You reacted with \U0001F525"):
             self.assertTrue(react.REACTED.fullmatch(suffix), suffix)
-        for suffix in ("see you tomorrow", "I love this", "I loved this", "2 reactions, and more"):
+        for suffix in ("see you tomorrow", "I love this", "I loved this", "Latest: I loved this",
+                       "2 hearts", "2 reactions, and more"):
             self.assertFalse(react.REACTED.fullmatch(suffix), suffix)
+
+    def test_group_add_selects_canonical_group_and_ignores_others_tapbacks(self):
+        canon_id = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        self.con.execute("INSERT INTO chat VALUES (4, ?, 'c4', 'Group', 43, NULL, NULL)", (canon_id,))
+        self.con.execute("INSERT INTO chat_handle_join VALUES (4, 2)")
+        add(self.con, 3, "GM", "group note", False, T0)
+        add(self.con, 4, "GN", "newer note", False, T0 + MINUTE)
+        # Another group member already reacted to GM; my_rows must not treat it as mine.
+        tapback(self.con, 3, "GM", 2000, from_me=False, handle=2, date=T0 + 5)
+        target = react.resolve(self.con, imsg, "GM", [ME])
+        messages = FakeMessages(self.con, 4, "GM", [{**OK, "lands": 2000}])
+        result = react.react(self.con, target, 0, False, [ME], self.ui, run=messages)
+        self.assertEqual((result["result"], result["type"]), ("added", 2000))
+        self.assertEqual(self.ui.selected, [canon_id])
+        # A stray tapback from me on the other row in the same re-keyed cluster is caught.
+        tapback(self.con, 3, "GN", 2001, from_me=True, date=react.apple_now() + MINUTE)
+        messages2 = FakeMessages(self.con, 4, "GM", [{**OK, "lands": 2001}])
+        with self.assertRaises(react.Stop) as stop:
+            react.react(self.con, target, 1, False, [ME], self.ui, run=messages2)
+        self.assertEqual((stop.exception.result["code"], stop.exception.result["guid"]), ("stray", "GN"))
 
     def test_a_renamed_action_without_the_macos27_sign_never_opens_the_picker(self):
         stop, messages = self.run_react([{"ok": False, "error": "not-offered", "offered": ["Coeur"]}])
@@ -949,6 +999,13 @@ class NativeEmojiPickerTests(unittest.TestCase):
 
     def test_recent_identity_with_matching_duplicate_target_labels(self):
         ax, q, cell, *_ = self.scene(recent=True)
+        self.assertEqual(self.run_picker(ax, q), {"ok": True})
+        self.assertEqual(ax.pressed, [cell])
+
+    def test_picker_context_strips_reply_prefix_and_matches_group_reactions(self):
+        ax, q, cell, picker, labels, *_ = self.scene(recent=True)
+        labels[0]["AXDescription"] = "Message, Reply…, invented test, 3 reactions, Latest: Ann loved this"
+        labels[1]["AXDescription"] = "Message, Reply…, invented test, 3 reactions, 2 hearts, 1 thumb up"
         self.assertEqual(self.run_picker(ax, q), {"ok": True})
         self.assertEqual(ax.pressed, [cell])
 

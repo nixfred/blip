@@ -40,8 +40,8 @@ How one run goes:
      add that is already there, or a remove that is not, exits 0 untouched.
      The AX action toggles; deciding from chat.db is what keeps it from
      undoing something.
-  2. Messages opens the conversation (imsg-read's address URL) and the bubble
-     is found among the rendered ones by that description, paging the
+  2. Messages opens the conversation (imsg-read's address/groupid URL) and the
+     bubble is found among the rendered ones by that description, paging the
      transcript up at most MAX_PAGES_UP pages. Nothing is performed while
      searching.
   3. The action is performed once, by its exact name, and never in the pass
@@ -74,11 +74,11 @@ a stray, none the error.
 Consent: over ssh, nothing touches System Events until TCC.db shows it is
 already allowed; a prompt at an empty Mac becomes a denial (#36). Exit 77.
 
-Refused before Messages is touched: groups (not tested yet), tapback rows,
-messages without text, attachments, links, and rich-link / app cards
-(their AX labels differ). Custom emoji use an exact bubble action or picker
-identity, never a guessed index, image sticker, or typed message. If Messages
-does not expose that identity, the operation fails visibly without pressing.
+Refused before Messages is touched: tapback rows, messages without text,
+attachments, links, and rich-link / app cards (their AX labels differ).
+Custom emoji use an exact bubble action or picker identity, never a guessed
+index, image sticker, or typed message. If Messages does not expose that
+identity, the operation fails visibly without pressing.
 
 Enabled from Linux by tapbacks=on in bridge.conf (the shim refuses otherwise).
 Message text never rides argv: it goes to osascript on stdin.
@@ -190,11 +190,19 @@ MSG_COLS = """m.ROWID, m.guid, m.text, m.attributedBody, m.is_from_me, m.date, m
 # title, not the text, even with no balloon_bundle_id on the row.
 LINK = re.compile(r"://|\bwww\.", re.I)
 # What a reacted bubble's label adds after its text, measured on 27.2 ("2 reactions,
-# You laughed at this", "Ann loved this", "Ann reacted with 🪿"). The JXA bodyIs twin
-# must match. A sender is never "I", so a real "ok, I loved this" stays its own text;
-# only the time, side and ordinal tell "ok" from a real "ok, Ann loved this".
-_REACTION = r"(\d+ reactions?|(?!I )[^,]+ (loved|liked|disliked|laughed at|emphasized|questioned) this|(?!I )[^,]+ reacted with [^,]+)"
-REACTED = re.compile(_REACTION + "(, " + _REACTION + ")*")
+# You laughed at this", "Ann loved this", "Ann reacted with 🪿", plus ChatKit's
+# multi-reaction group forms: "3 reactions, Latest: Ann loved this" and tallies
+# like "3 reactions, 2 hearts, 1 thumb up" after a count). The JXA bodyIs twin
+# must match. A sender is never "I", so a real "ok, I loved this" stays its own
+# text; only the time, side and ordinal tell "ok" from a real "ok, Ann loved this".
+_ACTOR_REACTION = (
+    r"(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) "
+    r"(?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)"
+)
+_TALLY = r"\d+ (?:hearts?|thumbs? up|thumbs? down|laughs?|exclamation marks?|question marks?|stickers?)"
+_REACTION = rf"(?:\d+ reactions?|{_ACTOR_REACTION})"
+_REACTED_ITEM = rf"(?:{_REACTION}|{_TALLY})"
+REACTED = re.compile(rf"(?:\d+ reactions?(?:, {_REACTED_ITEM})*|{_ACTOR_REACTION}(?:, {_REACTION})*)")
 
 # A bubble: a real message, not a tapback row. Same filter the transcript uses.
 BUBBLE = "m.item_type = 0 AND (m.associated_message_type IS NULL OR m.associated_message_type < 2000 OR m.associated_message_type >= 4000)"
@@ -225,8 +233,6 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
              WHERE m.guid = ?""", (guid,)).fetchone()
     if not row:
         raise Stop("no-such-message", EX_UNSUPPORTED, "no message with that GUID")
-    if row["style"] == 43:
-        raise Stop("unsupported", EX_UNSUPPORTED, "groups are not supported yet")
     if row["item_type"] != 0 or (row["associated_message_type"] or 0) in range(2000, 4000):
         raise Stop("unsupported", EX_UNSUPPORTED, "that row is not a message bubble")
     if row["cache_has_attachments"] or row["balloon_bundle_id"]:
@@ -239,6 +245,9 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     if LINK.search(text):
         raise Stop("unsupported", EX_UNSUPPORTED, "messages with a link are not supported yet")
 
+    cluster_map = getattr(imsg, "_group_cluster_map", None)
+    clusters = cluster_map(con) if callable(cluster_map) else {}
+    canon = clusters.get(row["chat_identifier"], row["chat_identifier"])
     ids = imsg.chat_cluster_ids(con, row["chat_identifier"])
     chats = [r[0] for r in con.execute(
         f"SELECT ROWID FROM chat WHERE chat_identifier IN ({','.join('?' * len(ids))})", ids)]
@@ -250,7 +259,7 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     guids = [row["guid"]]
     from_me = bool(row["is_from_me"])
     date, rowid = row["date"], row["ROWID"]
-    self_thread = row["chat_identifier"] in self_handles
+    self_thread = row["style"] != 43 and (row["chat_identifier"] in self_handles or canon in self_handles)
     if self_thread:
         twins = [t for t in bubbles(con, chats, "ABS(m.date - ?) < ?", "m.is_from_me DESC, m.date, m.ROWID",
                                     (date, SELF_TWIN_NS)) if norm(imsg.message_text(t)) == text]
@@ -293,7 +302,7 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     newest = newest or dict(row, date=date, is_from_me=from_me)
     return {
         "guids": guids, "chats": chats, "text": text, "from_me": from_me, "hhmm": minute, "ordinal": ordinal,
-        "chat": row["chat_identifier"], "self_thread": self_thread,
+        "chat": canon, "self_thread": self_thread,
         "newest": {"text": norm(imsg.message_text(newest)) or text, "from_me": bool(newest["is_from_me"]),
                    "hhmm": hhmm(newest["date"])},
     }
@@ -452,7 +461,7 @@ function parseLabel(d) {
 function bodyIs(body, want) {
   if (body === want) return true;
   if (!body.startsWith(want + ", ")) return false;
-  return /^(\d+ reactions?|(?!I )[^,]+ (loved|liked|disliked|laughed at|emphasized|questioned) this|(?!I )[^,]+ reacted with [^,]+)(, (\d+ reactions?|(?!I )[^,]+ (loved|liked|disliked|laughed at|emphasized|questioned) this|(?!I )[^,]+ reacted with [^,]+))*$/
+  return /^(?:\d+ reactions?(?:, (?:\d+ (?:reactions?|hearts?|thumbs? up|thumbs? down|laughs?|exclamation marks?|question marks?|stickers?)|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)))*|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)(?:, (?:\d+ reactions?|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)))*)$/
     .test(body.slice(want.length + 2));
 }
 // The transcript is one group whose child groups are the message rows, each
@@ -915,7 +924,10 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                     continue
                 label = ax.attr(sibling, "AXDescription") or ""
                 if label.startswith("Message, "):
-                    labels.append(norm(label[9:]))
+                    text = norm(label[9:])
+                    if text.startswith("Reply…, "):
+                        text = text[8:]
+                    labels.append(text)
             return bool(labels) and all(label == q["text"] or
                 (label.startswith(q["text"] + ", ") and REACTED.fullmatch(label[len(q["text"]) + 2:]))
                 for label in labels)

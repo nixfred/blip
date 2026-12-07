@@ -18,7 +18,7 @@ License v3 is included in [UNICODE-LICENSE.txt](UNICODE-LICENSE.txt).
 
 Sending still requires `tapbacks=on` and the Mac's existing Accessibility and
 Automation grants. It never requests new consent as part of a reaction. The
-existing target restrictions remain: delivered plain-text direct-message
+existing target restrictions remain: delivered plain-text 1:1 and group
 bubbles, without attachments or link/app cards. Opening Messages can briefly
 change focus on the Mac.
 

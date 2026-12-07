@@ -132,10 +132,10 @@ export function myTapback(message: TapbackTarget | null): string {
 }
 
 /** True when imsg-react would act on the bubble: a delivered text message in
- *  a 1:1, with no attachment, link or card. Everything else it refuses on the
- *  Mac, so the menu does not offer it. */
-export function canTapback(message: TapbackTarget | null, group: boolean): boolean {
-  if (!message || group) return false;
+ *  a 1:1 or group conversation, with no attachment, link or card. Everything
+ *  else it refuses on the Mac, so the menu does not offer it. */
+export function canTapback(message: TapbackTarget | null, _group = false): boolean {
+  if (!message) return false;
   if (!String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled) return false;
   if ((message.attachments ?? []).length > 0 || message.link) return false;

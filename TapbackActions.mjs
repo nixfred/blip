@@ -4042,8 +4042,8 @@ function myTapback(message) {
   }
   return "";
 }
-function canTapback(message, group) {
-  if (!message || group)
+function canTapback(message, _group = false) {
+  if (!message)
     return false;
   if (!String(message.guid || ""))
     return false;

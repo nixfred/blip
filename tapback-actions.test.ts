@@ -73,15 +73,19 @@ test("custom pending state replaces yours and waits for the exact emoji", () => 
   expect(tapbackSettled({ ...text, tapbacks:[{emoji:"👍",from_me:true}] }, customLike)).toBe(false);
 });
 
-test("offered only where imsg-react acts: a delivered text bubble in a 1:1", () => {
+test("offered only where imsg-react acts: a delivered text bubble in a 1:1 or group", () => {
   expect(canTapback(text, false)).toBe(true);
-  expect(canTapback(text, true)).toBe(false);
+  expect(canTapback(text, true)).toBe(true);
   expect(canTapback(null, false)).toBe(false);
+  expect(canTapback(null, true)).toBe(false);
   for (const over of [
     { guid: "" }, { text: "  " }, { attachments: [{ name: "a.png" }] }, { link: { url: "https://example.com" } },
     { text: "look at https://example.com" }, { text: "www.example.com" }, { retracted: true }, { audio: true },
     { pending: true }, { failed: true }, { scheduled: true },
-  ]) expect(canTapback({ ...text, ...over }, false)).toBe(false);
+  ]) {
+    expect(canTapback({ ...text, ...over }, false)).toBe(false);
+    expect(canTapback({ ...text, ...over }, true)).toBe(false);
+  }
 });
 
 test("choosing the tapback you have removes it; any other adds (and replaces)", () => {
@@ -147,6 +151,7 @@ test("the deployed QML module agrees with tapback-actions.ts", async () => {
   expect(runtime.TAPBACKS).toEqual(TAPBACKS);
   for (const conf of ["tapbacks=on", "tapbacks=off", "tapbacks=\"1\" # x"]) expect(runtime.tapbacksOn(conf)).toBe(tapbacksOn(conf));
   expect(runtime.canTapback(text, false)).toBe(true);
+  expect(runtime.canTapback(text, true)).toBe(true);
   expect(runtime.tapbackArgs("G", "love", "love")).toEqual(tapbackArgs("G", "love", "love"));
   expect(runtime.myTapback({ tapbacks: [{ emoji: "❤", from_me: true }] })).toBe("love");
   expect(runtime.tapbackFailure(1, "imsg-react: x")).toBe(tapbackFailure(1, "imsg-react: x"));

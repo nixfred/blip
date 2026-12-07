@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Outgoing tapbacks now work in group chats (including re-keyed groups).**
+  - **UI & menu (`tapback-actions.ts`, `TapbackActions.mjs`):** `canTapback()` no longer hides the right-click / `Ctrl+E` reaction strip in group conversations, keeping the existing delivered plain-text bubble checks (no attachments, links, or cards).
+  - **Mac bridge (`bridge/mac/imsg-react`):** Removed the `style == 43` refusal in `resolve()`, resolved re-keyed group (and merged DM) rows to their canonical `chat_identifier` via `imsg._group_cluster_map()` so `imsg-read.select_chat()` always opens the live conversation via `imessage:open?groupid=...` while `ordinal`, `newest`, and `stray` scan the full cluster, expanded `REACTED` / JXA `bodyIs()` to recognize multi-reaction group labels (`Latest: …` and count tallies after `N reactions`), and stripped leading `Reply…, ` in `native_emoji_picker()` context matching.
+  **Deploy:** update `bridge/mac/imsg-react` on the Mac and `tapback-actions.ts` + `TapbackActions.mjs` on Linux, then run `omarchy-restart-shell`.
 - **Tapbacks now appear reliably on link cards, live updates, attachment bubbles, and outgoing reactions.**
   - **Link-card bubbles (`BlipView.qml`):** URL-only messages (both Apple rich-link cards and Blip's fetched link previews) hide `textBubbleRow` and previously had no `TapbackPill`, leaving every reaction on a link card invisible. Wrapped `linkCard` in a non-clipped `linkCardWrap` carrying `TapbackPill` bound to `shownTapbacks` with top-margin headroom.
   - **Attachment bubbles (`BlipView.qml`):** Unified `chipRow.pillHere` (`!textBubbleRow.visible && !linkRow.visible && shownTapbacks.length > 0`) and bound all 6 `TapbackPill` sites (text, link card, picture, sticker, audio, file chip) to `bubbleRow.shownTapbacks`.
