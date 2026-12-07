@@ -3,6 +3,7 @@ import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
 import "SourceId.mjs" as SourceId
 import "TapbackActions.mjs" as TapbackActions
+import "FaceTimeActions.mjs" as FaceTimeActions
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -706,6 +707,8 @@ FocusScope {
     // a tapback that failed while you were elsewhere, or with Blip closed, is said where it was sent
     var failed = hostWidget ? hostWidget.takeTapbackFailure(String(t.chat)) : ""
     if (failed !== "") note = failed
+    var ftFailed = hostWidget ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
+    if (ftFailed !== "" && note === "") note = ftFailed
     loading = true
     composeField.text = drafts[String(t.chat)] || ""   // this conversation's unsent text
     composeField.cursorPosition = composeField.length
@@ -998,10 +1001,12 @@ FocusScope {
    *  Mirrors isAnimatedMime() in fetch.ts; keep the two in step. */
   function isAnimatedMime(m) { return String(m || "").toLowerCase() === "image/gif" }
   function linkHost(u) { var m = /^https?:\/\/([^/?#]+)/i.exec(String(u || "")); return (m ? m[1] : String(u || "")).replace(/^www\./, "").toLowerCase() }
-  /** Only http(s) ever reaches xdg-open from a card (thread.ts filters too). */
+  /** Only http(s) ever reaches xdg-open from a card (thread.ts filters too).
+   *  Incoming facetime.apple.com join links launch in Blip's standalone app window. */
   function openLink(u) {
     u = String(u || "")
     if (!/^https?:\/\//i.test(u)) return
+    if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return
     // Open, then FOCUS the default browser's window: Omarchy sets
     // focus_on_activate=false (no focus stealing), so a new tab in an existing
     // browser on another workspace is invisible — "clicking links does
@@ -2135,6 +2140,16 @@ FocusScope {
           var why = root.hostWidget.takeTapbackFailure(chat)
           if (why !== "") root.note = why
         }
+      }
+    }
+    function onFacetimeUpdated(chat, phase, ok) {
+      if (ok) {
+        if (phase === "opening" && root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat) {
+          root.requestThreadLoad(chat)
+        }
+      } else if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat) {
+        var ftWhy = root.hostWidget.takeFaceTimeFailure(chat)
+        if (ftWhy !== "") root.note = ftWhy
       }
     }
   }
@@ -3594,6 +3609,21 @@ FocusScope {
             fontFamily: root.fontFamily
           }
           PanelActionButton {
+            id: facetimeButton
+            objectName: "blipFaceTimeButton"
+            visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isSendable(root.active))
+            iconSource: root.facetimeRunning ? root.menuIcon("facetime-active") : root.menuIcon("facetime")
+            tooltipText: root.facetimeRunning
+              ? (FaceTimeActions.facetimeStatusLabel(root.facetimePhase) || "FaceTime active") + " · click to end"
+              : "Start FaceTime video call"
+            Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
+            focusable: true
+            foreground: root.foreground
+            hoverColor: root.facetimeRunning ? root.urgent : root.accent
+            fontFamily: root.fontFamily
+            onClicked: root.startOrStopFaceTime()
+          }
+          PanelActionButton {
             id: conversationActions
             objectName: "blipConversationActions"
             visible: root.inThread
@@ -3622,6 +3652,50 @@ FocusScope {
         }
 
         PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
+
+        Rectangle {
+          id: facetimeBanner
+          objectName: "blipFaceTimeBanner"
+          Layout.fillWidth: true
+          visible: root.facetimeRunning && FaceTimeActions.facetimeStatusLabel(root.facetimePhase) !== ""
+          implicitHeight: visible ? facetimeBannerRow.implicitHeight + Style.space(10) : 0
+          radius: Style.space(8)
+          color: Qt.alpha("#34D399", 0.14)
+          border.width: 1
+          border.color: Qt.alpha("#34D399", 0.35)
+          RowLayout {
+            id: facetimeBannerRow
+            anchors.fill: parent
+            anchors.leftMargin: Style.space(10)
+            anchors.rightMargin: Style.space(8)
+            spacing: Style.space(8)
+            Image {
+              source: root.menuIcon("facetime-active")
+              sourceSize: Qt.size(28, 28)
+              width: Style.space(14)
+              height: Style.space(14)
+              fillMode: Image.PreserveAspectFit
+            }
+            Text {
+              Layout.fillWidth: true
+              text: FaceTimeActions.facetimeStatusLabel(root.facetimePhase)
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+              elide: Text.ElideRight
+            }
+            PanelActionButton {
+              iconText: "✕"
+              tooltipText: "End FaceTime call"
+              Accessible.name: "End FaceTime call"
+              foreground: root.foreground
+              hoverColor: root.urgent
+              fontFamily: root.fontFamily
+              onClicked: if (root.hostWidget) root.hostWidget.stopFaceTime()
+            }
+          }
+        }
 
         Text {
           objectName: "blipToastErrorThread"
@@ -4814,6 +4888,22 @@ FocusScope {
   // drawn at once, dimmed, as pendingTapback, until a thread load shows what
   // chat.db says; a failure takes it away and is said once on the status line.
   // One at a time: the menu's row is busy until then.
+  readonly property bool facetimeOn: hostWidget ? hostWidget.facetime === true : false
+  readonly property bool facetimeRunning: hostWidget ? hostWidget.facetimeRunning === true : false
+  readonly property string facetimePhase: hostWidget ? String(hostWidget.facetimePhase || "") : ""
+  function startOrStopFaceTime() {
+    if (!hostWidget) return
+    if (root.facetimeRunning) { hostWidget.stopFaceTime(); return }
+    if (!root.facetimeOn || !FaceTimeActions.canStartFaceTime(root.active, root.online, root.isSendable(root.active))) return
+    var chat = String(root.active.chat)
+    var target = root.activeIsGroup ? ["--chat-id", String(root.active.guid)] : ["--to", chat]
+    var svc = root.sendServiceFor(chat)
+    if (svc !== "") target = target.concat(["--service", svc])
+    if (root.note.indexOf("facetime: ") === 0) root.note = ""
+    hostWidget.takeFaceTimeFailure(chat)
+    hostWidget.startFaceTime(chat, target)
+  }
+
   readonly property bool tapbacksOn: hostWidget ? hostWidget.tapbacks === true : false
   property var pendingTapback: null
   readonly property bool tapbacksBusy: (hostWidget ? hostWidget.tapbackRunning === true : false) || pendingTapback !== null

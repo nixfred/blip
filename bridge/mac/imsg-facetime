@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""imsg-facetime — create and host official FaceTime Web Links on the Mac.
+
+    imsg-facetime create                      dry run
+    imsg-facetime create --yes                create a facetime.apple.com link
+    imsg-facetime host --url-stdin            dry run (validates JSON URL on stdin)
+    imsg-facetime host --url-stdin --yes      join muted/cam-off, auto-approve guest,
+                                              stay anchored until stdin EOF or leave
+
+How it works (measured on macOS 27.2.1):
+  1. `create` drives FaceTime.app through native Accessibility:
+     NewFaceTimeCall -> CreateLinkButton -> ShareSheet.Popover -> Copy Link.
+     The clipboard is saved before and restored immediately after copying so
+     nothing on the Mac is clobbered.
+  2. `host` reads one JSON line on stdin (`{"url":"...","approveLimit":1,
+     "approveSeconds":90}`), opens the link in FaceTime.app, turns camera and
+     microphone OFF, joins the room, dismisses the one-time caller-ID notice
+     if present, restores the previous frontmost app, approves the Linux web
+     guest via FaceTime's native AX action ("Accept Join Request"), and stays
+     parked cam-off/mic-muted as a silent room anchor until stdin closes (EOF)
+     or receives `{"cmd":"leave"}`, then clicks `leaveButton` and cleans up.
+
+Why stay anchored until EOF:
+  Measured on macOS 27.2.1 (2026-12-07): if the Mac host leaves a FaceTime
+  Link room while 0 other participants are inside, Apple tears down the empty
+  web-only room ~12-15 s later and returns the web guest to the name screen.
+  Holding the room cam-off/mic-muted until the Linux FaceTime window closes
+  keeps the room alive with near-zero bandwidth.
+
+Consent & safety:
+  - Opt-in from Linux via `facetime=on` in bridge.conf (blip-shim refuses with
+    exit 78 otherwise).
+  - Over ssh, checks Automation/Accessibility consent and screen lock before
+    touching FaceTime.
+  - Strict URL validation: only `https://facetime.apple.com/join#...` is ever
+    accepted; URLs never ride process argv in `host` mode.
+  - Uses its own `~/.blip/facetime-ui.lock` so a long FaceTime call never
+    blocks Messages read-pushes or tapbacks on `messages-ui.lock`.
+
+Output: newline-delimited JSON on stdout; a reason on stderr when it fails.
+Exit: 0 done · 64 usage · 69 FaceTime unavailable / screen locked · 70 bug ·
+      75 tempfail / timeout / busy · 77 Accessibility or Automation not granted.
+"""
+import argparse
+import contextlib
+import datetime as dt
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+EX_USAGE, EX_UNAVAILABLE, EX_SOFTWARE, EX_TEMPFAIL, EX_NOPERM = 64, 69, 70, 75, 77
+
+FT_URL_RE = re.compile(r"^https://facetime\.apple\.com/join#[A-Za-z0-9=&_%+\-./]+$")
+MAX_URL_LEN = 512
+MAX_HOST_SECONDS = 4 * 3600
+DEFAULT_APPROVE_LIMIT = 1
+DEFAULT_APPROVE_SECONDS = 90
+LOCK_TIMEOUT = 15.0
+CREATE_TIMEOUT = 20.0
+JOIN_TIMEOUT = 15.0
+LOG_PATH = os.path.expanduser("~/.blip/facetime.log")
+
+
+class Stop(Exception):
+    """End the run with one JSON result and an exit code."""
+
+    def __init__(self, code: str, exit_code: int, why: str = "", **extra):
+        super().__init__(why or code)
+        self.result = {"ok": False, "code": code, **extra}
+        self.exit_code = exit_code
+        self.why = why
+
+
+def is_facetime_url(url) -> bool:
+    return isinstance(url, str) and len(url) <= MAX_URL_LEN and FT_URL_RE.fullmatch(url) is not None
+
+
+def sibling(name: str):
+    loader = importlib.machinery.SourceFileLoader(
+        f"blip_ft_{name.replace('-', '_')}", os.path.join(HERE, name)
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def read_host_request(stream) -> dict:
+    """Read one bounded JSON line from stdin without consuming EOF."""
+    raw = stream.readline(4097)
+    if not raw or len(raw) > 4096:
+        raise Stop("usage", EX_USAGE, "expected one FaceTime host JSON request line on stdin")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise Stop("usage", EX_USAGE, "invalid JSON request on stdin")
+    if not isinstance(data, dict) or not is_facetime_url(data.get("url")):
+        raise Stop("usage", EX_USAGE, "expected a valid https://facetime.apple.com/join#... url")
+    limit = data.get("approveLimit", DEFAULT_APPROVE_LIMIT)
+    secs = data.get("approveSeconds", DEFAULT_APPROVE_SECONDS)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 0 <= limit <= 5:
+        raise Stop("usage", EX_USAGE, "approveLimit must be an integer between 0 and 5")
+    if not isinstance(secs, (int, float)) or isinstance(secs, bool) or not 0 <= secs <= 600:
+        raise Stop("usage", EX_USAGE, "approveSeconds must be between 0 and 600")
+    return {"url": data["url"], "approveLimit": limit, "approveSeconds": float(secs)}
+
+
+@contextlib.contextmanager
+def facetime_ui_lock(timeout: float = LOCK_TIMEOUT):
+    """Owner-only lock separate from messages-ui.lock so active FaceTime calls
+    never block Messages read-pushes or tapbacks."""
+    folder = os.path.expanduser("~/.blip")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    parent = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = None
+    try:
+        info = os.fstat(parent)
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise PermissionError("unsafe bridge directory")
+        fd = os.open(
+            "facetime-ui.lock",
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o600,
+            dir_fd=parent,
+        )
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PermissionError("unsafe FaceTime lock")
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("another Blip FaceTime action is already running")
+                time.sleep(0.1)
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(parent)
+
+
+# -------------------------------------------------------------- Native AX
+
+class FaceTimeAX:
+    """Public macOS Accessibility + CoreGraphics wrapper for FaceTime.app."""
+
+    def __init__(self, pid: int):
+        import ctypes as C
+        self.C, self.pid, self.refs, self.keys = C, pid, [], {}
+        P, L = C.c_void_p, C.c_long
+        self.cf = C.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self.ax = C.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+
+        def bind(lib, name, result, args):
+            fn = getattr(lib, name)
+            fn.restype, fn.argtypes = result, args
+            return fn
+
+        self.cf_str = bind(self.cf, "CFStringCreateWithCString", P, [P, C.c_char_p, C.c_uint])
+        self.cf_get = bind(self.cf, "CFStringGetCString", C.c_bool, [P, C.c_char_p, L, C.c_uint])
+        self.cf_cnt = bind(self.cf, "CFArrayGetCount", L, [P])
+        self.cf_at = bind(self.cf, "CFArrayGetValueAtIndex", P, [P, L])
+        self.cf_tid = bind(self.cf, "CFGetTypeID", C.c_ulong, [P])
+        self.t_str = bind(self.cf, "CFStringGetTypeID", C.c_ulong, [])()
+        self.t_arr = bind(self.cf, "CFArrayGetTypeID", C.c_ulong, [])()
+        self.t_bool = bind(self.cf, "CFBooleanGetTypeID", C.c_ulong, [])()
+        self.t_num = bind(self.cf, "CFNumberGetTypeID", C.c_ulong, [])()
+        self.cf_bool = bind(self.cf, "CFBooleanGetValue", C.c_bool, [P])
+        self.cf_num = bind(self.cf, "CFNumberGetValue", C.c_bool, [P, C.c_int, P])
+        self.cf_rel = bind(self.cf, "CFRelease", None, [P])
+
+        self.copy_attr = bind(self.ax, "AXUIElementCopyAttributeValue", C.c_int, [P, P, C.POINTER(P)])
+        self.copy_acts = bind(self.ax, "AXUIElementCopyActionNames", C.c_int, [P, C.POINTER(P)])
+        self.perform = bind(self.ax, "AXUIElementPerformAction", C.c_int, [P, P])
+        self.ax_val = bind(self.ax, "AXValueGetValue", C.c_bool, [P, C.c_int, P])
+
+        class Point(C.Structure):
+            _fields_ = [("x", C.c_double), ("y", C.c_double)]
+
+        self.Point = Point
+        self.cg_ev = bind(self.ax, "CGEventCreate", P, [P])
+        self.cg_loc = bind(self.ax, "CGEventGetLocation", Point, [P])
+        self.cg_mouse = bind(self.ax, "CGEventCreateMouseEvent", P, [P, C.c_uint, Point, C.c_uint])
+        self.cg_post = bind(self.ax, "CGEventPost", None, [C.c_uint, P])
+
+        create = bind(self.ax, "AXUIElementCreateApplication", P, [C.c_int])
+        set_timeout = bind(self.ax, "AXUIElementSetMessagingTimeout", C.c_int, [P, C.c_float])
+        self.app = self.own(create(pid))
+        set_timeout(self.app, 0.5)
+
+    def own(self, ref):
+        if ref:
+            self.refs.append(ref)
+        return ref
+
+    def key(self, name: str):
+        if name not in self.keys:
+            self.keys[name] = self.own(self.cf_str(None, name.encode("utf-8"), 0x08000100))
+        return self.keys[name]
+
+    def decode(self, ref):
+        if not ref:
+            return None
+        tid = self.cf_tid(ref)
+        if tid == self.t_str:
+            buf = self.C.create_string_buffer(4096)
+            return buf.value.decode("utf-8", "replace") if self.cf_get(ref, buf, len(buf), 0x08000100) else None
+        if tid == self.t_arr:
+            n = min(self.cf_cnt(ref), 2048)
+            return [self.cf_at(ref, i) for i in range(n)]
+        if tid == self.t_bool:
+            return bool(self.cf_bool(ref))
+        if tid == self.t_num:
+            num = self.C.c_double()
+            return num.value if self.cf_num(ref, 13, self.C.byref(num)) else None
+        return ref
+
+    def attr(self, el, name: str):
+        out = self.C.c_void_p()
+        if not el or self.copy_attr(el, self.key(name), self.C.byref(out)) != 0 or not out.value:
+            return None
+        return self.decode(self.own(out.value))
+
+    def children(self, el) -> list:
+        ch = self.attr(el, "AXChildren")
+        return ch if isinstance(ch, list) else []
+
+    def windows(self) -> list:
+        ws = self.attr(self.app, "AXWindows")
+        return ws if isinstance(ws, list) else []
+
+    def actions(self, el) -> list:
+        out = self.C.c_void_p()
+        if not el or self.copy_acts(el, self.C.byref(out)) != 0 or not out.value:
+            return []
+        raw = self.decode(self.own(out.value))
+        if not isinstance(raw, list):
+            return []
+        return [a for a in (self.decode(x) for x in raw) if isinstance(a, str)]
+
+    def press(self, el, action: str = "AXPress") -> bool:
+        return bool(el) and self.perform(el, self.key(action)) == 0
+
+    def frame(self, el):
+        pt, sz = self.Point(), self.Point()
+        p = self.attr(el, "AXPosition")
+        s = self.attr(el, "AXSize")
+        if not p or not s:
+            return None
+        if not self.ax_val(p, 1, self.C.byref(pt)) or not self.ax_val(s, 2, self.C.byref(sz)):
+            return None
+        return (pt.x, pt.y, sz.x, sz.y)
+
+    def walk(self, root, limit: int = 2500):
+        queue, seen = [root], 0
+        while queue and seen < limit:
+            el = queue.pop(0)
+            seen += 1
+            yield el
+            queue.extend(self.children(el))
+
+    def find(self, predicate, limit: int = 2500):
+        for win in self.windows():
+            for el in self.walk(win, limit=limit):
+                if predicate(el):
+                    return el
+        return None
+
+    def find_all(self, predicate, limit: int = 2500) -> list:
+        hits = []
+        for win in self.windows():
+            for el in self.walk(win, limit=limit):
+                if predicate(el):
+                    hits.append(el)
+        return hits
+
+    def reveal_controls(self) -> None:
+        """Nudge pointer gently inside FaceTime's main window and restore it so
+        auto-hidden call controls (Waiting / End) become visible in AX."""
+        ws = self.windows()
+        if not ws:
+            return
+        fr = self.frame(ws[0])
+        if not fr or fr[2] < 40 or fr[3] < 40:
+            return
+        orig_ev = self.own(self.cg_ev(None))
+        if not orig_ev:
+            return
+        orig = self.cg_loc(orig_ev)
+        cx, cy = fr[0] + fr[2] / 2.0, fr[1] + fr[3] / 2.0
+        for dx, dy in ((0.0, 0.0), (16.0, 8.0)):
+            mv = self.own(self.cg_mouse(None, 5, self.Point(cx + dx, cy + dy), 0))
+            if mv:
+                self.cg_post(0, mv)
+            time.sleep(0.12)
+        restore = self.own(self.cg_mouse(None, 5, orig, 0))
+        if restore:
+            self.cg_post(0, restore)
+
+    def close(self):
+        for ref in reversed(self.refs):
+            self.cf_rel(ref)
+        self.refs.clear()
+
+
+# ----------------------------------------------------------- Mac helpers
+
+def facetime_pid() -> int | None:
+    try:
+        out = subprocess.run(
+            ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FaceTime"],
+            capture_output=True, text=True, timeout=2,
+        ).stdout.split()
+        return int(out[0]) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def ensure_facetime(pause=time.sleep) -> int:
+    pid = facetime_pid()
+    if pid is None:
+        r = subprocess.run(["open", "-g", "-a", "FaceTime"], capture_output=True, timeout=10)
+        if r.returncode != 0:
+            raise Stop("unavailable", EX_UNAVAILABLE, "could not launch FaceTime")
+        for _ in range(30):
+            pause(0.25)
+            pid = facetime_pid()
+            if pid is not None:
+                break
+    if pid is None:
+        raise Stop("unavailable", EX_UNAVAILABLE, "FaceTime did not start")
+    return pid
+
+
+def activate_facetime() -> None:
+    try:
+        subprocess.run(
+            ["/usr/bin/osascript", "-e", 'tell application "FaceTime" to activate'],
+            capture_output=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def quit_facetime() -> None:
+    try:
+        subprocess.run(
+            ["/usr/bin/osascript", "-e", 'tell application "FaceTime" to quit'],
+            capture_output=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def dismiss_facetime_sheets() -> None:
+    script = (
+        'tell application "System Events"\n'
+        'if frontmost of process "FaceTime" then\n'
+        'key code 53\ndelay 0.15\nkey code 53\n'
+        'end if\nend tell'
+    )
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def read_clipboard() -> bytes:
+    try:
+        return subprocess.run(["/usr/bin/pbpaste"], capture_output=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def write_clipboard(data: bytes) -> None:
+    try:
+        subprocess.run(["/usr/bin/pbcopy"], input=data, capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def check_preflight(ui, rx) -> None:
+    why = rx.system_events_consent()
+    if why:
+        raise Stop("consent", EX_NOPERM, why)
+    if ui.screen_locked():
+        raise Stop("unavailable", EX_UNAVAILABLE, ui.SCREEN_LOCKED)
+    why = ui.accessibility()
+    if why:
+        raise Stop("accessibility", EX_NOPERM, why)
+
+
+# --------------------------------------------------------------- Actions
+
+def create_link(ui, rx, ax_factory=FaceTimeAX, pause=time.sleep,
+                read_clip=read_clipboard, write_clip=write_clipboard,
+                ensure_app=ensure_facetime, dismiss=dismiss_facetime_sheets) -> dict:
+    """Create one official https://facetime.apple.com/join#... link via FaceTime.app."""
+    check_preflight(ui, rx)
+    prev = ui.frontmost()
+    orig_clip = read_clip()
+    clipboard_dirty = False
+    started = time.monotonic()
+    deadline = started + CREATE_TIMEOUT
+    pid = ensure_app()
+    ax = ax_factory(pid)
+    try:
+        # Wait for FaceTime window
+        while not ax.windows() and time.monotonic() < deadline:
+            pause(0.25)
+        if not ax.windows():
+            raise Stop("unavailable", EX_UNAVAILABLE, "FaceTime has no accessible window")
+
+        # Open New Call sheet unless CreateLinkButton is already visible
+        create_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "CreateLinkButton")
+        if not create_btn:
+            new_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "NewFaceTimeCall")
+            if not new_btn:
+                raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'New Call' button not found")
+            if not ax.press(new_btn):
+                raise Stop("ui-failed", EX_TEMPFAIL, "could not press FaceTime 'New Call' button")
+            while time.monotonic() < deadline:
+                pause(0.25)
+                create_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "CreateLinkButton")
+                if create_btn:
+                    break
+        if not create_btn:
+            raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Create Link' button did not appear")
+
+        if not ax.press(create_btn):
+            raise Stop("ui-failed", EX_TEMPFAIL, "could not press FaceTime 'Create Link' button")
+
+        # Wait for ShareSheet.Popover -> Copy Link
+        copy_btn = None
+        while time.monotonic() < deadline:
+            pause(0.3)
+            pop = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "ShareSheet.Popover")
+            if pop:
+                for el in ax.walk(pop, limit=120):
+                    if ax.attr(el, "AXRole") == "AXButton" and ax.attr(el, "AXDescription") == "Copy Link":
+                        copy_btn = el
+                        break
+            if copy_btn:
+                break
+        if not copy_btn:
+            raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Copy Link' button did not appear")
+
+        clipboard_dirty = True
+        if not ax.press(copy_btn):
+            raise Stop("ui-failed", EX_TEMPFAIL, "could not press FaceTime 'Copy Link' button")
+
+        url = ""
+        copy_deadline = min(deadline, time.monotonic() + 4.0)
+        while time.monotonic() < copy_deadline:
+            pause(0.2)
+            cand = read_clip().decode("utf-8", "replace").strip()
+            if is_facetime_url(cand) and cand.encode("utf-8") != orig_clip.strip():
+                url = cand
+                break
+            if is_facetime_url(cand):
+                url = cand
+                break
+        if not is_facetime_url(url):
+            raise Stop("no-link", EX_TEMPFAIL, "FaceTime did not copy a valid FaceTime link")
+        return {"ok": True, "url": url, "seconds": round(time.monotonic() - started, 1)}
+    finally:
+        if clipboard_dirty:
+            write_clip(orig_clip)
+        dismiss()
+        ax.close()
+        ui.restore_front(prev)
+
+
+def _toggle_off(ax, identifier: str) -> None:
+    btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == identifier)
+    if not btn:
+        return
+    val = ax.attr(btn, "AXValue")
+    if str(val) in ("1", "1.0", "True"):
+        ax.press(btn)
+
+
+def _find_accept_action(actions: list):
+    for a in actions:
+        if "Accept Join Request" in a:
+            return a
+    return None
+
+
+def _try_approve_waiting(ax) -> bool:
+    """Check FaceTime's waiting room and accept one waiting join request."""
+    for el in ax.find_all(lambda e: "wants to join" in str(ax.attr(e, "AXDescription") or "").lower()):
+        act = _find_accept_action(ax.actions(el))
+        if act and ax.press(el, act):
+            return True
+    wait_btn = ax.find(
+        lambda e: ax.attr(e, "AXRole") == "AXButton"
+        and "waiting" in str(ax.attr(e, "AXDescription") or "").lower()
+    )
+    if wait_btn:
+        ax.press(wait_btn)
+        return False  # next poll iteration sees the opened "wants to join" row
+    return False
+
+
+def _press_leave(ax, activate=activate_facetime, pause=time.sleep) -> bool:
+    btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "leaveButton")
+    if btn:
+        return ax.press(btn)
+    activate()
+    pause(0.25)
+    ax.reveal_controls()
+    pause(0.45)
+    btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "leaveButton")
+    return ax.press(btn) if btn else False
+
+
+def _stdin_command(stream, timeout: float = 0.5) -> str:
+    """Return 'eof', 'leave', or '' without blocking longer than `timeout`."""
+    try:
+        r, _, _ = select.select([stream], [], [], timeout)
+    except (OSError, ValueError):
+        return "eof"
+    if not r:
+        return ""
+    line = stream.readline(1024)
+    if not line:
+        return "eof"
+    try:
+        msg = json.loads(line)
+        if isinstance(msg, dict) and msg.get("cmd") in ("leave", "stop", "quit"):
+            return "leave"
+    except ValueError:
+        if line.strip().lower() in ("leave", "stop", "quit"):
+            return "leave"
+    return ""
+
+
+def host_link(req: dict, ui, rx, emit_event=None, stdin_stream=None,
+              ax_factory=FaceTimeAX, pause=time.sleep, open_url=None,
+              get_pid=facetime_pid, activate=activate_facetime,
+              quit_app=quit_facetime, poll_stdin=_stdin_command,
+              max_seconds: float = MAX_HOST_SECONDS) -> dict:
+    """Open `url` in FaceTime.app muted/cam-off, approve the Linux web guest,
+    and hold the room until stdin EOF/leave or `max_seconds`."""
+    check_preflight(ui, rx)
+    url = req["url"]
+    if not is_facetime_url(url):
+        raise Stop("usage", EX_USAGE, "invalid FaceTime URL")
+
+    emit_fn = emit_event or (lambda obj: print(json.dumps(obj, ensure_ascii=False), flush=True))
+    stream = sys.stdin if stdin_stream is None else stdin_stream
+    was_running = get_pid() is not None
+    prev = ui.frontmost()
+    stop_flag = [False]
+
+    def _on_signal(_sig, _frame):
+        stop_flag[0] = True
+
+    old_handlers = {}
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            old_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            pass
+
+    def _default_open(u: str) -> int:
+        return subprocess.run(["open", "-a", "FaceTime", u], capture_output=True, timeout=10).returncode
+
+    opener = open_url or _default_open
+    if opener(url) != 0:
+        raise Stop("unavailable", EX_UNAVAILABLE, "could not open FaceTime link")
+
+    join_deadline = time.monotonic() + JOIN_TIMEOUT
+    pid = None
+    while time.monotonic() < join_deadline:
+        pid = get_pid()
+        if pid is not None:
+            break
+        pause(0.25)
+    if pid is None:
+        raise Stop("unavailable", EX_UNAVAILABLE, "FaceTime process did not appear")
+
+    ax = ax_factory(pid)
+    joined = False
+    approved = 0
+    started = time.monotonic()
+    try:
+        join_btn = None
+        while time.monotonic() < join_deadline:
+            join_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "joinButton")
+            if join_btn:
+                break
+            pause(0.3)
+        if not join_btn:
+            raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Join' button did not appear")
+
+        # Always keep the Mac's camera OFF and microphone MUTED.
+        _toggle_off(ax, "toggleVideoButton")
+        _toggle_off(ax, "toggleMicMenuButton")
+        pause(0.25)
+
+        if not ax.press(join_btn):
+            raise Stop("ui-failed", EX_TEMPFAIL, "could not press FaceTime 'Join' button")
+        joined = True
+
+        # Dismiss the one-time caller-ID disclosure sheet if shown on first link use.
+        ok_deadline = time.monotonic() + 2.5
+        while time.monotonic() < ok_deadline:
+            pause(0.25)
+            ok_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "action-button--999")
+            if ok_btn:
+                ax.press(ok_btn)
+                pause(0.4)
+                break
+
+        ui.restore_front(prev)
+        emit_fn({"ok": True, "event": "joined"})
+
+        approve_limit = req["approveLimit"]
+        approve_deadline = time.monotonic() + req["approveSeconds"]
+        end_deadline = time.monotonic() + max_seconds
+        last_reveal = 0.0
+
+        while not stop_flag[0] and time.monotonic() < end_deadline:
+            if get_pid() is None:
+                break
+            cmd = poll_stdin(stream, 0.5)
+            if cmd in ("eof", "leave"):
+                break
+            if approved < approve_limit and time.monotonic() < approve_deadline:
+                if _try_approve_waiting(ax):
+                    approved += 1
+                    emit_fn({"ok": True, "event": "approved", "approved": approved})
+                    ui.restore_front(prev)
+                    continue
+                # If FaceTime auto-hid its call bar, briefly reveal it every ~3 s
+                # during the approval window so the waiting button surfaces.
+                now = time.monotonic()
+                if now - last_reveal >= 3.0:
+                    grid = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "ParticipantGridView")
+                    if grid and str(ax.attr(grid, "AXValue") or "") == "Controls hidden":
+                        last_reveal = now
+                        activate()
+                        pause(0.2)
+                        ax.reveal_controls()
+                        pause(0.4)
+                        if _try_approve_waiting(ax):
+                            approved += 1
+                            emit_fn({"ok": True, "event": "approved", "approved": approved})
+                        ui.restore_front(prev)
+
+        return {"ok": True, "event": "left", "approved": approved,
+                "seconds": round(time.monotonic() - started, 1)}
+    finally:
+        try:
+            if joined and get_pid() is not None:
+                _press_leave(ax, activate=activate, pause=pause)
+                pause(0.5)
+            if not was_running and get_pid() is not None:
+                quit_app()
+        finally:
+            ax.close()
+            ui.restore_front(prev)
+            for sig, handler in old_handlers.items():
+                try:
+                    signal.signal(sig, handler)
+                except (ValueError, OSError):
+                    pass
+
+
+def log_outcome(action: str, code: str, exit_code: int, seconds=None) -> None:
+    """Append one compact status line beside the Mac tools. Never logs URLs."""
+    try:
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 65536:
+            os.replace(LOG_PATH, LOG_PATH + ".1")
+        line = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {action} {code} exit={exit_code}"
+        if seconds is not None:
+            line += f" {seconds}s"
+        with open(LOG_PATH, "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def emit(action: str, result) -> int:
+    if isinstance(result, Stop):
+        log_outcome(action, str(result.result.get("code", "?")), result.exit_code)
+        if result.why:
+            sys.stderr.write(f"imsg-facetime: {result.why}\n")
+        print(json.dumps(result.result, ensure_ascii=False), flush=True)
+        return result.exit_code
+    tag = str(result.get("event") or result.get("result") or "ok")
+    log_outcome(action, tag, 0, result.get("seconds"))
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(
+        prog="imsg-facetime",
+        description="Create or silently host a FaceTime Web Link on the Mac. Dry run unless --yes.",
+    )
+    sub = p.add_subparsers(dest="cmd")
+    c = sub.add_parser("create", help="create a facetime.apple.com link")
+    c.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    h = sub.add_parser("host", help="join muted/cam-off, approve Linux guest, and anchor until EOF")
+    h.add_argument("--url-stdin", action="store_true", required=True, help="read one JSON line with url on stdin")
+    h.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as e:
+        return EX_USAGE if e.code else 0
+    if a.cmd not in ("create", "host"):
+        return emit("usage", Stop("usage", EX_USAGE, "choose 'create' or 'host --url-stdin'"))
+    try:
+        if a.cmd == "create":
+            if not a.yes:
+                return emit("create", {"ok": True, "result": "dry-run", "action": "create"})
+            ui = sibling("imsg-read")
+            rx = sibling("imsg-react")
+            with facetime_ui_lock():
+                return emit("create", create_link(ui, rx))
+        req = read_host_request(sys.stdin)
+        if not a.yes:
+            return emit("host", {"ok": True, "result": "dry-run", "action": "host"})
+        ui = sibling("imsg-read")
+        rx = sibling("imsg-react")
+        with facetime_ui_lock():
+            return emit("host", host_link(req, ui, rx))
+    except Stop as stop:
+        return emit(a.cmd, stop)
+    except TimeoutError as exc:
+        return emit(a.cmd, Stop("busy", EX_TEMPFAIL, str(exc)))
+    except (OSError, PermissionError) as exc:
+        return emit(a.cmd, Stop("unavailable", EX_UNAVAILABLE, str(exc)))
+    except Exception as exc:
+        return emit(a.cmd, Stop("error", EX_SOFTWARE, f"{type(exc).__name__}: {exc}"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

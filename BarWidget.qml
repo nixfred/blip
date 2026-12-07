@@ -8,6 +8,7 @@ import qs.Commons
 import qs.Ui
 import Quickshell.Hyprland
 import "BinDir.mjs" as BinDir
+import "FaceTimeActions.mjs" as FaceTimeActions
 import "ScreenLeader.mjs" as ScreenLeader
 import "TapbackActions.mjs" as TapbackActions
 
@@ -41,6 +42,8 @@ BarWidget {
 
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string facetimeLaunchScript:
+    decodeURIComponent(Qt.resolvedUrl("facetime-launch.ts").toString().replace(/^file:\/\//, ""))
   // Clock and date patterns from this widget's shell.json entry — Qt format
   // strings, exactly as Omarchy's clock takes `format`. Qt formats the list
   // with them and thread.ts formats the bubbles with the same strings, so the
@@ -66,6 +69,9 @@ BarWidget {
   /** `replies=on` in bridge.conf: Reply in the message menu sends a native reply
    *  through the Mac's imsg-reply. OFF by default, like tapbacks. */
   property bool replies: false
+  /** `facetime=on` in bridge.conf: thread header offers FaceTime Web Links
+   *  created & silently anchored via the Mac's imsg-facetime. OFF by default. */
+  property bool facetime: false
 
   // The imsg-react run lives HERE, not in the view that asked for it: the
   // popout's surface and the app window are destroyed on close, and a run
@@ -184,6 +190,122 @@ BarWidget {
     onRunningChanged: if (!running) Qt.callLater(function() { if (!replyProc.running && root.replyJob) root.finishReply(SendState.REPLY_NOT_STARTED) })
     stderr: StdioCollector { onStreamFinished: replyProc.lastErr = text }
     onExited: function(code, status) { root.finishReply(SendState.replyExitCode(code, status)) }
+  }
+
+  // FaceTime calls outlive either view, just like tapbacks and replies: closing
+  // the Blip popout or app window never tears down the active FaceTime room.
+  property string facetimeChat: ""
+  property string facetimePhase: ""
+  readonly property bool facetimeRunning: facetimeProc.running
+  property var facetimeFailures: ({})
+  signal facetimeUpdated(string chat, string phase, bool ok)
+  function startFaceTime(chat, targetArgs) {
+    if (facetimeProc.running || !root.facetime) return false
+    var c = String(chat || "")
+    if (c === "") return false
+    root.takeFaceTimeFailure(c)
+    root.facetimeChat = c
+    root.facetimePhase = "creating"
+    facetimeProc.lastErr = ""
+    facetimeProc.command = ["bun", root.facetimeLaunchScript, "--start"]
+    facetimeProc.stdinEnabled = true
+    facetimeProc.running = true
+    facetimeProc.write(JSON.stringify({ chat: c, targetArgs: targetArgs, binDir: root.binDir }) + "\n")
+    return true
+  }
+  function stopFaceTime() {
+    if (!facetimeProc.running) return
+    root.facetimePhase = "ending"
+    try {
+      facetimeProc.write("leave\n")
+      facetimeProc.stdinEnabled = false
+    } catch (e) {}
+  }
+  function openFaceTimeLink(url) {
+    var u = String(url || "").trim()
+    if (!FaceTimeActions.isFaceTimeUrl(u)) return false
+    if (facetimeOpenProc.running) facetimeOpenProc.running = false
+    facetimeOpenProc.command = ["bun", root.facetimeLaunchScript, "--open-stdin"]
+    facetimeOpenProc.stdinEnabled = true
+    facetimeOpenProc.running = true
+    facetimeOpenProc.write(u + "\n")
+    facetimeOpenProc.stdinEnabled = false
+    return true
+  }
+  function facetimeFailed(chat, text) {
+    var f = Object.assign({}, root.facetimeFailures)
+    f[chat] = text
+    root.facetimeFailures = f
+    root.facetimePhase = ""
+    root.facetimeChat = ""
+    root.facetimeUpdated(chat, "failed", false)
+  }
+  function takeFaceTimeFailure(chat) {
+    var text = root.facetimeFailures[chat]
+    if (text === undefined) return ""
+    var f = Object.assign({}, root.facetimeFailures)
+    delete f[chat]
+    root.facetimeFailures = f
+    return text
+  }
+  Process {
+    id: facetimeOpenProc
+  }
+  Process {
+    id: facetimeProc
+    property string lastErr: ""
+    property bool sawExit: false
+    property bool sawStderr: false
+    property bool pendingFail: false
+    property int exitCode: 0
+    onRunningChanged: {
+      if (running) { sawExit = false; sawStderr = false; pendingFail = false; exitCode = 0; return }
+      Qt.callLater(function() {
+        if (!facetimeProc.sawExit && !facetimeProc.running) root.facetimeFailed(root.facetimeChat, FaceTimeActions.FACETIME_NOT_STARTED)
+      })
+    }
+    stdout: SplitParser {
+      onRead: function(line) {
+        var s = String(line || "").trim()
+        if (s === "") return
+        try {
+          var ev = JSON.parse(s)
+          if (ev && typeof ev.event === "string") {
+            root.facetimePhase = ev.event === "ended" ? "" : ev.event
+            root.facetimeUpdated(root.facetimeChat, ev.event, true)
+          }
+        } catch (e) {}
+      }
+    }
+    stderr: StdioCollector {
+      onStreamFinished: {
+        facetimeProc.lastErr = text
+        facetimeProc.sawStderr = true
+        if (facetimeProc.pendingFail) {
+          facetimeProc.pendingFail = false
+          root.facetimeFailed(root.facetimeChat, FaceTimeActions.facetimeFailure(facetimeProc.exitCode, facetimeProc.lastErr))
+        }
+      }
+    }
+    onExited: function(code, status) {
+      facetimeProc.sawExit = true
+      var c = root.facetimeChat
+      if (code === 0) {
+        root.facetimePhase = ""
+        root.facetimeChat = ""
+        root.facetimeUpdated(c, "ended", true)
+      } else if (facetimeProc.sawStderr) {
+        root.facetimeFailed(c, FaceTimeActions.facetimeFailure(code, facetimeProc.lastErr))
+      } else {
+        facetimeProc.exitCode = code
+        facetimeProc.pendingFail = true
+        Qt.callLater(function() {
+          if (!facetimeProc.pendingFail) return
+          facetimeProc.pendingFail = false
+          root.facetimeFailed(c, FaceTimeActions.facetimeFailure(code, facetimeProc.lastErr))
+        })
+      }
+    }
   }
 
   // Local desktop-toast preferences outlive either view, just like tapbacks.
@@ -1313,9 +1435,10 @@ BarWidget {
       root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
+      root.facetime = FaceTimeActions.facetimeOn(t)
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.replies = false; root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1334,6 +1457,7 @@ BarWidget {
         + (root.smoothScroll ? " smooth_scroll=on" : "")
         + (root.tapbacks ? " tapbacks=on" : "")
         + (root.replies ? " replies=on" : "")
+        + (root.facetime ? " facetime=on" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {
