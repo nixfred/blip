@@ -3608,20 +3608,51 @@ FocusScope {
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
-          PanelActionButton {
+          // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
+          // which is absent on older Omarchy shells and breaks BlipView compilation).
+          Rectangle {
             id: facetimeButton
             objectName: "blipFaceTimeButton"
             visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isSendable(root.active))
-            iconSource: root.facetimeRunning ? root.menuIcon("facetime-active") : root.menuIcon("facetime")
-            tooltipText: root.facetimeRunning
-              ? (FaceTimeActions.facetimeStatusLabel(root.facetimePhase) || "FaceTime active") + " · click to end"
-              : "Start FaceTime video call"
+            readonly property real btnSize: Math.round(Math.max(Style.space(22), Style.font.icon + Style.spacing.sm * 2)) | 1
+            implicitWidth: btnSize
+            implicitHeight: btnSize
+            radius: Style.cornerRadius
+            activeFocusOnTab: visible
+            Accessible.role: Accessible.Button
             Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.facetimeRunning ? root.urgent : root.accent
-            fontFamily: root.fontFamily
-            onClicked: root.startOrStopFaceTime()
+            Keys.onReturnPressed: root.startOrStopFaceTime()
+            Keys.onEnterPressed: root.startOrStopFaceTime()
+            Keys.onSpacePressed: root.startOrStopFaceTime()
+            color: (facetimeMouse.containsMouse || activeFocus)
+              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.16)
+              : "transparent"
+            border.width: activeFocus ? 1 : 0
+            border.color: root.facetimeRunning ? root.urgent : root.accent
+            Behavior on color { ColorAnimation { duration: Style.duration(60) } }
+            Image {
+              anchors.centerIn: parent
+              width: Math.round(Style.font.icon * 1.15)
+              height: width
+              sourceSize: Qt.size(width * 2, height * 2)
+              source: root.facetimeRunning ? root.menuIcon("facetime-active") : root.menuIcon("facetime")
+              fillMode: Image.PreserveAspectFit
+              smooth: true
+            }
+            MouseArea {
+              id: facetimeMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.startOrStopFaceTime()
+            }
+            PanelToolTip {
+              visible: facetimeMouse.containsMouse
+              text: root.facetimeRunning
+                ? (FaceTimeActions.facetimeStatusLabel(root.facetimePhase) || "FaceTime active") + " · click to end"
+                : "Start FaceTime video call"
+              fontFamily: root.fontFamily
+            }
           }
           PanelActionButton {
             id: conversationActions

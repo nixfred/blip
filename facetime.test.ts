@@ -166,5 +166,7 @@ describe("QML wiring: FaceTime button, banner, and incoming link handler", () =>
     expect(view).toContain("if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return");
     expect(existsSync(new URL("./icons/facetime.svg", import.meta.url))).toBe(true);
     expect(existsSync(new URL("./icons/facetime-active.svg", import.meta.url))).toBe(true);
+    // Older Omarchy shells omit PanelActionButton.iconSource; keep BlipView portable.
+    expect(view).not.toContain("iconSource:");
   });
 });
