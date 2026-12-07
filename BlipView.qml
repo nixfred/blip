@@ -1,4 +1,5 @@
 import "EmojiText.mjs" as EmojiText
+import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
@@ -4930,6 +4931,8 @@ FocusScope {
                 font.family: root.fontFamily
                 font.pixelSize: root.fontBody
                 emojiPixelSize: root.fontEmoji
+                emojiFirst: root.emojiFirst
+                onEmojiTyped: function(emoji) { root.noteEmojiUse(emoji) }
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
@@ -5157,10 +5160,24 @@ FocusScope {
       emojiPopup.open()
     } else if (root.emojiSuggesting) emojiPopup.close()
   }
+  // ---- the emoji used lately lead the picker and the `:name` matches: the 21
+  // most recently picked, the most picked of those first (emoji-recents.ts).
+  // The list lives on the host, because this view is rebuilt on every show; a
+  // host without one (the demo shell) still gets the order for the session.
+  property var emojiRecentsLocal: []
+  readonly property bool emojiRecentsShared: !!hostWidget && typeof hostWidget.setEmojiRecents === "function"
+  readonly property var emojiRecents: emojiRecentsShared ? hostWidget.emojiRecents : emojiRecentsLocal
+  readonly property var emojiFirst: EmojiPicker.frequentEmoji(emojiRecents)
+  /** An emoji went into the draft from the picker, the matches or a `:name:`. */
+  function noteEmojiUse(emoji) {
+    var next = EmojiPicker.recordEmojiUse(root.emojiRecents, emoji)
+    if (root.emojiRecentsShared) hostWidget.setEmojiRecents(next)
+    else root.emojiRecentsLocal = next
+  }
   function insertComposerEmoji(emoji) {
     // chosen from a typed name's matches: it replaces `:name`
     if (root.emojiSuggesting) {
-      composeField.applyShortcode(emoji)
+      if (composeField.applyShortcode(emoji)) root.noteEmojiUse(emoji)
       emojiPopup.close()
       composeField.forceActiveFocus()
       return
@@ -5171,6 +5188,7 @@ FocusScope {
     if (start !== end) composeField.remove(start, end)
     composeField.insert(at, emoji)
     composeField.cursorPosition = at + emoji.length
+    root.noteEmojiUse(emoji)
     emojiPopup.close()
     composeField.forceActiveFocus()
   }
@@ -5188,7 +5206,10 @@ FocusScope {
       placed; root.width; root.height; composeSlot.width; composeSlot.height
       return composeSlot.mapToItem(root, 0, 0)
     }
-    onAboutToShow: placed++
+    // The order the emoji used lately lead in, as it stood when the popup
+    // opened: a pick must not reshuffle the grid while it closes.
+    property var first: []
+    onAboutToShow: { placed++; first = root.emojiFirst }
     x: Math.max(0, Math.min(draftCorner.x, root.width - width))
     y: Math.max(Style.space(8), draftCorner.y - height - Style.space(8))
     padding: Style.space(8)
@@ -5222,6 +5243,7 @@ FocusScope {
       palette.base: appearance.background
       palette.window: appearance.background
       palette.highlight: root.accent
+      first: emojiPopup.first
       suggesting: root.emojiSuggesting
       suggestions: composeField.shortcode ? composeField.shortcode.choices : []
       onSuggestionDismissed: composeField.dismissShortcode()

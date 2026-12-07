@@ -40,6 +40,9 @@ avatar.ts                           handle → ~/.cache/blip/avatars (imsg avata
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
                                     for 15 min, never skips it (skipping cost ~45 s per window open).
                                     The url map lives in BarWidget.avatarCache: the window is rebuilt.
+emoji-recents.ts                    the emoji picked in the composer lately: the 21 most recent, most used first, lead the
+                                    picker and the `:name` matches (rides in EmojiPicker.mjs). emoji-recents-store.ts keeps
+                                    them in ~/.local/state/blip/emoji-recents.json; EmojiRecents.qml holds them on BarWidget.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
 BarWidget.qml                       the single poller, badge, toasts, IPC.
@@ -302,7 +305,12 @@ what it is handed. Keep it that way.
   `BarWidget.draftCache` keeps them in memory only, so a shell restart drops
   them by design; do not persist them. `push-read.log` beside state.json
   records each read-push's exit code and `imsg-read`'s status line — never
-  content.
+  content. `emoji-recents.json` beside it is the one file that comes from what
+  was typed, and it is held to that: emoji and how often each was picked, in
+  order of use, at most 64. No text, no conversation, no time. Both the write
+  and the read go through `emojiRecents` (emoji-picker.ts), which keeps only
+  what `validReactionEmoji` accepts, so nothing else can be written and an
+  edited file cannot put a string in front of the picker.
 - **There is NO ssh preflight in the shim, and adding one back is a bug.**
   It cost a full ssh round trip plus a Python start on the Mac — 41 ms
   measured, on every call, ~31% of a 133 ms query — and bought only a
@@ -945,6 +953,19 @@ in a real compositor, never in QtTest); text that arrives whole (restored draft,
 draft the keyboard has just returned to offer nothing until a key is typed, so a list never
 sits under Enter unasked; and only the closing-colon KEYSTROKE converts, by comparing the text
 before and after, so undo and paste keep their colons.
+
+The emoji used lately lead both lists (Jon, 2026-12-07): `frequentEmoji` gives the 21 most
+recently picked (three rows of the picker's seven), the most picked of those first, and
+`composerEmoji` puts them ahead of the catalogue while `searchShortcodes` puts the matching ones
+ahead of the other matches. Four things to keep. A use is a pick from the popup, a pick from the
+matches, or a closing colon (`ComposerInput.emojiTyped`), never an emoji that was typed, pasted
+or restored: nothing reads the draft to count. A name typed out exactly stays first among the
+matches, so Enter still gives what was typed. The popup takes the order when it OPENS
+(`emojiPopup.first`): bound live, the grid reshuffled under the pointer as the pick that closed it
+was recorded. And the list lives on BarWidget (`emojiRecents`, `setEmojiRecents`), because the
+panel and the window are rebuilt on every show; `EmojiRecents.qml` runs one helper at a time and
+saves the whole list as it stands when the helper is free, so quick picks cannot write out of order.
+The reaction picker does not use any of this.
 
 Read-sync UI regression: `python3 scripts/test-read-ui.py` executes the shipping
 QML badge bindings and read/unread functions with synthetic data under QtTest.

@@ -51,8 +51,12 @@ TextArea {
    *  come back to: nothing is offered until a key is typed. Opening a
    *  conversation whose draft ends in `:smi` must not put a list under Enter. */
   property bool shortcodeQuiet: true
+  /** The emoji used lately, in the order they lead the matches. */
+  property var emojiFirst: []
+  /** The closing colon of a `:name:` just became this emoji. */
+  signal emojiTyped(string emoji)
   function refreshShortcode() {
-    var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition)
+    var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition, emojiFirst)
     if (found && found.start === shortcodeDismissed) found = null
     else if (!found) shortcodeDismissed = -1
     var was = shortcode
@@ -242,6 +246,7 @@ TextArea {
       remove(edit.start, edit.end)
       insert(edit.start, edit.emoji)
       cursorPosition = edit.start + edit.emoji.length
+      emojiTyped(edit.emoji)
       return
     }
     sizeEmoji()

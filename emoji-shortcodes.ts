@@ -112,13 +112,19 @@ export function shortcodeEmoji(code: string): string {
  *  Skin tones follow everything else, light to dark as the catalogue has
  *  them. A query that starts with a digit or a sign only matches from the
  *  start of a name: `:30` must not offer the half-hour clocks to someone
- *  writing a time. */
-export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT): ShortcodeChoice[] {
+ *  writing a time.
+ *  `first` is the emoji used lately, in the order the picker shows them: the
+ *  ones that match lead in that order, ahead of every other match but one. A
+ *  name typed out exactly stays on top, so Enter still gives what was typed. */
+export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT, first: readonly string[] = []): ShortcodeChoice[] {
   const q = String(query || "").toLowerCase();
   if (!validQuery(q)) return [];
+  const lead = Array.isArray(first) ? first : [];
+  const place: { [emoji: string]: number } = {};
+  for (let i = 0; i < lead.length; i++) if (place[lead[i]!] === undefined) place[lead[i]!] = i;
   const loose = q[0]! >= "a" && q[0]! <= "z";
   const list = entries();
-  const hits: { rank: number; size: number; at: number; code: string }[] = [];
+  const hits: { lead: number; rank: number; size: number; at: number; code: string }[] = [];
   for (let at = 0; at < list.length; at++) {
     const e = list[at]!;
     let best = 99;
@@ -133,9 +139,12 @@ export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT): Shortc
       else if (loose && q.length > SHORTCODE_MIN_QUERY && c.indexOf(q) > 0) rank = 5;
       if (rank < best) { best = rank; code = c; }
     }
-    if (best < 99) hits.push({ rank: best + (e.toned ? 10 : 0), size: e.toned ? 0 : code.length, at, code });
+    if (best === 99) continue;
+    const rank = best + (e.toned ? 10 : 0);
+    const used = place[e.emoji];
+    hits.push({ lead: rank <= 1 ? -1 : used === undefined ? lead.length : used, rank, size: e.toned ? 0 : code.length, at, code });
   }
-  hits.sort((a, b) => a.rank - b.rank || a.size - b.size || a.at - b.at);
+  hits.sort((a, b) => a.lead - b.lead || a.rank - b.rank || a.size - b.size || a.at - b.at);
   const max = Math.max(0, Math.min(Number(limit) | 0, hits.length));
   const out: ShortcodeChoice[] = [];
   for (let i = 0; i < max; i++) {
@@ -147,10 +156,10 @@ export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT): Shortc
 
 /** What the composer shows while a name is being typed: the token and its
  *  matches, or null when there is nothing to offer. */
-export function shortcodeSuggest(text: string, cursor: number): ShortcodeSuggest | null {
+export function shortcodeSuggest(text: string, cursor: number, first: readonly string[] = []): ShortcodeSuggest | null {
   const token = shortcodeToken(text, cursor);
   if (!token || token.query.length < SHORTCODE_MIN_QUERY) return null;
-  const choices = searchShortcodes(token.query);
+  const choices = searchShortcodes(token.query, SHORTCODE_LIMIT, first);
   if (choices.length === 0) return null;
   return { start: token.start, end: token.end, query: token.query, choices };
 }

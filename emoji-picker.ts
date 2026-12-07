@@ -1,4 +1,5 @@
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
+import { RECENTS_SHOWN, cleanRecents, frequent, recordUse, type RecentEmoji } from "./emoji-recents";
 // Rebuild the QML module: bun build emoji-picker.ts --target browser --format esm --outfile EmojiPicker.mjs
 // The composer's `:name:` shortcodes ride in the same module, so QML loads the catalogue once.
 export { SHORTCODE_MIN_QUERY, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken } from "./emoji-shortcodes";
@@ -19,6 +20,52 @@ export function searchReactionEmoji(query: string, group = "All"): ReactionChoic
   return choices;
 }
 
+
+/**
+ * The composer's list: the emoji used lately lead, in the order `frequentEmoji`
+ * gives, and the rest follow as the catalogue has them, without those. With a
+ * search or a category only the ones it matches lead. The reaction picker does
+ * not use this: a tapback is not something typed.
+ */
+export function composerEmoji(query: string, group = "All", first: readonly string[] = []): ReactionChoice[] {
+  const found = searchReactionEmoji(query, group);
+  const lead = Array.isArray(first) ? first : [];
+  if (lead.length === 0) return found;
+  const place: { [emoji: string]: number } = {};
+  for (let i = 0; i < lead.length; i++) if (place[lead[i]!] === undefined) place[lead[i]!] = i;
+  const head: (ReactionChoice | null)[] = lead.map(() => null);
+  const rest: ReactionChoice[] = [];
+  for (let i = 0; i < found.length; i++) {
+    const at = place[found[i]!.emoji];
+    if (at === undefined) rest.push(found[i]!);
+    else if (head[at] === null) head[at] = found[i]!;
+  }
+  // nothing asked for: every one of them leads, a pasted emoji the catalogue lacks too
+  const all = String(query || "").trim() === "" && group === "All";
+  const out: ReactionChoice[] = [];
+  for (let i = 0; i < head.length; i++) {
+    const e = lead[i]!;
+    if (head[i] !== null) out.push(head[i]!);
+    else if (all && place[e] === i && validReactionEmoji(e)) out.push({ emoji: e, name: EMOJI_NAMES.get(e) || "Custom emoji", kind: "emoji:" + e });
+  }
+  return out.concat(rest);
+}
+
+// ---- the emoji used lately (emoji-recents.ts), with what counts as an emoji
+export { RECENTS_SHOWN };
+/** Whatever was stored or handed over, as a list that holds only emoji. */
+export function emojiRecents(value: unknown): RecentEmoji[] {
+  return cleanRecents(value, validReactionEmoji);
+}
+/** The list after `emoji` was picked. Anything that is not an emoji changes nothing. */
+export function recordEmojiUse(recents: unknown, emoji: string): RecentEmoji[] {
+  const list = emojiRecents(recents);
+  return validReactionEmoji(emoji) ? recordUse(list, emoji) : list;
+}
+/** The emoji that lead the picker and the `:name` matches, in their order. */
+export function frequentEmoji(recents: unknown): string[] {
+  return frequent(emojiRecents(recents));
+}
 
 export function validReactionEmoji(value: string): boolean {
   if (typeof value !== "string" || value.length === 0 || value.length > 64) return false;

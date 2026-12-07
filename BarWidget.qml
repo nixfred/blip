@@ -542,6 +542,12 @@ BarWidget {
   // BlipView started empty on each SUPER+M and asked for every photo again.
   // Cache paths only, never image bytes.
   property var avatarCache: ({})
+  // The emoji picked in the composer lately, most recent first: they lead the
+  // emoji picker and the `:name` matches. Kept here for the same reason, and
+  // across restarts by EmojiRecents.qml (emoji and counts only, never text).
+  readonly property var emojiRecents: emojiRecentsStore.recents
+  function setEmojiRecents(list) { emojiRecentsStore.set(list) }
+  EmojiRecents { id: emojiRecentsStore; active: root.leader }
 
   readonly property bool hasUnread: unread > 0
 

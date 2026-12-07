@@ -14,6 +14,9 @@ Control {
   property bool busy: false
   property string currentKind: ""
   signal emojiChosen(string emoji)
+  /** The emoji used lately, in the order they lead the list (the view's
+   *  `emojiFirst`). The `:name` matches arrive already ordered by them. */
+  property var first: []
   function choose(kind) {
     if (!picker.busy && kind.indexOf("emoji:") === 0) picker.emojiChosen(kind.slice(6))
   }
@@ -142,7 +145,7 @@ Control {
         cellWidth: width / picker.columns
         cellHeight: 42
         model: picker.suggesting ? picker.suggestions
-          : EmojiPicker.searchReactionEmoji(search.text, categories.currentText || "All")
+          : EmojiPicker.composerEmoji(search.text, categories.currentText || "All", picker.first)
         currentIndex: -1
         // every new set of matches starts on the closest one
         onModelChanged: if (picker.suggesting && count > 0) { currentIndex = 0; positionViewAtBeginning() }

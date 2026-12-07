@@ -854,7 +854,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | list | `n` · *＋ new* link | start a conversation with anyone — search contacts by name, or type a number/email directly |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
-| thread | `:name:` | emoji as Slack types them: `:tada:` becomes 🎉 on the closing colon. From two letters (`:sm`) the emoji popup shows the matches above the draft: arrows move, `Tab` or `Enter` inserts, `Esc` leaves the text as typed ([details](docs/emoji-picker.md)) |
+| thread | `:name:` | emoji as Slack types them: `:tada:` becomes 🎉 on the closing colon. From two letters (`:sm`) the emoji popup shows the matches above the draft: arrows move, `Tab` or `Enter` inserts, `Esc` leaves the text as typed. The emoji you picked lately lead the popup and the matches ([details](docs/emoji-picker.md)) |
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
