@@ -83,8 +83,10 @@ TextArea {
     // a restored draft and an undo keep their colons.
     var before = shortcodeBefore
     shortcodeBefore = text
-    // one key adds or removes one character (two units for an emoji)
-    shortcodeQuiet = Math.abs(text.length - before.length) > 2
+    // One key adds or removes one character (two units for an emoji). A text
+    // assigned whole is never a key, however close in length it is to the one
+    // it replaces, and only an assignment leaves nothing to undo.
+    shortcodeQuiet = !canUndo || Math.abs(text.length - before.length) > 2
     var edit = readOnly ? null : EmojiPicker.shortcodeCompletion(before, text, cursorPosition)
     if (edit) {
       // each of these re-enters this handler, which does the rest

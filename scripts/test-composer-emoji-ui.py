@@ -327,6 +327,13 @@ Item {
       tryCompare(emojiPopup, "visible", true)
       compare(shownCode(), ":smile:")
       keyClick(Qt.Key_Escape)
+      // a saved draft one character longer than the one it replaces is still not a key
+      composeField.text = "see you there :smi"
+      composeField.text = "see you there! :smi"
+      composeField.cursorPosition = composeField.length
+      wait(50)
+      compare(emojiPopup.visible, false)
+      compare(composeField.shortcode, null)
     }
     function test_losing_the_keyboard_puts_the_matches_away_until_a_key_is_typed() {
       draft("hi :smi")
