@@ -1,4 +1,7 @@
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
+// Rebuild the QML module: bun build emoji-picker.ts --target browser --format esm --outfile EmojiPicker.mjs
+// The composer's `:name:` shortcodes ride in the same module, so QML loads the catalogue once.
+export { SHORTCODE_MIN_QUERY, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken } from "./emoji-shortcodes";
 
 export const EMOJI_GROUPS = ["All", "Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink", "Travel & Places", "Activities", "Objects", "Symbols", "Flags"];
 export interface ReactionChoice { emoji: string; name: string; kind: string }

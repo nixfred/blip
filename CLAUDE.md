@@ -899,6 +899,21 @@ select history bubbles. `ComposerInput.qml` exposes the editable accessibility
 field and draws spelling ranges supplied by `spellcheck.ts`. Draft text stays
 on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
 
+`:name:` emoji in the draft (docs/emoji-picker.md): `emoji-shortcodes.ts` is the whole policy
+(what is a name, its matches, what the closing colon replaces) and is bundled into
+`EmojiPicker.mjs` through `emoji-picker.ts`; rebuild that module after touching either.
+`ComposerInput.shortcode` is the name at the caret, and the ONE emoji popup shows its matches
+with `suggesting` set. While it does, the DRAFT keeps the keyboard: the popup has `focus: false`,
+its cells are `Qt.NoFocus`, and the draft hands the picker first refusal on its keys with
+`Keys.forwardTo` (which runs ahead of `Keys.onEscapePressed` and `Keys.onPressed`, so neither is
+edited). Three things that are easy to undo by accident: the popup's `onClosed` hands the
+keyboard back ONLY for the full picker (forcing focus after the matches close re-entered
+`emojiSuggestWanted` when the window lost the keyboard: a binding loop and no popup, found only
+in a real compositor, never in QtTest); text that arrives whole (restored draft, paste) and a
+draft the keyboard has just returned to offer nothing until a key is typed, so a list never
+sits under Enter unasked; and only the closing-colon KEYSTROKE converts, by comparing the text
+before and after, so undo and paste keep their colons.
+
 Read-sync UI regression: `python3 scripts/test-read-ui.py` executes the shipping
 QML badge bindings and read/unread functions with synthetic data under QtTest.
 `threadsJson` must remain bound to the CURRENT threads, including optimistic
