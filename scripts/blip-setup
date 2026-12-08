@@ -212,6 +212,49 @@ if ! command -v socat >/dev/null 2>&1; then
   echo "  Install it for the fast path:  pacman -S socat"
 fi
 
+# 3b. sms: links, only with sms_links=on in bridge.conf. A desktop entry makes
+# Blip the handler for sms: and smsto:, so `xdg-open sms:+15551234567` (a link
+# in a browser, a contact card, a QR code) shows that conversation. It runs
+# sms-link.ts from the installed plugin, never a copy that could go stale.
+# Without the key the entry is removed again: the key is the one switch.
+apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+sms_desktop="$apps_dir/blip-sms.desktop"
+if grep -qE '^[[:space:]]*sms_links[[:space:]]*=[[:space:]]*on[[:space:]]*$' "$conf"; then
+  plugin_dir="$HOME/.config/omarchy/plugins/nixfred.blip"
+  [[ -f "$plugin_dir/sms-link.ts" ]] || plugin_dir="$here"
+  # The path goes into an Exec= line, where quotes, $, ` and \ are syntax.
+  if [[ "$plugin_dir" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+    mkdir -p "$apps_dir"
+    {
+      echo "[Desktop Entry]"
+      echo "Type=Application"
+      echo "Name=Blip"
+      echo "Comment=Open sms: links in Blip"
+      echo "Exec=bun $plugin_dir/sms-link.ts %u"
+      echo "Terminal=false"
+      echo "NoDisplay=true"
+      echo "MimeType=x-scheme-handler/sms;x-scheme-handler/smsto;"
+    } > "$sms_desktop"
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q "$apps_dir" || true
+    fi
+    # Optional, so a failure here is a note and never the end of setup.
+    if xdg-mime default blip-sms.desktop x-scheme-handler/sms x-scheme-handler/smsto; then
+      echo "✓ sms: links open in Blip ($sms_desktop)"
+    else
+      echo "• wrote $sms_desktop, but xdg-mime could not make it the default for sms: links" >&2
+    fi
+  else
+    echo "• sms_links=on, but '$plugin_dir' cannot be written into a desktop entry — sms: links not registered" >&2
+  fi
+elif [[ -e "$sms_desktop" ]]; then
+  rm -f -- "$sms_desktop"
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$apps_dir" || true
+  fi
+  echo "• sms_links is not on — removed $sms_desktop"
+fi
+
 # The from= option for the Blip key's authorized_keys line. $1 = the address
 # this machine reached the Mac from. Over Tailscale that address is a stable
 # per-node identity, so the key is pinned to it — to BOTH of this node's

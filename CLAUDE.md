@@ -40,6 +40,7 @@ avatar.ts                           handle → ~/.cache/blip/avatars (imsg avata
                                     The url map lives in BarWidget.avatarCache: the window is rebuilt.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
+sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
 manifest.json                       plugin id nixfred.blip
@@ -226,6 +227,19 @@ what it is handed. Keep it that way.
 - **Pass `--` before message text** to `notify-send`. Two documented argv
   exceptions: a toast's preview (the daemon's API) and a link the user CLICKS
   (`xdg-open` and the browser take it as an argument; nothing else opens one).
+- **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
+  register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
+  reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
+  and refuses everything else: several recipients are never narrowed to the first, and a `;ext=` is never
+  dropped, because either would open somebody else's conversation. The `body` is dropped, not forwarded.
+  xdg-open has already put it on the launcher's argv; `qs ipc` would be a second argv, and nothing in Blip
+  prefills a field from outside. The number crosses as bare digits (`qs ipc` takes a leading "+" for a flag):
+  3 to 6 digits is a short code, anything longer gets its "+" back in `openSmsLink()`. That IPC, `smslink`,
+  is the ONE call that shows an arbitrary conversation without `automation=on`, which is exactly what
+  `notified` was built not to be (showing a conversation reads it), so it answers only with the key on and
+  gives the same answer whether or not the conversation exists. Do not widen it: no text argument, no
+  group ids, no emails, no send. A refusal toast is a fixed sentence, never the link (toast bodies are
+  persisted by Omarchy's daemon).
 - **Security codes remain ephemeral and expire after five minutes.** With
   `otp_autofill=on`, `noteCode()` hands each new code to `OtpAutofill.qml` and
   its private-pipe helper; the legacy toast/clipboard/typecode path receives
@@ -451,7 +465,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the

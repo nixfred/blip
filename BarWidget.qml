@@ -663,6 +663,29 @@ BarWidget {
     return true
   }
 
+  /** An `sms:` link the user opened (sms-link.ts, through blip-sms.desktop).
+   *  Off unless `sms_links=on`: this is the one IPC that shows ANY
+   *  conversation without automation=on, and showing one reads it. It can do
+   *  nothing else. No text comes in, nothing is sent, and the answer is the
+   *  same whether or not the conversation exists.
+   *  The launcher has already normalised the number: 3 to 6 digits is a short
+   *  code, its own chat id; anything longer is a full international number
+   *  that only lost its "+", which `qs ipc` would take for a flag. */
+  function openSmsLink(number) {
+    if (!root.smsLinks) return root.smsLinksOff
+    var digits = String(number === undefined || number === null ? "" : number)
+    if (!/^[0-9]{3,15}$/.test(digits)) return "not a phone number"
+    if (!panelLoader.item) return "no panel"
+    var chat = digits.length > 6 ? "+" + digits : digits
+    var t = null
+    for (var i = 0; i < threads.length; i++) {
+      if (String(threads[i].chat) === chat) { t = threads[i]; break }
+    }
+    panelLoader.item.open()
+    panelLoader.item.openThread(t || { chat: chat, handle: chat, name: chat })
+    return "shown"
+  }
+
   /** Newest arriving link → the share sheet on whichever surface is open. */
   function shareArrivingLink(link) {
     if (!link || !link.url) return
@@ -1582,6 +1605,8 @@ BarWidget {
     return (!isFinite(g) || g <= 0) ? 1 : Math.min(10, Math.max(0.05, g))
   }
   readonly property string automationOff: "blip: automation=off — set automation=on in ~/.config/blip/bridge.conf to allow ipc send/read"
+  property bool smsLinks: false
+  readonly property string smsLinksOff: "blip: sms_links=off — set sms_links=on in ~/.config/blip/bridge.conf to open sms: links"
   FileView {
     id: bridgeConf
     path: root.home + "/.config/blip/bridge.conf"
@@ -1593,6 +1618,7 @@ BarWidget {
       root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
+      root.smsLinks = /^\s*sms_links\s*=\s*on\s*$/mi.test(t)
       // ui_font=theme keeps Omarchy's family even where SF Pro is installed.
       root.uiFontTheme = TapbackActions.confValue(t, "ui_font").toLowerCase() === "theme"
       var sf = TapbackActions.confValue(t, "ui_font_size")
@@ -1609,7 +1635,7 @@ BarWidget {
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1631,6 +1657,7 @@ BarWidget {
         + (root.facetime ? " facetime=on" : "")
         + (root.unsend ? " unsend=on" : "")
         + (root.typing ? " typing=on" : "")
+        + (root.smsLinks ? " sms_links=on" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {
@@ -1648,6 +1675,7 @@ BarWidget {
     function toggleon(screen: string): void { root.toggleOn(screen) }
     function openon(screen: string): void { root.openOn(screen) }
     function notified(chat: string): string { return root.openNotified(chat) }
+    function smslink(number: string): string { return root.openSmsLink(number) }
     function goto(chat: string): string { if (!root.automationOn) return root.automationOff; return root.show(chat) ? "shown" : "not a conversation id" }
     function copycode(): string { if (!root.automationOn) return root.automationOff; return root.copyCode() }
     function typecode(): string { if (!root.automationOn) return root.automationOff; return root.typeCode() }

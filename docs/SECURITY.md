@@ -71,6 +71,26 @@ in `bridge.conf`, which is an opt-in, not a boundary against someone who already
 the key. It acts only with `--yes`. The text stays on stdin, is set directly on the
 reply field and never touches the clipboard. Its log holds outcome codes only.
 
+## Optional sms: links
+
+`sms_links=on` registers Blip as the handler for `sms:` and `smsto:` links and
+turns on one IPC call, `smslink`, that shows a conversation without
+`automation=on`. It is off by default because of what that call is: a way for
+any local process, and for a web page once the browser's "open this link?"
+prompt is accepted, to make Blip open a conversation of its choosing. Opening
+one marks it read, and with `push_read=thread` that reaches the Mac and the
+phone.
+
+What it cannot do is bounded in three places. `sms-link.ts` reads one phone
+number out of the link and drops everything else, the `body` included; several
+recipients, an extension, an email address or a group id open nothing. The
+number crosses to the bar as bare digits in its own argv element.
+`openSmsLink()` in `BarWidget.qml` accepts 3 to 15 digits and only shows that
+conversation: no text is placed in the field, nothing is sent, and the reply is
+the same whether or not the conversation exists. Refusals are announced with a
+fixed sentence, never the link, because the notification daemon stores toast
+bodies on disk.
+
 ## Optional tapbacks
 
 The confined key can invoke `imsg-react`, the first bridge tool that *acts*
