@@ -40,6 +40,10 @@ jobs:
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts
           python3 scripts/test-reply-ui.py
+      - name: Esc after the bubbles are rebuilt under the keyboard (synthetic QtTest)
+        run: |
+          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
+          python3 scripts/test-bubble-focus-ui.py
       - name: OTP desktop adapter (no desktop needed)
         run: |
           python3 -m py_compile otp-desktop.py

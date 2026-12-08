@@ -436,6 +436,16 @@ FocusScope {
     }
     // after the Repeater has its new rows, so the row's hasCursor change registers it
     if (keep !== "") Qt.callLater(root.restoreBubbleCursor, keep)
+    // The old rows are gone, and a bubble destroyed while its text had the
+    // keyboard never reports losing it: the flag stayed up, `editorActive`
+    // with it, and the popout's key catcher passed every key on to nothing.
+    // Esc was dead from then on. A tapback picked with the mouse did it every
+    // time (the right-click left the keyboard on that bubble, and the tapback
+    // landing is a reload), and so does a message arriving mid-selection.
+    if (bubbleFocused) {
+      bubbleFocused = false
+      Qt.callLater(function() { if (!root.editorActive) root.keysHome() })
+    }
   }
   property bool pinToBottom: false   // scroll to the newest bubble once layout settles
   property bool bubbleFocused: false // a bubble's TextEdit has focus (text selection in progress)
@@ -2722,6 +2732,14 @@ FocusScope {
   function focusDefault() {
     if (contactReview.opened) contactReview.forceActiveFocus()
     else if (inThread) composeField.forceActiveFocus()
+    else navigationFocusRequested()
+  }
+  /** The keyboard back where a conversation keeps it, after something in the
+   *  bubbles had it: the draft, or the list while the thread is only peeked
+   *  (the draft taking the keyboard is what commits a peek). */
+  function keysHome() {
+    if (contactReview.opened) return
+    if (inThread && !peeking) composeField.forceActiveFocus()
     else navigationFocusRequested()
   }
 
@@ -5038,7 +5056,16 @@ FocusScope {
     attachmentContext = null
     messageMenu.linkUrl = url
     messageMenu.keyHints = false
+    releaseBubbleKeys()
     messageMenu.popup()
+  }
+  /** A right-click is not a selection, but its press put the keyboard on the
+   *  bubble's text all the same (the text's own handlers make it the target of
+   *  every press). Hand it back BEFORE the menu opens: the menu returns the
+   *  keyboard to whatever had it, and from a bubble Esc only moves it on to the
+   *  draft, so leaving the conversation took a second press. */
+  function releaseBubbleKeys() {
+    if (bubbleFocused) keysHome()
   }
   /** Ctrl+E on the selected bubble: the same menu, under the bubble, with the
    *  tapbacks' number keys shown. Closing it hands the keys back to the draft. */
@@ -5062,6 +5089,7 @@ FocusScope {
     attachmentContext = att
     messageMenu.linkUrl = ""
     messageMenu.keyHints = false
+    releaseBubbleKeys()
     messageMenu.popup()
   }
 
