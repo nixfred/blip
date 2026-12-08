@@ -73,6 +73,8 @@ describe("typing-state pure logic", () => {
   });
 
   test("the deployed QML bundle TypingState.mjs agrees with typing-state.ts", async () => {
+    const src = readFileSync(new URL("./TypingState.mjs", import.meta.url), "utf8");
+    expect(src).not.toMatch(/\bcatch\s*\{/);
     const runtime = await import("./TypingState.mjs");
     expect(runtime.typingOn("typing=on")).toBe(true);
     expect(runtime.typingOn("tapbacks=on")).toBe(false);

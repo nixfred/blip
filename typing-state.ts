@@ -40,7 +40,7 @@ export function parseTypingLine(line: string): TypingEvent | null {
   let obj: unknown;
   try {
     obj = JSON.parse(s);
-  } catch {
+  } catch (_err) {
     return null;
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
@@ -49,13 +49,13 @@ export function parseTypingLine(line: string): TypingEvent | null {
   if (rec.type === "hb") return { type: "hb" };
   if (rec.type === "typing" && Array.isArray(rec.chats)) {
     const chats: string[] = [];
-    const seen = new Set<string>();
+    const seen: Record<string, boolean> = {};
     for (const raw of rec.chats) {
       if (typeof raw !== "string") continue;
       const cid = raw.trim();
       if (!cid || cid.length > MAX_CHAT_ID_LEN || CONTROL_RE.test(cid)) continue;
-      if (seen.has(cid)) continue;
-      seen.add(cid);
+      if (seen[cid]) continue;
+      seen[cid] = true;
       chats.push(cid);
       if (chats.length >= MAX_TYPING_CHATS) break;
     }
@@ -87,7 +87,10 @@ export function pruneExpiredTyping(state: TypingMap | null | undefined, nowMs: n
   if (!Number.isFinite(nowMs)) return cur;
   let changed = false;
   const next: TypingMap = {};
-  for (const [cid, exp] of Object.entries(cur)) {
+  const keys = Object.keys(cur);
+  for (let i = 0; i < keys.length; i++) {
+    const cid = keys[i];
+    const exp = cur[cid];
     if (typeof exp === "number" && Number.isFinite(exp) && exp > nowMs) {
       next[cid] = exp;
     } else {
@@ -128,21 +131,30 @@ export function clearChatTyping(
   aliases?: readonly string[] | null,
 ): TypingMap {
   const cur: TypingMap = state && typeof state === "object" ? state : {};
-  const drop = new Set<string>();
+  const drop: Record<string, boolean> = {};
+  let hasDrop = false;
   const primary = String(chat || "").trim();
-  if (primary) drop.add(primary);
+  if (primary) {
+    drop[primary] = true;
+    hasDrop = true;
+  }
   if (Array.isArray(aliases)) {
     for (const a of aliases) {
       const k = String(a || "").trim();
-      if (k) drop.add(k);
+      if (k) {
+        drop[k] = true;
+        hasDrop = true;
+      }
     }
   }
-  if (drop.size === 0) return cur;
+  if (!hasDrop) return cur;
   let changed = false;
   const next: TypingMap = {};
-  for (const [cid, exp] of Object.entries(cur)) {
-    if (drop.has(cid)) changed = true;
-    else next[cid] = exp;
+  const keys = Object.keys(cur);
+  for (let i = 0; i < keys.length; i++) {
+    const cid = keys[i];
+    if (drop[cid]) changed = true;
+    else next[cid] = cur[cid];
   }
   return changed ? next : cur;
 }
@@ -150,7 +162,9 @@ export function clearChatTyping(
 /** True when at least one unexpired chat is currently typing. */
 export function hasAnyTyping(state: TypingMap | null | undefined, nowMs: number): boolean {
   if (!state || typeof state !== "object" || !Number.isFinite(nowMs)) return false;
-  for (const exp of Object.values(state)) {
+  const keys = Object.keys(state);
+  for (let i = 0; i < keys.length; i++) {
+    const exp = state[keys[i]];
     if (typeof exp === "number" && exp > nowMs) return true;
   }
   return false;

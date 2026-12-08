@@ -82,8 +82,52 @@ BarWidget {
    *  OFF by default; the shim refuses the tool without the same key. */
   property bool typing: false
   property var typingState: ({})
+  property var typingBaselineTs: ({})
   property bool typingAlive: false
   property int typingFails: 0
+  function recordTypingBaseline(stateObj) {
+    var next = {}
+    var keys = Object.keys(stateObj || {})
+    if (keys.length === 0) { root.typingBaselineTs = ({}); return }
+    for (var i = 0; i < root.threads.length; i++) {
+      var t = root.threads[i]
+      var c = String(t.chat || "")
+      if (stateObj[c] !== undefined) next[c] = String(t.last_ts || "")
+      else if (Array.isArray(t.aliases)) {
+        for (var k = 0; k < t.aliases.length; k++) {
+          var a = String(t.aliases[k] || "")
+          if (stateObj[a] !== undefined) next[a] = String(t.last_ts || "")
+        }
+      }
+    }
+    root.typingBaselineTs = next
+  }
+  function clearTypingOnInbound(list) {
+    if (!TypingState.hasAnyTyping(root.typingState, Date.now())) return
+    var nextTyping = root.typingState
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i]
+      if (t.last_from_me) continue
+      var ts = String(t.last_ts || "")
+      if (ts === "") continue
+      var c = String(t.chat || "")
+      var prev = root.typingBaselineTs[c]
+      if (prev !== undefined && prev !== ts) {
+        nextTyping = TypingState.clearChatTyping(nextTyping, c, t.aliases)
+        continue
+      }
+      if (Array.isArray(t.aliases)) {
+        for (var k = 0; k < t.aliases.length; k++) {
+          var a = String(t.aliases[k] || "")
+          if (root.typingBaselineTs[a] !== undefined && root.typingBaselineTs[a] !== ts) {
+            nextTyping = TypingState.clearChatTyping(nextTyping, c, t.aliases)
+            break
+          }
+        }
+      }
+    }
+    if (nextTyping !== root.typingState) root.typingState = nextTyping
+  }
 
   // The imsg-react run lives HERE, not in the view that asked for it: the
   // popout's surface and the app window are destroyed on close, and a run
@@ -1008,25 +1052,11 @@ BarWidget {
             // Skip the assignment when nothing actually changed.
             var j = JSON.stringify(list)
             if (j !== root.threadsJson) {
-              if (TypingState.hasAnyTyping(root.typingState, Date.now())) {
-                var prevTs = {}
-                for (var pi = 0; pi < root.threads.length; pi++) {
-                  prevTs[String(root.threads[pi].chat)] = String(root.threads[pi].last_ts || "")
-                }
-                var nextTyping = root.typingState
-                for (var ni = 0; ni < list.length; ni++) {
-                  var nt = list[ni]
-                  var nc = String(nt.chat || "")
-                  if (!nt.last_from_me && String(nt.last_ts || "") !== "" && prevTs[nc] !== String(nt.last_ts || "")) {
-                    nextTyping = TypingState.clearChatTyping(nextTyping, nc, nt.aliases)
-                  }
-                }
-                if (nextTyping !== root.typingState) root.typingState = nextTyping
-              }
               root.threads = list
             }
             root.unread = root.unreadChatCount(root.threads)
             root.healthy = d.persisted !== false && root.lastError === ""
+            root.clearTypingOnInbound(list)
             // A message that carries a security code gets the code toast only:
             // its ordinary preview would put the digits into the daemon's
             // on-disk history like any other body (Astra #1).
@@ -1225,7 +1255,9 @@ BarWidget {
         if (ev.type === "ready") { root.typingAlive = true; root.typingFails = 0; return }
         if (ev.type === "hb") return
         if (ev.type === "typing") {
-          root.typingState = TypingState.applyTypingEvent(root.typingState, ev, Date.now())
+          var nextState = TypingState.applyTypingEvent(root.typingState, ev, Date.now())
+          root.typingState = nextState
+          root.recordTypingBaseline(nextState)
         }
       }
     }

@@ -29,7 +29,7 @@ function parseTypingLine(line) {
   let obj;
   try {
     obj = JSON.parse(s);
-  } catch {
+  } catch (_err) {
     return null;
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj))
@@ -41,16 +41,16 @@ function parseTypingLine(line) {
     return { type: "hb" };
   if (rec.type === "typing" && Array.isArray(rec.chats)) {
     const chats = [];
-    const seen = new Set;
+    const seen = {};
     for (const raw of rec.chats) {
       if (typeof raw !== "string")
         continue;
       const cid = raw.trim();
       if (!cid || cid.length > MAX_CHAT_ID_LEN || CONTROL_RE.test(cid))
         continue;
-      if (seen.has(cid))
+      if (seen[cid])
         continue;
-      seen.add(cid);
+      seen[cid] = true;
       chats.push(cid);
       if (chats.length >= MAX_TYPING_CHATS)
         break;
@@ -76,7 +76,10 @@ function pruneExpiredTyping(state, nowMs) {
     return cur;
   let changed = false;
   const next = {};
-  for (const [cid, exp] of Object.entries(cur)) {
+  const keys = Object.keys(cur);
+  for (let i = 0;i < keys.length; i++) {
+    const cid = keys[i];
+    const exp = cur[cid];
     if (typeof exp === "number" && Number.isFinite(exp) && exp > nowMs) {
       next[cid] = exp;
     } else {
@@ -108,33 +111,42 @@ function isChatTyping(state, chat, nowMs, aliases) {
 }
 function clearChatTyping(state, chat, aliases) {
   const cur = state && typeof state === "object" ? state : {};
-  const drop = new Set;
+  const drop = {};
+  let hasDrop = false;
   const primary = String(chat || "").trim();
-  if (primary)
-    drop.add(primary);
+  if (primary) {
+    drop[primary] = true;
+    hasDrop = true;
+  }
   if (Array.isArray(aliases)) {
     for (const a of aliases) {
       const k = String(a || "").trim();
-      if (k)
-        drop.add(k);
+      if (k) {
+        drop[k] = true;
+        hasDrop = true;
+      }
     }
   }
-  if (drop.size === 0)
+  if (!hasDrop)
     return cur;
   let changed = false;
   const next = {};
-  for (const [cid, exp] of Object.entries(cur)) {
-    if (drop.has(cid))
+  const keys = Object.keys(cur);
+  for (let i = 0;i < keys.length; i++) {
+    const cid = keys[i];
+    if (drop[cid])
       changed = true;
     else
-      next[cid] = exp;
+      next[cid] = cur[cid];
   }
   return changed ? next : cur;
 }
 function hasAnyTyping(state, nowMs) {
   if (!state || typeof state !== "object" || !Number.isFinite(nowMs))
     return false;
-  for (const exp of Object.values(state)) {
+  const keys = Object.keys(state);
+  for (let i = 0;i < keys.length; i++) {
+    const exp = state[keys[i]];
     if (typeof exp === "number" && exp > nowMs)
       return true;
   }
