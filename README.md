@@ -842,6 +842,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 
 | where | key | does |
 |---|---|---|
+| panel or window | *(opening it)* | the cursor starts on the conversation with the newest message you received, so `Enter` opens it and the arrows go from there; in the window the right pane shows it without marking it read |
 | list | `j` / `k` · `↑` / `↓` | move |
 | list | `Enter` · `1`–`9` | open thread (the first nine rows show the digit; Super+M jumps from an empty compose) |
 | list (window) | rest on a row | the right pane shows that thread, like Messages' sidebar — without marking it read; `Enter`, a click or typing commits it |

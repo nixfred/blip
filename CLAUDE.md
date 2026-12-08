@@ -39,6 +39,8 @@ avatar.ts                           handle → ~/.cache/blip/avatars (imsg avata
                                     for 15 min, never skips it (skipping cost ~45 s per window open).
                                     The url map lives in BarWidget.avatarCache: the window is rebuilt.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
+list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
+                                    RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -161,6 +163,26 @@ what it is handed. Keep it that way.
   `markThreadRead`) and `readingSurface()` in BarWidget both check it. Focus
   entering the compose field (Enter, click, typing) is the commit. Split view
   only.
+- **Opening Blip puts the cursor on the newest RECEIVED message's conversation, and holds it by
+  chat, not by index** (Jon, 2026-12-08). Enter opens it and the arrows go from there. Not the top
+  row: the list is pins, then newest activity, and your own last send is activity. The collector
+  says when each conversation last received something (`last_in_ts`: the newest inbound row in the
+  window that is neither a reaction nor scheduled; a folded conversation takes the later of its
+  rows), and `latestReceivedChat` (list-landing.ts) picks the chat; a row from `imsg chats` alone
+  has no `last_in_ts` and counts by `last_ts` when its last message was not yours. The hosts ask:
+  `Panel.open()` calls `view.land()` after `resetToList()`, the window when it becomes visible.
+  Five things to keep. The list an open starts with is the shallow one, and the deep fetch that
+  open asks for lands ~1 s later with pins and rows in front, so the view remembers `landChat` and
+  `settleLanding()` (first thing in `onThreadsChanged`) puts the INDEX back on it; an empty list
+  waits (`landWanted`). It ends at anything the reader does: `onCursorChanged` (unless
+  `landMoving`, the landing's own move), `openThread`, `startSearch`, `startNew`, and closing. It
+  never moves on to a NEWER message: in the window the cursor row is the conversation on screen
+  (peeked, so still unread), and a text from somebody else would swap the one being looked at. The
+  list's wheel clears `landScrolls` only, so a refresh still follows the chat and no longer pulls
+  the list back. And `land()` does nothing when a conversation is already open (`windowgoto`, a
+  toast: they open it before the window is visible). The window lands when it is CREATED; focusing
+  one that is already open leaves it as it was. `scripts/test-landing-ui.py` runs the shipping
+  functions and handlers.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total

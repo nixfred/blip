@@ -765,7 +765,8 @@ describe("QML safety invariants", () => {
     // so a synchronous loop would build every row it was trying not to build
     expect(grow).toContain("rowGrowth.restart()");
     // End and paging address a row by index, past what is built
-    expect(panel).toContain("onCursorChanged: if (ensureRows(cursor + 2)) cursorCatchUp.restart()");
+    const moved = panel.indexOf("  onCursorChanged: {");
+    expect(panel.slice(moved, panel.indexOf("\n  }", moved))).toContain("if (ensureRows(cursor + 2)) cursorCatchUp.restart()");
     expect(qmlFunction("ensureRows")).toContain(
       "rowBudget = Math.min(Math.max(n, rowBudget + rowBatch), unpinnedThreads.length)");
     // scrollCursorIntoView measures a row, so the new one needs a frame first

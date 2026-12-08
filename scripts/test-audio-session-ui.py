@@ -29,6 +29,7 @@ Item {
   property int rowBudget: 1
   property int rowBatch: 1
   function retryBareAvatars() {}
+  function endLanding() {}
   @SURFACE@
   property bool surfaceOpen: true
   property bool inThread: true

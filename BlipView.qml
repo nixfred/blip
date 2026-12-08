@@ -1,6 +1,7 @@
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
+import "ListLanding.mjs" as ListLanding
 import "SourceId.mjs" as SourceId
 import "TapbackActions.mjs" as TapbackActions
 import "FaceTimeActions.mjs" as FaceTimeActions
@@ -413,7 +414,11 @@ FocusScope {
   // A cursor jump (End, paging) can address a row past what is built. Pinned
   // threads sort ahead of unpinned in `threads`, so the cursor index is never
   // smaller than the row's index here — over-asking is safe.
-  onCursorChanged: if (ensureRows(cursor + 2)) cursorCatchUp.restart()
+  onCursorChanged: {
+    // the reader moved it: the landing below has nothing more to say
+    if (!landMoving) endLanding()
+    if (ensureRows(cursor + 2)) cursorCatchUp.restart()
+  }
   // The bubble the arrows have selected in a conversation (-1 = none) and the
   // delegate drawing it — registered by the row itself, like cursorRow. The
   // selection is a TARGET for actions (copy, open, reply), not a scroll state.
@@ -510,6 +515,8 @@ FocusScope {
   property string activeLastTs: ""
   property string activeActivityTs: ""
   onThreadsChanged: {
+    // the cursor an open landed stays on its conversation as the list fills in
+    settleLanding()
     // LIST view: a rebuilt Repeater collapses contentHeight for a frame and
     // StopAtBounds clamps contentY to 0 — the reader's place in a long list
     // was lost on every genuine refresh. Restore it once layout settles.
@@ -631,6 +638,62 @@ FocusScope {
     Qt.callLater(function() { threadFlick.contentY = 0 })
   }
 
+  // ---- where the cursor starts (list-landing.ts). Opening Blip puts the list
+  // cursor on the conversation the newest RECEIVED message is in, so Enter
+  // opens it and the arrows go from there (Jon, 2026-12-08). The cursor is an
+  // INDEX, and the list an open starts with is rarely the one it ends with:
+  // the deep fetch that open asks for lands a moment later with every
+  // conversation and the pins in front. So the landing remembers the CHAT and
+  // puts the cursor back on it whenever the list changes, until the reader
+  // does something of their own: moves the cursor, opens a conversation,
+  // searches. It never moves on to a NEWER message. In the window the cursor
+  // row is the conversation on screen (peeked), and a text from somebody else
+  // would swap the one being read.
+  /** An open asked for a landing and the list held nothing received yet. */
+  property bool landWanted: false
+  /** The conversation the open put the cursor on. */
+  property string landChat: ""
+  /** The landing itself is moving the cursor (not the reader). */
+  property bool landMoving: false
+  /** Bring the landed row into view. The wheel turns this off: once the
+   *  reader scrolls, a refresh must not pull the list back. */
+  property bool landScrolls: false
+  /** The host calls this when the surface opens, after resetToList(). */
+  function land() {
+    // a conversation opened on the way in (a toast, `windowgoto`) is where
+    // the reader is: the window shows it before it becomes visible
+    if (inThread && !peeking) return
+    landChat = ""
+    landWanted = true
+    landScrolls = true
+    settleLanding()
+  }
+  function endLanding() {
+    landWanted = false
+    landChat = ""
+  }
+  function settleLanding() {
+    if (!landWanted && landChat === "") return
+    var chat = landChat
+    // (a landed conversation that left the list, deleted or hidden: look again)
+    if (chat === "" || indexOfChat(chat) < 0) chat = ListLanding.latestReceivedChat(threads)
+    var i = chat === "" ? -1 : indexOfChat(chat)
+    if (i < 0) { landChat = ""; landWanted = true; return }
+    landWanted = false
+    landChat = chat
+    if (i !== cursor) {
+      landMoving = true
+      cursor = i
+      landMoving = false
+      if (splitView) peekTimer.restart()
+    }
+    if (!landScrolls) return
+    // now, and once more when the row has been laid out: resetToList() is
+    // still to put the list at its top, and a row just built has no place yet
+    scrollCursorIntoView()
+    cursorCatchUp.restart()
+  }
+
   function back() {
     root.stopAudio() // leaving the conversation stops its voice message
     clearThread()
@@ -650,6 +713,7 @@ FocusScope {
     root.stopAudio() // another conversation: the last one's voice message stops
 
     if (!t) return
+    endLanding()
     // A click or direct open must move the sidebar highlight too. Do not use
     // cursorMoved(): this is a committed open, not another delayed preview.
     peekTimer.stop()
@@ -1136,6 +1200,8 @@ FocusScope {
     if (surfaceOpen) root.retryBareAvatars()
     // Closed: drop the rows scrolling built, so the next open is cheap again.
     else rowBudget = rowBatch
+    // (and a landing nobody acted on: a closed list has no cursor to keep)
+    if (!surfaceOpen) root.endLanding()
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away).
     if (!surfaceOpen) root.stopAudio()
@@ -1435,6 +1501,7 @@ FocusScope {
 
   function startNew() {
     if (inThread && !splitView) return   // split view: the list pane is right there
+    endLanding()
     endPeek()
     exitSearch()
     threadFlick.contentY = 0   // the field sits above the rows
@@ -1562,6 +1629,7 @@ FocusScope {
 
   function startSearch() {
     if (inThread && !splitView) return
+    endLanding()
     endPeek()
     threadFlick.contentY = 0   // the field sits above the rows
     searching = true
@@ -2562,7 +2630,7 @@ FocusScope {
   // before the caller reached this line.
   function scrollCursorIntoView() {
     var row = cursorRow
-    if (!row) return
+    if (!row || threadFlick.height <= 0) return   // (a surface still opening has no viewport to measure against)
     var margin = Style.space(6)
     var top = row.mapToItem(threadFlick.contentItem, 0, 0).y
     var bottom = top + row.height
@@ -2855,6 +2923,7 @@ FocusScope {
             z: -1
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
+              root.landScrolls = false   // the reader is scrolling: a refresh must not pull the list back
               var d = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * root.touchpadMultiplier : wheel.angleDelta.y * root.wheelMultiplier
               var max = Math.max(0, threadFlick.contentHeight - threadFlick.height)
               if (wheel.pixelDelta.y === 0 && root.smoothWheel) threadGlide.by(-d)

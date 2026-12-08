@@ -65,6 +65,7 @@ Panel {
 
   function open() {
     view.resetToList()
+    view.land()        // the cursor starts on the newest received message's conversation
     controller.show()
   }
   function close() { controller.hide() }

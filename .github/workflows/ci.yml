@@ -22,6 +22,8 @@ jobs:
           python3 scripts/test-read-ui.py
       - name: Send service wiring (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-send-service-ui.py
+      - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
+        run: python3 scripts/test-landing-ui.py
       - name: Composer emoji keyboard regression
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
