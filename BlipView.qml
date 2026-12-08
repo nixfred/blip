@@ -5222,6 +5222,12 @@ FocusScope {
                 rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder)
                 topPadding: Style.spacing.inputPaddingY + Border.top(_composeBorder)
                 bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_composeBorder)
+                // While a typed `:name` shows its matches, the picker gets
+                // first refusal on the draft's keys: the arrows, Tab, Enter
+                // (so Enter picks instead of sending) and Esc. Forwarding
+                // runs ahead of every handler below, and a closed popup is
+                // not visible, so it takes nothing then.
+                Keys.forwardTo: [emojiPicker]
                 // Esc drops a bubble selection first (back to the bottom), then
                 // leaves the thread — the two-step Esc a text selection gets.
                 Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()
@@ -5420,9 +5426,32 @@ FocusScope {
   }
   function openEmojiPicker() {
     if (emojiPopup.visible) { emojiPopup.close(); return }
+    root.emojiSuggesting = false
     emojiPopup.open()
   }
+  // ---- `:name:` emoji in the draft, as Slack types them. ComposerInput finds
+  // the name at the caret and converts an exact `:name:` on its closing colon;
+  // from two letters on, the SAME popup as the smiley shows the matches while
+  // the draft keeps the keyboard.
+  /** The popup is showing a typed name's matches, not the full picker. */
+  property bool emojiSuggesting: false
+  // (the draft drops `shortcode` itself when it loses the keyboard)
+  readonly property bool emojiSuggestWanted: root.inThread && composeField.shortcode !== null
+  onEmojiSuggestWantedChanged: {
+    if (root.emojiSuggestWanted) {
+      if (emojiPopup.visible) return
+      root.emojiSuggesting = true
+      emojiPopup.open()
+    } else if (root.emojiSuggesting) emojiPopup.close()
+  }
   function insertComposerEmoji(emoji) {
+    // chosen from a typed name's matches: it replaces `:name`
+    if (root.emojiSuggesting) {
+      composeField.applyShortcode(emoji)
+      emojiPopup.close()
+      composeField.forceActiveFocus()
+      return
+    }
     var start = composeField.selectionStart
     var end = composeField.selectionEnd
     var at = start !== end ? start : composeField.cursorPosition
@@ -5437,11 +5466,33 @@ FocusScope {
     parent: root
     width: Math.min(Style.space(340), root.width - Style.space(16))
     height: Math.min(emojiPicker.implicitHeight + padding * 2, root.height - Style.space(16))
-    x: Math.max(Style.space(8), root.width - width - Style.space(18))
-    y: Math.max(Style.space(8), root.height - height - composeSlot.height - Style.space(28))
+    // One spot for both ways in, the smiley and a typed `:name`: just above
+    // the draft and flush with its left edge, where the text is being
+    // written. mapToItem is not a binding, so the sizes it depends on are
+    // named, and every opening measures again.
+    property int placed: 0
+    readonly property point draftCorner: {
+      placed; root.width; root.height; composeSlot.width; composeSlot.height
+      return composeSlot.mapToItem(root, 0, 0)
+    }
+    onAboutToShow: placed++
+    x: Math.max(0, Math.min(draftCorner.x, root.width - width))
+    y: Math.max(Style.space(8), draftCorner.y - height - Style.space(8))
     padding: Style.space(8)
-    focus: true
-    onClosed: if (root.inThread) composeField.forceActiveFocus()
+    // The full picker takes the keyboard for its search field; suggestions
+    // must not, or the name being typed would stop mid-word.
+    focus: !root.emojiSuggesting
+    onClosed: {
+      var picker = !root.emojiSuggesting
+      // matches closed by a click elsewhere: the same as Esc, the name is
+      // left alone. (Closed because the name went away: nothing to do.)
+      if (!picker && root.emojiSuggestWanted) composeField.dismissShortcode()
+      root.emojiSuggesting = false
+      // Only the full picker held the keyboard, so only it hands it back.
+      // The matches never took it: forcing it here would also re-enter
+      // emojiSuggestWanted when the window itself lost the keyboard.
+      if (picker && root.inThread) composeField.forceActiveFocus()
+    }
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle {
       color: appearance.background
@@ -5458,6 +5509,9 @@ FocusScope {
       palette.base: appearance.background
       palette.window: appearance.background
       palette.highlight: root.accent
+      suggesting: root.emojiSuggesting
+      suggestions: composeField.shortcode ? composeField.shortcode.choices : []
+      onSuggestionDismissed: composeField.dismissShortcode()
       onEmojiChosen: function(emoji) {
         root.insertComposerEmoji(emoji)
       }

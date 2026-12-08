@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Quickshell.Io
+import "EmojiPicker.mjs" as EmojiPicker
 
 TextArea {
   id: input
@@ -35,7 +36,66 @@ TextArea {
     checker.write(text)
     checker.stdinEnabled = false
   }
+  // ---- `:name:` emoji, as Slack types them. emoji-shortcodes.ts decides what
+  // is a name and what it matches; this only applies the answer to the draft.
+  /** {start, end, query, choices} while a `:name` with matches ends at the
+   *  caret, else null. The view shows `choices` in the emoji popup. */
+  property var shortcode: null
+  /** Esc on the suggestions: the name starting here is left alone until the
+   *  caret leaves it or it stops matching. */
+  property int shortcodeDismissed: -1
+  property string shortcodeBefore: ""
+  /** Text that arrived whole (a restored draft, a paste, a quoted reply) is
+   *  not a name being typed, and neither is a draft the keyboard has just
+   *  come back to: nothing is offered until a key is typed. Opening a
+   *  conversation whose draft ends in `:smi` must not put a list under Enter. */
+  property bool shortcodeQuiet: true
+  function refreshShortcode() {
+    var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition)
+    if (found && found.start === shortcodeDismissed) found = null
+    else if (!found) shortcodeDismissed = -1
+    var was = shortcode
+    // a caret blink or a reflow must not rebuild the popup's grid
+    if (found && was && found.start === was.start && found.end === was.end && found.query === was.query) return
+    if (found || was) shortcode = found
+  }
+  /** Replace the `:name` at the caret with `emoji`. False when there is none. */
+  function applyShortcode(emoji) {
+    if (!shortcode || readOnly || !emoji) return false
+    var start = shortcode.start
+    var end = shortcode.end
+    remove(start, end)
+    insert(start, emoji)
+    cursorPosition = start + emoji.length
+    return true
+  }
+  function dismissShortcode() {
+    if (!shortcode) return
+    shortcodeDismissed = shortcode.start
+    shortcode = null
+  }
+  onCursorPositionChanged: refreshShortcode()
+  onReadOnlyChanged: refreshShortcode()
+  onActiveFocusChanged: if (!activeFocus) { shortcodeQuiet = true; refreshShortcode() }
   onTextChanged: {
+    // The closing colon of an exact `:name:` becomes the emoji. Only that
+    // keystroke: the helper compares the text before and after, so a paste,
+    // a restored draft and an undo keep their colons.
+    var before = shortcodeBefore
+    shortcodeBefore = text
+    // One key adds or removes one character (two units for an emoji). A text
+    // assigned whole is never a key, however close in length it is to the one
+    // it replaces, and only an assignment leaves nothing to undo.
+    shortcodeQuiet = !canUndo || Math.abs(text.length - before.length) > 2
+    var edit = readOnly ? null : EmojiPicker.shortcodeCompletion(before, text, cursorPosition)
+    if (edit) {
+      // each of these re-enters this handler, which does the rest
+      remove(edit.start, edit.end)
+      insert(edit.start, edit.emoji)
+      cursorPosition = edit.start + edit.emoji.length
+      return
+    }
+    refreshShortcode()
     spellingRevision++
     misspelled = []
     debounce.restart()
