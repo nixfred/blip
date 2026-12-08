@@ -183,6 +183,22 @@ what it is handed. Keep it that way.
   toast: they open it before the window is visible). The window lands when it is CREATED; focusing
   one that is already open leaves it as it was. `scripts/test-landing-ui.py` runs the shipping
   functions and handlers.
+- **A popout hidden on a conversation comes back on it** (Jon, 2026-12-08: the hotkey hides, the
+  hotkey again "should put me back where I was"). The popout keeps its view while it is closed,
+  bubbles, place in the history and draft included; it was `Panel.open()` that threw them away by
+  resetting to the list. `open()` now asks `view.resumable` (a conversation open, and not a peek)
+  and calls `view.resume()` INSTEAD of `resetToList()` and `land()`. Esc out to the list first and
+  the next open is the list, landed as above. There is no time limit: hidden is hidden. Four things
+  to keep. Nothing is loaded WHILE hidden (`onThreadsChanged` and the thread loader both stop at
+  `surfaceOpen`: a conversation nobody can see must not be read), so `resume()` asks for what
+  arrived, through `pushReload()`, which keeps a reader who was up in the history where they were.
+  It asks a TURN LATER and only for the conversation still open then: a toast, `goto` and an `sms:`
+  link call the panel's `open()` and then `openThread()` for another conversation in the same
+  turn, and must not load the one they are leaving. It sets `activeLastTs` and `activeActivityTs` from
+  the list row first, or the whole list this open fetches asks for the same load a second time. And being shown is
+  being read, exactly as when the panel was never hidden: `readingSurface()` counts it again from
+  the moment it opens, bounded by `--seen`, so only what has RENDERED is marked. The window is not
+  part of this. It is destroyed on hide and built again on show, and lands instead.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total

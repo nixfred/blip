@@ -658,6 +658,41 @@ FocusScope {
   /** Bring the landed row into view. The wheel turns this off: once the
    *  reader scrolls, a refresh must not pull the list back. */
   property bool landScrolls: false
+  // ---- hidden and shown again (Jon, 2026-12-08). The popout keeps this view
+  // while it is closed, so a panel hidden on a conversation (its hotkey again,
+  // a click outside, another panel taking over) can come back on it: the
+  // bubbles, the place in the history and the draft were never dropped, it
+  // was the next open that reset to the list. Esc out to the list first, and
+  // the next open is the list again.
+  /** A conversation was open when the surface was hidden. A peek does not
+   *  count: nobody opened it. */
+  readonly property bool resumable: active !== null && !peeking
+  /** The host calls this INSTEAD of resetToList() and land() when the surface
+   *  opens on the conversation it was hidden on. */
+  function resume() {
+    contactReview.opened = false
+    // the whole list, as any open asks for: Esc goes back to it
+    if (hostWidget) hostWidget.refresh(true, false)
+    var chat = String(active.chat)
+    // What arrived while it was hidden. onThreadsChanged left the conversation
+    // alone (reloading one nobody can see would read it), so the list row may
+    // be ahead of the bubbles: note that, or the list this open fetches asks
+    // for the same load again.
+    var row = threads[indexOfChat(chat)]
+    if (row) {
+      activeLastTs = String(row.last_ts || "")
+      activeActivityTs = String(row.activity_ts || row.last_ts || "")   // (a tapback moves this one alone)
+    }
+    // A turn later, and only for the conversation still open then: a toast or
+    // an sms: link calls the host's open() and then openThread() for ANOTHER
+    // conversation in the same turn, and must not load the one it is leaving.
+    // pushReload() keeps a reader who was up in the history where they were,
+    // as it does for any message that arrives.
+    Qt.callLater(function() {
+      if (root.inThread && String(root.active.chat) === chat) root.pushReload()
+    })
+  }
+
   /** The host calls this when the surface opens, after resetToList(). */
   function land() {
     // a conversation opened on the way in (a toast, `windowgoto`) is where

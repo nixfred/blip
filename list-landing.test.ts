@@ -149,6 +149,8 @@ describe("the hosts ask for the landing", () => {
     const order = ["view.resetToList()", "view.land()", "controller.show()"].map((call) => open.indexOf(call));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // and only when there is no conversation to come back to (the harness runs this function)
+    expect(open).toContain("if (view.resumable) view.resume()\n    else { view.resetToList(); view.land() }");
   });
   test("the window: when it becomes visible", () => {
     const line = read("BlipWindow.qml").split("\n").find((l) => l.trimStart().startsWith("onVisibleChanged:"));

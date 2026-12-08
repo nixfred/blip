@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Run BlipView's shipping "where the cursor starts" code under QtTest.
+"""Run BlipView's shipping "what an open shows" code under QtTest.
 
 Opening Blip puts the list cursor on the conversation the newest received
 message is in (list-landing.ts). The cursor is an index, and the list an open
 starts with is rarely the one it ends with, so the view remembers the CHAT and
-keeps the cursor on it until the reader does something of their own.
+keeps the cursor on it until the reader does something of their own. And a
+popout hidden on a conversation comes back on that conversation instead.
 
-Everything that decides that is cut out of the real BlipView.qml and run
-against the real ListLanding.mjs: land, settleLanding, endLanding, the
-onCursorChanged, onThreadsChanged and onSurfaceOpenChanged handlers, and the
-reader's own ways of moving (moveCursor, openThread, startSearch, startNew,
-the peek). Only what they call into the rest of the view is a stand-in.
+Everything that decides that is cut out of the real files and run against the
+real ListLanding.mjs: Panel.qml's open(), and from BlipView.qml resetToList,
+land, settleLanding, endLanding, resume, pushReload, the onCursorChanged,
+onThreadsChanged and onSurfaceOpenChanged handlers, and the reader's own ways
+of moving (moveCursor, openThread, startSearch, startNew, the peek). Only what
+they call into the rest of the view is a stand-in.
 
-Requires Qt 6's qmltestrunner and the QtQuick/QtTest QML modules. An optional
-argument runs the same checks against another BlipView.qml.
+Requires Qt 6's qmltestrunner and the QtQuick/QtTest QML modules. Optional
+arguments run the same checks against another BlipView.qml and Panel.qml.
 """
 from pathlib import Path
 import os
@@ -23,26 +25,27 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("land", "endLanding", "settleLanding", "moveCursor", "cursorMoved", "activateCursor",
-             "indexOfChat", "isShowing", "openThread", "peekCursor", "endPeek", "startSearch", "startNew")
+FUNCTIONS = ("land", "endLanding", "settleLanding", "resume", "resetToList", "pushReload",
+             "moveCursor", "cursorMoved", "activateCursor", "indexOfChat", "isShowing", "openThread",
+             "peekCursor", "endPeek", "startSearch", "startNew")
 HANDLERS = ("onCursorChanged", "onThreadsChanged", "onSurfaceOpenChanged")
-PROPERTIES = ("landWanted", "landChat", "landMoving", "landScrolls")
+PROPERTIES = ("landWanted", "landChat", "landMoving", "landScrolls", "resumable")
 
 
-def harness(source):
-    def function(name):
-        start = source.index(f"  function {name}(")
-        line = source[start:source.index("\n", start)]
+def harness(source, panel):
+    def function(name, text=source):
+        start = text.index(f"  function {name}(")
+        line = text[start:text.index("\n", start)]
         if line.rstrip().endswith("}"):      # a one-line function is its line
             return line
-        return source[start:source.index("\n  }", start) + len("\n  }")]
+        return text[start:text.index("\n  }", start) + len("\n  }")]
 
     def handler(name):
         start = source.index(f"  {name}: {{")
         return source[start:source.index("\n  }", start) + len("\n  }")]
 
     def declared(name):
-        found = re.search(rf"^  property \w+ {name}: .*$", source, re.M)
+        found = re.search(rf"^  (?:readonly )?property \w+ {name}: .*$", source, re.M)
         if not found:
             sys.exit(f"BlipView.qml no longer declares {name}")
         return found.group(0)
@@ -67,6 +70,7 @@ Item {
     property var shown: []
     property int scrolls: 0
     property var loads: []
+    property int refreshes: 0
     function scrollCursorIntoView() { scrolls++ }
     function ensureRows(n) { return false }
     function showThread(t) { active = t; shown = shown.concat([String(t.chat)]) }
@@ -91,6 +95,10 @@ Item {
     property bool rendered: true
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
+    QtObject { id: hostWidget; function refresh(deep, read) { root.refreshes++ } }
+    // Panel.qml's open() talks to these two
+    readonly property Item view: root
+    QtObject { id: controller; function show() { root.surfaceOpen = true } }
     QtObject { id: searchWatch; property string lastQ: "" }
     QtObject { id: threadProc; property bool running: false }
     QtObject { id: flick; property bool stick: true }
@@ -105,6 +113,7 @@ Item {
     @STANDINS@
     @HANDLERS@
     @FUNCTIONS@
+    @PANEL@
 
     TestCase {
         name: "BlipLanding"
@@ -129,12 +138,16 @@ Item {
             list.splice(3, 0, row("X", "2026-12-08T12:07:00Z", true))
             return list
         }
-        // Panel.open() and the window becoming visible: resetToList(), then land().
-        function hostOpen() {
-            root.clearThread()
-            root.cursor = -1
-            root.land()
-            root.surfaceOpen = true
+        // The popout: Panel.qml's own open(). The window: its onVisibleChanged.
+        function hostOpen() { root.open() }
+        function windowShown() { root.land(); root.surfaceOpen = true }
+        function hide() { root.surfaceOpen = false }
+        // B gets a message while nobody is looking
+        function later() {
+            var list = rows()
+            list[2].last_ts = "2026-12-08T12:40:00Z"
+            list[2].last_in_ts = "2026-12-08T12:40:00Z"
+            return list
         }
         function init() {
             root.surfaceOpen = false
@@ -143,13 +156,21 @@ Item {
             cursorCatchUp.stop()
             root.splitView = false
             root.clearThread()
+            contactReview.opened = false
+            flick.stick = true
+            root.pushPending = false
+            root.pinToBottom = false
+            root.activeLastTs = ""
+            root.activeActivityTs = ""
             root.searching = false
             root.newMode = false
             root.threads = []
             root.cursor = -1
+            wait(0)                                   // a reload a test left for the next turn
             root.shown = []
             root.loads = []
             root.scrolls = 0
+            root.refreshes = 0
         }
 
         function test_lands_on_the_newest_received_not_the_top_row() {
@@ -300,7 +321,7 @@ Item {
         function test_the_window_shows_it_as_a_peek() {
             root.splitView = true
             root.threads = rows()
-            hostOpen()
+            windowShown()
             verify(peekTimer.running)
             tryCompare(root, "peeking", true)
             compare(root.shown, ["B"])
@@ -345,11 +366,125 @@ Item {
             wait(60)
             compare(root.scrolls, before)             // the list is not pulled back
         }
+
+        // ---- hidden on a conversation, the popout comes back on it
+        function test_hidden_on_a_conversation_it_comes_back_on_it() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()                     // in B
+            hide()
+            hostOpen()
+            compare(root.active.chat, "B")
+            compare(root.shown, ["B"])                // never dropped and shown again: the same bubbles
+            compare(root.threads[root.cursor].chat, "B")
+            compare(root.landChat, "")
+            verify(!root.landWanted)
+            compare(root.refreshes, 2)                // each open asks for the whole list
+            tryVerify(function() { return root.loads.length === 1 })   // and this one for what arrived
+            compare(root.loads, ["B"])
+            verify(root.pinToBottom)
+        }
+        function test_esc_to_the_list_first_and_the_next_open_is_the_list() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            root.clearThread()                        // what Esc does to the conversation
+            hide()
+            hostOpen()
+            compare(root.active, null)
+            compare(root.threads[root.cursor].chat, "B")   // landed, as on any open
+            compare(root.landChat, "B")
+            wait(30)
+            compare(root.loads, [])
+        }
+        function test_what_arrived_while_hidden_is_asked_for_once() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            root.activeLastTs = "2026-12-08T12:05:00Z"   // as its load left it
+            root.activeActivityTs = "2026-12-08T12:05:00Z"
+            hide()
+            root.threads = later()
+            compare(root.loads, [])                   // nothing is loaded behind a closed panel
+            hostOpen()
+            tryVerify(function() { return root.loads.length === 1 })
+            root.threads = later()                    // the whole list this open asked for arrives
+            wait(30)
+            compare(root.loads, ["B"])                // and does not ask again
+        }
+        // A tapback moves the row's activity_ts and leaves its last_ts alone.
+        function test_a_tapback_that_landed_while_hidden_is_asked_for_once() {
+            function tapped() {
+                var list = rows()
+                list[2].activity_ts = "2026-12-08T12:20:00Z"
+                return list
+            }
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            root.activeLastTs = "2026-12-08T12:05:00Z"
+            root.activeActivityTs = "2026-12-08T12:05:00Z"
+            hide()
+            root.threads = tapped()
+            compare(root.loads, [])
+            hostOpen()
+            tryVerify(function() { return root.loads.length === 1 })
+            root.threads = tapped()                   // the whole list this open asked for arrives
+            wait(30)
+            compare(root.loads, ["B"])
+        }
+        function test_a_reader_up_in_the_history_keeps_their_place() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            flick.stick = false
+            hide()
+            hostOpen()
+            wait(30)
+            compare(root.loads, [])
+            verify(root.pushPending)                  // it loads when they come back down
+            verify(!root.pinToBottom)
+        }
+        // A toast or an sms: link: BarWidget calls open() and then openThread()
+        // for the conversation it names, in one turn.
+        function test_an_open_for_another_conversation_goes_straight_there() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            hide()
+            hostOpen()
+            root.openThread(root.threads[3])
+            compare(root.active.chat, "C")
+            wait(30)
+            compare(root.loads, [])                   // the one being left is not loaded on the way
+            compare(root.shown, ["B", "C"])
+        }
+        function test_contact_review_gives_way_to_the_conversation() {
+            root.threads = rows()
+            hostOpen()
+            root.activateCursor()
+            contactReview.opened = true
+            hide()
+            hostOpen()
+            verify(!contactReview.opened)
+            compare(root.active.chat, "B")
+        }
+        function test_a_peek_is_not_something_to_come_back_to() {
+            root.splitView = true
+            root.threads = rows()
+            windowShown()
+            tryCompare(root, "peeking", true)
+            verify(!root.resumable)
+            root.activateCursor()
+            root.peeking = false                      // the draft taking the keyboard commits it
+            verify(root.resumable)
+        }
     }
 }
 '''
     properties = "\n    ".join(declared(name).strip() for name in PROPERTIES)
     code = "\n".join([handler(name) for name in HANDLERS] + [function(name) for name in FUNCTIONS])
+    opener = function("open", panel)
     # Search and the new-message picker reset fields of their own on the way
     # in (results, notes, cursors), and a branch that adds to them adds one
     # more. None of it is read here, so whatever the cut-out code assigns that
@@ -360,12 +495,14 @@ Item {
     standins = "\n    ".join(f"property var {name}" for name in sorted(assigned - known - local))
     return (template.replace("@PROPERTIES@", properties).replace("@STANDINS@", standins)
             .replace("@HANDLERS@", "\n".join(handler(name) for name in HANDLERS))
-            .replace("@FUNCTIONS@", "\n".join(function(name) for name in FUNCTIONS)))
+            .replace("@FUNCTIONS@", "\n".join(function(name) for name in FUNCTIONS))
+            .replace("@PANEL@", opener))
 
 
 def main():
     repo = Path(__file__).resolve().parents[1]
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else repo / "BlipView.qml"
+    panel = Path(sys.argv[2]) if len(sys.argv) > 2 else repo / "Panel.qml"
     runner = os.environ.get("QMLTESTRUNNER") or shutil.which("qmltestrunner")
     if not runner:
         runner = next((str(path) for path in (
@@ -376,7 +513,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="blip-landing-ui-") as directory:
         dest = Path(directory)
         shutil.copyfile(repo / "ListLanding.mjs", dest / "ListLanding.mjs")
-        (dest / "tst_landing.qml").write_text(harness(source.read_text()))
+        (dest / "tst_landing.qml").write_text(harness(source.read_text(), panel.read_text()))
         result = subprocess.run(
             [runner, "-input", directory, "-platform", "offscreen"],
             env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
