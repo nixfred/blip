@@ -90,6 +90,20 @@ reaches `osascript` on stdin, never argv. The target is named by GUID and
 resolved from `chat.db`; groups, attachments, links and cards are refused
 before Messages is touched, and success is read back from `chat.db`.
 
+## Optional undo send
+
+The confined key can invoke `imsg-unsend`. That widens `blip-dispatch`'s TOOLS
+set: one more tool the key can run. The Linux shim refuses it unless
+`unsend=on` is in `bridge.conf`. That is an opt-in, not a boundary against
+someone who already holds the key. It acts only with `--yes`, and only on a
+message you sent, inside two minutes, before Messages is touched. It reuses
+the Accessibility and Automation → System Events grants read push already
+needs and refuses (exit 77) unless that grant already exists. It does not
+raise a new consent prompt and it never writes `chat.db`. Success is the sent
+row gaining the withdrawn-parts marker. A row that does not move is a failure
+and is not retried. Groups, attachments, pictures, links and cards are refused
+before Messages is touched. The log holds outcome codes only.
+
 ## Hardening by hand
 
 - **Pin the Blip key on a LAN.** `blip-setup` pins the key (`from=`) only when

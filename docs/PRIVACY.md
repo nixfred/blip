@@ -136,8 +136,11 @@ timestamp when `chat.db` changes; the client then fetches privately.
 
 ## What Blip cannot do
 
-Edit or unsend, see typing indicators.
+Edit a message, or see typing indicators.
 Those need Apple private APIs that Blip deliberately does not use.
+Undo Send is opt-in (`unsend=on`, default off). It performs Messages' own
+action on a message you sent, and only inside two minutes. The Mac's
+`~/.blip/unsend.log` holds outcome codes only.
 Native replies are opt-in too (`replies=on`): the Mac's `~/.blip/reply.log` holds outcome codes and durations only.
 
 Tapbacks are the opt-in exception (`tapbacks=on`): they are Messages' own

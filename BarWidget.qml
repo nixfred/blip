@@ -72,6 +72,10 @@ BarWidget {
   /** `facetime=on` in bridge.conf: thread header offers FaceTime Web Links
    *  created & silently anchored via the Mac's imsg-facetime. OFF by default. */
   property bool facetime: false
+  /** `unsend=on` in bridge.conf: Undo Send in the message menu retracts one
+   *  message you sent, through the Mac's imsg-unsend. OFF by default. The shim
+   *  refuses the tool without the same key. */
+  property bool unsend: false
 
   // The imsg-react run lives HERE, not in the view that asked for it: the
   // popout's surface and the app window are destroyed on close, and a run
@@ -303,6 +307,64 @@ BarWidget {
           if (!facetimeProc.pendingFail) return
           facetimeProc.pendingFail = false
           root.facetimeFailed(c, FaceTimeActions.facetimeFailure(code, facetimeProc.lastErr))
+        })
+      }
+    }
+  }
+
+  // imsg-unsend lives here so closing the view cannot drop the run. One at a
+  // time. No message text: the argv is the guid and --yes.
+  property string unsendChat: ""
+  readonly property bool unsendRunning: unsendProc.running
+  signal unsendExited(string chat, int code, string reason)
+  function runUnsend(chat, argv) {
+    if (unsendProc.running) return false
+    root.unsendChat = String(chat)
+    unsendProc.lastErr = ""
+    unsendProc.command = argv
+    unsendProc.running = true
+    return true
+  }
+  function finishUnsend(code) {
+    var chat = root.unsendChat
+    if (chat === "") return
+    root.unsendChat = ""
+    var reason = code === 0 ? "" : TapbackActions.unsendFailure(code, unsendProc.lastErr)
+    root.unsendExited(chat, code, reason)
+  }
+  Process {
+    id: unsendProc
+    property string lastErr: ""
+    property bool sawExit: false
+    property bool sawStderr: false
+    property bool pendingFail: false
+    property int exitCode: 0
+    onRunningChanged: {
+      if (running) { sawExit = false; sawStderr = false; pendingFail = false; exitCode = 0; return }
+      Qt.callLater(function() {
+        if (!unsendProc.sawExit && !unsendProc.running) root.finishUnsend(-1)
+      })
+    }
+    stderr: StdioCollector {
+      onStreamFinished: {
+        unsendProc.lastErr = text
+        unsendProc.sawStderr = true
+        if (unsendProc.pendingFail) {
+          unsendProc.pendingFail = false
+          root.finishUnsend(unsendProc.exitCode)
+        }
+      }
+    }
+    onExited: function(code, status) {
+      unsendProc.sawExit = true
+      if (code === 0 || unsendProc.sawStderr) root.finishUnsend(code)
+      else {
+        unsendProc.exitCode = code
+        unsendProc.pendingFail = true
+        Qt.callLater(function() {
+          if (!unsendProc.pendingFail) return
+          unsendProc.pendingFail = false
+          root.finishUnsend(code)
         })
       }
     }
@@ -1436,9 +1498,10 @@ BarWidget {
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
+      root.unsend = TapbackActions.unsendOn(t)
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1458,6 +1521,7 @@ BarWidget {
         + (root.tapbacks ? " tapbacks=on" : "")
         + (root.replies ? " replies=on" : "")
         + (root.facetime ? " facetime=on" : "")
+        + (root.unsend ? " unsend=on" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {

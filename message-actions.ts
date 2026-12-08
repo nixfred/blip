@@ -36,6 +36,7 @@ export interface ReplyableMessage extends QuotableMessage {
   pending?: boolean;
   failed?: boolean;
   scheduled?: boolean;
+  ts?: string;
 }
 
 /** True when the Mac's imsg-reply would act on the bubble: plain text, or exactly
@@ -49,6 +50,24 @@ export function canReply(message: ReplyableMessage | null | undefined, group: bo
   if (files.length === 0) return text !== "" && !/:\/\/|\bwww\./i.test(text);
   const only = files[0]!;
   return files.length === 1 && text === "" && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
+}
+
+const LINK = /:\/\/|\bwww\./i;
+
+/** True when the menu may offer Undo Send. The Mac tool remains the hard gate.
+ *  Own plain text, inside two minutes of the bubble's UTC stamp, in a 1:1.
+ *  A stamp up to a minute in the future is clock skew; exactly two minutes is
+ *  too old. Pictures, links and cards stay out until their action is measured. */
+export function canUnsend(message: ReplyableMessage | null | undefined, group: boolean, now: number): boolean {
+  if (!message || group || message.from_me !== true || !String(message.guid || "")) return false;
+  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link) return false;
+  if ((message.attachments ?? []).length > 0) return false;
+  const text = String(message.text || "").replace(/\uFFFC/g, "").trim();
+  if (text === "" || LINK.test(text)) return false;
+  const ms = Date.parse(String(message.ts ?? ""));
+  if (!Number.isFinite(ms) || !Number.isFinite(now)) return false;
+  const age = now - ms;
+  return age > -60_000 && age < 120_000;
 }
 
 export interface ReplyTarget {

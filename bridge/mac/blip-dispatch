@@ -20,9 +20,10 @@ import sys
 # blip-check covers what Blip needs.
 # imsg-react changes the Mac's Messages (a tapback); the shim only calls it with
 # tapbacks=on in bridge.conf, and it acts only with --yes. imsg-reply sends a native
-# reply the same way, under replies=on. imsg-facetime creates/hosts FaceTime Links
+# reply the same way, under replies=on. imsg-unsend retracts one message you sent,
+# under unsend=on, and only with --yes. imsg-facetime creates/hosts FaceTime Links
 # under facetime=on.
-TOOLS = {"imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-facetime", "contacts", "contact-save", "blip-check"}
+TOOLS = {"imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-facetime", "contacts", "contact-save", "blip-check"}
 
 
 def refuse(msg: str) -> None:

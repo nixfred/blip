@@ -26,6 +26,23 @@ function canReply(message, group) {
   const only = files[0];
   return files.length === 1 && text === "" && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
+var LINK = /:\/\/|\bwww\./i;
+function canUnsend(message, group, now) {
+  if (!message || group || message.from_me !== true || !String(message.guid || ""))
+    return false;
+  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link)
+    return false;
+  if ((message.attachments ?? []).length > 0)
+    return false;
+  const text = String(message.text || "").replace(/\uFFFC/g, "").trim();
+  if (text === "" || LINK.test(text))
+    return false;
+  const ms = Date.parse(String(message.ts ?? ""));
+  if (!Number.isFinite(ms) || !Number.isFinite(now))
+    return false;
+  const age = now - ms;
+  return age > -60000 && age < 120000;
+}
 function replyTarget(message) {
   const attachment = (message.attachments ?? [])[0] ?? null;
   return {
@@ -85,6 +102,7 @@ export {
   attachmentActions,
   bubbleIndexByGuid,
   canReply,
+  canUnsend,
   openableMime,
   quoteText,
   quotedDraft,
