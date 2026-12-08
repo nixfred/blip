@@ -63,8 +63,12 @@ Panel {
   readonly property string seenTs: view.seenTs
   readonly property string activeLastTs: view.activeLastTs
 
+  // Hidden on a conversation (the hotkey again, a click outside, another
+  // panel), the panel comes back on it. Left at the list, it opens on the
+  // list, the cursor on the newest received message's conversation.
   function open() {
-    view.resetToList()
+    if (view.resumable) view.resume()
+    else { view.resetToList(); view.land() }
     controller.show()
   }
   function close() { controller.hide() }

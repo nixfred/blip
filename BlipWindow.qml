@@ -219,7 +219,9 @@ FloatingWindow {
     } catch (e) { /* first run */ }
     Qt.callLater(function() { win.restoring = false; win.restoreReady = true; if (win.explicitShow) win.visible = true })
   }
-  onVisibleChanged: { saveWinState(); if (visible) Qt.callLater(view.focusDefault) }
+  // (land: the cursor starts on the newest received message's conversation,
+  // which the sidebar then shows without marking it read, as any cursor row)
+  onVisibleChanged: { saveWinState(); if (visible) { view.land(); Qt.callLater(view.focusDefault) } }
   onWidthChanged: if (visible) saveWinState()
   onHeightChanged: if (visible) saveWinState()
 

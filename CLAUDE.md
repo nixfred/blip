@@ -39,6 +39,8 @@ avatar.ts                           handle → ~/.cache/blip/avatars (imsg avata
                                     for 15 min, never skips it (skipping cost ~45 s per window open).
                                     The url map lives in BarWidget.avatarCache: the window is rebuilt.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
+list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
+                                    RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
@@ -162,6 +164,42 @@ what it is handed. Keep it that way.
   `markThreadRead`) and `readingSurface()` in BarWidget both check it. Focus
   entering the compose field (Enter, click, typing) is the commit. Split view
   only.
+- **Opening Blip puts the cursor on the newest RECEIVED message's conversation, and holds it by
+  chat, not by index** (Jon, 2026-12-08). Enter opens it and the arrows go from there. Not the top
+  row: the list is pins, then newest activity, and your own last send is activity. The collector
+  says when each conversation last received something (`last_in_ts`: the newest inbound row in the
+  window that is neither a reaction nor scheduled; a folded conversation takes the later of its
+  rows), and `latestReceivedChat` (list-landing.ts) picks the chat; a row from `imsg chats` alone
+  has no `last_in_ts` and counts by `last_ts` when its last message was not yours. The hosts ask:
+  `Panel.open()` calls `view.land()` after `resetToList()`, the window when it becomes visible.
+  Five things to keep. The list an open starts with is the shallow one, and the deep fetch that
+  open asks for lands ~1 s later with pins and rows in front, so the view remembers `landChat` and
+  `settleLanding()` (first thing in `onThreadsChanged`) puts the INDEX back on it; an empty list
+  waits (`landWanted`). It ends at anything the reader does: `onCursorChanged` (unless
+  `landMoving`, the landing's own move), `openThread`, `startSearch`, `startNew`, and closing. It
+  never moves on to a NEWER message: in the window the cursor row is the conversation on screen
+  (peeked, so still unread), and a text from somebody else would swap the one being looked at. The
+  list's wheel clears `landScrolls` only, so a refresh still follows the chat and no longer pulls
+  the list back. And `land()` does nothing when a conversation is already open (`windowgoto`, a
+  toast: they open it before the window is visible). The window lands when it is CREATED; focusing
+  one that is already open leaves it as it was. `scripts/test-landing-ui.py` runs the shipping
+  functions and handlers.
+- **A popout hidden on a conversation comes back on it** (Jon, 2026-12-08: the hotkey hides, the
+  hotkey again "should put me back where I was"). The popout keeps its view while it is closed,
+  bubbles, place in the history and draft included; it was `Panel.open()` that threw them away by
+  resetting to the list. `open()` now asks `view.resumable` (a conversation open, and not a peek)
+  and calls `view.resume()` INSTEAD of `resetToList()` and `land()`. Esc out to the list first and
+  the next open is the list, landed as above. There is no time limit: hidden is hidden. Four things
+  to keep. Nothing is loaded WHILE hidden (`onThreadsChanged` and the thread loader both stop at
+  `surfaceOpen`: a conversation nobody can see must not be read), so `resume()` asks for what
+  arrived, through `pushReload()`, which keeps a reader who was up in the history where they were.
+  It asks a TURN LATER and only for the conversation still open then: a toast, `goto` and an `sms:`
+  link call the panel's `open()` and then `openThread()` for another conversation in the same
+  turn, and must not load the one they are leaving. It sets `activeLastTs` and `activeActivityTs` from
+  the list row first, or the whole list this open fetches asks for the same load a second time. And being shown is
+  being read, exactly as when the panel was never hidden: `readingSurface()` counts it again from
+  the moment it opens, bounded by `--seen`, so only what has RENDERED is marked. The window is not
+  part of this. It is destroyed on hide and built again on show, and lands instead.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total

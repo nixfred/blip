@@ -124,6 +124,10 @@ export interface Thread {
   activity_ts?: string;
   last_text: string;
   last_from_me: boolean;
+  /** When the newest message RECEIVED here arrived, if the fetched window
+   *  holds one. A reaction is not a message. Opening Blip puts the cursor on
+   *  the conversation where this is greatest (list-landing.ts). */
+  last_in_ts?: string;
   count: number;       // messages for this chat inside the fetched window
   unread: number;      // inbound newer than the global/per-thread read mark
   /** Mirrored from Messages' pinning preferences; Blip never changes it. */
@@ -823,6 +827,10 @@ export function buildThreads(
     for (const m of sorted) {
       if (m.activity_ts && m.activity_ts > activityTs) activityTs = m.activity_ts;
     }
+    let lastIn = "";
+    for (let i = sent.length - 1; i >= 0 && lastIn === ""; i--) {
+      if (sent[i]!.from_me === false && sent[i]!.tapback !== true) lastIn = sent[i]!.ts;
+    }
     const unread = unreadCounts
       ? unreadCounts[chat] ?? 0
       : sorted.filter((m) => {
@@ -840,6 +848,7 @@ export function buildThreads(
       ...(activityTs > last.ts ? { activity_ts: activityTs } : {}),
       last_text: messagePreview(last.text, last.attachments?.[0]),
       last_from_me: last.from_me,
+      ...(lastIn ? { last_in_ts: lastIn } : {}),
       count: sorted.length,
       unread,
       pinned: false,
@@ -2203,10 +2212,13 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
     const prevAct = prev.activity_ts ?? prev.last_ts;
     const nextAct = t.activity_ts ?? t.last_ts;
     const bestAct = nextAct > prevAct ? nextAct : prevAct;
+    // the newest received message of the whole conversation, whichever row it is under
+    const lastIn = (prev.last_in_ts ?? "") > (t.last_in_ts ?? "") ? prev.last_in_ts : t.last_in_ts;
     out[seen] = {
       ...newer,
       chat: canon,
       guid: prev.guid || t.guid,
+      ...(lastIn ? { last_in_ts: lastIn } : {}),
       count: prev.count + t.count,
       unread: prev.unread + t.unread,
       ...(bestAct > newer.last_ts ? { activity_ts: bestAct } : {}),
