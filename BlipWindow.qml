@@ -53,18 +53,6 @@ FloatingWindow {
   function shareLink(url) { return view.shareLink(url) }
   function pushReload() { view.pushReload() }
   function cityStatus() { return view.cityStatus() }
-  function navText(event) {
-    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-      return ""
-    if (event.key === Qt.Key_Slash && !(event.modifiers & Qt.ShiftModifier)) return "/"
-    if (event.key === Qt.Key_N) return "n"
-    var typed = event.text
-    if (typed && typed.length > 0) return typed
-    if (event.modifiers & Qt.ShiftModifier)
-      return ""
-    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) return String.fromCharCode(event.key)
-    return typed
-  }
 
   // ---- persistence: the window lives inside the shell process, so every
   // omarchy-restart-shell (every plugin deploy/update) would kill it. Remember
@@ -237,7 +225,7 @@ FloatingWindow {
         event.accepted = true
         return
       }
-      if (view.catchNavText(win.navText(event))) event.accepted = true
+      if (view.catchListKey(event.key, event.text, event.modifiers)) event.accepted = true
     }
 
     Item {
@@ -254,7 +242,7 @@ FloatingWindow {
           event.accepted = true
           return
         }
-        if (view.catchNavText(win.navText(event))) event.accepted = true
+        if (view.catchListKey(event.key, event.text, event.modifiers)) event.accepted = true
       }
 
       BlipView {
