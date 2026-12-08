@@ -120,7 +120,7 @@ Linux side. If the Mac is asleep, the widget dims and says so.
 - contact photo (from the Mac's Contacts), a group's own photo from Messages when it has one, or initials · name, preview, time
 - **pinned conversations mirrored from Messages on the Mac**, kept in the same order at the top (read-only)
 - **blue dot** that stays until you open *that* conversation — iMessage semantics, not "I glanced at the list"
-- **mark as unread** — right-click a row, or `U` in the list; DMs also click Messages' own menu on the Mac so the phone can follow
+- **mark as unread** — right-click a row, or `U` in the panel's list (`Ctrl+U` in the window's); DMs also click Messages' own menu on the Mac so the phone can follow
 - groups titled the way Messages.app titles them: the group's name, else its members
 
 </td>
@@ -843,14 +843,15 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | where | key | does |
 |---|---|---|
 | list | `j` / `k` · `↑` / `↓` | move |
-| list | `Enter` · `1`–`9` | open thread (the first nine rows show the digit; Super+M jumps from an empty compose) |
+| list | `Enter` · `1`–`9` (panel) | open the cursor row · open one of the first nine rows |
 | list (window) | rest on a row | the right pane shows that thread, like Messages' sidebar — without marking it read; `Enter`, a click or typing commits it |
+| list (window) | anything you type | starts your reply to that conversation: the draft takes the keyboard and the character, as its "Start typing to focus and reply" says. A letter or a digit is therefore text in the window, never a shortcut: `j`/`k`, `r`, `a`, `n`, `u` and `1`–`9` are the panel's |
 | window | `→` · `←` | into the compose field · back to the sidebar (from the start of the text, or an empty field) |
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
-| list | `r` | refresh |
-| list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
+| list | `r` (panel) | refresh |
+| list | `a` (panel) · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
 | list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
-| list | `n` · *＋ new* link | start a conversation with anyone — search contacts by name, or type a number/email directly |
+| list | `n` (panel) · `Ctrl+N` (window) · *＋ new* link | start a conversation with anyone — search contacts by name, or type a number/email directly |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |

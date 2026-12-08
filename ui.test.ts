@@ -296,17 +296,21 @@ describe("QML safety invariants", () => {
     expect(mark).toBeGreaterThan(success);
   });
 
-  test("app window routes n, slash, digits, and Esc through catch helpers", () => {
-    expect(window).toContain("view.catchNavText(");
+  test("app window hands every key to the view, which asks WindowKeys what it is", () => {
+    // Typing in the window's list is a reply, so the window no longer turns a
+    // key into a letter itself: n, u and the digits are text there. What a key
+    // asks for is decided in window-keys.ts, and tested there: only Ctrl held
+    // alone makes Ctrl+N and Ctrl+U, and an Alt or Super chord is never typing.
+    expect(window.split("view.catchListKey(event.key, event.text, event.modifiers)").length).toBe(3);
     expect(window).toContain("view.catchEscape()");
     expect(window).toContain("navCatcher.forceActiveFocus()");
-    expect(window).toContain("win.navText(");
-    const nav = window.slice(window.indexOf("function navText"), window.indexOf("function saveWinState"));
-    expect(nav.indexOf("var typed = event.text")).toBeLessThan(nav.indexOf("Qt.Key_1"));
-    expect(nav).toContain("Qt.ShiftModifier");
-    // Ctrl/Alt/Meta combos (e.g. Ctrl+N, Ctrl+/) must never be rewritten into list jumps
-    expect(nav.indexOf("Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier")).toBeLessThan(nav.indexOf("Qt.Key_Slash"));
-    expect(nav.indexOf("Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier")).toBeLessThan(nav.indexOf("Qt.Key_N"));
+    expect(window).not.toContain("navText");
+    expect(panel).not.toContain("catchNavText");
+    const catcher = panel.slice(panel.indexOf("function catchListKey"), panel.indexOf("function catchNavKey"));
+    expect(catcher).toContain("WindowKeys.windowListKey(key, text, modifiers)");
+    expect(catcher).toContain('if (k.action === "type") return typeReply(k.text)');
+    // the popout keeps its letters: its catcher still calls handleTextKey directly
+    expect(readFileSync(new URL("./Panel.qml", import.meta.url), "utf8")).toContain("onTextKey: function(text) { view.handleTextKey(text) }");
   });
 
   test("the conversation menu matches Messages: pin, read/unread, alerts, delete", () => {
@@ -347,18 +351,22 @@ describe("QML safety invariants", () => {
     expect(panel).not.toContain("threadHotkey");
     expect(panel).toContain('if (text >= "1" && text <= "9")');
     expect(panel).toContain("openThread(threads[i])");
-    const catcher = panel.slice(panel.indexOf("function catchNavText"), panel.indexOf("function catchEscape"));
-    expect(catcher).toContain('text >= "1" && text <= "9"');
-    // Popups, menus, share sheet, and typing u/U in a focused composer are never hijacked.
+    // The window is the exception: a digit typed there starts a reply, so its
+    // catcher never asks for a jump.
+    const catcher = panel.slice(panel.indexOf("function catchListKey"), panel.indexOf("function catchNavKey"));
+    expect(catcher).not.toContain('"1"');
+    // Popups, menus and the share sheet are never hijacked. (A bare u in a
+    // focused composer no longer needs its own guard: it is text, and
+    // windowListKey never answers "unread" for it.)
     expect(catcher).toContain("emojiPopup.visible");
     expect(catcher).toContain("messageMenu.visible");
     expect(catcher).toContain("contactMenu.visible");
     expect(catcher).toContain('shareUrl !== ""');
-    expect(catcher).toContain('(text === "u" || text === "U") && composeField.activeFocus');
-    // A queued attachment still blocks the 1-9 jump: with a draft armed the
-    // keystroke belongs to the caption, not to thread navigation.
+    // What it does ask for (search, New Message, Mark as Unread) still stands
+    // down for a draft with text or a queued attachment: with a draft armed
+    // the key belongs to the draft.
     expect(catcher).toContain("root.attachCount > 0");
-    expect(catcher).toContain("return handleTextKey(text) === true");
+    expect(catcher).toContain('return handleTextKey(k.action === "search" ? "/" : k.action === "new" ? "n" : "u") === true');
     const fn = handleTextKeySource();
     expect(fn).toContain("if (searching || newMode) return false");
   });
@@ -1422,7 +1430,7 @@ describe("type ramp", () => {
     const bubble = panel.indexOf("selectedTextColor: bubbleRow.mine");
     expect(bubble).toBeGreaterThan(-1);
     expect(panel.slice(bubble, bubble + 200)).toContain("font.pixelSize: root.fontBody\n");
-    const compose = panel.indexOf("placeholderText: root.attachCount > 0");
+    const compose = panel.indexOf("placeholderText: WindowKeys.composePlaceholder(");
     expect(compose).toBeGreaterThan(-1);
     expect(panel.slice(compose, compose + 700)).toContain("font.pixelSize: root.fontBody\n");
   });

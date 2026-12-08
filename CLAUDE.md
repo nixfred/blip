@@ -33,6 +33,8 @@ save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL 
 send-file.ts                        local file + caption → imsg-send --file-stdin --text-stdin-bytes N
                                     (caption ahead of the bytes; NO message text in argv anywhere). Resolves
                                     group guid from state; REFUSES unknown groups.
+window-keys.ts                      what a key pressed in the WINDOW's list asks for (typing is a reply; search, New Message,
+                                    Mark as Unread) and what the empty draft says → WindowKeys.mjs.
 avatar.ts                           handle → ~/.cache/blip/avatars (imsg avatar; JPEG/PNG magic
                                     checked; .none negative marker; 7-day TTL). `--batch`: handles on
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
@@ -186,6 +188,31 @@ what it is handed. Keep it that way.
 - **Dedupe the self-thread before counting.** A message you send yourself lands
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
+- **In the window, a key typed in the list is a reply** (Jon, 2026-12-08). The window shows the cursor
+  row's conversation beside the list, so typing there answers it: the draft takes the keyboard and the
+  character, and its placeholder says so ("Start typing to focus and reply"). `window-keys.ts` decides
+  what a key is (rebuild `WindowKeys.mjs` after touching it); BlipWindow's two handlers hand
+  `event.key`, `event.text` and `event.modifiers` to `view.catchListKey`. That leaves no bare-letter
+  shortcuts in the window: "no", "u up?" and "5 min" are replies. New Message is `Ctrl+N` and Mark as
+  Unread `Ctrl+U` there, `/` still searches, and the digits do nothing (`Ctrl+1` to `Ctrl+9` are the
+  pins). The popout keeps its single letters (`handleTextKey`, from the PanelKeyCatcher): its list
+  shows no conversation to answer. Six things to keep. `typeReply` first lands a peek that is still
+  pending (`peekTimer.running`): the cursor row is who the key answers, and for 250 ms after an arrow
+  press the PREVIOUS conversation is still on screen, so without it Down, "hey", Enter goes to the
+  wrong person. The character goes in with `insert` at the caret, as a paste does, after
+  `forceActiveFocus()`; never `Keys.forwardTo` the field, which runs ahead of every handler and would
+  hand it the list's Enter to send. The focus is what commits the peek (the field's own
+  `onActiveFocusChanged`), so the first key marks the conversation read on the same terms as clicking
+  into the draft: once it has rendered. `replyByTyping` is both the gate and the hint's condition,
+  so the hint is on screen exactly when a key would land: not offline, not a conversation that cannot
+  be sent to, not under a menu or a share sheet, not with a bubble selected, and "iMessage" again
+  once the draft has the keyboard. The two Ctrl chords are matched by KEY CODE with exactly Ctrl held
+  (a shortcut the compositor passes on arrives with no text); every other Ctrl, Alt or Super chord
+  does nothing here, as before. They are deliberately not `Shortcut`s: those fire while a draft is
+  being typed, and `Ctrl+U` would then leave the conversation. They reach the handlers only because a
+  text field ignores Ctrl+letter, and stand down for a draft with text or a queued file, as `n` did.
+  And white space is not typing: the space bar on a list must not open a draft.
+  `scripts/test-type-reply-ui.py` presses real keys on the shipping handlers with a real text field.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
 - **Message text never rides argv, on either machine.** Text: `--text-stdin`.
