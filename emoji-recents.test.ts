@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 import { RECENTS_KEPT, RECENTS_SHOWN, cleanRecents, frequent, recordUse, type RecentEmoji } from "./emoji-recents";
-import { composerEmoji, emojiRecents, frequentEmoji, recordEmojiUse, searchReactionEmoji } from "./emoji-picker";
-import { SHORTCODE_LIMIT, searchShortcodes, shortcodeSuggest } from "./emoji-shortcodes";
-import { MAX_RECENTS_BYTES, loadRecents, saveRecents } from "./emoji-recents-store";
+import { canonicalEmoji, composerEmoji, emojiRecents, frequentEmoji, recordEmojiUse, searchReactionEmoji } from "./emoji-picker";
+import { SHORTCODE_LIMIT, colonAsksForEmoji, everyShortcode, searchShortcodes, shortcodeSuggest } from "./emoji-shortcodes";
+import { HISTORY_ROWS, MAX_RECENTS_BYTES, emojiIn, fetchHistory, historyRecents, loadRecents, saveRecents, withHistory } from "./emoji-recents-store";
 
 const any = () => true;
 /** Pick these in order, the last one most recently. */
@@ -79,6 +79,33 @@ describe("which emoji were used lately", () => {
     expect(recordEmojiUse(list, "")).toEqual(list);
     expect(recordEmojiUse("garbage", "🎉")).toEqual([{ emoji: "🎉", count: 1 }]);
     expect(frequentEmoji(recordEmojiUse(list, "🎉"))).toEqual(["🎉", "😀"]);
+  });
+});
+
+describe("one emoji, one entry", () => {
+  const bare = "\u2764";              // a heart as an older client writes it
+  const heart = "\u2764\uFE0F";      // and as Messages and the catalogue do
+
+  test("an emoji is counted under the catalogue's spelling", () => {
+    expect(catalogue).toContain(heart);
+    expect(canonicalEmoji(bare)).toBe(heart);
+    expect(canonicalEmoji(heart)).toBe(heart);
+    expect(canonicalEmoji(heart + "\uFE0F")).toBe(heart);
+    expect(canonicalEmoji("👍")).toBe("👍");
+    for (const e of catalogue) if (canonicalEmoji(e) !== e) throw new Error("respelled " + e);
+    // one the catalogue lacks stays as it came; anything else is nothing
+    const custom = "🐈‍🚀";            // a cat joined to a rocket: an emoji sequence no catalogue lists
+    expect(catalogue).not.toContain(custom);
+    expect(canonicalEmoji(custom)).toBe(custom);
+    for (const no of ["", "a", "hello", "<b>", ":", "👍 ", "😀".repeat(40)]) expect(canonicalEmoji(no)).toBe("");
+    expect(canonicalEmoji(7 as unknown as string)).toBe("");
+  });
+
+  test("a tapback's heart and a typed heart are the same use", () => {
+    let list = recordEmojiUse([], heart);
+    list = recordEmojiUse(list, bare);
+    expect(list).toEqual([{ emoji: heart, count: 2 }]);
+    expect(composerEmoji("", "All", frequentEmoji(list)).filter((c) => c.emoji.replace(/\uFE0F/g, "") === bare).length).toBe(1);
   });
 });
 
@@ -160,6 +187,149 @@ describe("the matches for a typed :name", () => {
   });
 });
 
+describe("the list a colon alone opens", () => {
+  const first = ["🎉", "🦀", "😀"];
+
+  test("the ones used lately lead, then every other emoji once, each with the name that types it", () => {
+    const list = everyShortcode(first);
+    expect(list.slice(0, 3).map((c) => c.emoji)).toEqual(first);
+    expect(list.slice(3).map((c) => c.emoji)).toEqual(catalogue.filter((e) => !first.includes(e)));
+    expect(new Set(list.map((c) => c.emoji)).size).toBe(list.length);
+    expect(list[0]).toEqual({ emoji: "🎉", name: "party popper", kind: "emoji:🎉", code: "tada" });
+    // the picker shows the same emoji in the same order
+    expect(list.map((c) => c.emoji)).toEqual(composerEmoji("", "All", first).map((c) => c.emoji));
+    expect(everyShortcode([]).map((c) => c.emoji)).toEqual(catalogue);
+    expect(everyShortcode().length).toBe(catalogue.length);
+  });
+
+  test("the same order gives the same list back, not four thousand new rows", () => {
+    const list = everyShortcode(first);
+    expect(everyShortcode(first.slice())).toBe(list);
+    expect(shortcodeSuggest("hi :", 4, first.slice())!.choices).toBe(list);
+    expect(everyShortcode(["🦀"])).not.toBe(list);
+    expect(everyShortcode(["🦀"])[0]!.emoji).toBe("🦀");
+    expect(everyShortcode(first)).toEqual(list);
+  });
+
+  test("what the catalogue lacks, twice the same, and what is no emoji lead nothing", () => {
+    const list = everyShortcode(["🐈‍🚀", "😀", "nope", "😀", "🎉"]);
+    expect(list.slice(0, 2).map((c) => c.emoji)).toEqual(["😀", "🎉"]);
+    expect(list.length).toBe(catalogue.length);
+    expect(everyShortcode("😀" as unknown as string[]).map((c) => c.emoji)).toEqual(catalogue);
+  });
+
+  test("a letter after the colon narrows to the matches, the ones used lately still first", () => {
+    const all = shortcodeSuggest(":", 1, ["🔥"])!;
+    expect(all.choices[0]!.emoji).toBe("🔥");
+    expect(all.choices.length).toBe(catalogue.length);
+    const some = shortcodeSuggest(":f", 2, ["🔥"])!;
+    expect(some.choices[0]!.emoji).toBe("🔥");
+    expect(some.choices.length).toBeLessThanOrEqual(SHORTCODE_LIMIT);
+  });
+});
+
+describe("where the list starts: your own messages on the Mac", () => {
+  const heart = "\u2764\uFE0F";
+  /** Rows as `imsg --json --rich recent` gives them, oldest first. */
+  const rows = [
+    { ts: "2026-12-01T10:00:00Z", from_me: true, text: "on my way 🎉🎉 see you 😀", chat: "+15550100001" },
+    { ts: "2026-12-01T10:01:00Z", from_me: false, text: "🦀🦀🦀 theirs, never counted", chat: "+15550100001" },
+    { ts: "2026-12-01T10:02:00Z", from_me: false, text: "dinner?", chat: "+15550100001", activity_ts: "2026-12-03T09:00:00Z",
+      tapbacks: [{ emoji: "👍", from_me: true, by: null }, { emoji: "😂", from_me: false, by: "+15550100001" }] },
+    { ts: "2026-12-02T08:00:00Z", from_me: true, text: "love it \u2764 (c) \u00A9 -> \u2192", chat: "+15550100002" },
+    { ts: "2026-12-02T09:00:00Z", from_me: true, text: "ok 😀", chat: "+15550100002",
+      tapbacks: [{ emoji: "🔥", from_me: false, by: "+15550100002" }] },
+    { ts: "2026-12-02T09:30:00Z", from_me: true, tapback: true, text: "Loved \u201csee you 🦀\u201d", chat: "+15550100002" },
+    { ts: "2026-12-02T10:00:00Z", from_me: false, text: "photo", chat: "+15550100002",
+      tapbacks: [{ emoji: heart, from_me: true, by: null, kind: "emoji" }] },
+  ];
+
+  test("the emoji in a text, in order, each as the catalogue spells it", () => {
+    expect(emojiIn("on my way 🎉🎉 see you 😀")).toEqual(["🎉", "🎉", "😀"]);
+    expect(emojiIn("👍🏽 and 👨‍👩‍👧 and 🇨🇦")).toEqual(["👍🏽", "👨‍👩‍👧", "🇨🇦"]);
+    expect(emojiIn("a heart " + heart)).toEqual([heart]);
+    // text by default without U+FE0F: the theme font draws these, they are not emoji
+    expect(emojiIn("love it \u2764 (c) \u00A9 -> \u2192 #1 5*")).toEqual([]);
+    for (const none of ["", "plain words", ":smile:", "10:30", null, undefined, 7, {}, ["😀"]]) expect(emojiIn(none)).toEqual([]);
+  });
+
+  test("what you sent and the tapbacks you gave, the most recent first, with how often", () => {
+    expect(historyRecents(rows)).toEqual([
+      { emoji: "👍", count: 1 },     // the tapback: the newest thing on its message is 3 Dec
+      { emoji: heart, count: 1 },    // the tapback of 2 Dec 10:00
+      { emoji: "😀", count: 2 },     // 2 Dec 09:00 and 1 Dec
+      { emoji: "🎉", count: 2 },
+    ]);
+    // the order shown: the most used of them first, the more recent ahead on a tie
+    expect(frequentEmoji(historyRecents(rows))).toEqual(["😀", "🎉", "👍", heart]);
+  });
+
+  test("other people's words and reactions never count, nor a reaction's own row", () => {
+    const got = historyRecents(rows).map((r) => r.emoji);
+    expect(got).not.toContain("🦀");
+    expect(got).not.toContain("😂");
+    expect(got).not.toContain("🔥");
+    expect(historyRecents(rows.map((r) => ({ ...r, from_me: false, tapbacks: undefined })))).toEqual([]);
+  });
+
+  test("no more than the list keeps, and nothing that is not rows", () => {
+    const many = catalogue.slice(0, RECENTS_KEPT + 30).map((e, i) => ({ ts: `2026-12-01T10:${String(i % 60).padStart(2, "0")}:00Z`, from_me: true, text: e }));
+    const kept = historyRecents(many);
+    expect(kept.length).toBe(RECENTS_KEPT);
+    expect(emojiRecents(kept)).toEqual(kept);
+    for (const junk of [null, undefined, "rows", 7, {}, [null, 7, "x", [], { from_me: true }, { from_me: true, text: 9 }, { from_me: "true", text: "😀" }, { tapbacks: "👍" }, { tapbacks: [null, { emoji: 7, from_me: true }, { emoji: "👍" }, { emoji: "words", from_me: true }] }]]) {
+      expect(historyRecents(junk)).toEqual([]);
+    }
+    // rows without a time still count, after the ones that have one
+    expect(historyRecents([{ from_me: true, text: "😀" }, { from_me: true, text: "🎉", ts: "2026-12-01T10:00:00Z" }]).map((r) => r.emoji)).toEqual(["🎉", "😀"]);
+  });
+
+  test("the Mac's emoji go in front of what was used here, and take nothing away", () => {
+    const mac = historyRecents(rows);
+    const here = [{ emoji: "🚀", count: 4 }, { emoji: "😀", count: 9 }, { emoji: "🦀", count: 1 }];
+    expect(withHistory(mac, here)).toEqual([...mac, { emoji: "🚀", count: 4 }, { emoji: "🦀", count: 1 }]);   // 😀 once, with the Mac's count
+    expect(withHistory([], here)).toEqual(here);                  // a Mac with no emoji in reach changes nothing
+    expect(withHistory(mac, [])).toEqual(mac);
+    expect(withHistory(mac, mac)).toEqual(mac);                   // read twice, the same list
+    expect(withHistory("junk", [{ emoji: "words", count: 1 }, ...here])).toEqual(here);
+    // never more than the list keeps, the Mac's first
+    const many = catalogue.slice(0, RECENTS_KEPT).map((e) => ({ emoji: e, count: 1 }));
+    const full = withHistory(mac, many);
+    expect(full.length).toBe(RECENTS_KEPT);
+    expect(full.slice(0, mac.length)).toEqual(mac);
+  });
+
+  test("one read-only call, no names, nothing typed on its argv", () => {
+    const calls: { cmd: string; args: string[]; opts: { input?: unknown; timeout?: number } }[] = [];
+    const runner = ((cmd: string, args: string[], opts: { input?: unknown; timeout?: number }) => {
+      calls.push({ cmd, args, opts });
+      return { status: 0, stdout: JSON.stringify(rows), stderr: "" };
+    }) as unknown as typeof import("node:child_process").spawnSync;
+    expect(fetchHistory(runner)).toEqual({ ok: true, recents: historyRecents(rows) });
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.cmd.endsWith("/imsg")).toBe(true);
+    expect(calls[0]!.args).toEqual(["--json", "--rich", "--no-names", "recent", String(HISTORY_ROWS)]);
+    expect(calls[0]!.opts.input).toBeUndefined();
+    expect(calls[0]!.opts.timeout).toBe(20000);
+  });
+
+  test("a Mac that does not answer, or answers something else, is 'not now'", () => {
+    const answer = (res: object) => fetchHistory((() => res) as unknown as typeof import("node:child_process").spawnSync);
+    for (const res of [
+      { status: 69, stdout: "", stderr: "unreachable" }, { status: 255, stdout: "", stderr: "" },
+      { status: null, stdout: "", stderr: "", error: new Error("ETIMEDOUT") }, { status: null, stdout: "", stderr: "" },
+    ]) expect(answer(res)).toEqual({ ok: false, recents: [], error: "the Mac is unreachable" });
+    expect(answer({ status: 64, stdout: "", stderr: "usage" })).toEqual({ ok: false, recents: [], error: "the bridge refused the history read" });
+    for (const stdout of ["", "not json", "{}", '"rows"', "null"]) {
+      expect(answer({ status: 0, stdout, stderr: "" })).toEqual({ ok: false, recents: [], error: "the history reply was not readable" });
+    }
+    // no messages at all is an answer: an empty list, which the caller does not take over its own
+    expect(answer({ status: 0, stdout: "[]", stderr: "" })).toEqual({ ok: true, recents: [] });
+    // the error never carries what the bridge printed
+    expect(JSON.stringify(answer({ status: 1, stdout: "secret words", stderr: "more secret words" }))).not.toContain("secret");
+  });
+});
+
 describe("the file that remembers them", () => {
   const dir = () => mkdtempSync(join(tmpdir(), "blip-recents-"));
 
@@ -211,6 +381,59 @@ describe("the file that remembers them", () => {
     expect(run("forget").exitCode).toBe(1);
     expect(reply(run("load")).recents).toEqual(list);
   });
+
+  test("the history helper with no Mac says so and leaves the file alone", () => {
+    const home = dir();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    // the shim's own answer for an unreachable Mac
+    writeFileSync(join(bin, "imsg"), "#!/bin/sh\necho 'imsg: unreachable' >&2\nexit 69\n", { mode: 0o755 });
+    const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: join(home, "run") };
+    const run = (action: string, stdin?: string) => Bun.spawnSync([process.execPath, join(import.meta.dir, "emoji-recents-store.ts"), action], {
+      env, stdin: stdin === undefined ? undefined : Buffer.from(stdin),
+    });
+    const list = picked("🦀", "🎉");
+    expect(run("save", JSON.stringify(list)).exitCode).toBe(0);
+    const r = run("history");
+    expect(r.exitCode).toBe(1);
+    expect(JSON.parse(r.stdout.toString())).toEqual({ ok: false, recents: [], error: "the Mac is unreachable" });
+    expect(JSON.parse(run("load").stdout.toString()).recents).toEqual(list);
+  });
+
+  test("the history helper counts what a bridge answers and writes nothing", () => {
+    const home = dir();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    const rows = [{ ts: "2026-12-01T10:00:00Z", from_me: true, text: "words that stay on the Mac 🎉" }];
+    writeFileSync(join(bin, "imsg"), `#!/bin/sh\ncat <<'ROWS'\n${JSON.stringify(rows)}\nROWS\n`, { mode: 0o755 });
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "emoji-recents-store.ts"), "history"], {
+      env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: join(home, "run") },
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).not.toContain("words");
+    expect(JSON.parse(r.stdout.toString())).toEqual({ ok: true, recents: [{ emoji: "🎉", count: 1 }] });
+    expect(existsSync(join(home, ".local"))).toBe(false);
+  });
+
+  test("the history helper answers with the saved list behind the Mac's, and leaves the file as it was", () => {
+    const home = dir();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    const rows = [{ ts: "2026-12-01T10:00:00Z", from_me: true, text: "🎉 and 🔥" }];
+    writeFileSync(join(bin, "imsg"), `#!/bin/sh\ncat <<'ROWS'\n${JSON.stringify(rows)}\nROWS\n`, { mode: 0o755 });
+    const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: join(home, "run") };
+    const run = (action: string, stdin?: string) => Bun.spawnSync([process.execPath, join(import.meta.dir, "emoji-recents-store.ts"), action], {
+      env, stdin: stdin === undefined ? undefined : Buffer.from(stdin),
+    });
+    const list = picked("🦀", "🎉", "🎉");
+    expect(run("save", JSON.stringify(list)).exitCode).toBe(0);
+    const path = join(home, ".local/state/blip/emoji-recents.json");
+    const before = readFileSync(path, "utf8");
+    expect(JSON.parse(run("history").stdout.toString())).toEqual({
+      ok: true, recents: [{ emoji: "🎉", count: 1 }, { emoji: "🔥", count: 1 }, { emoji: "🦀", count: 1 }],
+    });
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
 });
 
 test("the deployed QML module agrees with the TypeScript", async () => {
@@ -224,4 +447,14 @@ test("the deployed QML module agrees with the TypeScript", async () => {
   expect(runtime.composerEmoji("", "All", first).slice(0, 5)).toEqual(composerEmoji("", "All", first).slice(0, 5));
   expect(runtime.searchShortcodes("fi", SHORTCODE_LIMIT, first)).toEqual(searchShortcodes("fi", SHORTCODE_LIMIT, first));
   expect(runtime.shortcodeSuggest("so :fi", 6, first)).toEqual(shortcodeSuggest("so :fi", 6, first));
+  expect(runtime.SHORTCODE_MIN_QUERY).toBe(0);
+  for (const [b, t, c] of [["hi ", "hi :", 4], ["hi :s", "hi :", 4], ["so :)", "so :", 4], ["a : b", "a : b", 3]] as const) {
+    expect(runtime.colonAsksForEmoji(b, t, c)).toBe(colonAsksForEmoji(b, t, c));
+  }
+  expect(runtime.canonicalEmoji("\u2764")).toBe(canonicalEmoji("\u2764"));
+  expect(runtime.recordEmojiUse(list, "\u2764")).toEqual(recordEmojiUse(list, "\u2764"));
+  expect(runtime.everyShortcode(first)).toEqual(everyShortcode(first));
+  expect(runtime.everyShortcode(first)).toBe(runtime.everyShortcode(first.slice()));
+  expect(runtime.shortcodeSuggest("so :", 4, first)).toEqual(shortcodeSuggest("so :", 4, first));
+  expect(runtime.shortcodeSuggest(":s", 2, first)).toEqual(shortcodeSuggest(":s", 2, first));
 });

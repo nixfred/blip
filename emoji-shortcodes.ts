@@ -13,8 +13,12 @@ export interface ShortcodeToken { start: number; end: number; query: string }
 export interface ShortcodeSuggest extends ShortcodeToken { choices: ShortcodeChoice[] }
 export interface ShortcodeEdit { start: number; end: number; emoji: string }
 
-/** Slack opens its list after two letters; one would fire on `:D` and `:P`. */
-export const SHORTCODE_MIN_QUERY = 2;
+/** The list opens on the colon itself, with the emoji used lately in front
+ *  (Jon, 2026-12-07). Slack waits for two letters, so that `:D` and `:P` stay
+ *  emoticons; here Esc or a space keeps them, and Enter takes the first match. */
+export const SHORTCODE_MIN_QUERY = 0;
+/** A match in the middle of a name takes three letters: two are too few. */
+const INSIDE_MIN = 3;
 export const SHORTCODE_LIMIT = 70;
 /** The longest name-derived code is 80 characters; nothing longer is a code. */
 const SHORTCODE_MAX = 96;
@@ -88,16 +92,17 @@ function opensName(s: string, colon: number): boolean {
 }
 
 /** The `:name` that ends at the caret, or null. The caret must sit at the end
- *  of the name: in the middle of a word nothing is being completed. */
+ *  of the name: in the middle of a word nothing is being completed. A colon
+ *  with nothing after it yet is a name too, the empty one. */
 export function shortcodeToken(text: string, cursor: number): ShortcodeToken | null {
   const s = String(text || "");
   const at = Math.max(0, Math.min(Number(cursor) | 0, s.length));
   let i = at;
   while (i > 0 && at - i < SHORTCODE_MAX && codeChar(s.charCodeAt(i - 1))) i--;
-  if (i === at || i === 0 || s[i - 1] !== ":" || !opensName(s, i - 1)) return null;
+  if (i === 0 || s[i - 1] !== ":" || !opensName(s, i - 1)) return null;
   if (at < s.length && codeChar(s.charCodeAt(at))) return null;
   const query = s.slice(i, at).toLowerCase();
-  if (!validQuery(query)) return null;
+  if (query !== "" && !validQuery(query)) return null;
   return { start: i - 1, end: at + (s[at] === ":" ? 1 : 0), query };
 }
 
@@ -136,7 +141,7 @@ export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT, first: 
       if (c === q) rank = derived ? 1 : 0;
       else if (c.indexOf(q) === 0) rank = derived ? 3 : 2;
       else if (loose && (c.indexOf("_" + q) > 0 || c.indexOf("-" + q) > 0)) rank = 4;
-      else if (loose && q.length > SHORTCODE_MIN_QUERY && c.indexOf(q) > 0) rank = 5;
+      else if (loose && q.length >= INSIDE_MIN && c.indexOf(q) > 0) rank = 5;
       if (rank < best) { best = rank; code = c; }
     }
     if (best === 99) continue;
@@ -154,12 +159,64 @@ export function searchShortcodes(query: string, limit = SHORTCODE_LIMIT, first: 
   return out;
 }
 
+/**
+ * Whether the key that turned `before` into `text` asks for the whole list: a
+ * colon that opens a name was just typed, or Backspace took the only letter of
+ * a `:x` and the name is empty again. Nothing else does. The caret walking
+ * past a colon, a `:)` deleted back to its colon, and a draft that arrived
+ * whole all leave a colon at the caret without anybody asking for an emoji.
+ */
+export function colonAsksForEmoji(before: string, text: string, cursor: number): boolean {
+  const was = String(before || "");
+  const now = String(text || "");
+  const token = shortcodeToken(now, cursor);
+  if (!token || token.query !== "") return false;
+  const at = token.start;
+  // the one character that came is this colon
+  if (now.length === was.length + 1) return now.slice(0, at) + now.slice(at + 1) === was;
+  // the one character that went is the letter behind it
+  if (was.length !== now.length + 1 || was.slice(0, at + 1) + was.slice(at + 2) !== now) return false;
+  const old = shortcodeToken(was, at + 2);
+  return old !== null && old.start === at && old.query.length === 1;
+}
+
+let EVERY_KEY: string | null = null;
+let EVERY: ShortcodeChoice[] = [];
+/** Before a letter is typed there is nothing to match: the list is the
+ *  picker's own, the emoji used lately in `first`'s order and then the rest as
+ *  the catalogue has them. Each carries the name that types it. An emoji the
+ *  catalogue lacks has no name and is not here. The same `first` gives the same
+ *  array back, so a caret blink does not hand QML four thousand new rows. */
+export function everyShortcode(first: readonly string[] = []): ShortcodeChoice[] {
+  const lead = Array.isArray(first) ? first : [];
+  const key = lead.join("\u0001");
+  if (key === EVERY_KEY) return EVERY;
+  const place: { [emoji: string]: number } = {};
+  for (let i = 0; i < lead.length; i++) if (place[lead[i]!] === undefined) place[lead[i]!] = i;
+  const head: (ShortcodeChoice | null)[] = lead.map(() => null);
+  const rest: ShortcodeChoice[] = [];
+  const list = entries();
+  for (let at = 0; at < list.length; at++) {
+    const e = list[at]!;
+    const row = { emoji: e.emoji, name: e.name, kind: "emoji:" + e.emoji, code: e.codes[0] || "" };
+    const used = place[e.emoji];
+    if (used === undefined) rest.push(row);
+    else if (head[used] === null) head[used] = row;
+  }
+  const out: ShortcodeChoice[] = [];
+  for (let i = 0; i < head.length; i++) if (head[i] !== null) out.push(head[i]!);
+  EVERY_KEY = key;
+  EVERY = out.concat(rest);
+  return EVERY;
+}
+
 /** What the composer shows while a name is being typed: the token and its
- *  matches, or null when there is nothing to offer. */
+ *  matches, or null when there is nothing to offer. The colon alone offers
+ *  everything, the emoji used lately first. */
 export function shortcodeSuggest(text: string, cursor: number, first: readonly string[] = []): ShortcodeSuggest | null {
   const token = shortcodeToken(text, cursor);
   if (!token || token.query.length < SHORTCODE_MIN_QUERY) return null;
-  const choices = searchShortcodes(token.query, SHORTCODE_LIMIT, first);
+  const choices = token.query === "" ? everyShortcode(first) : searchShortcodes(token.query, SHORTCODE_LIMIT, first);
   if (choices.length === 0) return null;
   return { start: token.start, end: token.end, query: token.query, choices };
 }

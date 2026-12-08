@@ -5934,7 +5934,8 @@ var EMOJI_SHORTCODES = [
 ];
 
 // emoji-shortcodes.ts
-var SHORTCODE_MIN_QUERY = 2;
+var SHORTCODE_MIN_QUERY = 0;
+var INSIDE_MIN = 3;
 var SHORTCODE_LIMIT = 70;
 var SHORTCODE_MAX = 96;
 var ENTRIES = null;
@@ -5992,12 +5993,12 @@ function shortcodeToken(text, cursor) {
   let i = at;
   while (i > 0 && at - i < SHORTCODE_MAX && codeChar(s.charCodeAt(i - 1)))
     i--;
-  if (i === at || i === 0 || s[i - 1] !== ":" || !opensName(s, i - 1))
+  if (i === 0 || s[i - 1] !== ":" || !opensName(s, i - 1))
     return null;
   if (at < s.length && codeChar(s.charCodeAt(at)))
     return null;
   const query = s.slice(i, at).toLowerCase();
-  if (!validQuery(query))
+  if (query !== "" && !validQuery(query))
     return null;
   return { start: i - 1, end: at + (s[at] === ":" ? 1 : 0), query };
 }
@@ -6031,7 +6032,7 @@ function searchShortcodes(query, limit = SHORTCODE_LIMIT, first = []) {
         rank2 = derived ? 3 : 2;
       else if (loose && (c.indexOf("_" + q) > 0 || c.indexOf("-" + q) > 0))
         rank2 = 4;
-      else if (loose && q.length > SHORTCODE_MIN_QUERY && c.indexOf(q) > 0)
+      else if (loose && q.length >= INSIDE_MIN && c.indexOf(q) > 0)
         rank2 = 5;
       if (rank2 < best) {
         best = rank2;
@@ -6053,11 +6054,56 @@ function searchShortcodes(query, limit = SHORTCODE_LIMIT, first = []) {
   }
   return out;
 }
+function colonAsksForEmoji(before, text, cursor) {
+  const was = String(before || "");
+  const now = String(text || "");
+  const token = shortcodeToken(now, cursor);
+  if (!token || token.query !== "")
+    return false;
+  const at = token.start;
+  if (now.length === was.length + 1)
+    return now.slice(0, at) + now.slice(at + 1) === was;
+  if (was.length !== now.length + 1 || was.slice(0, at + 1) + was.slice(at + 2) !== now)
+    return false;
+  const old = shortcodeToken(was, at + 2);
+  return old !== null && old.start === at && old.query.length === 1;
+}
+var EVERY_KEY = null;
+var EVERY = [];
+function everyShortcode(first = []) {
+  const lead = Array.isArray(first) ? first : [];
+  const key = lead.join("\x01");
+  if (key === EVERY_KEY)
+    return EVERY;
+  const place = {};
+  for (let i = 0;i < lead.length; i++)
+    if (place[lead[i]] === undefined)
+      place[lead[i]] = i;
+  const head = lead.map(() => null);
+  const rest = [];
+  const list = entries();
+  for (let at = 0;at < list.length; at++) {
+    const e = list[at];
+    const row = { emoji: e.emoji, name: e.name, kind: "emoji:" + e.emoji, code: e.codes[0] || "" };
+    const used = place[e.emoji];
+    if (used === undefined)
+      rest.push(row);
+    else if (head[used] === null)
+      head[used] = row;
+  }
+  const out = [];
+  for (let i = 0;i < head.length; i++)
+    if (head[i] !== null)
+      out.push(head[i]);
+  EVERY_KEY = key;
+  EVERY = out.concat(rest);
+  return EVERY;
+}
 function shortcodeSuggest(text, cursor, first = []) {
   const token = shortcodeToken(text, cursor);
   if (!token || token.query.length < SHORTCODE_MIN_QUERY)
     return null;
-  const choices = searchShortcodes(token.query, SHORTCODE_LIMIT, first);
+  const choices = token.query === "" ? everyShortcode(first) : searchShortcodes(token.query, SHORTCODE_LIMIT, first);
   if (choices.length === 0)
     return null;
   return { start: token.start, end: token.end, query: token.query, choices };
@@ -6123,7 +6169,19 @@ function emojiRecents(value) {
 }
 function recordEmojiUse(recents, emoji) {
   const list = emojiRecents(recents);
-  return validReactionEmoji(emoji) ? recordUse(list, emoji) : list;
+  const used = canonicalEmoji(emoji);
+  return used ? recordUse(list, used) : list;
+}
+var SPELLING = null;
+function canonicalEmoji(emoji) {
+  if (typeof emoji !== "string" || emoji.length === 0 || emoji.length > 64)
+    return "";
+  if (!SPELLING) {
+    SPELLING = Object.create(null);
+    for (let i = 0;i < EMOJI_CATALOGUE.length; i++)
+      SPELLING[EMOJI_CATALOGUE[i][0].replace(/\uFE0F/g, "")] = EMOJI_CATALOGUE[i][0];
+  }
+  return SPELLING[emoji.replace(/\uFE0F/g, "")] || (validReactionEmoji(emoji) ? emoji : "");
 }
 function frequentEmoji(recents) {
   return frequent(emojiRecents(recents));
@@ -6228,8 +6286,11 @@ export {
   searchReactionEmoji,
   recordEmojiUse,
   frequentEmoji,
+  everyShortcode,
   emojiRecents,
   composerEmoji,
+  colonAsksForEmoji,
+  canonicalEmoji,
   SHORTCODE_MIN_QUERY,
   RECENTS_SHOWN,
   EMOJI_GROUPS

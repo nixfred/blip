@@ -2,7 +2,7 @@ import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 import { RECENTS_SHOWN, cleanRecents, frequent, recordUse, type RecentEmoji } from "./emoji-recents";
 // Rebuild the QML module: bun build emoji-picker.ts --target browser --format esm --outfile EmojiPicker.mjs
 // The composer's `:name:` shortcodes ride in the same module, so QML loads the catalogue once.
-export { SHORTCODE_MIN_QUERY, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken } from "./emoji-shortcodes";
+export { SHORTCODE_MIN_QUERY, colonAsksForEmoji, everyShortcode, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken } from "./emoji-shortcodes";
 
 export const EMOJI_GROUPS = ["All", "Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink", "Travel & Places", "Activities", "Objects", "Symbols", "Flags"];
 export interface ReactionChoice { emoji: string; name: string; kind: string }
@@ -22,10 +22,10 @@ export function searchReactionEmoji(query: string, group = "All"): ReactionChoic
 
 
 /**
- * The composer's list: the emoji used lately lead, in the order `frequentEmoji`
+ * The picker's list: the emoji used lately lead, in the order `frequentEmoji`
  * gives, and the rest follow as the catalogue has them, without those. With a
- * search or a category only the ones it matches lead. The reaction picker does
- * not use this: a tapback is not something typed.
+ * search or a category only the ones it matches lead. The composer's popup and
+ * the reaction picker's grid both show this.
  */
 export function composerEmoji(query: string, group = "All", first: readonly string[] = []): ReactionChoice[] {
   const found = searchReactionEmoji(query, group);
@@ -57,10 +57,25 @@ export { RECENTS_SHOWN };
 export function emojiRecents(value: unknown): RecentEmoji[] {
   return cleanRecents(value, validReactionEmoji);
 }
-/** The list after `emoji` was picked. Anything that is not an emoji changes nothing. */
+/** The list after `emoji` was used: picked, typed by name, or sent as a tapback.
+ *  Anything that is not an emoji changes nothing. */
 export function recordEmojiUse(recents: unknown, emoji: string): RecentEmoji[] {
   const list = emojiRecents(recents);
-  return validReactionEmoji(emoji) ? recordUse(list, emoji) : list;
+  const used = canonicalEmoji(emoji);
+  return used ? recordUse(list, used) : list;
+}
+let SPELLING: { [bare: string]: string } | null = null;
+/** One emoji has more than one spelling: Messages writes a heart with U+FE0F,
+ *  an older client without. This is the catalogue's, so the same emoji is
+ *  counted once and found in the list; one the catalogue lacks stays as it
+ *  came when it is an emoji at all, and "" is everything else. */
+export function canonicalEmoji(emoji: string): string {
+  if (typeof emoji !== "string" || emoji.length === 0 || emoji.length > 64) return "";
+  if (!SPELLING) {
+    SPELLING = Object.create(null) as { [bare: string]: string };
+    for (let i = 0; i < EMOJI_CATALOGUE.length; i++) SPELLING[EMOJI_CATALOGUE[i]![0].replace(/\uFE0F/g, "")] = EMOJI_CATALOGUE[i]![0];
+  }
+  return SPELLING[emoji.replace(/\uFE0F/g, "")] || (validReactionEmoji(emoji) ? emoji : "");
 }
 /** The emoji that lead the picker and the `:name` matches, in their order. */
 export function frequentEmoji(recents: unknown): string[] {

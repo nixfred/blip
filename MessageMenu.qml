@@ -47,6 +47,9 @@ Menu {
   property string myTapback: ""
   /** Opened from the keyboard (Ctrl+E): each tapback shows its number key. */
   property bool keyHints: false
+  /** The emoji used lately: a row of them under the six classics, and they
+   *  lead the grid behind the strip's last button. */
+  property var reactionFirst: []
   signal tapbackRequested(string kind)
   // a click and a key go the same way, through the same busy gate
   function pickTapback(kind) {
@@ -75,6 +78,7 @@ Menu {
     busy: menu.tapbacksBusy
     currentKind: menu.myTapback
     keyHints: menu.keyHints
+    first: menu.reactionFirst
     onChosen: function(kind) { menu.pickTapback(kind) }
   }
   MenuSeparator {

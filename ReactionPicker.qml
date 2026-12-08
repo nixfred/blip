@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "TapbackActions.mjs" as TapbackActions
+import "EmojiPicker.mjs" as EmojiPicker
 
 // Reusable picker: reactions emit a kind, composer insertion emits the glyph.
 // Search/category/identity policy lives in tapback-actions.ts. GridView only
@@ -17,6 +18,15 @@ Control {
   property string currentKind: ""
   property bool keyHints: false
   property int cursor: -1
+  /** The emoji used lately, in the order they lead the grid (the view's
+   *  `emojiFirst`: what was picked, typed by name or sent as a tapback). Under
+   *  the classic strip its six are left out: they are right above, and the
+   *  same glyph picked from the grid is a different reaction (a custom emoji). */
+  property var first: []
+  readonly property var lead: !Array.isArray(first) ? [] : !showClassics ? first
+    : first.filter(function(e) { return TapbackActions.tapbackKind(e) === "" })
+  /** One row of them sits under the classics, a click away as in Messages. */
+  readonly property var quick: showClassics ? lead.slice(0, 7) : []
   signal chosen(string kind)
   signal emojiChosen(string emoji)
   function choose(kind) {
@@ -105,6 +115,45 @@ Control {
         }
       }
     }
+    // The emoji used lately: the first row of what the grid leads with, there
+    // without opening it. Away once the grid is open, which starts with them.
+    Row {
+      objectName: "reactionRecentRow"
+      visible: picker.quick.length > 0 && !picker.expanded
+      width: parent.width
+      height: visible ? 40 : 0
+      spacing: 2
+      Repeater {
+        model: picker.quick
+        delegate: ToolButton {
+          id: recent
+          required property string modelData
+          readonly property string kind: TapbackActions.emojiKind(modelData)
+          readonly property bool selected: kind !== "" && picker.currentKind === kind
+          objectName: "reactionRecent"
+          width: (column.width - 12) / 7
+          height: 40
+          enabled: !picker.busy
+          hoverEnabled: true
+          Accessible.name: (selected ? "Remove " : "React with ") + modelData
+          background: Rectangle {
+            radius: 8
+            color: recent.selected ? Qt.alpha(picker.palette.highlight, 0.3)
+              : recent.hovered ? Qt.alpha(picker.palette.windowText, 0.10) : "transparent"
+          }
+          contentItem: Text {
+            text: recent.modelData
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: 22
+            color: picker.palette.windowText
+            opacity: picker.busy ? 0.4 : 1
+          }
+          onClicked: picker.choose(kind)
+        }
+      }
+    }
     Column {
       width: parent.width
       visible: picker.expanded
@@ -158,7 +207,7 @@ Control {
         clip: true
         cellWidth: width / 7
         cellHeight: 42
-        model: picker.expanded ? TapbackActions.searchReactionEmoji(search.text, categories.currentText || "All") : []
+        model: picker.expanded ? EmojiPicker.composerEmoji(search.text, categories.currentText || "All", picker.lead) : []
         currentIndex: -1
         keyNavigationEnabled: true
         boundsBehavior: Flickable.StopAtBounds

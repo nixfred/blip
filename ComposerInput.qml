@@ -55,10 +55,17 @@ TextArea {
   property var emojiFirst: []
   /** The closing colon of a `:name:` just became this emoji. */
   signal emojiTyped(string emoji)
-  function refreshShortcode() {
+  /** `asked`: the key just typed asks for the whole list (colonAsksForEmoji).
+   *  A colon with nothing after it offers it only then, or while the list is
+   *  already up: the caret merely passing one, or `:)` deleted back to its
+   *  colon, opens nothing. That rule comes after the Esc one, so it cannot
+   *  forget an Esc. (The caret moves before `text` does, so the call from
+   *  onCursorPositionChanged sees the text as it was and never asks.) */
+  function refreshShortcode(asked) {
     var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition, emojiFirst)
     if (found && found.start === shortcodeDismissed) found = null
     else if (!found) shortcodeDismissed = -1
+    if (found && found.query === "" && asked !== true && shortcode === null) found = null
     var was = shortcode
     // a caret blink or a reflow must not rebuild the popup's grid
     if (found && was && found.start === was.start && found.end === was.end && found.query === was.query) return
@@ -250,7 +257,7 @@ TextArea {
       return
     }
     sizeEmoji()
-    refreshShortcode()
+    refreshShortcode(EmojiPicker.colonAsksForEmoji(before, text, cursorPosition))
     spellingRevision++
     misspelled = []
     debounce.restart()

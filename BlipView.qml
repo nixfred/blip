@@ -5139,6 +5139,8 @@ FocusScope {
     hostWidget.takeTapbackFailure(chat)
     root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
     if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null
+    // a tapback given is an emoji used (taking one back is not)
+    else if (current !== kind) root.noteEmojiUse(TapbackActions.reactionEmoji(kind))
   }
   function openEmojiPicker() {
     if (emojiPopup.visible) { emojiPopup.close(); return }
@@ -5147,8 +5149,9 @@ FocusScope {
   }
   // ---- `:name:` emoji in the draft, as Slack types them. ComposerInput finds
   // the name at the caret and converts an exact `:name:` on its closing colon;
-  // from two letters on, the SAME popup as the smiley shows the matches while
-  // the draft keeps the keyboard.
+  // from the colon on, the SAME popup as the smiley shows the list (every
+  // emoji, the ones used lately first, then the matches as letters follow)
+  // while the draft keeps the keyboard.
   /** The popup is showing a typed name's matches, not the full picker. */
   property bool emojiSuggesting: false
   // (the draft drops `shortcode` itself when it loses the keyboard)
@@ -5168,7 +5171,8 @@ FocusScope {
   readonly property bool emojiRecentsShared: !!hostWidget && typeof hostWidget.setEmojiRecents === "function"
   readonly property var emojiRecents: emojiRecentsShared ? hostWidget.emojiRecents : emojiRecentsLocal
   readonly property var emojiFirst: EmojiPicker.frequentEmoji(emojiRecents)
-  /** An emoji went into the draft from the picker, the matches or a `:name:`. */
+  /** An emoji was used: it went into the draft from the picker, the matches
+   *  or a `:name:`, or onto a message as a tapback. */
   function noteEmojiUse(emoji) {
     var next = EmojiPicker.recordEmojiUse(root.emojiRecents, emoji)
     if (root.emojiRecentsShared) hostWidget.setEmojiRecents(next)
@@ -5281,6 +5285,9 @@ FocusScope {
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
     tapbacksBusy: root.tapbacksBusy
     myTapback: TapbackActions.myTapback(root.messageContext)
+    // as it stood when the menu opened: the pick that closes it must not
+    // reshuffle the grid on its way out
+    onAboutToShow: reactionFirst = root.emojiFirst
     onTapbackRequested: function(kind) { if (root.messageContext) root.sendTapback(root.messageContext, kind) }
     canUnsend: root.canUnsendTo(root.messageContext)
     unsendBusy: root.unsendBusy
