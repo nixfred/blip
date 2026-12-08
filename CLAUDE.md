@@ -188,6 +188,23 @@ what it is handed. Keep it that way.
   `buildThreads()` and before `decorate()`.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
+- **A bubble can lose the keyboard without saying so.** `bubbleFocused` is set
+  from the bubble text's `onActiveFocusChanged`, and a reload that changes the
+  list destroys every bubble: one destroyed while it has the keyboard never runs
+  that handler. The flag stayed up, `editorActive` with it, and the catcher
+  above passed every key on to nothing, so Esc was dead until a bubble was
+  clicked again (2026-12-07; every tapback picked with the mouse did it, because
+  the landing tapback is a reload). `onBubblesChanged` resets the flag and sends
+  the keys home (`keysHome`: the draft, or the list while the thread is only
+  peeked, since the draft taking them commits a peek). The way in was a
+  right-click: the text's own pointer handlers make it the target of EVERY
+  press, so a right press gives it the keyboard too, and a closing menu returns
+  the keyboard to whatever had it. `releaseBubbleKeys()` hands it back before
+  the menu opens. Do not do that in the menu's `onClosed` instead: a click
+  elsewhere that closes the menu may already have given the keyboard to what
+  was clicked. `scripts/test-bubble-focus-ui.py` runs these handlers; its
+  stand-in bubble carries the shipped pointer handlers, because without them a
+  right press never reaches it and every case passes on broken code.
 - **Message text never rides argv, on either machine.** Text: `--text-stdin`.
   Caption + file: `--text-stdin-bytes N` ahead of the bytes, and BlipView
   hands send-file.ts the caption via `--caption-stdin`. `--file-bytes N`
