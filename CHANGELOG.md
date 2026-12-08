@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Walkie seats: addressing by identity, a second source, and video escalation (SoMaCoSF).**
+  `walkie-address.ts` (seat cards whose pin is the SHA-384 of the public key, recomputed and checked before enrollment — the card is the address, a UUID, with no directory to look it up in), `walkie-source.ts` (a `Source` for the #70 seam, deliberately unregistered: stock Blip still resolves every id to the Mac byte-identically, and the tests prove both halves), and `walkie-call.ts` (call phases, the one uniform bind refusal, escalation decisions — the peer seat's native video class first, FaceTime through the existing coordinator as the interop road — and metadata-only receipt lines), each with its tests; the design, the adapter contract, and what is proven versus what still needs a Mac gateway are in `docs/WALKIE.md`. The seat daemon is external; nothing here spawns, sends, or changes stock behavior.
 - **Recent emoji lead every picker and colon match (#185, Jon Kinney, @jondkinney).**
   Up to 21 recently used emoji (explicit picks, closing-colon conversions, and outgoing tapbacks; draft text is never read) now lead the composer emoji popup, lone `:` popup, `:name` matches, and `ReactionPicker.qml`, persisted in `0600` atomic JSON (`emoji-recents-store.ts`) and seeded from recent outbound Mac history when reachable.
 - **Messages-sized emoji in bubbles, tapbacks, and draft (#184, Jon Kinney, @jondkinney).**
