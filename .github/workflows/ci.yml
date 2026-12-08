@@ -28,6 +28,10 @@ jobs:
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
           python3 scripts/test-composer-emoji-ui.py
+      - name: Emoji sizes in a bubble (synthetic QtTest, the shipping bubble)
+        run: |
+          sudo apt-get install -y -q qml6-module-qtquick-layouts
+          python3 scripts/test-emoji-size-ui.py
       - name: Inline audio playback and captured play intent
         run: |
           sudo apt-get install -y -q ffmpeg qml6-module-qtmultimedia qml6-module-qtquick-controls qml6-module-qtquick-templates

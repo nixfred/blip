@@ -134,6 +134,7 @@ Linux side. If the Mac is asleep, the widget dims and says so.
   See [setup and supported layouts](docs/SHARED-CITY.md).
 - real bubbles — yours blue on the right, theirs grey on the left
 - grouped into runs with one timestamp per run, day dividers, squared "tail" corner
+- **emoji at the size Messages gives them**: one to three emoji on their own are drawn large and without a bubble, and an emoji among words is drawn larger than the words, in the draft as you type it too
 - sender names above each run in a group
 - **tapbacks** — ❤️👍😂 pills on the bubble corner, custom emoji included
 - **"Read 4:42 PM"** under the last message of yours they've read. Reading in Blip does not send a receipt; *mark all read* asks the Mac to mark everything read, and then your Messages read-receipt setting applies (`push_read=off` in `bridge.conf` keeps the Mac out of it)

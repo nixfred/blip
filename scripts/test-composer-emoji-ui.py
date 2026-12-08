@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the actual composer and emoji-popup wiring against a fake send counter.
 
-Covers both ways into the popup: the smiley button, and a `:name` typed in the draft.
+Covers both ways into the popup: the smiley button, and a `:name` typed in the draft. And the size of
+emoji in the draft: larger than the words, through every kind of edit, with undo and redo left whole.
 
 Only theme tokens, the external spelling worker, and host actions are stubbed; the TextArea, shipping picker,
 insert/close handlers and full composer key handler are the real source.
@@ -43,7 +44,9 @@ Item {
   property color mineFill: "#0a84ff"
   property color accent: "#0a84ff"
   property string fontFamily: "sans-serif"
+  property int fontBody: 13
   property int fontBodySmall: 13
+  property int fontEmoji: 19
   property int fontCaption: 11
   property bool online: true
   property bool inThread: true
@@ -86,6 +89,9 @@ Item {
   }
   Popup { @POPUP@ }
   Item { id: elsewhere; objectName: "elsewhere" }
+  TextMetrics { id: wordSized; font: composeField.font }
+  TextMetrics { id: emojiSized; font: composeField.emojiFont }
+  SignalSpy { id: sizingSpy; target: composeField; signalName: "sizingChanged" }
   TestCase {
     name: "ComposerEmoji"
     when: windowShown
@@ -104,6 +110,31 @@ Item {
       type(keys)
     }
     function shownCode() { return findChild(emojiPicker, "emojiSuggestionCode").text }
+    /** The draft, one mark per character: "B" emoji-sized, "p" the size of words, "/" a new line.
+     *  Read off where each character is drawn, so nothing is selected to find out. */
+    function sizes() {
+      var t = composeField.text
+      var out = ""
+      for (var i = 0; i < t.length; ) {
+        var c = t.charCodeAt(i)
+        var j = c >= 0xd800 && c <= 0xdbff ? i + 2 : i + 1
+        var ch = t.slice(i, j)
+        if (ch === "\n") { out += "/"; i = j; continue }
+        var w = composeField.positionToRectangle(j).x - composeField.positionToRectangle(i).x
+        wordSized.text = ch
+        emojiSized.text = ch
+        var asWord = Math.abs(w - wordSized.advanceWidth)
+        var asEmoji = Math.abs(w - emojiSized.advanceWidth)
+        out += asWord < 0.8 && asWord < asEmoji ? "p" : asEmoji < 0.8 ? "B" : "?"
+        i = j
+      }
+      return out
+    }
+    function sized(marks) { if (composeField.sizesEmoji) compare(sizes(), marks) }
+    /** For a case that is about nothing else. Qt before 6.7 has no way to size part of a field. */
+    function needsSizing() { if (!composeField.sizesEmoji) skip("emoji in the draft are sized from Qt 6.7 on (cursorSelection)") }
+    function undoKey() { keyClick(Qt.Key_Z, Qt.ControlModifier) }
+    function redoKey() { keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier) }
     function chooseRocketByKeyboard() {
       root.openEmojiPicker()
       tryCompare(emojiPopup, "visible", true)
@@ -223,11 +254,246 @@ Item {
     function test_undo_brings_the_typed_name_back_and_keeps_it() {
       draft(":tada:")
       compare(composeField.text, "🎉")
-      composeField.undo()
-      if (composeField.text !== ":tada:") composeField.undo()
+      undoKey()
+      if (composeField.text !== ":tada:") undoKey()
       compare(composeField.text, ":tada:")
       wait(50)
       compare(composeField.text, ":tada:")
+      // and redo puts the emoji back, at its size, without converting anything twice
+      redoKey()
+      if (composeField.text !== "🎉") redoKey()
+      compare(composeField.text, "🎉")
+      sized("B")
+      type("!")
+      compare(composeField.text, "🎉!")
+      sized("Bp")
+    }
+    // ---- the size of emoji in the draft ----
+    function test_an_emoji_in_the_draft_is_larger_than_the_words_around_it() {
+      needsSizing()
+      draft("hi ")
+      sized("ppp")
+      root.insertComposerEmoji("😀")
+      compare(composeField.text, "hi 😀")
+      sized("pppB")
+      // the words typed after it are words again, and the caret is where it was left
+      type(" ok")
+      compare(composeField.text, "hi 😀 ok")
+      sized("pppBppp")
+      compare(composeField.cursorPosition, composeField.length)
+      compare(composeField.selectedText, "")
+      grabImage(root).save("/tmp/blip-composer-emoji-size.png")
+    }
+    function test_a_draft_that_arrives_whole_has_its_emoji_sized() {
+      needsSizing()
+      // what openThread does with a saved draft
+      composeField.text = "on 🎉 my way 🚀🚀"
+      composeField.cursorPosition = composeField.length
+      sized("pppBppppppppBB")
+      type("!")
+      sized("pppBppppppppBBp")
+      composeField.text = "no emoji here"
+      sized("ppppppppppppp")
+    }
+    function test_the_next_draft_does_not_inherit_the_size_of_an_emoji_the_last_one_ended_in() {
+      needsSizing()
+      // Qt hands a newly assigned text the size the caret carried. Send a message that ends in an
+      // emoji and the field is cleared with the caret behind it.
+      draft("done ")
+      root.insertComposerEmoji("🎉")
+      sized("pppppB")
+      composeField.text = ""
+      type("next")
+      sized("pppp")
+      root.insertComposerEmoji("🎉")
+      // ...and a saved draft opened from there
+      composeField.text = "another draft, no emoji"
+      sized("ppppppppppppppppppppppp")
+      composeField.text = "one 🚀 here"
+      sized("ppppBppppp")
+      composeField.cursorPosition = 6
+      composeField.text = "🚀 first"
+      sized("Bpppppp")
+    }
+    function test_a_restored_draft_or_paste_with_an_emoji_still_offers_nothing_until_a_key_is_typed() {
+      composeField.text = "🎉 on my way :smi"
+      composeField.cursorPosition = composeField.length
+      wait(50)
+      compare(emojiPopup.visible, false)
+      compare(composeField.shortcode, null)
+      type("l")
+      tryCompare(emojiPopup, "visible", true)
+      compare(shownCode(), ":smile:")
+      keyClick(Qt.Key_Escape)
+      // what a paste does. Setting the emoji's size reports the text changed, by nothing: not a keystroke
+      draft("so ")
+      composeField.insert(composeField.cursorPosition, "🎉 pasted :smi")
+      wait(50)
+      compare(composeField.text, "so 🎉 pasted :smi")
+      sized("pppBpppppppppppp")
+      compare(emojiPopup.visible, false)
+      compare(composeField.shortcode, null)
+    }
+    function test_a_name_closed_with_a_colon_arrives_at_emoji_size() {
+      needsSizing()
+      draft("nice :tada:")
+      compare(composeField.text, "nice 🎉")
+      sized("pppppB")
+      type(" :fire: x")
+      compare(composeField.text, "nice 🎉 🔥 x")
+      sized("pppppBpBpp")
+    }
+    function test_matches_still_open_for_a_name_typed_after_an_emoji() {
+      draft("")
+      root.insertComposerEmoji("😀")
+      type(" :smi")
+      tryCompare(emojiPopup, "visible", true)
+      compare(shownCode(), ":smile:")
+      keyClick(Qt.Key_Return)
+      compare(composeField.text, "😀 😄")
+      sized("BpB")
+      compare(root.sends, 0)
+    }
+    function test_a_letter_typed_where_an_emoji_was_deleted_is_a_letter() {
+      needsSizing()
+      // Qt's caret keeps the size of what Backspace removed
+      draft("a")
+      root.insertComposerEmoji("😀")
+      keyClick(Qt.Key_Backspace)
+      type("b")
+      compare(composeField.text, "ab")
+      sized("pp")
+      // ...and at the start of a line it takes after what follows
+      draft("")
+      root.insertComposerEmoji("😀")
+      composeField.cursorPosition = 0
+      type("y")
+      compare(composeField.text, "y😀")
+      sized("pB")
+      // ...and a new line after an emoji starts at the size of words
+      composeField.cursorPosition = composeField.length
+      keyClick(Qt.Key_Return, Qt.ShiftModifier)
+      type("z")
+      compare(composeField.text, "y😀\nz")
+      sized("pB/p")
+    }
+    function test_text_typed_over_a_selection_holding_an_emoji_is_text() {
+      needsSizing()
+      composeField.text = "ok 😀 yes"
+      composeField.select(0, 5)
+      type("o")
+      compare(composeField.text, "o yes")
+      sized("ppppp")
+      composeField.text = "😀😀"
+      composeField.selectAll()
+      type("z")
+      compare(composeField.text, "z")
+      sized("p")
+      // the picker over a selection, and Blip's paste, which inserts at the caret and leaves the selection
+      composeField.text = "ab 😀"
+      composeField.select(0, 2)
+      root.insertComposerEmoji("🚀")
+      compare(composeField.text, "🚀 😀")
+      sized("BpB")
+      composeField.select(2, 5)
+      composeField.insert(composeField.cursorPosition, "pasted 🎉")
+      compare(composeField.text, "🚀 😀pasted 🎉")
+      sized("BpBpppppppB")
+    }
+    function test_typing_on_selects_nothing() {
+      needsSizing()
+      draft("")
+      root.insertComposerEmoji("😀")
+      sizingSpy.clear()
+      type("h")
+      // the letter behind the emoji arrived large and was set: one selection made and dropped
+      compare(sizingSpy.count, 2)
+      type("ello there")
+      compare(sizingSpy.count, 2)
+      sized("Bppppppppppp")
+      // a draft that never held an emoji is never touched
+      draft("plain words only")
+      sizingSpy.clear()
+      type(" and more")
+      compare(sizingSpy.count, 0)
+    }
+    function test_undo_and_redo_step_through_the_text_and_take_the_sizes_along() {
+      needsSizing()
+      draft("hi ")
+      root.insertComposerEmoji("😀")
+      type("x")
+      compare(composeField.text, "hi 😀x")
+      sized("pppBp")
+      // one Ctrl+Z is one edit, never a size on its own: the x, with the size it was given...
+      undoKey()
+      compare(composeField.text, "hi 😀")
+      sized("pppB")
+      // ...then the emoji and its size together, with the words Qt kept in one step with it
+      undoKey()
+      compare(composeField.text, "")
+      undoKey()
+      compare(composeField.text, "")
+      redoKey()
+      compare(composeField.text, "hi 😀")
+      sized("pppB")
+      compare(composeField.cursorPosition, 5)
+      redoKey()
+      compare(composeField.text, "hi 😀x")
+      sized("pppBp")
+      redoKey()
+      compare(composeField.text, "hi 😀x")
+      // an edit after an undo starts from sizes that are right
+      undoKey()
+      type("y")
+      compare(composeField.text, "hi 😀y")
+      sized("pppBp")
+    }
+    function test_undo_in_a_restored_draft_leaves_its_emoji_alone() {
+      needsSizing()
+      composeField.text = "hey 😀"
+      composeField.cursorPosition = 4
+      undoKey()
+      compare(composeField.text, "hey 😀")
+      sized("ppppB")
+      compare(composeField.cursorPosition, 4)
+      type("!")
+      compare(composeField.text, "hey !😀")
+      undoKey()
+      compare(composeField.text, "hey 😀")
+      sized("ppppB")
+    }
+    function test_a_change_of_font_resizes_the_whole_draft() {
+      needsSizing()
+      draft("a")
+      root.insertComposerEmoji("😀")
+      type("b")
+      sized("pBp")
+      root.fontBody = 16
+      root.fontEmoji = 23
+      compare(composeField.font.pixelSize, 16)
+      compare(composeField.emojiFont.pixelSize, 23)
+      sized("pBp")
+      // the history still holds the old sizes: undo must not bring them back
+      type("c")
+      undoKey()
+      compare(composeField.text, "a😀b")
+      sized("pBp")
+      undoKey()
+      compare(composeField.text, "a😀")
+      sized("pB")
+      root.fontBody = 13
+      root.fontEmoji = 19
+      sized("pB")
+    }
+    function test_no_emoji_size_means_no_sizing() {
+      root.fontEmoji = 0
+      draft("a")
+      root.insertComposerEmoji("😀")
+      sizingSpy.clear()
+      type("b")
+      compare(sizingSpy.count, 0)
+      sized("ppp")
+      root.fontEmoji = 19
     }
     function test_escape_puts_the_matches_away_and_keeps_the_text() {
       draft("see :smi")
@@ -377,7 +643,7 @@ qml = qml.replace('@WANTED@', block('  onEmojiSuggestWantedChanged:'))
 qml = qml.replace('@COMPOSER@', composer).replace('@POPUP@', popup)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-composer-emoji-') as folder:
-    for name in ['ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiPicker.mjs']:
+    for name in ['ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiPicker.mjs', 'EmojiText.mjs']:
         shutil.copy2(repo / name, Path(folder) / name)
     editor = (repo / 'ComposerInput.qml').read_text().replace('import Quickshell.Io\n', '')
     start = editor.index('  Process {')
