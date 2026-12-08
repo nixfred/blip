@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 import { EMOJI_SHORTCODES } from "./emoji-shortcode-data";
 import {
-  SHORTCODE_LIMIT, nameCode, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken,
+  SHORTCODE_LIMIT, colonAsksForEmoji, nameCode, searchShortcodes, shortcodeCompletion, shortcodeEmoji, shortcodeSuggest, shortcodeToken,
 } from "./emoji-shortcodes";
 
 const emoji = (query: string) => searchShortcodes(query).map((c) => c.emoji);
@@ -82,10 +82,25 @@ describe("the name being typed", () => {
   });
 
   test("colons that belong to something else are not names", () => {
-    for (const text of ["10:30", "see https://ex", "std::map", "note:this", '{"ok":true', "é:fire", ":", "::fire", "a ::fire",
+    for (const text of ["10:30", "see https://ex", "std::map", "note:this", '{"ok":true', "é:fire", "::fire", "a ::fire",
       "ok :-D", ":-)", "at :-d", "no : smile", "", "smile"]) {
       expect(shortcodeToken(text, text.length)).toBeNull();
     }
+  });
+
+  test("a colon with nothing after it yet is a name too, the empty one", () => {
+    expect(shortcodeToken(":", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(shortcodeToken("hi :", 4)).toEqual({ start: 3, end: 4, query: "" });
+    expect(shortcodeToken("(:", 2)).toEqual({ start: 1, end: 2, query: "" });
+    expect(shortcodeToken("😄:", 3)).toEqual({ start: 2, end: 3, query: "" });
+    // a closing colon already there goes with it
+    expect(shortcodeToken("::", 1)).toEqual({ start: 0, end: 2, query: "" });
+    // the same colons that open no name open no empty one
+    for (const text of ["10:", "see https:", "note:", "std::", "a::", '{"ok":', "é:"]) expect(shortcodeToken(text, text.length)).toBeNull();
+    // and the caret has to be right behind it, with no word following
+    expect(shortcodeToken(": ", 2)).toBeNull();
+    expect(shortcodeToken(":smile", 1)).toBeNull();
+    expect(shortcodeToken("ok :)", 5)).toBeNull();
   });
 
   test("only at the END of the name: a caret inside a word completes nothing", () => {
@@ -144,8 +159,49 @@ describe("what a name offers", () => {
     for (const q of ["", "-d", "_x", "a b", "a;b", "zzzzqq"]) expect(searchShortcodes(q)).toEqual([]);
   });
 
-  test("suggestions need two letters and at least one match", () => {
-    expect(shortcodeSuggest(":s", 2)).toBeNull();
+  test("the colon alone offers every emoji, as the picker lists them", () => {
+    const s = shortcodeSuggest("hi :", 4)!;
+    expect([s.start, s.end, s.query]).toEqual([3, 4, ""]);
+    expect(s.choices.length).toBe(EMOJI_CATALOGUE.length);
+    expect(s.choices.map((c) => c.emoji)).toEqual(EMOJI_CATALOGUE.map((r) => r[0]));
+    expect(s.choices[0]).toEqual({ emoji: "😀", name: "grinning face", kind: "emoji:😀", code: "grinning" });
+    // each can be typed by the name it shows
+    for (const c of [s.choices[0]!, s.choices[500]!, s.choices[s.choices.length - 1]!]) expect(shortcodeEmoji(c.code)).not.toBe("");
+    expect(s.choices.every((c) => c.code !== "")).toBe(true);
+  });
+
+  test("only a colon just typed, or a name deleted back to it, asks for the list", () => {
+    // typed
+    expect(colonAsksForEmoji("hi ", "hi :", 4)).toBe(true);
+    expect(colonAsksForEmoji("", ":", 1)).toBe(true);
+    expect(colonAsksForEmoji("(", "(:", 2)).toBe(true);
+    expect(colonAsksForEmoji("a  b", "a : b", 3)).toBe(true);           // in the middle of a draft
+    // its only letter deleted
+    expect(colonAsksForEmoji("hi :s", "hi :", 4)).toBe(true);
+    expect(colonAsksForEmoji(":D", ":", 1)).toBe(true);
+    // a colon that opens no name
+    for (const [b, t] of [["10", "10:"], ["note", "note:"], ["std:", "std::"], ["é", "é:"]]) expect(colonAsksForEmoji(b!, t!, t!.length)).toBe(false);
+    // deleted back to, from something that was never a name
+    expect(colonAsksForEmoji("so :)", "so :", 4)).toBe(false);
+    expect(colonAsksForEmoji("so : ", "so :", 4)).toBe(false);
+    expect(colonAsksForEmoji("so :é", "so :", 4)).toBe(false);
+    expect(colonAsksForEmoji("so :😀", "so :", 4)).toBe(false);
+    // the caret arriving at one that was already there, and text that came whole
+    expect(colonAsksForEmoji("a : b", "a : b", 3)).toBe(false);
+    expect(colonAsksForEmoji("", "see you :", 9)).toBe(false);
+    expect(colonAsksForEmoji("a : b", "a : bc", 3)).toBe(false);        // typed elsewhere, the caret parked at the colon
+    expect(colonAsksForEmoji("a :smile b", "a : b", 3)).toBe(false);    // a whole name cut away
+    // a name with letters is not this question
+    expect(colonAsksForEmoji("hi :", "hi :s", 5)).toBe(false);
+    expect(colonAsksForEmoji("hi :sm", "hi :s", 5)).toBe(false);
+    expect(colonAsksForEmoji(null as unknown as string, undefined as unknown as string, 0)).toBe(false);
+  });
+
+  test("a letter narrows it, and a name nothing matches offers nothing", () => {
+    const one = shortcodeSuggest(":s", 2)!;
+    expect(one.query).toBe("s");
+    expect(one.choices.length).toBe(SHORTCODE_LIMIT);
+    expect(one.choices.every((c) => c.code[0] === "s" || c.code.indexOf("_s") > 0 || c.code.indexOf("-s") > 0)).toBe(true);
     expect(shortcodeSuggest("hi :zzzzqq", 10)).toBeNull();
     expect(shortcodeSuggest("see you at :30", 14)).toBeNull();
     expect(shortcodeSuggest("it's 10:30", 10)).toBeNull();

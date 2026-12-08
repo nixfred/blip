@@ -3,6 +3,7 @@
 
 Covers both ways into the popup: the smiley button, and a `:name` typed in the draft. And the size of
 emoji in the draft: larger than the words, through every kind of edit, with undo and redo left whole.
+And the emoji used lately: they lead the picker and the matches, and every way in records a use.
 
 Only theme tokens, the external spelling worker, and host actions are stubbed; the TextArea, shipping picker,
 insert/close handlers and full composer key handler are the real source.
@@ -26,6 +27,11 @@ def block(marker):
             if depth == 0: return source[begin + 1:end]
     raise ValueError(marker)
 
+def line(marker):
+    """The whole source line a declaration is on, so the harness runs the view's own expression."""
+    at = source.index(marker)
+    return source[source.rindex('\n', 0, at) + 1:source.index('\n', at)]
+
 composer = block('              ComposerInput {')
 # Theme math does not change the editor's behavior; no Omarchy shell is loaded.
 composer = composer.replace('Style.', 'style.').replace('Border.', 'borderStyle.')
@@ -35,6 +41,7 @@ qml = '''import QtQuick
 import QtQuick.Controls
 import QtTest
 import "."
+import "EmojiPicker.mjs" as EmojiPicker
 Item {
   id: root
   width: 740; height: 540
@@ -66,6 +73,15 @@ Item {
   function back() { backs++ }
   function openEmojiPicker() { @OPEN@ }
   function insertComposerEmoji(emoji) { @INSERT@ }
+  property var hostWidget: null
+@RECENTS@
+  function noteEmojiUse(emoji) { @NOTE@ }
+  QtObject {
+    id: fakeHost
+    property var emojiRecents: []
+    property int saves: 0
+    function setEmojiRecents(list) { emojiRecents = list; saves++ }
+  }
   property bool emojiSuggesting: false
   readonly property bool emojiSuggestWanted: root.inThread && composeField.shortcode !== null
   onEmojiSuggestWantedChanged: { @WANTED@ }
@@ -97,6 +113,11 @@ Item {
     when: windowShown
     function init() {
       emojiPopup.close()
+      root.hostWidget = null
+      root.emojiRecentsLocal = []
+      fakeHost.emojiRecents = []
+      fakeHost.saves = 0
+      findChild(emojiPicker, "reactionEmojiSearch").text = ""
       composeField.text = "A draft stays here"
       composeField.cursorPosition = composeField.length
       composeField.forceActiveFocus()
@@ -175,9 +196,9 @@ Item {
       compare(root.sends, 0)
     }
     function test_typed_name_shows_matches_and_enter_picks_without_sending() {
-      draft("on my way :s")
+      draft("on my way ")
       compare(emojiPopup.visible, false)
-      type("mi")
+      type(":smi")
       tryCompare(emojiPopup, "visible", true)
       verify(root.emojiSuggesting)
       // the draft keeps the keyboard; the search field and category are away
@@ -234,9 +255,162 @@ Item {
       keyClick(Qt.Key_Backspace)
       keyClick(Qt.Key_Backspace)
       keyClick(Qt.Key_Backspace)
-      // one letter is not a search
+      // one letter is a search too
       compare(composeField.text, ":s")
+      compare(emojiPopup.visible, true)
+      verify(grid.count > 20 && grid.count <= 70)
+      compare(grid.currentIndex, 0)
+      // back at the colon the list is everything again, and without the colon it is gone
+      keyClick(Qt.Key_Backspace)
+      compare(composeField.text, ":")
+      compare(emojiPopup.visible, true)
+      compare(grid.count, EmojiPicker.everyShortcode().length)
+      compare(grid.currentIndex, 0)
+      keyClick(Qt.Key_Backspace)
+      compare(composeField.text, "")
+      tryCompare(emojiPopup, "visible", false)
+    }
+    // ---- the colon alone ----
+    function test_a_colon_alone_opens_every_emoji_with_the_first_one_chosen() {
+      draft("hi ")
       compare(emojiPopup.visible, false)
+      type(":")
+      tryCompare(emojiPopup, "visible", true)
+      verify(root.emojiSuggesting)
+      verify(composeField.activeFocus)
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      compare(grid.count, EmojiPicker.EMOJI_GROUPS.length > 0 ? EmojiPicker.everyShortcode().length : -1)
+      verify(grid.count > 3000)
+      compare(grid.currentIndex, 0)
+      compare(shownCode(), ":grinning:")
+      // five rows of it show, as in the picker, and no search field: the draft is the search
+      compare(grid.height, 220)
+      compare(findChild(emojiPicker, "reactionEmojiSearch").visible, false)
+      grabImage(root).save("/tmp/blip-composer-colon.png")
+      keyClick(Qt.Key_Return)
+      compare(composeField.text, "hi 😀")
+      compare(root.sends, 0)
+      compare(emojiPopup.visible, false)
+      verify(composeField.activeFocus)
+      compare(root.emojiRecents, [{ emoji: "😀", count: 1 }])
+    }
+    function test_the_arrows_walk_the_whole_list_and_tab_inserts() {
+      draft(":")
+      tryCompare(emojiPopup, "visible", true)
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      keyClick(Qt.Key_Right)
+      keyClick(Qt.Key_Right)
+      compare(grid.currentIndex, 2)
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Down)
+      compare(grid.currentIndex, 16)
+      keyClick(Qt.Key_Up)
+      keyClick(Qt.Key_Left)
+      compare(grid.currentIndex, 8)
+      // far down the list the chosen one is scrolled into view
+      for (var i = 0; i < 12; i++) keyClick(Qt.Key_Down)
+      compare(grid.currentIndex, 92)
+      verify(grid.contentY > 0)
+      var want = grid.model[92]
+      compare(shownCode(), ":" + want.code + ":")
+      // the caret stayed behind the colon the whole time
+      compare(composeField.cursorPosition, 1)
+      compare(composeField.text, ":")
+      keyClick(Qt.Key_Tab)
+      compare(composeField.text, want.emoji)
+      compare(root.sends, 0)
+      compare(emojiPopup.visible, false)
+    }
+    function test_the_colon_opens_on_the_emoji_used_lately() {
+      root.noteEmojiUse("🚀"); root.noteEmojiUse("🎉"); root.noteEmojiUse("🚀"); root.noteEmojiUse("🦀")
+      compare(root.emojiFirst, ["🚀", "🦀", "🎉"])
+      draft("go ")
+      type(":")
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(5), ["🚀", "🦀", "🎉", "😀", "😃"])
+      compare(shownCode(), ":rocket:")
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      compare(grid.count, EmojiPicker.everyShortcode().length)        // each emoji once
+      keyClick(Qt.Key_Right)
+      compare(shownCode(), ":crab:")
+      keyClick(Qt.Key_Return)
+      compare(composeField.text, "go 🦀")
+      compare(root.emojiRecents[0], { emoji: "🦀", count: 2 })
+      compare(root.emojiFirst, ["🦀", "🚀", "🎉"])                     // two uses each now: the more recent first
+      // a letter narrows it, the ones used lately still in front
+      type(" :r")
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(1), ["🚀"])
+      verify(grid.count <= 70)
+      keyClick(Qt.Key_Escape)
+    }
+    function test_escape_on_the_colon_keeps_it_and_what_follows_stays_quiet() {
+      draft("ok :")
+      tryCompare(emojiPopup, "visible", true)
+      keyClick(Qt.Key_Escape)
+      compare(emojiPopup.visible, false)
+      compare(composeField.text, "ok :")
+      compare(root.backs, 0)
+      verify(composeField.activeFocus)
+      // the online flag flipping, or anything else that looks again, does not bring it back
+      composeField.refreshShortcode()
+      compare(emojiPopup.visible, false)
+      type("D")
+      compare(emojiPopup.visible, false)
+      keyClick(Qt.Key_Return)
+      compare(root.sends, 1)
+      compare(composeField.text, "ok :D")
+    }
+    function test_an_emoticon_is_kept_by_escape_or_whatever_is_typed_next() {
+      // one letter after the colon is a name now, so `:D` has matches under Enter
+      draft("ok :D")
+      tryCompare(emojiPopup, "visible", true)
+      keyClick(Qt.Key_Escape)
+      compare(emojiPopup.visible, false)
+      keyClick(Qt.Key_Return)
+      compare(root.sends, 1)
+      compare(composeField.text, "ok :D")
+      // a space, or the mouth of a smile, ends the name without choosing anything
+      draft("ok :D ")
+      compare(emojiPopup.visible, false)
+      compare(composeField.text, "ok :D ")
+      draft("so :")
+      tryCompare(emojiPopup, "visible", true)
+      type(")")
+      tryCompare(emojiPopup, "visible", false)
+      compare(composeField.text, "so :)")
+      root.sends = 0
+      keyClick(Qt.Key_Return)
+      compare(root.sends, 1)
+      compare(root.emojiRecents, [])
+    }
+    function test_a_colon_the_caret_only_passes_opens_nothing() {
+      // deleted back to: `:)` loses its mouth
+      draft("so :")
+      tryCompare(emojiPopup, "visible", true)
+      type(")")
+      tryCompare(emojiPopup, "visible", false)
+      keyClick(Qt.Key_Backspace)
+      compare(composeField.text, "so :")
+      wait(50)
+      compare(emojiPopup.visible, false)
+      keyClick(Qt.Key_Return)
+      compare(root.sends, 1)
+      // walked past with the arrows
+      draft("a : b")
+      tryCompare(emojiPopup, "visible", false)
+      keyClick(Qt.Key_Left)
+      keyClick(Qt.Key_Left)
+      compare(composeField.cursorPosition, 3)
+      wait(50)
+      compare(emojiPopup.visible, false)
+      compare(composeField.shortcode, null)
+      // and one that is not the start of a name never does
+      var plain = ["at 10:", "see https:", "note:", "std::"]
+      for (var i = 0; i < plain.length; i++) {
+        draft(plain[i])
+        compare(emojiPopup.visible, false)
+      }
     }
     function test_closing_colon_converts_an_exact_name() {
       draft("nice :tada")
@@ -518,10 +692,11 @@ Item {
       compare(root.backs, 1)
     }
     function test_times_urls_and_unknown_names_are_plain_text() {
-      var plain = ["see you at 10:30", "at :30", "https://example.com:8080", "ok :D", ":zzzzqq", "a :nosuchemoji:"]
+      // (a colon that could open a name shows the list until the next key says otherwise)
+      var plain = ["see you at 10:30", "at :30", "https://example.com:8080", "ok :-D", ":zzzzqq", "a :nosuchemoji:"]
       for (var i = 0; i < plain.length; i++) {
         draft(plain[i])
-        compare(emojiPopup.visible, false)
+        tryCompare(emojiPopup, "visible", false)
         compare(composeField.text, plain[i])
         root.sends = 0
         keyClick(Qt.Key_Return)
@@ -626,6 +801,120 @@ Item {
       compare(composeField.shortcode, null)
       root.online = true
     }
+    // ---- the emoji used lately ----
+    function gridEmoji(n) {
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      var out = []
+      for (var i = 0; i < n && i < grid.count; i++) out.push(grid.model[i].emoji)
+      return out
+    }
+    /** Pick `emoji` from the full picker, by searching for its exact glyph. */
+    function pick(emoji) {
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      var search = findChild(emojiPicker, "reactionEmojiSearch")
+      search.text = emoji
+      search.forceActiveFocus()
+      keyClick(Qt.Key_Return)
+      tryCompare(emojiPopup, "visible", false)
+      search.text = ""
+    }
+    function test_the_picker_opens_on_the_emoji_used_lately() {
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      var untouched = gridEmoji(3)
+      compare(untouched, ["😀", "😃", "😄"])
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", false)
+      pick("🚀"); pick("🎉"); pick("🚀"); pick("🦀")
+      compare(composeField.text, "A draft stays here🚀🎉🚀🦀")
+      compare(root.emojiFirst, ["🚀", "🦀", "🎉"])          // most used first, then the more recent
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(6), ["🚀", "🦀", "🎉", "😀", "😃", "😄"])
+      // the rest is the catalogue without them
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      var seen = 0
+      for (var i = 3; i < grid.count; i++) if (grid.model[i].emoji === "🚀") seen++
+      compare(seen, 0)
+      grabImage(root).save("/tmp/blip-composer-emoji-recents.png")
+      root.openEmojiPicker()
+    }
+    function test_a_pick_does_not_reshuffle_the_open_grid() {
+      pick("🎉")
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(2), ["🎉", "😀"])
+      root.noteEmojiUse("🚀")
+      compare(root.emojiFirst, ["🚀", "🎉"])
+      compare(gridEmoji(2), ["🎉", "😀"])
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", false)
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(3), ["🚀", "🎉", "😀"])
+      root.openEmojiPicker()
+    }
+    function test_no_more_than_three_rows_lead() {
+      var all = EmojiPicker.searchReactionEmoji("", "Animals & Nature")
+      for (var i = 0; i < 30; i++) root.noteEmojiUse(all[i].emoji)
+      compare(root.emojiFirst.length, 21)
+      compare(root.emojiFirst[0], all[29].emoji)
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      compare(gridEmoji(21), root.emojiFirst)
+      compare(gridEmoji(22)[21], "😀")
+      root.openEmojiPicker()
+    }
+    function test_the_matches_for_a_name_lead_with_the_ones_used_lately() {
+      draft(":smi")
+      tryCompare(emojiPopup, "visible", true)
+      compare(shownCode(), ":smile:")
+      keyClick(Qt.Key_Escape)
+      // pick the third match twice, by its name
+      draft(":smirk")
+      keyClick(Qt.Key_Return)
+      type(" :smirk:")
+      compare(composeField.text, "😏 😏")
+      compare(root.emojiFirst, ["😏"])
+      type(" :smi")
+      tryCompare(emojiPopup, "visible", true)
+      compare(shownCode(), ":smirk:")
+      compare(gridEmoji(2), ["😏", "😄"])
+      // the whole name typed out still wins
+      type("le")
+      compare(shownCode(), ":smile:")
+      keyClick(Qt.Key_Return)
+      compare(composeField.text, "😏 😏 😄")
+      compare(root.emojiFirst, ["😏", "😄"])
+      compare(root.sends, 0)
+    }
+    function test_every_way_in_counts_and_typing_or_pasting_an_emoji_does_not() {
+      draft("")
+      pick("🎉")                                     // the picker
+      type(" :tada:")                                // a closed name
+      type(" :tad"); tryCompare(emojiPopup, "visible", true); keyClick(Qt.Key_Tab)   // a match
+      compare(composeField.text, "🎉 🎉 🎉")
+      compare(root.emojiRecents, [{ emoji: "🎉", count: 3 }])
+      composeField.insert(composeField.length, " 🚀 pasted")
+      composeField.text = "🦀 restored"
+      composeField.undo()
+      compare(root.emojiRecents, [{ emoji: "🎉", count: 3 }])
+    }
+    function test_the_list_lives_on_the_host_when_it_keeps_one() {
+      fakeHost.emojiRecents = [{ emoji: "🦀", count: 5 }, { emoji: "🎉", count: 9 }]
+      root.hostWidget = fakeHost
+      compare(root.emojiFirst, ["🎉", "🦀"])
+      pick("🚀")
+      compare(fakeHost.saves, 1)
+      compare(fakeHost.emojiRecents, [{ emoji: "🚀", count: 1 }, { emoji: "🦀", count: 5 }, { emoji: "🎉", count: 9 }])
+      compare(root.emojiRecentsLocal, [])
+      compare(root.emojiFirst, ["🎉", "🦀", "🚀"])
+      // a list the host cannot vouch for is cleaned, not trusted
+      fakeHost.emojiRecents = [{ emoji: "<b>bold</b>", count: 3 }, { emoji: "🎉", count: 2 }]
+      compare(root.emojiFirst, ["🎉"])
+      root.hostWidget = null
+    }
     function test_button_toggles_closed_without_losing_focus() {
       root.openEmojiPicker()
       tryCompare(emojiPopup, "visible", true)
@@ -640,6 +929,10 @@ Item {
 '''
 qml = qml.replace('@OPEN@', block('function openEmojiPicker(')).replace('@INSERT@', block('function insertComposerEmoji('))
 qml = qml.replace('@WANTED@', block('  onEmojiSuggestWantedChanged:'))
+qml = qml.replace('@NOTE@', block('function noteEmojiUse('))
+qml = qml.replace('@RECENTS@', '\n'.join(line(m) for m in [
+    '  property var emojiRecentsLocal:', '  readonly property bool emojiRecentsShared:',
+    '  readonly property var emojiRecents:', '  readonly property var emojiFirst:']))
 qml = qml.replace('@COMPOSER@', composer).replace('@POPUP@', popup)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-composer-emoji-') as folder:

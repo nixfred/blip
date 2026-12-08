@@ -1,4 +1,5 @@
 import "EmojiText.mjs" as EmojiText
+import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
 import "WindowKeys.mjs" as WindowKeys
@@ -5236,6 +5237,8 @@ FocusScope {
                 font.family: root.fontFamily
                 font.pixelSize: root.fontBody
                 emojiPixelSize: root.fontEmoji
+                emojiFirst: root.emojiFirst
+                onEmojiTyped: function(emoji) { root.noteEmojiUse(emoji) }
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
@@ -5452,6 +5455,8 @@ FocusScope {
     hostWidget.takeTapbackFailure(chat)
     root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
     if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null
+    // a tapback given is an emoji used (taking one back is not)
+    else if (current !== kind) root.noteEmojiUse(TapbackActions.reactionEmoji(kind))
   }
   function openEmojiPicker() {
     if (emojiPopup.visible) { emojiPopup.close(); return }
@@ -5460,8 +5465,9 @@ FocusScope {
   }
   // ---- `:name:` emoji in the draft, as Slack types them. ComposerInput finds
   // the name at the caret and converts an exact `:name:` on its closing colon;
-  // from two letters on, the SAME popup as the smiley shows the matches while
-  // the draft keeps the keyboard.
+  // from the colon on, the SAME popup as the smiley shows the list (every
+  // emoji, the ones used lately first, then the matches as letters follow)
+  // while the draft keeps the keyboard.
   /** The popup is showing a typed name's matches, not the full picker. */
   property bool emojiSuggesting: false
   // (the draft drops `shortcode` itself when it loses the keyboard)
@@ -5473,10 +5479,25 @@ FocusScope {
       emojiPopup.open()
     } else if (root.emojiSuggesting) emojiPopup.close()
   }
+  // ---- the emoji used lately lead the picker and the `:name` matches: the 21
+  // most recently picked, the most picked of those first (emoji-recents.ts).
+  // The list lives on the host, because this view is rebuilt on every show; a
+  // host without one (the demo shell) still gets the order for the session.
+  property var emojiRecentsLocal: []
+  readonly property bool emojiRecentsShared: !!hostWidget && typeof hostWidget.setEmojiRecents === "function"
+  readonly property var emojiRecents: emojiRecentsShared ? hostWidget.emojiRecents : emojiRecentsLocal
+  readonly property var emojiFirst: EmojiPicker.frequentEmoji(emojiRecents)
+  /** An emoji was used: it went into the draft from the picker, the matches
+   *  or a `:name:`, or onto a message as a tapback. */
+  function noteEmojiUse(emoji) {
+    var next = EmojiPicker.recordEmojiUse(root.emojiRecents, emoji)
+    if (root.emojiRecentsShared) hostWidget.setEmojiRecents(next)
+    else root.emojiRecentsLocal = next
+  }
   function insertComposerEmoji(emoji) {
     // chosen from a typed name's matches: it replaces `:name`
     if (root.emojiSuggesting) {
-      composeField.applyShortcode(emoji)
+      if (composeField.applyShortcode(emoji)) root.noteEmojiUse(emoji)
       emojiPopup.close()
       composeField.forceActiveFocus()
       return
@@ -5487,6 +5508,7 @@ FocusScope {
     if (start !== end) composeField.remove(start, end)
     composeField.insert(at, emoji)
     composeField.cursorPosition = at + emoji.length
+    root.noteEmojiUse(emoji)
     emojiPopup.close()
     composeField.forceActiveFocus()
   }
@@ -5504,7 +5526,10 @@ FocusScope {
       placed; root.width; root.height; composeSlot.width; composeSlot.height
       return composeSlot.mapToItem(root, 0, 0)
     }
-    onAboutToShow: placed++
+    // The order the emoji used lately lead in, as it stood when the popup
+    // opened: a pick must not reshuffle the grid while it closes.
+    property var first: []
+    onAboutToShow: { placed++; first = root.emojiFirst }
     x: Math.max(0, Math.min(draftCorner.x, root.width - width))
     y: Math.max(Style.space(8), draftCorner.y - height - Style.space(8))
     padding: Style.space(8)
@@ -5538,6 +5563,7 @@ FocusScope {
       palette.base: appearance.background
       palette.window: appearance.background
       palette.highlight: root.accent
+      first: emojiPopup.first
       suggesting: root.emojiSuggesting
       suggestions: composeField.shortcode ? composeField.shortcode.choices : []
       onSuggestionDismissed: composeField.dismissShortcode()
@@ -5575,6 +5601,9 @@ FocusScope {
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
     tapbacksBusy: root.tapbacksBusy
     myTapback: TapbackActions.myTapback(root.messageContext)
+    // as it stood when the menu opened: the pick that closes it must not
+    // reshuffle the grid on its way out
+    onAboutToShow: reactionFirst = root.emojiFirst
     onTapbackRequested: function(kind) { if (root.messageContext) root.sendTapback(root.messageContext, kind) }
     canUnsend: root.canUnsendTo(root.messageContext)
     unsendBusy: root.unsendBusy

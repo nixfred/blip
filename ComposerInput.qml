@@ -51,10 +51,21 @@ TextArea {
    *  come back to: nothing is offered until a key is typed. Opening a
    *  conversation whose draft ends in `:smi` must not put a list under Enter. */
   property bool shortcodeQuiet: true
-  function refreshShortcode() {
-    var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition)
+  /** The emoji used lately, in the order they lead the matches. */
+  property var emojiFirst: []
+  /** The closing colon of a `:name:` just became this emoji. */
+  signal emojiTyped(string emoji)
+  /** `asked`: the key just typed asks for the whole list (colonAsksForEmoji).
+   *  A colon with nothing after it offers it only then, or while the list is
+   *  already up: the caret merely passing one, or `:)` deleted back to its
+   *  colon, opens nothing. That rule comes after the Esc one, so it cannot
+   *  forget an Esc. (The caret moves before `text` does, so the call from
+   *  onCursorPositionChanged sees the text as it was and never asks.) */
+  function refreshShortcode(asked) {
+    var found = readOnly || shortcodeQuiet ? null : EmojiPicker.shortcodeSuggest(text, cursorPosition, emojiFirst)
     if (found && found.start === shortcodeDismissed) found = null
     else if (!found) shortcodeDismissed = -1
+    if (found && found.query === "" && asked !== true && shortcode === null) found = null
     var was = shortcode
     // a caret blink or a reflow must not rebuild the popup's grid
     if (found && was && found.start === was.start && found.end === was.end && found.query === was.query) return
@@ -242,10 +253,11 @@ TextArea {
       remove(edit.start, edit.end)
       insert(edit.start, edit.emoji)
       cursorPosition = edit.start + edit.emoji.length
+      emojiTyped(edit.emoji)
       return
     }
     sizeEmoji()
-    refreshShortcode()
+    refreshShortcode(EmojiPicker.colonAsksForEmoji(before, text, cursorPosition))
     spellingRevision++
     misspelled = []
     debounce.restart()

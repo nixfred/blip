@@ -42,6 +42,10 @@ avatar.ts                           handle → ~/.cache/blip/avatars (imsg avata
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
                                     for 15 min, never skips it (skipping cost ~45 s per window open).
                                     The url map lives in BarWidget.avatarCache: the window is rebuilt.
+emoji-recents.ts                    the emoji used lately: the 21 most recent, most used first, lead the composer's picker, the
+                                    list a typed `:` opens and the tapback picker (rides in EmojiPicker.mjs). emoji-recents-store.ts
+                                    keeps them in ~/.local/state/blip/emoji-recents.json and starts them from the Mac's own
+                                    messages (`history`: one read-only `recent`); EmojiRecents.qml holds them on BarWidget.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
                                     RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
@@ -412,7 +416,16 @@ what it is handed. Keep it that way.
   `BarWidget.draftCache` keeps them in memory only, so a shell restart drops
   them by design; do not persist them. `push-read.log` beside state.json
   records each read-push's exit code and `imsg-read`'s status line — never
-  content.
+  content. `emoji-recents.json` beside it is the one file that comes from what
+  was typed, and it is held to that: emoji and how often each was used, in
+  order of use, at most 64. No text, no conversation, no time. Both the write
+  and the read go through `emojiRecents` (emoji-picker.ts), which keeps only
+  what `validReactionEmoji` accepts, so nothing else can be written and an
+  edited file cannot put a string in front of the picker. The same holds for
+  where the list starts: `emoji-recents-store.ts history` reads the newest
+  3000 messages through the bridge to count the emoji in what the owner sent
+  and the tapbacks they gave, and prints emoji and numbers. The rows live in
+  that one process and are never cached, logged or put in an error.
 - **There is NO ssh preflight in the shim, and adding one back is a bug.**
   It cost a full ssh round trip plus a Python start on the Mac — 41 ms
   measured, on every call, ~31% of a 133 ms query — and bought only a
@@ -1045,7 +1058,15 @@ on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
 (what is a name, its matches, what the closing colon replaces) and is bundled into
 `EmojiPicker.mjs` through `emoji-picker.ts`; rebuild that module after touching either.
 `ComposerInput.shortcode` is the name at the caret, and the ONE emoji popup shows its matches
-with `suggesting` set. While it does, the DRAFT keeps the keyboard: the popup has `focus: false`,
+with `suggesting` set. The colon alone is a name too, the empty one, and offers every emoji
+(`everyShortcode`: the ones used lately, then the catalogue, the same array back for the same
+order so a caret blink does not hand the grid four thousand new rows); the first cell is
+selected, so Enter takes it, and Esc or the next key that is no name leaves the colon as typed.
+That list opens only when `colonAsksForEmoji` says the key just typed asked: the colon itself, or
+Backspace on the one letter after it. Not the caret walking past a colon, and not `:)` deleted
+back to one. The reason it needs the text before AND after: Qt moves the caret before it updates
+`text`, so `onCursorPositionChanged` sees the new caret in the OLD text (measured in QtTest) and
+cannot tell a typed colon from one that was there. While the list is up, the DRAFT keeps the keyboard: the popup has `focus: false`,
 its cells are `Qt.NoFocus`, and the draft hands the picker first refusal on its keys with
 `Keys.forwardTo` (which runs ahead of `Keys.onEscapePressed` and `Keys.onPressed`, so neither is
 edited). Three things that are easy to undo by accident: the popup's `onClosed` hands the
@@ -1055,6 +1076,30 @@ in a real compositor, never in QtTest); text that arrives whole (restored draft,
 draft the keyboard has just returned to offer nothing until a key is typed, so a list never
 sits under Enter unasked; and only the closing-colon KEYSTROKE converts, by comparing the text
 before and after, so undo and paste keep their colons.
+
+The emoji used lately lead every list (Jon, 2026-12-07): `frequentEmoji` gives the 21 most
+recently used (three rows of the picker's seven), the most used of those first, and
+`composerEmoji` puts them ahead of the catalogue while `searchShortcodes` puts the matching ones
+ahead of the other matches. It is ONE list for the composer's popup, the list a `:` opens and the
+tapback picker. Seven things to keep. A use is a pick from the popup, a pick from the matches, a
+closing colon (`ComposerInput.emojiTyped`) or a tapback GIVEN (`sendTapback`; taking one back is
+not a use), never an emoji that was typed, pasted or restored: nothing reads the draft to count.
+`recordEmojiUse` counts under the catalogue's spelling (`canonicalEmoji`), because the bridge and
+an older client spell a heart differently and it is one heart. A name typed out exactly stays
+first among the matches, so Enter still gives what was typed. A popup takes the order when it
+OPENS (`emojiPopup.first`, `MessageMenu.reactionFirst`): bound live, the grid reshuffled under
+the pointer as the pick that closed it was recorded. Under the six classic tapbacks the list
+leaves those six out (`ReactionPicker.lead`): they are right above, and the same glyph picked from
+the grid is a different reaction on the Mac (type 2006, not 2000 to 2005). The list lives on
+BarWidget (`emojiRecents`, `setEmojiRecents`), because the panel and the window are rebuilt on
+every show; `EmojiRecents.qml` runs one helper at a time and saves the whole list as it stands
+when the helper is free, so quick picks cannot write out of order. And the list STARTS from the
+Mac: once the bridge answers and once a day after, the `history` helper counts the owner's own
+emoji and tapbacks in the newest 3000 messages (0.2 s through the channel, about six weeks here,
+2026-12-07) and answers with those in front of what the file holds (`withHistory`), so a machine
+that was never used shows the same emoji as the phone. An answer that arrives after something was
+used here is dropped and asked for again in a minute (`touched`), so the read can never undo a
+pick; a Mac that does not answer is asked again in ten.
 
 Read-sync UI regression: `python3 scripts/test-read-ui.py` executes the shipping
 QML badge bindings and read/unread functions with synthetic data under QtTest.
