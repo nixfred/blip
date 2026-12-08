@@ -821,10 +821,14 @@ to whatever has focus otherwise.
   above as a claim that outbound tapbacks ship.
 - Pin, mute, and mark-unread on a GROUP. Those menu items address a
   handle. A group read already uses Messages' `imessage:open?groupid=` link.
-- Edit, and typing indicators. Undo Send is separate and opt-in (`unsend=on`):
-  `imsg-unsend` presses Messages' bubble action (`Undo Send`, measured on
-  macOS 27.0.1) and checks `chat.db`. An unknown name is reported and nothing
-  is pressed.
+- Edit, and outbound typing indicators. Undo Send is separate and opt-in
+  (`unsend=on`): `imsg-unsend` presses Messages' bubble action (`Undo Send`,
+  measured on macOS 27.0.1) and checks `chat.db`. Incoming typing indicators
+  are opt-in (`typing=on`): `imsg-typing` combines an unprivileged `log stream`
+  trigger (imagent/Messages typing lifecycle events) with a read-only background
+  Native AX snapshot of `ConversationList` and `TranscriptCollectionView` (no
+  focus steal, no SIP change, covers pinned tiles + top visible sidebar rows +
+  selected transcript).
 
 ## Things that ARE possible (verified)
 

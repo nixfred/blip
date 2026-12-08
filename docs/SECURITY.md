@@ -104,6 +104,17 @@ row gaining the withdrawn-parts marker. A row that does not move is a failure
 and is not retried. Groups, attachments, pictures, links and cards are refused
 before Messages is touched. The log holds outcome codes only.
 
+## Optional incoming typing indicators
+
+The confined key can invoke `imsg-typing`. That adds one read-only tool to
+`blip-dispatch`'s TOOLS set. The Linux shim refuses it unless `typing=on` is
+set in `bridge.conf` (exit 78) and runs the streaming mode with
+`ControlMaster=no` / `ControlPath=none` + `exec ssh` so stopping Blip ends the
+Mac watcher and its child `/usr/bin/log stream` cleanly. `imsg-typing` never
+activates Messages, never touches `messages-ui.lock`, never uses `System Events`,
+never writes `chat.db`, and emits only canonical chat identifiers (never names
+or previews). `~/.blip/typing.log` stores non-PII diagnostic codes only.
+
 ## Hardening by hand
 
 - **Pin the Blip key on a LAN.** `blip-setup` pins the key (`from=`) only when

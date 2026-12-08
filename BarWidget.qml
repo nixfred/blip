@@ -11,6 +11,7 @@ import "BinDir.mjs" as BinDir
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "ScreenLeader.mjs" as ScreenLeader
 import "TapbackActions.mjs" as TapbackActions
+import "TypingState.mjs" as TypingState
 
 // blip — iMessage in the bar.
 //
@@ -76,6 +77,13 @@ BarWidget {
    *  message you sent, through the Mac's imsg-unsend. OFF by default. The shim
    *  refuses the tool without the same key. */
   property bool unsend: false
+  /** `typing=on` in bridge.conf: streams incoming typing indicators ("...")
+   *  from the Mac's imsg-typing (log stream trigger + background Native AX).
+   *  OFF by default; the shim refuses the tool without the same key. */
+  property bool typing: false
+  property var typingState: ({})
+  property bool typingAlive: false
+  property int typingFails: 0
 
   // The imsg-react run lives HERE, not in the view that asked for it: the
   // popout's surface and the app window are destroyed on close, and a run
@@ -1000,6 +1008,21 @@ BarWidget {
             // Skip the assignment when nothing actually changed.
             var j = JSON.stringify(list)
             if (j !== root.threadsJson) {
+              if (TypingState.hasAnyTyping(root.typingState, Date.now())) {
+                var prevTs = {}
+                for (var pi = 0; pi < root.threads.length; pi++) {
+                  prevTs[String(root.threads[pi].chat)] = String(root.threads[pi].last_ts || "")
+                }
+                var nextTyping = root.typingState
+                for (var ni = 0; ni < list.length; ni++) {
+                  var nt = list[ni]
+                  var nc = String(nt.chat || "")
+                  if (!nt.last_from_me && String(nt.last_ts || "") !== "" && prevTs[nc] !== String(nt.last_ts || "")) {
+                    nextTyping = TypingState.clearChatTyping(nextTyping, nc, nt.aliases)
+                  }
+                }
+                if (nextTyping !== root.typingState) root.typingState = nextTyping
+              }
               root.threads = list
             }
             root.unread = root.unreadChatCount(root.threads)
@@ -1184,6 +1207,57 @@ BarWidget {
     // backoff later and then watched, refreshed and toasted forever — one
     // duplicate desktop notification per extra screen.
     onTriggered: watchProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded })
+  }
+
+  // Incoming typing indicator stream (`typing=on` in bridge.conf). Runs with
+  // its own non-muxed ssh connection (like watchProc), so stopping it kills
+  // imsg-typing and its child `log stream` cleanly on the Mac.
+  Process {
+    id: typingProc
+    command: [root.binDir + "/imsg-typing"]
+    running: root.leader && root.bridgeConfLoaded && root.typing
+    onStarted: typingLiveness.restart()
+    stdout: SplitParser {
+      onRead: function(line) {
+        var ev = TypingState.parseTypingLine(line)
+        if (!ev) return
+        typingLiveness.restart()
+        if (ev.type === "ready") { root.typingAlive = true; root.typingFails = 0; return }
+        if (ev.type === "hb") return
+        if (ev.type === "typing") {
+          root.typingState = TypingState.applyTypingEvent(root.typingState, ev, Date.now())
+        }
+      }
+    }
+    onExited: {
+      root.typingAlive = false
+      typingLiveness.stop()
+      root.typingState = ({})
+      if (root.leader && root.bridgeConfLoaded && root.typing) {
+        root.typingFails = Math.min(root.typingFails + 1, 5)
+        typingRestart.restart()
+      }
+    }
+  }
+  Timer {
+    id: typingLiveness
+    interval: 90000
+    onTriggered: { typingProc.running = false }
+  }
+  Timer {
+    id: typingRestart
+    interval: 8000 * Math.pow(2, root.typingFails)
+    onTriggered: typingProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded && root.typing })
+  }
+  Timer {
+    id: typingPrune
+    interval: 2000
+    repeat: true
+    running: TypingState.hasAnyTyping(root.typingState, Date.now())
+    onTriggered: {
+      var pruned = TypingState.pruneExpiredTyping(root.typingState, Date.now())
+      if (pruned !== root.typingState) root.typingState = pruned
+    }
   }
 
   // ------------------------------------------------------------ toasts
@@ -1499,9 +1573,11 @@ BarWidget {
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
       root.unsend = TapbackActions.unsendOn(t)
+      root.typing = TypingState.typingOn(t)
+      if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1522,6 +1598,7 @@ BarWidget {
         + (root.replies ? " replies=on" : "")
         + (root.facetime ? " facetime=on" : "")
         + (root.unsend ? " unsend=on" : "")
+        + (root.typing ? " typing=on" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {

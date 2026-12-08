@@ -4,6 +4,7 @@ import "MessageActions.mjs" as MessageActions
 import "SourceId.mjs" as SourceId
 import "TapbackActions.mjs" as TapbackActions
 import "FaceTimeActions.mjs" as FaceTimeActions
+import "TypingState.mjs" as TypingState
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -933,6 +934,16 @@ FocusScope {
   // No optimistic tombstone: the bubble changes when chat.db says it did.
   readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false
   readonly property bool unsendBusy: hostWidget ? hostWidget.unsendRunning === true : false
+  readonly property var typingState: hostWidget ? hostWidget.typingState : ({})
+  function isChatTyping(t, stateObj) {
+    if (!t) return false
+    var st = stateObj !== undefined ? stateObj : root.typingState
+    var chat = typeof t === "string" ? t : String(t.chat || "")
+    var aliases = typeof t === "string" ? null : (t.aliases || null)
+    return TypingState.isChatTyping(st, chat, Date.now(), aliases)
+  }
+  readonly property bool activeChatTyping: root.inThread && !!root.active
+    && TypingState.isChatTyping(root.typingState, String(root.active.chat || ""), Date.now(), root.active.aliases || null)
   function canUnsendTo(b) {
     return root.unsendOn && root.online && !!root.active && MessageActions.canUnsend(b, root.activeIsGroup, Date.now())
   }
@@ -3278,6 +3289,44 @@ FocusScope {
                           color: root.mineFill
                         }
                       }
+
+                      // Pinned typing pill ("...") at bottom-right of avatar.
+                      Rectangle {
+                        id: pinnedTypingPill
+                        visible: root.isChatTyping(modelData, root.typingState)
+                        width: Style.space(22); height: Style.space(14); radius: height / 2
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: -Style.space(2)
+                        anchors.bottomMargin: -Style.space(1)
+                        color: Commons.Color.background
+                        Rectangle {
+                          anchors.fill: parent
+                          anchors.margins: Style.space(2)
+                          radius: height / 2
+                          color: root.mineFill
+                          Row {
+                            anchors.centerIn: parent
+                            spacing: Style.space(2)
+                            Repeater {
+                              model: 3
+                              Rectangle {
+                                width: Style.space(3); height: width; radius: width / 2
+                                color: "#ffffff"
+                                opacity: 0.45
+                                SequentialAnimation on opacity {
+                                  running: pinnedTypingPill.visible && root.surfaceOpen && root.listShowing
+                                  loops: Animation.Infinite
+                                  PauseAnimation { duration: index * 180 }
+                                  NumberAnimation { to: 1.0; duration: 360; easing.type: Easing.InOutSine }
+                                  NumberAnimation { to: 0.45; duration: 360; easing.type: Easing.InOutSine }
+                                  PauseAnimation { duration: (2 - index) * 180 + 180 }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
 
                     // No number under the tile (Fred, 2.3.1). 1-9 still jumps —
@@ -3512,6 +3561,8 @@ FocusScope {
                     }
 
                     ColumnLayout {
+                      id: rowTextCol
+                      readonly property bool rowTyping: root.isChatTyping(modelData, root.typingState)
                       Layout.fillWidth: true
                       spacing: Style.space(1)
                       RowLayout {
@@ -3538,11 +3589,44 @@ FocusScope {
                           font.pixelSize: root.fontBodySmall
                         }
                       }
+                      Row {
+                        visible: rowTextCol.rowTyping
+                        spacing: Style.space(5)
+                        Row {
+                          anchors.verticalCenter: parent.verticalCenter
+                          spacing: Style.space(3)
+                          Repeater {
+                            model: 3
+                            Rectangle {
+                              width: Style.space(5); height: width; radius: width / 2
+                              color: root.mineFill
+                              opacity: 0.35
+                              SequentialAnimation on opacity {
+                                running: rowTextCol.rowTyping && root.surfaceOpen && root.listShowing
+                                loops: Animation.Infinite
+                                PauseAnimation { duration: index * 180 }
+                                NumberAnimation { to: 0.95; duration: 360; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 0.35; duration: 360; easing.type: Easing.InOutSine }
+                                PauseAnimation { duration: (2 - index) * 180 + 180 }
+                              }
+                            }
+                          }
+                        }
+                        Text {
+                          text: "Typing…"
+                          textFormat: Text.PlainText
+                          color: root.mineFill
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBodySmall
+                          font.italic: true
+                        }
+                      }
                       // TWO lines, wrapped — the single most recognisable thing
                       // about the Messages sidebar. One elided line reads like a
                       // mail client; two lines of preview reads like Messages.
                       Text {
                         Layout.fillWidth: true
+                        visible: !rowTextCol.rowTyping
                         text: (modelData.last_from_me ? "You: " : "") + String(modelData.last_text || "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -4555,6 +4639,51 @@ FocusScope {
                 }
 
               }
+            }
+
+            // Incoming typing indicator bubble ("...") at the bottom of the open thread.
+            RowLayout {
+              id: typingBubbleRow
+              Layout.fillWidth: true
+              Layout.topMargin: Style.space(6)
+              Layout.bottomMargin: Style.space(2)
+              visible: root.inThread && root.activeChatTyping
+              spacing: 0
+              Rectangle {
+                id: typingBubble
+                Layout.preferredWidth: typingDotsRow.implicitWidth + Style.space(24)
+                Layout.preferredHeight: Style.space(32)
+                implicitWidth: typingDotsRow.implicitWidth + Style.space(24)
+                implicitHeight: Style.space(32)
+                radius: Style.space(16)
+                color: root.theirsFill
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Typing"
+                Row {
+                  id: typingDotsRow
+                  anchors.centerIn: parent
+                  spacing: Style.space(5)
+                  Repeater {
+                    model: 3
+                    Rectangle {
+                      width: Style.space(7)
+                      height: width
+                      radius: width / 2
+                      color: root.foreground
+                      opacity: 0.35
+                      SequentialAnimation on opacity {
+                        running: typingBubbleRow.visible && root.surfaceOpen
+                        loops: Animation.Infinite
+                        PauseAnimation { duration: index * 180 }
+                        NumberAnimation { to: 0.92; duration: 360; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 0.35; duration: 360; easing.type: Easing.InOutSine }
+                        PauseAnimation { duration: (2 - index) * 180 + 180 }
+                      }
+                    }
+                  }
+                }
+              }
+              Item { Layout.fillWidth: true }
             }
 
             Text {

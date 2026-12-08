@@ -136,8 +136,13 @@ timestamp when `chat.db` changes; the client then fetches privately.
 
 ## What Blip cannot do
 
-Edit a message, or see typing indicators.
+Edit a message, or send outbound typing indicators.
 Those need Apple private APIs that Blip deliberately does not use.
+Incoming typing indicators are opt-in (`typing=on`, default off): `imsg-typing`
+watches Messages' own unified log trigger and reads Messages' sidebar and open
+transcript in the background via Accessibility without stealing focus. Only the
+active typing chat identifier list crosses SSH (never names or message text);
+the Mac's `~/.blip/typing.log` holds non-PII diagnostic codes and counts only.
 Undo Send is opt-in (`unsend=on`, default off). It performs Messages' own
 action on a message you sent, and only inside two minutes. The Mac's
 `~/.blip/unsend.log` holds outcome codes only.

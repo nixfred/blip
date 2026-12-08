@@ -1,0 +1,989 @@
+#!/usr/bin/env python3
+"""imsg-typing — real-time incoming typing indicator watcher for Blip.
+
+    imsg-typing           stream NDJSON typing events over stdout (blocking)
+    imsg-typing --once    one-shot background AX snapshot (diagnostic JSON)
+
+iMessage never stores incoming typing indicators in chat.db (verified on macOS
+27.2.1: imagent logs "Message <private> is a typing message, not storing").
+Messages.app does, however, receive them live in the background and update its
+sidebar ConversationList and TranscriptCollectionView.
+
+How this works without disabling SIP, without private frameworks, without
+stealing focus, and without idle polling:
+
+  1. `/usr/bin/log stream` (unprivileged) watches imagent/Messages typing
+     lifecycle events (`isTypingIndicator: YES/NO`, `adds/removes typing
+     indicator`, `_addTyper:`/`_removeTyper:`). Identifiers in the unified log
+     are `<private>`, so the stream acts purely as an instant event trigger.
+  2. When a typing event arrives (and every 1.5 s ONLY while someone is
+     actively typing), Native Accessibility (`AXUIElementCreateApplication`,
+     zero System Events, zero focus change, zero messages-ui.lock) snapshots
+     Messages.app's `ConversationList` and `TranscriptCollectionView` in the
+     background (~90 ms).
+  3. Three independent detectors identify the typing conversation(s) and map
+     them back to canonical Blip chat identifiers via `imsg`:
+       a. Explicit typing AX label or child element on a sidebar row/tile.
+       b. Language-agnostic baseline diff of a sidebar row whose description or
+          child count mutated on a typing-start log event without a new row in
+          chat.db (status/clock segments stripped to prevent time-tick noise).
+       c. Typing bubble at the bottom of `TranscriptCollectionView`, attributed
+          to the `AXSelected` sidebar row.
+  4. Active typers clear immediately on a typing-stop event, when a newer
+     message lands in chat.db for that chat, when AX shows them gone, or after
+     a hard 60 s TTL.
+
+Privacy & lifecycle:
+  - Emits only `{"type":"ready"}`, `{"type":"hb"}`, and
+    `{"type":"typing","chats":[...],"ts":...}` — never message text, names, or
+    previews.
+  - `~/.blip/typing.log` records only non-PII diagnostic codes and counts.
+  - Enabled from Linux by `typing=on` in bridge.conf (blip-shim refuses
+    otherwise with exit 78 and execs ssh with ControlMaster=no so closing the
+    Linux process kills this watcher and its child `log stream` cleanly).
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import datetime as dt
+import json
+import os
+import re
+import select
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LOG_PATH = os.path.expanduser("~/.blip/typing.log")
+
+HEARTBEAT_S = 30.0
+TYPING_TTL_S = 60.0
+ACTIVE_POLL_S = 1.5
+START_SCAN_DELAYS = (0.18, 0.55)
+STOP_SCAN_DELAY = 0.15
+BASELINE_MIN_INTERVAL_S = 2.0
+MAX_CHATS_EMIT = 16
+LOG_MAX_BYTES = 65536
+
+LOG_PREDICATE = (
+    '(process == "imagent" AND subsystem == "com.apple.Messages" '
+    'AND category == "MessageService" AND eventMessage CONTAINS "isTypingIndicator:") '
+    'OR (process == "Messages" AND subsystem == "com.apple.Messages" '
+    'AND (category == "CKConversationListCollectionViewController" '
+    'OR category == "IMGroupTypingTrackingController" '
+    'OR category == "GroupTypingAvatarAnimation"))'
+)
+
+# Volatile sidebar segments stripped before diffing baseline vs post-event AX.
+_STATUS_SEGS = frozenset({
+    "pinned",
+    "unread",
+    "hide alerts",
+    "alerts hidden",
+    "muted",
+    "selected",
+    "focus",
+    "silenced",
+})
+_TIME_SEG_RE = re.compile(
+    r"^(?:"
+    r"now|\d+\s*[smhd]|yesterday|today|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"\d{1,2}:\d{2}(?:\s*[ap]m)?|"
+    r"\d{1,2}/\d{1,2}/\d{2,4}"
+    r")$",
+    re.I,
+)
+_EXPLICIT_TYPING_RE = re.compile(
+    r"^(?:"
+    r"typing(?:\u2026|\.{1,3})?|"
+    r"buddy is typing|"
+    r".+\s+(?:is|are)\s+typing(?:\u2026|\.{1,3})?|"
+    r"\u2026|\.{3}"
+    r")$",
+    re.I,
+)
+_TYPING_WORD_RE = re.compile(
+    r"^(?:typing(?:\u2026|\.{1,3})?|buddy is typing|.+\s+(?:is|are)\s+typing(?:\u2026|\.{1,3})?)$",
+    re.I,
+)
+
+
+def sibling(name: str):
+    loader = SourceFileLoader("typing_" + name.replace("-", "_"), os.path.join(HERE, name))
+    spec = spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise ImportError(f"cannot load sibling {name}")
+    mod = module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def log_diag(event: str, detail: str = "") -> None:
+    """Append one non-PII diagnostic line to ~/.blip/typing.log (never handles/text)."""
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), mode=0o700, exist_ok=True)
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > LOG_MAX_BYTES:
+            os.replace(LOG_PATH, LOG_PATH + ".1")
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        line = f"{stamp} {event}" + (f" {detail}" if detail else "")
+        with open(LOG_PATH, "a") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def parse_log_event(line: str) -> str | None:
+    """Classify one `log stream --style ndjson` line as 'start', 'stop', or None."""
+    s = (line or "").strip()
+    if not s or not s.startswith("{"):
+        return None
+    try:
+        obj = json.loads(s)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    msg = str(obj.get("eventMessage") or "")
+    if not msg:
+        return None
+    if (
+        "isTypingIndicator: YES" in msg
+        or "only adds typing indicator" in msg
+        or "_addTyper:" in msg
+        or "group typing avatar animation" in msg.lower()
+    ):
+        return "start"
+    if (
+        "isTypingIndicator: NO" in msg
+        or "only removes typing indicator" in msg
+        or "_removeTyper:" in msg
+    ):
+        return "stop"
+    return None
+
+
+def split_desc(desc: str) -> list[str]:
+    return [p.strip() for p in str(desc or "").split(",") if p.strip()]
+
+
+def is_pinned_row(row: dict) -> bool:
+    if row.get("pinned") is True:
+        return True
+    segs = split_desc(row.get("desc", ""))
+    return any(s.lower() == "pinned" for s in segs)
+
+
+def normalize_desc_for_diff(desc: str) -> tuple[str, ...]:
+    """Strip status badges and clock-tick timestamps so idle time ticks never diff."""
+    out = []
+    for seg in split_desc(desc):
+        low = seg.lower()
+        if low in _STATUS_SEGS or _TIME_SEG_RE.fullmatch(low):
+            continue
+        out.append(low)
+    return tuple(out)
+
+
+def has_typing_child(row: dict) -> bool:
+    for ch in row.get("children") or ():
+        ident = str(ch.get("id") or "").lower()
+        desc = str(ch.get("desc") or "").strip()
+        if "typing" in ident:
+            return True
+        if desc and _TYPING_WORD_RE.fullmatch(desc):
+            return True
+    return False
+
+
+def has_explicit_typing_label(row: dict, allow_ellipsis: bool = False) -> bool:
+    """True if a non-name segment or child explicitly carries Apple's typing label."""
+    if has_typing_child(row):
+        return True
+    segs = split_desc(row.get("desc", ""))
+    # Skip status prefixes ("Unread", "Hide Alerts") and the conversation name itself
+    # so a contact literally named "Typing" cannot trigger a match.
+    non_status = [s for s in segs if s.lower() not in _STATUS_SEGS and not _TIME_SEG_RE.fullmatch(s.lower())]
+    # For unpinned rows: non_status[0] is the conversation name, non_status[1:] is preview/activity.
+    # For pinned tiles: non_status[0] is the name, non_status[1:] is activity pill (if any).
+    candidates = non_status[1:] if len(non_status) > 1 else []
+    pattern = _EXPLICIT_TYPING_RE if allow_ellipsis else _TYPING_WORD_RE
+    for seg in candidates:
+        if pattern.fullmatch(seg):
+            return True
+    # Also check raw segments after index 0 in case Messages places "Typing…" in a pinned
+    # tile as ["Name", "Typing…", "Pinned"] or ["Buddy is typing", "Pinned"].
+    if len(segs) >= 2:
+        for seg in segs[1:]:
+            if pattern.fullmatch(seg):
+                return True
+    return False
+
+
+def detect_transcript_typing(nodes: list[dict]) -> bool:
+    """True when the tail of TranscriptCollectionView contains a typing bubble."""
+    if not nodes:
+        return False
+    for node in nodes[-4:]:
+        ident = str(node.get("id") or "").lower()
+        if "typing" in ident:
+            return True
+        desc = str(node.get("desc") or "").strip()
+        if desc and not desc.startswith("Message, ") and _TYPING_WORD_RE.fullmatch(desc):
+            return True
+        for ch in node.get("children") or ():
+            c_id = str(ch.get("id") or "").lower()
+            c_desc = str(ch.get("desc") or "").strip()
+            if "typing" in c_id:
+                return True
+            if c_desc and not c_desc.startswith("Message, ") and _TYPING_WORD_RE.fullmatch(c_desc):
+                return True
+    return False
+
+
+def _chat_match_tokens(chat: dict) -> set[str]:
+    tokens: set[str] = set()
+    for key in ("name", "pin_name", "id", "last_name"):
+        val = str(chat.get(key) or "").strip()
+        if not val:
+            continue
+        low = val.lower()
+        tokens.add(low)
+        first = low.split()[0]
+        if len(first) >= 2:
+            tokens.add(first)
+        digits = "".join(c for c in val if c.isdigit())
+        if len(digits) >= 10:
+            tokens.add(digits[-10:])
+    for alias in chat.get("aliases") or ():
+        val = str(alias or "").strip()
+        if not val:
+            continue
+        low = val.lower()
+        tokens.add(low)
+        first = low.split()[0]
+        if len(first) >= 2:
+            tokens.add(first)
+        digits = "".join(c for c in val if c.isdigit())
+        if len(digits) >= 10:
+            tokens.add(digits[-10:])
+    return tokens
+
+
+def _row_matches_chat(desc: str, chat: dict) -> bool:
+    segs = split_desc(desc)
+    head = " ".join(segs[:3]).lower()
+    hdigits = "".join(c for c in head if c.isdigit())
+    for tok in _chat_match_tokens(chat):
+        if len(tok) < 2:
+            continue
+        if tok in head:
+            return True
+        if tok.isdigit() and tok in hdigits:
+            return True
+    return False
+
+
+def map_rows_to_chats(
+    rows: list[dict],
+    pinned_chats: list[dict],
+    unpinned_chats: list[dict],
+) -> list[str | None]:
+    """Map each ConversationList AX row to its canonical Blip chat_identifier.
+
+    Verified 15/15 on macOS 27.2.1: pinned tiles appear first in exact
+    pin_order, followed by unpinned conversations in recency order. Positional
+    mapping is cross-checked by display name/alias; if Messages is scrolled,
+    unique name matching resolves the shifted rows.
+    """
+    ax_pinned_idx = [i for i, r in enumerate(rows) if is_pinned_row(r)]
+    ax_unpinned_idx = [i for i, r in enumerate(rows) if not is_pinned_row(r)]
+    mapped: list[str | None] = [None] * len(rows)
+
+    def assign_group(indices: list[int], candidates: list[dict], trust_exact_count: bool) -> None:
+        used: set[str] = set()
+        # Pass 1: positional + name confirmation
+        for pos, row_i in enumerate(indices):
+            if pos < len(candidates):
+                cid = str(candidates[pos].get("id") or "")
+                if cid and _row_matches_chat(rows[row_i].get("desc", ""), candidates[pos]):
+                    mapped[row_i] = cid
+                    used.add(cid)
+        # Pass 2: name fallback for scrolled/shifted rows
+        for pos, row_i in enumerate(indices):
+            if mapped[row_i] is not None:
+                continue
+            desc = rows[row_i].get("desc", "")
+            hits = [
+                str(c.get("id") or "")
+                for c in candidates[:40]
+                if str(c.get("id") or "") not in used and _row_matches_chat(desc, c)
+            ]
+            if len(hits) == 1:
+                mapped[row_i] = hits[0]
+                used.add(hits[0])
+        # Pass 3: positional fallback when pin count matches exactly (e.g. emoji/custom nickname)
+        if trust_exact_count and len(indices) == len(candidates):
+            for pos, row_i in enumerate(indices):
+                if mapped[row_i] is None:
+                    cid = str(candidates[pos].get("id") or "")
+                    if cid and cid not in used:
+                        mapped[row_i] = cid
+                        used.add(cid)
+
+    assign_group(ax_pinned_idx, pinned_chats, trust_exact_count=True)
+    assign_group(ax_unpinned_idx, unpinned_chats, trust_exact_count=False)
+    return mapped
+
+
+class TypingTracker:
+    """Pure state machine combining log events, AX snapshots, and chat.db dates."""
+
+    def __init__(self, ttl_s: float = TYPING_TTL_S):
+        self.ttl_s = ttl_s
+        self.baseline: dict[str, dict] = {}
+        self.active: dict[str, dict] = {}  # chat_id -> {expires, db_date, signal}
+        self.last_emitted: tuple[str, ...] = ()
+
+    def set_baseline(self, rows: list[dict], mapped: list[str | None], db_dates: dict[str, int]) -> None:
+        fresh: dict[str, dict] = {}
+        for row, cid in zip(rows, mapped):
+            if not cid:
+                continue
+            fresh[cid] = {
+                "stable": normalize_desc_for_diff(row.get("desc", "")),
+                "child_count": int(row.get("child_count", len(row.get("children") or ()))),
+                "had_label": has_explicit_typing_label(row, allow_ellipsis=False),
+                "db_date": int(db_dates.get(cid, 0)),
+            }
+        self.baseline = fresh
+
+    def evaluate(
+        self,
+        trigger: str,
+        rows: list[dict],
+        mapped: list[str | None],
+        transcript_nodes: list[dict],
+        db_dates: dict[str, int],
+        now: float,
+    ) -> tuple[list[str], list[str]]:
+        """Update active typing state from a snapshot.
+
+        trigger is 'start', 'stop', 'poll', or 'once'.
+        Returns (sorted_active_chat_ids, diagnostic_tags).
+        """
+        tags: list[str] = []
+        detected: dict[str, str] = {}
+
+        # First expire stale entries or chats where a newer message landed in chat.db.
+        for cid in list(self.active):
+            info = self.active[cid]
+            cur_date = int(db_dates.get(cid, 0))
+            if now >= info["expires"]:
+                del self.active[cid]
+                tags.append("ttl-expire")
+            elif cur_date > info["db_date"]:
+                del self.active[cid]
+                tags.append("msg-landed")
+
+        # Identify selected chat for transcript fallback.
+        selected_cid: str | None = None
+        for row, cid in zip(rows, mapped):
+            if cid and row.get("selected"):
+                selected_cid = cid
+                break
+
+        # Detector 1 & 2: ConversationList rows (explicit label/child OR baseline diff)
+        changed_indices: list[int] = []
+        for idx, (row, cid) in enumerate(zip(rows, mapped)):
+            if not cid:
+                continue
+            base = self.baseline.get(cid)
+            cur_stable = normalize_desc_for_diff(row.get("desc", ""))
+            cur_kids = int(row.get("child_count", len(row.get("children") or ())))
+            cur_date = int(db_dates.get(cid, 0))
+
+            # Detector 1: explicit typing AX label or typing child element
+            allow_ellipsis = trigger in ("start", "poll") and base is not None and cur_stable != base["stable"]
+            explicit = has_explicit_typing_label(row, allow_ellipsis=allow_ellipsis)
+            if explicit and (not base or not base["had_label"] or cid in self.active):
+                detected[cid] = "ax-label"
+                continue
+
+            # Detector 2: language-agnostic sidebar mutation on typing start/poll
+            # ONLY when chat.db has NOT written a newer message for this chat.
+            if trigger in ("start", "poll") and base is not None:
+                db_unchanged = cur_date <= base["db_date"]
+                mutated = (cur_stable != base["stable"]) or (cur_kids != base["child_count"])
+                if db_unchanged and mutated:
+                    changed_indices.append(idx)
+                    # On 'start', a single/few sidebar rows mutating without a chat.db
+                    # write is the typing preview swap. On 'poll', keep an already-active
+                    # diff alive while it stays mutated away from baseline.
+                    if trigger == "start" or cid in self.active:
+                        detected[cid] = "ax-diff"
+
+        # Detector 3: open transcript typing bubble attributed to selected chat
+        if selected_cid and detect_transcript_typing(transcript_nodes):
+            detected.setdefault(selected_cid, "ax-transcript")
+
+        if detected:
+            for cid, sig in detected.items():
+                tags.append(f"match:{sig}")
+                prev = self.active.get(cid)
+                db_date = prev["db_date"] if prev else int(db_dates.get(cid, 0))
+                self.active[cid] = {
+                    "expires": now + self.ttl_s,
+                    "db_date": db_date,
+                    "signal": sig,
+                }
+            # Any previously active chat NOT present in detected on 'stop'/'poll' clears.
+            if trigger in ("stop", "poll"):
+                for cid in list(self.active):
+                    if cid not in detected:
+                        del self.active[cid]
+                        tags.append("cleared")
+        else:
+            if trigger == "stop":
+                if self.active:
+                    self.active.clear()
+                    tags.append("cleared")
+            elif trigger == "poll":
+                # Keep diff-based entries only while they still differ; if AX shows
+                # nothing typing on poll, clear cleanly.
+                if self.active:
+                    self.active.clear()
+                    tags.append("cleared")
+            elif trigger == "start":
+                tags.append("no-match")
+                if changed_indices:
+                    tags.append(f"changed_idx={changed_indices[:5]}")
+
+        # Refresh baseline for rows that are NOT currently active typers.
+        for row, cid in zip(rows, mapped):
+            if not cid or cid in self.active:
+                continue
+            self.baseline[cid] = {
+                "stable": normalize_desc_for_diff(row.get("desc", "")),
+                "child_count": int(row.get("child_count", len(row.get("children") or ()))),
+                "had_label": has_explicit_typing_label(row, allow_ellipsis=False),
+                "db_date": int(db_dates.get(cid, 0)),
+            }
+
+        active_list = sorted(self.active.keys())[:MAX_CHATS_EMIT]
+        return active_list, tags
+
+    def clear_all(self) -> list[str]:
+        self.active.clear()
+        return []
+
+
+# ------------------------------------------------------------------ Native AX
+
+
+class BackgroundMessagesAX:
+    """Read-only background AX reader for Messages.app using CoreFoundation/AX.
+
+    Never activates Messages, never uses System Events, releases every owned CF
+    reference in close() so long-lived watcher sessions never leak memory.
+    """
+
+    def __init__(self, timeout_s: float = 0.8):
+        self.timeout_s = timeout_s
+        self.cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self.ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        P, L = ctypes.c_void_p, ctypes.c_long
+        self.cf.CFStringCreateWithCString.restype, self.cf.CFStringCreateWithCString.argtypes = P, [P, ctypes.c_char_p, ctypes.c_uint]
+        self.cf.CFStringGetCString.restype, self.cf.CFStringGetCString.argtypes = ctypes.c_bool, [P, ctypes.c_char_p, L, ctypes.c_uint]
+        self.cf.CFArrayGetCount.restype, self.cf.CFArrayGetCount.argtypes = L, [P]
+        self.cf.CFArrayGetValueAtIndex.restype, self.cf.CFArrayGetValueAtIndex.argtypes = P, [P, L]
+        self.cf.CFBooleanGetValue.restype, self.cf.CFBooleanGetValue.argtypes = ctypes.c_bool, [P]
+        self.cf.CFGetTypeID.restype, self.cf.CFGetTypeID.argtypes = ctypes.c_ulong, [P]
+        self.cf.CFStringGetTypeID.restype = ctypes.c_ulong
+        self.cf.CFArrayGetTypeID.restype = ctypes.c_ulong
+        self.cf.CFBooleanGetTypeID.restype = ctypes.c_ulong
+        self.cf.CFRelease.restype, self.cf.CFRelease.argtypes = None, [P]
+
+        self.ax.AXUIElementCreateApplication.restype, self.ax.AXUIElementCreateApplication.argtypes = P, [ctypes.c_int]
+        self.ax.AXUIElementCopyAttributeValue.restype, self.ax.AXUIElementCopyAttributeValue.argtypes = ctypes.c_int, [P, P, ctypes.POINTER(P)]
+        self.ax.AXUIElementSetMessagingTimeout.restype, self.ax.AXUIElementSetMessagingTimeout.argtypes = ctypes.c_int, [P, ctypes.c_float]
+
+        self.str_t = self.cf.CFStringGetTypeID()
+        self.arr_t = self.cf.CFArrayGetTypeID()
+        self.bool_t = self.cf.CFBooleanGetTypeID()
+        self._keys: dict[str, int] = {}
+
+    def _key(self, name: str) -> int:
+        ref = self._keys.get(name)
+        if ref is None:
+            ref = self.cf.CFStringCreateWithCString(None, name.encode("utf-8"), 0x08000100)
+            self._keys[name] = ref
+        return ref
+
+    def _attr(self, el: int, name: str, owned: list[int]) -> int | None:
+        out = ctypes.c_void_p()
+        rc = self.ax.AXUIElementCopyAttributeValue(el, self._key(name), ctypes.byref(out))
+        if rc != 0 or not out.value:
+            return None
+        owned.append(out.value)
+        return out.value
+
+    def _str(self, ref: int | None) -> str:
+        if not ref or self.cf.CFGetTypeID(ref) != self.str_t:
+            return ""
+        buf = ctypes.create_string_buffer(4096)
+        ok = self.cf.CFStringGetCString(ref, buf, len(buf), 0x08000100)
+        return buf.value.decode("utf-8", "replace") if ok else ""
+
+    def _bool(self, ref: int | None) -> bool:
+        if not ref or self.cf.CFGetTypeID(ref) != self.bool_t:
+            return False
+        return bool(self.cf.CFBooleanGetValue(ref))
+
+    def _children(self, el: int, owned: list[int], cap: int = 80) -> list[int]:
+        arr = self._attr(el, "AXChildren", owned)
+        if not arr or self.cf.CFGetTypeID(arr) != self.arr_t:
+            return []
+        count = min(self.cf.CFArrayGetCount(arr), cap)
+        return [self.cf.CFArrayGetValueAtIndex(arr, i) for i in range(count)]
+
+    def _find_by_id(self, el: int, want: str, owned: list[int], depth: int = 0) -> int | None:
+        if depth > 12:
+            return None
+        if self._str(self._attr(el, "AXIdentifier", owned)) == want:
+            return el
+        for ch in self._children(el, owned, cap=60):
+            found = self._find_by_id(ch, want, owned, depth + 1)
+            if found:
+                return found
+        return None
+
+    def snapshot(self) -> tuple[list[dict], list[dict], str]:
+        """Return (sidebar_rows, transcript_tail_nodes, err_code)."""
+        try:
+            pids = subprocess.check_output(
+                ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "Messages"], timeout=2
+            ).decode("ascii", "replace").split()
+        except (subprocess.SubprocessError, OSError):
+            return [], [], "no-messages"
+        if len(pids) != 1 or not pids[0].isdigit():
+            return [], [], "no-messages"
+        pid = int(pids[0])
+
+        owned: list[int] = []
+        try:
+            app = self.ax.AXUIElementCreateApplication(pid)
+            if not app:
+                return [], [], "ax-unavailable"
+            owned.append(app)
+            self.ax.AXUIElementSetMessagingTimeout(app, self.timeout_s)
+            wins = self._attr(app, "AXWindows", owned)
+            if not wins or self.cf.CFGetTypeID(wins) != self.arr_t or self.cf.CFArrayGetCount(wins) == 0:
+                return [], [], "no-window"
+            w0 = self.cf.CFArrayGetValueAtIndex(wins, 0)
+
+            rows: list[dict] = []
+            conv_list = self._find_by_id(w0, "ConversationList", owned)
+            if conv_list:
+                for item in self._children(conv_list, owned, cap=50):
+                    desc = self._str(self._attr(item, "AXDescription", owned))
+                    sel = self._bool(self._attr(item, "AXSelected", owned))
+                    sub_kids = self._children(item, owned, cap=8)
+                    kid_info = [
+                        {
+                            "id": self._str(self._attr(g, "AXIdentifier", owned)),
+                            "desc": self._str(self._attr(g, "AXDescription", owned)),
+                            "role": self._str(self._attr(g, "AXRole", owned)),
+                        }
+                        for g in sub_kids
+                    ]
+                    rows.append({
+                        "desc": desc,
+                        "selected": sel,
+                        "child_count": len(sub_kids),
+                        "children": kid_info,
+                    })
+
+            transcript_nodes: list[dict] = []
+            transcript = self._find_by_id(w0, "TranscriptCollectionView", owned)
+            if transcript:
+                t_kids = self._children(transcript, owned, cap=80)
+                for node in t_kids[-6:]:
+                    n_kids = self._children(node, owned, cap=8)
+                    transcript_nodes.append({
+                        "id": self._str(self._attr(node, "AXIdentifier", owned)),
+                        "desc": self._str(self._attr(node, "AXDescription", owned)),
+                        "role": self._str(self._attr(node, "AXRole", owned)),
+                        "children": [
+                            {
+                                "id": self._str(self._attr(g, "AXIdentifier", owned)),
+                                "desc": self._str(self._attr(g, "AXDescription", owned)),
+                            }
+                            for g in n_kids
+                        ],
+                    })
+
+            return rows, transcript_nodes, ""
+        finally:
+            for ref in reversed(owned):
+                try:
+                    self.cf.CFRelease(ref)
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        for ref in self._keys.values():
+            try:
+                self.cf.CFRelease(ref)
+            except Exception:
+                pass
+        self._keys.clear()
+
+
+# ------------------------------------------------------------ chat.db helpers
+
+
+def db_sig(db_path: str) -> tuple:
+    wal = db_path + "-wal"
+    try:
+        st = os.stat(db_path)
+        s = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        s = (0, 0)
+    try:
+        wst = os.stat(wal)
+        w = (wst.st_mtime_ns, wst.st_size)
+    except OSError:
+        w = (0, 0)
+    return (s, w)
+
+
+class ChatIndex:
+    """Cached canonical pinned/unpinned chat lists & latest dates from imsg."""
+
+    def __init__(self, imsg_mod, con: sqlite3.Connection):
+        self.imsg = imsg_mod
+        self.con = con
+        self._sig: tuple | None = None
+        self._contacts_ts: float = 0.0
+        self.pinned: list[dict] = []
+        self.unpinned: list[dict] = []
+        self.db_dates: dict[str, int] = {}
+
+    def refresh_if_changed(self, force: bool = False) -> bool:
+        sig = db_sig(self.imsg.DB_PATH)
+        now = time.monotonic()
+        if not force and sig == self._sig and (now - self._contacts_ts) < 120.0:
+            return False
+        self._sig = sig
+        self._contacts_ts = now
+        self.con.commit()
+        chat_cols = {r[1] for r in self.con.execute("PRAGMA table_info(chat)")}
+        orig_col = "c.original_group_id" if "original_group_id" in chat_cols else "NULL"
+        pending = self.imsg.pending_schedule_sql(self.con)
+        rows = self.con.execute(
+            f"""
+            SELECT c.ROWID AS cid, c.chat_identifier, c.guid, c.group_id,
+                   {orig_col} AS original_group_id, c.display_name, c.room_name,
+                   COALESCE(MAX(CASE WHEN {pending} THEN NULL ELSE m.date END), MAX(m.date)) AS last_date,
+                   COUNT(m.ROWID) AS n
+              FROM chat c
+              LEFT JOIN chat_message_join cmj ON cmj.chat_id = c.ROWID
+              LEFT JOIN {self.imsg.MESSAGE_SRC} m ON m.ROWID = cmj.message_id
+             GROUP BY c.ROWID
+            HAVING n > 0
+             ORDER BY last_date DESC
+             LIMIT 300
+            """
+        ).fetchall()
+
+        pin_ids = self.imsg.expand_pins_via_lookup(self.con, self.imsg.pinned_chat_identifiers())
+        clusters = self.imsg._group_cluster_map(self.con)
+        pin_candidates = self.imsg._cluster_pin_candidates(self.con, clusters)
+        forget = getattr(self.imsg, "_forget_contacts", None)
+        if callable(forget) and force:
+            forget()
+
+        pin_orders: dict[str, int] = {}
+        db_dates: dict[str, int] = {}
+        aliases_by_canon: dict[str, list[str]] = {}
+        selected = []
+        seen: set[str] = set()
+        for r in rows:
+            chat_id = r["chat_identifier"]
+            canon = clusters.get(chat_id, chat_id)
+            aliases_by_canon.setdefault(canon, []).append(chat_id)
+            ld = int(r["last_date"] or 0)
+            if ld > db_dates.get(canon, 0):
+                db_dates[canon] = ld
+            order = self.imsg.pin_order_for(
+                pin_ids, chat_id, r["guid"], r["group_id"], r["original_group_id"],
+                *pin_candidates.get(chat_id, ()),
+            )
+            if order is not None and (canon not in pin_orders or order < pin_orders[canon]):
+                pin_orders[canon] = order
+            if chat_id in seen:
+                continue
+            seen.add(chat_id)
+            if canon != chat_id:
+                continue
+            selected.append(r)
+
+        # Fetch member handles for top chats so unnamed groups match sidebar descriptions too.
+        top_cids = [r["cid"] for r in selected[:60]]
+        members_by_cid: dict[int, list[str]] = {}
+        if top_cids:
+            qmarks = ",".join("?" * len(top_cids))
+            for mr in self.con.execute(
+                f"""SELECT chj.chat_id, h.id AS handle
+                      FROM chat_handle_join chj
+                      JOIN handle h ON h.ROWID = chj.handle_id
+                     WHERE chj.chat_id IN ({qmarks})""",
+                top_cids,
+            ):
+                members_by_cid.setdefault(mr["chat_id"], []).append(mr["handle"])
+
+        def resolve_names(r, canon: str) -> tuple[str, list[str]]:
+            extra = list(aliases_by_canon.get(canon, [canon]))
+            dn = (r["display_name"] or "").strip()
+            if dn:
+                return dn, extra
+            name_fn = getattr(self.imsg, "name_for", None)
+            if callable(name_fn):
+                hit = name_fn(canon)
+                if hit:
+                    return str(hit).strip(), extra
+                for mh in members_by_cid.get(r["cid"], [])[:6]:
+                    mn = name_fn(mh)
+                    if mn:
+                        extra.append(str(mn).strip())
+                    else:
+                        extra.append(str(mh).strip())
+            return canon, extra
+
+        pinned_list: list[tuple[int, dict]] = []
+        unpinned_list: list[dict] = []
+        for r in selected:
+            canon = clusters.get(r["chat_identifier"], r["chat_identifier"])
+            primary_name, extra_aliases = resolve_names(r, canon)
+            entry = {
+                "id": canon,
+                "name": primary_name,
+                "pin_name": (r["display_name"] or "").strip(),
+                "aliases": extra_aliases,
+            }
+            if canon in pin_orders:
+                pinned_list.append((pin_orders[canon], entry))
+            else:
+                unpinned_list.append(entry)
+
+        pinned_list.sort(key=lambda pair: pair[0])
+        self.pinned = [entry for _, entry in pinned_list]
+        self.unpinned = unpinned_list
+        self.db_dates = db_dates
+        return True
+
+
+def emit_json(obj: dict) -> None:
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def run_once() -> int:
+    imsg = sibling("imsg")
+    ui = sibling("imsg-read")
+    if ui.screen_locked():
+        emit_json({"ok": False, "error": "locked", "typing": []})
+        return 0
+    con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    ax = BackgroundMessagesAX()
+    try:
+        idx = ChatIndex(imsg, con)
+        idx.refresh_if_changed(force=True)
+        rows, transcript, err = ax.snapshot()
+        if err:
+            emit_json({"ok": False, "error": err, "typing": []})
+            return 0
+        mapped = map_rows_to_chats(rows, idx.pinned, idx.unpinned)
+        tracker = TypingTracker()
+        active, tags = tracker.evaluate("once", rows, mapped, transcript, idx.db_dates, time.monotonic())
+        emit_json({
+            "ok": True,
+            "typing": active,
+            "rows": len(rows),
+            "pinned": sum(1 for r in rows if is_pinned_row(r)),
+            "unpinned": sum(1 for r in rows if not is_pinned_row(r)),
+            "mapped": sum(1 for c in mapped if c is not None),
+            "tags": tags,
+        })
+        return 0
+    finally:
+        ax.close()
+        con.close()
+
+
+def run_stream() -> int:
+    imsg = sibling("imsg")
+    ui = sibling("imsg-read")
+    con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    ax = BackgroundMessagesAX()
+    tracker = TypingTracker()
+    idx = ChatIndex(imsg, con)
+
+    stop_flag = {"stop": False}
+
+    def handle_sig(signum, frame):
+        stop_flag["stop"] = True
+
+    signal.signal(signal.SIGTERM, handle_sig)
+    signal.signal(signal.SIGINT, handle_sig)
+
+    log_proc = subprocess.Popen(
+        ["/usr/bin/log", "stream", "--info", "--style", "ndjson", "--predicate", LOG_PREDICATE],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+
+    def publish(chats: list[str]) -> None:
+        key = tuple(chats)
+        if key != tracker.last_emitted:
+            tracker.last_emitted = key
+            emit_json({"type": "typing", "chats": chats, "ts": int(time.time())})
+
+    def do_scan(trigger: str, now: float) -> None:
+        if ui.screen_locked():
+            if tracker.active:
+                publish(tracker.clear_all())
+                log_diag("locked")
+            return
+        idx.refresh_if_changed()
+        rows, transcript, err = ax.snapshot()
+        if err:
+            if tracker.active:
+                publish(tracker.clear_all())
+            log_diag(err)
+            return
+        mapped = map_rows_to_chats(rows, idx.pinned, idx.unpinned)
+        if trigger == "baseline":
+            tracker.set_baseline(rows, mapped, idx.db_dates)
+            return
+        active, tags = tracker.evaluate(trigger, rows, mapped, transcript, idx.db_dates, now)
+        if tags:
+            log_diag(
+                f"scan:{trigger}",
+                f"active={len(active)} rows={len(rows)} mapped={sum(1 for c in mapped if c)} "
+                + " ".join(tags[:6]),
+            )
+        publish(active)
+
+    try:
+        idx.refresh_if_changed(force=True)
+        do_scan("baseline", time.monotonic())
+        emit_json({"type": "ready"})
+        log_diag("ready")
+
+        last_hb = time.monotonic()
+        last_baseline = last_hb
+        last_active_poll = last_hb
+        scheduled: list[tuple[float, str]] = []  # (due_monotonic, trigger)
+        stdout_fd = log_proc.stdout.fileno() if log_proc.stdout else -1
+
+        while not stop_flag["stop"]:
+            if log_proc.poll() is not None:
+                log_diag("log-stream-exited", f"rc={log_proc.returncode}")
+                break
+
+            now = time.monotonic()
+            # Compute next wake timeout
+            next_due = last_hb + HEARTBEAT_S
+            if tracker.active:
+                next_due = min(next_due, last_active_poll + ACTIVE_POLL_S)
+            for due, _ in scheduled:
+                next_due = min(next_due, due)
+            # Also check chat.db mtime at most every 2 s while idle so baseline stays fresh
+            next_due = min(next_due, last_baseline + BASELINE_MIN_INTERVAL_S)
+            wait_s = max(0.05, min(2.0, next_due - now))
+
+            ready_r, _, _ = select.select([stdout_fd], [], [], wait_s)
+            now = time.monotonic()
+
+            if ready_r and log_proc.stdout:
+                line = log_proc.stdout.readline()
+                if not line:
+                    break
+                ev = parse_log_event(line)
+                if ev == "start":
+                    log_diag("log-start")
+                    # Coalesce start scans to avoid flooding AX on burst log lines
+                    scheduled = [(t, k) for (t, k) in scheduled if k != "start"]
+                    for delay in START_SCAN_DELAYS:
+                        scheduled.append((now + delay, "start"))
+                elif ev == "stop":
+                    log_diag("log-stop")
+                    scheduled = [(t, k) for (t, k) in scheduled if k != "stop"]
+                    scheduled.append((now + STOP_SCAN_DELAY, "stop"))
+
+            # Run due scheduled scans
+            due_now = [k for (t, k) in scheduled if t <= now]
+            if due_now:
+                scheduled = [(t, k) for (t, k) in scheduled if t > now]
+                # Prefer 'start' if both queued at the exact same tick, else last event
+                trig = "start" if "start" in due_now else due_now[-1]
+                do_scan(trig, now)
+                last_active_poll = now
+
+            # While active, poll AX + chat.db mtime every 1.5 s so cleared typing disappears fast
+            if tracker.active and (now - last_active_poll) >= ACTIVE_POLL_S:
+                do_scan("poll", now)
+                last_active_poll = now
+
+            # Idle baseline refresh ONLY when chat.db actually changed
+            if not tracker.active and (now - last_baseline) >= BASELINE_MIN_INTERVAL_S:
+                last_baseline = now
+                if idx.refresh_if_changed():
+                    do_scan("baseline", now)
+
+            if (now - last_hb) >= HEARTBEAT_S:
+                emit_json({"type": "hb"})
+                last_hb = now
+
+        return 0
+    except BrokenPipeError:
+        return 0
+    finally:
+        try:
+            log_proc.terminate()
+            log_proc.wait(timeout=2)
+        except Exception:
+            try:
+                log_proc.kill()
+            except Exception:
+                pass
+        ax.close()
+        con.close()
+        log_diag("exited")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="imsg-typing",
+        description="Watch Messages.app for incoming typing indicators without stealing focus.",
+    )
+    parser.add_argument("--once", action="store_true", help="run one diagnostic snapshot and exit")
+    args = parser.parse_args(argv)
+    if args.once:
+        return run_once()
+    return run_stream()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

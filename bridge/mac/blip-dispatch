@@ -22,8 +22,9 @@ import sys
 # tapbacks=on in bridge.conf, and it acts only with --yes. imsg-reply sends a native
 # reply the same way, under replies=on. imsg-unsend retracts one message you sent,
 # under unsend=on, and only with --yes. imsg-facetime creates/hosts FaceTime Links
-# under facetime=on.
-TOOLS = {"imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-facetime", "contacts", "contact-save", "blip-check"}
+# under facetime=on. imsg-typing streams read-only incoming typing indicators
+# under typing=on.
+TOOLS = {"imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-facetime", "imsg-typing", "contacts", "contact-save", "blip-check"}
 
 
 def refuse(msg: str) -> None:

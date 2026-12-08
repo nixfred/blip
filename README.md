@@ -599,6 +599,23 @@ one. Each run's outcome (code and exit status, never text) is appended to
 Messages names it something else on another locale or version, the tool reports
 that and presses nothing.
 
+**Incoming typing indicators ("...", experimental).** Off unless you turn it on:
+
+```
+# ~/.config/blip/bridge.conf
+typing=on
+```
+
+When enabled, `imsg-typing` runs over a dedicated non-muxed SSH stream on the
+Mac: it listens to Messages' own unified log typing trigger (zero idle polling)
+and reads `Messages.app`'s `ConversationList` and open transcript in the
+background via Native Accessibility without stealing focus or disabling SIP.
+Blip renders a pulsing three-dot bubble at the bottom of the open thread, a
+`Typing…` indicator in the sidebar row, and a pulsing badge on pinned tiles.
+Covers pinned conversations, top visible rows in Messages' sidebar, and
+whichever conversation Messages currently has open; pauses cleanly while the
+Mac screen is locked. `~/.blip/typing.log` holds non-PII diagnostic codes only.
+
 **Two or more monitors:** one bar widget per screen is normal; only the one
 on the first screen polls and owns the app window, the others show the
 badge and forward clicks to it.
