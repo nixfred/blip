@@ -128,6 +128,32 @@ print('verified')
 }
 
 describe("collector read sync lifecycle", () => {
+  test("every poll says how many conversations the Mac still has unread, when it can", () => {
+    const f = fixture();
+    expect(f.run().macUnread).toBe(1);
+    // read here and pushed: the poll that pushes still reports the Mac as it asked it, the next one the result
+    f.run("--read", chat, "--seen", old);
+    expect(f.actions()).toEqual([["--chat", chat, "--through", old]]);
+    const after = f.run();
+    expect(after.unread).toBe(0);
+    expect(after.macUnread).toBe(0);
+    // no snapshot: no number
+    f.put("control.json", { snapshot_fail: true });
+    expect("macUnread" in f.run()).toBe(false);
+  });
+  test("a read the Mac has not taken yet still counts there, so mark-all stays on offer", () => {
+    const f = fixture(); f.put("control.json", { locked: true });
+    const out = f.run("--read", chat, "--seen", old);
+    expect(out.unread).toBe(0);            // Blip's own dot is gone at once
+    expect(out.macUnread).toBe(1);         // the Mac's is not
+    expect(f.run().macUnread).toBe(1);
+  });
+  test("with senders hidden from the snapshot there is no number to give", () => {
+    const f = fixture(0);
+    expect(f.run().macUnread).toBe(0);
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=thread\nhide_unknown=on\n");
+    expect("macUnread" in f.run()).toBe(false);
+  });
   test("opening an unread chat pushes once, even if a local mark already hid it", () => {
     const f = fixture(); f.run();
     f.save({ ...f.state(), readMarks: { [chat]: recent }, unreadCounts: {} });
