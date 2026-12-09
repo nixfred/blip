@@ -410,6 +410,11 @@ what it is handed. Keep it that way.
   screen (or retrying without a hard error) surface through `BlipOutput.readSync`
   (`classifyReadSync`) as a compact muted indicator in BlipView and `read_sync=`
   in IPC `status`; hard bridge/permission errors stay in `error` (red banner).
+  That indicator comes and goes by itself, so it takes no height of its own: its item is as tall
+  as the "mark all read" link it shares a line with, and the capsule is drawn inside it. As the
+  layout's own item the capsule was 3 px taller than the link, and the search box and the whole
+  list stepped down while a read waited and back up when it went. Only the sentence a click on it
+  asks for makes room. `scripts/test-read-sync-layout-ui.py` runs the shipping row.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
   timestamps, counts, opaque SHA-256 toast keys, self-chat ids, and group
   metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION

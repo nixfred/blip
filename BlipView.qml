@@ -3240,7 +3240,13 @@ FocusScope {
               }
               // Compact status pill when read updates are queued (e.g. Mac screen
               // locked). Hover for detail; click to expand/collapse inline.
-              Rectangle {
+              // It comes and goes by itself, so it takes no height of its own:
+              // this item is as tall as the link it shares the line with, and the
+              // capsule is drawn inside it at its own height, a pixel or two proud
+              // of the line. As the layout's item the capsule was 3 px taller than
+              // the link, and the search box and the whole list stepped down while
+              // a read waited for the Mac and back up when it went.
+              Item {
                 id: readSyncPill
                 objectName: "blipReadSyncIndicator"
                 visible: root.readSync !== null && !root.newMode && !root.searchShowing
@@ -3251,11 +3257,17 @@ FocusScope {
                   listContent.width - (markAllBtn.visible ? markAllBtn.implicitWidth + Style.space(8) : 0))
                 Layout.maximumWidth: maxPillWidth
                 implicitWidth: Math.min(maxPillWidth, readSyncRow.implicitWidth + Style.space(12))
-                implicitHeight: readSyncRow.implicitHeight + Style.space(4)
-                radius: height / 2
-                color: readSyncHover.hovered || root.readSyncExpanded
-                  ? root.hoverFill
-                  : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
+                implicitHeight: markAllBtn.implicitHeight
+                Rectangle {
+                  objectName: "blipReadSyncCapsule"
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: parent.width
+                  height: readSyncRow.implicitHeight + Style.space(4)
+                  radius: height / 2
+                  color: readSyncHover.hovered || root.readSyncExpanded
+                    ? root.hoverFill
+                    : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
+                }
                 Row {
                   id: readSyncRow
                   anchors.verticalCenter: parent.verticalCenter
