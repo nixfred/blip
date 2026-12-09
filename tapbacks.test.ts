@@ -194,7 +194,10 @@ describe("message menu: tapbacks", () => {
     expect(menu).toContain("onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()");
     expect(menu).toContain("    activeFocusOnTab: menu.tapbacksShown");
     expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("MenuItem {"));
-    expect(picker).toContain("var kind = marked ? TapbackActions.TAPBACKS[cursor].kind : TapbackActions.tapbackForKey(event.text)");
+    // a marked cell is a classic, or one of the emoji used lately in the row under the strip
+    expect(picker).toContain("var kind = !marked ? TapbackActions.tapbackForKey(event.text)");
+    expect(picker).toContain(": cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || \"\")");
+    expect(picker).toContain(": TapbackActions.TAPBACKS[cursor].kind");
     // the number keys go through the same signal and busy gate as a click
     const strip = picker.slice(picker.indexOf("Keys.onPressed"), picker.indexOf("contentItem: Column"));
     expect(strip).toContain("choose(kind)");
@@ -203,10 +206,15 @@ describe("message menu: tapbacks", () => {
     const pick = menu.slice(menu.indexOf("function pickTapback"), menu.indexOf("onOpened:"));
     expect(pick.indexOf("if (menu.tapbacksBusy) return")).toBeLessThan(pick.indexOf("menu.tapbackRequested(kind)"));
     // Left/Right mark one along the row, Enter/Space pick it; unmarked, Enter stays the menu's
-    expect(strip).toContain("cursor = TapbackActions.moveTapbackCursor(cursor, event.key === Qt.Key_Right ? 1 : -1, 7)");
+    expect(strip).toContain("cursor = TapbackActions.moveTapbackCursorRows(cursor, event.key === Qt.Key_Right ? 1 : -1, quickShown)");
+    // Down/Up move between the strip and the row under it; a key that is not the picker's is not accepted, so the menu has it
+    expect(strip).toContain("var next = TapbackActions.stepTapbackRow(cursor, event.key === Qt.Key_Down ? 1 : -1, quickShown)");
+    expect(strip).toContain("if (next === null) return");
+    expect(picker).toContain("readonly property int quickShown: expanded ? 0 : quick.length");
+    expect(picker).toContain("picker.activeFocus && picker.cursor === TapbackActions.TAPBACK_STRIP + recent.index");
     expect(strip).toContain("var marked = cursor >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)");
     expect(menu).toContain("tapbackStrip.reset(menu.keyHints)");
-    expect(picker).toContain("cursor = TapbackActions.initialTapbackCursor(currentKind, keyboard)");
+    expect(picker).toContain("cursor = TapbackActions.initialTapbackCursor(currentKind, keyboard, quick.map(function(e) { return TapbackActions.emojiKind(e) }))");
     expect(picker).toContain("picker.activeFocus && picker.cursor === classic.index");
   });
 

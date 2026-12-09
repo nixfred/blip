@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  canTapback, confOn, confValue, initialTapbackCursor, moveTapbackCursor, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
+  canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
   tapbackSettled, tapbacksOn, unsendFailure, unsendOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
@@ -277,4 +277,65 @@ test("the marker starts on yours; with none, on the first from the keyboard, now
   expect(initialTapbackCursor("laugh", false)).toBe(3);
   expect(initialTapbackCursor("", true)).toBe(0);
   expect(initialTapbackCursor("", false)).toBe(-1);
+  // yours can be an emoji in the row under the strip: the marker starts there, by key or by mouse
+  const row = ["emoji:🚀", "emoji:🎉"];
+  expect(initialTapbackCursor("emoji:🎉", true, row)).toBe(TAPBACK_STRIP + 1);
+  expect(initialTapbackCursor("emoji:🎉", false, row)).toBe(TAPBACK_STRIP + 1);
+  expect(initialTapbackCursor("emoji:🦀", true, row)).toBe(0);
+  expect(initialTapbackCursor("emoji:🦀", false, row)).toBe(-1);
+  expect(initialTapbackCursor("laugh", true, row)).toBe(3);
+  expect(initialTapbackCursor("", false, ["", ""])).toBe(-1);
+});
+
+test("the strip is the six tapbacks and the button for more", () => {
+  expect(TAPBACK_STRIP).toBe(7);
+});
+
+test("Down from the strip is the row of emoji used lately, Up comes back, and past either the key is the menu's", () => {
+  // seven under seven: the column is kept
+  for (let c = 0; c < 7; c++) {
+    expect(stepTapbackRow(c, 1, 7)).toBe(7 + c);
+    expect(stepTapbackRow(7 + c, -1, 7)).toBe(c);
+  }
+  // a shorter row takes its last cell, and Up from it is the cell above
+  expect(stepTapbackRow(0, 1, 2)).toBe(7);
+  expect(stepTapbackRow(1, 1, 2)).toBe(8);
+  expect(stepTapbackRow(5, 1, 2)).toBe(8);
+  expect(stepTapbackRow(6, 1, 1)).toBe(7);
+  expect(stepTapbackRow(8, -1, 2)).toBe(1);
+  // not the picker's key: below the lower row, above the strip, no lower row, no marker
+  expect(stepTapbackRow(7, 1, 7)).toBeNull();
+  expect(stepTapbackRow(13, 1, 7)).toBeNull();
+  expect(stepTapbackRow(0, -1, 7)).toBeNull();
+  expect(stepTapbackRow(6, -1, 7)).toBeNull();
+  expect(stepTapbackRow(3, 1, 0)).toBeNull();
+  expect(stepTapbackRow(3, -1, 0)).toBeNull();
+  expect(stepTapbackRow(-1, 1, 7)).toBeNull();
+  expect(stepTapbackRow(-1, -1, 7)).toBeNull();
+  expect(stepTapbackRow(9, -1, 2)).toBeNull();   // a marker on a cell that is not there
+});
+
+test("Left/Right stay in the row the marker is on", () => {
+  // the strip, as before
+  expect(moveTapbackCursorRows(-1, 1, 3)).toBe(0);
+  expect(moveTapbackCursorRows(-1, -1, 3)).toBe(6);
+  expect(moveTapbackCursorRows(6, 1, 3)).toBe(0);
+  expect(moveTapbackCursorRows(0, -1, 3)).toBe(6);
+  expect(moveTapbackCursorRows(2, 1, 0)).toBe(3);
+  // the lower row, round at its own ends
+  expect(moveTapbackCursorRows(7, 1, 3)).toBe(8);
+  expect(moveTapbackCursorRows(9, 1, 3)).toBe(7);
+  expect(moveTapbackCursorRows(7, -1, 3)).toBe(9);
+  expect(moveTapbackCursorRows(7, 1, 1)).toBe(7);
+  // a marker past the row is no selection: back onto the strip
+  expect(moveTapbackCursorRows(12, 1, 3)).toBe(0);
+});
+
+test("a cell that goes hands the marker on, and a marker on the strip is left alone", () => {
+  for (let c = -1; c < 7; c++) expect(clampTapbackCursor(c, 0)).toBe(c);
+  expect(clampTapbackCursor(8, 3)).toBe(8);
+  expect(clampTapbackCursor(9, 3)).toBe(9);
+  expect(clampTapbackCursor(10, 3)).toBe(9);    // the row got shorter: its last cell
+  expect(clampTapbackCursor(8, 0)).toBe(6);     // the row went (the grid opened): the end of the strip
+  expect(clampTapbackCursor(13, 0)).toBe(6);
 });
