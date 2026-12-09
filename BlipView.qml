@@ -5639,6 +5639,24 @@ FocusScope {
     objectName: "blipContactMenu"
     width: Math.max(260, implicitWidth)
     padding: 6
+    popupType: Popup.Item
+    onOpened: if (contactMenu.contentItem && !contactMenu.contentItem.activeFocus) contactMenu.contentItem.forceActiveFocus()
+    contentItem: ListView {
+      implicitHeight: contentHeight
+      model: contactMenu.contentModel
+      interactive: Window.window ? contentHeight + contactMenu.topPadding + contactMenu.bottomPadding > contactMenu.height : false
+      clip: true
+      currentIndex: contactMenu.currentIndex
+      focus: true
+      Keys.priority: Keys.BeforeItem
+      Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr) {
+          event.accepted = true
+          return
+        }
+      }
+      ScrollIndicator.vertical: ScrollIndicator {}
+    }
     font.family: root.fontFamily
     font.pixelSize: root.fontBodySmall
     palette.window: Commons.Color.background

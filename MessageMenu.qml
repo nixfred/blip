@@ -13,6 +13,28 @@ Menu {
   id: menu
   implicitWidth: 314
   padding: 6
+  // Render inside the host window (no xdg_popup seat grab) and swallow bare
+  // Alt presses before QQuickMenu::keyPressEvent closes the menu. With
+  // altwin:swap_alt_win, the Copilot screenshot chord (ALT+SHIFT+F23) delivers
+  // Alt before F23, which otherwise slammed the right-click menu shut before
+  // omasnap could capture it.
+  popupType: Popup.Item
+  contentItem: ListView {
+    implicitHeight: contentHeight
+    model: menu.contentModel
+    interactive: Window.window ? contentHeight + menu.topPadding + menu.bottomPadding > menu.height : false
+    clip: true
+    currentIndex: menu.currentIndex
+    focus: true
+    Keys.priority: Keys.BeforeItem
+    Keys.onPressed: function(event) {
+      if (event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr) {
+        event.accepted = true
+        return
+      }
+    }
+    ScrollIndicator.vertical: ScrollIndicator {}
+  }
   background: Rectangle {
     color: menu.palette.window
     border.color: Qt.alpha(menu.palette.windowText, 0.25)
@@ -62,7 +84,12 @@ Menu {
   // back. Menu gives focus only to a MenuItem it moves to, so the row takes it.
   onOpened: {
     tapbackStrip.reset(menu.keyHints)
-    if (menu.tapbacksShown) menu.currentIndex = 0
+    if (menu.tapbacksShown) {
+      menu.currentIndex = 0
+      tapbackStrip.forceActiveFocus()
+    } else if (menu.contentItem) {
+      menu.contentItem.forceActiveFocus()
+    }
   }
   onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()
 
