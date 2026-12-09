@@ -120,7 +120,7 @@ Linux side. If the Mac is asleep, the widget dims and says so.
 - contact photo (from the Mac's Contacts), a group's own photo from Messages when it has one, or initials · name, preview, time
 - **pinned conversations mirrored from Messages on the Mac**, kept in the same order at the top (read-only)
 - **blue dot** that stays until you open *that* conversation — iMessage semantics, not "I glanced at the list"
-- **mark as unread** — right-click a row, or `U` in the list; DMs also click Messages' own menu on the Mac so the phone can follow
+- **mark as unread, or as read** — right-click a row, or `u` in the list: one key for both, like Messages' ⇧⌘U, which does whichever the row's dot leaves to do; DMs also click Messages' own menu on the Mac so the phone can follow
 - groups titled the way Messages.app titles them: the group's name, else its members
 
 </td>
@@ -858,6 +858,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
 | list | `r` | refresh |
 | list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
+| list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
 | list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
 | list | `n` · *＋ new* link | start a conversation with anyone — search contacts by name, or type a number/email directly |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |

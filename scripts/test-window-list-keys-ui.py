@@ -3,7 +3,8 @@
 
 The window's list takes the popout's keys: j and k move (the arrows), Enter or
 Space opens, n is New Message, u Mark as Unread, r refresh, a mark all read, /
-searches and 1 to 9 open a row. The popout has these from Omarchy's
+searches and 1 to 9 open a row. u is one key for both directions, as Messages'
+Shift-Command-U: Mark as Read on a row with unread, Mark as Unread otherwise. The popout has these from Omarchy's
 PanelKeyCatcher; the window has none, so its own two handlers must give the
 same answers, and must leave every letter to a field that has the keyboard.
 
@@ -38,6 +39,7 @@ import tempfile
 FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "isGroupId", "markUnread",
+             "toggleRead", "markContextRead", "isDmChat",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
              "startSearch", "exitSearch", "startNew", "exitNew")
 PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing")
@@ -135,9 +137,17 @@ def harness(source, window):
         property bool blockedDrawerOpen: false
         function closeBlockConfirm() { blockConfirmTarget = null }
         function closeBlockedDrawer() { blockedDrawerOpen = false }
+        property var acts: []
+        // as BarWidget does at once, before the Mac answers: the row's count follows the gesture
+        function setUnread(chat, n) {
+          threads = threads.map(function(t) { return String(t.chat) === String(chat) ? Object.assign({}, t, {unread: n}) : t })
+        }
         property QtObject hostWidget: QtObject {
-          function markThreadRead(chat, seen, act) { root.reads = root.reads.concat([chat]) }
-          function markThreadUnread(chat) { root.unreads = root.unreads.concat([chat]) }
+          function markThreadRead(chat, seen, act) {
+            root.reads = root.reads.concat([chat]); root.acts = root.acts.concat([String(act || "")])
+            root.setUnread(chat, 0)
+          }
+          function markThreadUnread(chat) { root.unreads = root.unreads.concat([chat]); root.setUnread(chat, 1) }
           function refresh(deep, read) { root.refreshes++ }
         }
         Item { id: threadFlick; property real contentY: 0 }
@@ -244,7 +254,7 @@ Item {
       newField.text = ""
       root.threads = rows()
       root.cursor = 0
-      root.shown = []; root.reads = []; root.unreads = []; root.sent = []
+      root.shown = []; root.reads = []; root.unreads = []; root.sent = []; root.acts = []
       root.refreshes = 0; root.allReads = 0
       navCatcher.forceActiveFocus()
       verify(navCatcher.activeFocus)
@@ -307,6 +317,44 @@ Item {
       compare(root.unreads, [b])
       compare(root.reads.length, 0)
       compare(composeField.text, "")
+    }
+    function test_u_on_an_unread_row_marks_it_read_data() { return [{tag: "u", key: "u"}, {tag: "U", key: "U"}] }
+    function test_u_on_an_unread_row_marks_it_read(data) {
+      root.setUnread(b, 2)
+      peekAt(1)
+      keyClick(data.key)
+      compare(root.reads, [b])
+      compare(root.acts, ["read"])           // a direct message: the Mac is told, as from the menu
+      compare(root.unreads.length, 0)
+      compare(root.threads[1].unread, 0)
+      compare(String(root.active.chat), b)   // still beside the list, and now being read
+      compare(root.peeking, false)
+      verify(navCatcher.activeFocus)
+      compare(composeField.text, "")
+    }
+    function test_u_again_marks_it_unread_and_it_is_a_peek_again() {
+      root.setUnread(b, 2)
+      peekAt(1)
+      keyClick("u")
+      keyClick("u")
+      compare(root.reads, [b])
+      compare(root.unreads, [b])
+      compare(root.threads[1].unread, 1)
+      compare(String(root.active.chat), b)
+      compare(root.peeking, true)
+      tryVerify(function() { return navCatcher.activeFocus })
+      keyClick("u")                          // and round again
+      compare(root.reads, [b, b])
+    }
+    function test_u_on_an_unread_row_that_is_not_on_screen() {
+      root.setUnread(c, 1)
+      peekAt(0)
+      peekTimer.stop()
+      root.cursor = 2                        // the cursor has moved; its conversation is not shown yet
+      keyClick("u")
+      compare(root.reads, [c])
+      compare(String(root.active.chat), a)   // the one on screen is untouched, still only peeked
+      compare(root.peeking, true)
     }
     function test_the_slash_searches() {
       peekAt(0)

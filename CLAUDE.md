@@ -249,7 +249,7 @@ what it is handed. Keep it that way.
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
 - **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move, `Enter` or
-  `Space` opens, `n` is New Message, `u` Mark as Unread, `r` refresh, `a` mark all read, `/` search and
+  `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
   `1` to `9` open a row, in both. Type-to-reply (#179: every key in the window's list started a reply)
   was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
   the popout did not, and the two stopped being one keyboard. Keep it one: `handleTextKey` is the ONLY
@@ -272,6 +272,12 @@ what it is handed. Keep it that way.
   either field. A conversation with no row (not in the list yet) is closed by `back()` as before, and
   the cursor row is peeked in its place. `scripts/test-window-list-keys-ui.py` presses real keys on the
   shipping handlers with a real text field.
+  `u` is one key for both directions (`toggleRead`), as Messages has one shortcut (Shift-Command-U)
+  and as the conversation menu has one slot: on a row with unread it is the menu's Mark as Read
+  (`markContextRead`, which also ends a peek of that row, so what arrives while it is on screen is
+  read), otherwise Mark as Unread (`markUnread`, which in the window makes it a peek again). It
+  reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Do not split it
+  into `u` and `Shift+U`: the letters are matched in both cases so that Caps Lock changes nothing.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
 - **A bubble can lose the keyboard without saying so.** `bubbleFocused` is set
