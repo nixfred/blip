@@ -110,6 +110,8 @@ jobs:
         run: python3 bridge/mac/test_group_compose.py
       - name: hide Spam / unknown senders (no macOS needed)
         run: python3 bridge/mac/test_filtered.py
+      - name: Apple Blocked Contacts & imsg-read --block (no macOS needed)
+        run: python3 bridge/mac/test_blocked.py
       - name: contact review across sources (no macOS needed)
         run: python3 bridge/mac/contacts_test.py
       - name: imsg chat metadata (no macOS needed)

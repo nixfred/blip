@@ -29,6 +29,9 @@ ShellRoot {
     property string lastError: ""
     property var readSync: null
     property var replyPending: []
+    property var blockedList: []
+    property bool blocklistBusy: false
+    property string blocklistError: ""
     property var draftCache: ({})
     property var avatarCache: ({})
     signal tapbackExited(string chat, bool ok)
@@ -44,6 +47,8 @@ ShellRoot {
     function markThreadRead(chat) { }
     function markThreadUnread(chat) { }
     function conversationAct(kind, chat) { }
+    function blockConversation(chat, handle, aliases) { return true }
+    function unblockConversation(chat) { return true }
     function showApp() { }
     function takeTapbackFailure(chat) { return "" }
   }

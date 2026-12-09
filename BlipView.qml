@@ -213,7 +213,7 @@ FocusScope {
   readonly property bool toastAllowlistBusy: hostWidget ? hostWidget.toastAllowlistBusy === true : false
   readonly property bool toastAllowlistReady: hostWidget ? hostWidget.toastAllowlistReady === true : false
   readonly property string toastAllowlistError: hostWidget ? String(hostWidget.toastAllowlistError || "") : ""
-  readonly property var blockedList: hostWidget ? hostWidget.blockedList : []
+  readonly property var blockedList: hostWidget && Array.isArray(hostWidget.blockedList) ? hostWidget.blockedList : []
   readonly property bool blocklistBusy: hostWidget ? hostWidget.blocklistBusy === true : false
   readonly property string blocklistError: hostWidget ? String(hostWidget.blocklistError || "") : ""
   property var blockConfirmTarget: null
