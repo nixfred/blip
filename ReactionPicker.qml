@@ -57,6 +57,13 @@ Control {
     // Down from the strip is the row of emoji used lately, and Up comes back.
     // Past either row the key is not taken, so it is the menu's: its own rows
     // are next. The row was there to click and could not be reached by key.
+    // With the grid open the next thing down is its search field, and Up from
+    // there comes back here: the way in is also the way out.
+    if (event.key === Qt.Key_Down && expanded) {
+      search.forceActiveFocus()
+      event.accepted = true
+      return
+    }
     if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
       var next = TapbackActions.stepTapbackRow(cursor, event.key === Qt.Key_Down ? 1 : -1, quickShown)
       if (next === null) return
@@ -197,6 +204,12 @@ Control {
         selectByMouse: true
         Accessible.name: "Search emoji"
         Keys.onDownPressed: { grid.currentIndex = 0; grid.forceActiveFocus() }
+        // back up to the strip, onto the button that opened this
+        Keys.onUpPressed: function(event) {
+          if (!picker.showClassics) { event.accepted = false; return }
+          picker.cursor = TapbackActions.TAPBACK_STRIP - 1
+          picker.forceActiveFocus()
+        }
         onAccepted: if (grid.count > 0) picker.choose(grid.model[0].kind)
         onTextChanged: grid.currentIndex = -1
       }
@@ -234,6 +247,21 @@ Control {
         Keys.onReturnPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEnterPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEscapePressed: search.forceActiveFocus()
+        // Left and Right are the view's own. Up and Down are EmojiPicker.stepGrid,
+        // because the view's own stop where a way on exists: Up from the top row
+        // (the search field is there) and Down over a short last row.
+        Keys.onUpPressed: {
+          var up = EmojiPicker.stepGrid(currentIndex, -1, count, 7)
+          if (up === EmojiPicker.GRID_ABOVE) search.forceActiveFocus()
+          else { currentIndex = up; positionViewAtIndex(up, GridView.Contain) }
+        }
+        Keys.onDownPressed: function(event) {
+          var down = EmojiPicker.stepGrid(currentIndex, 1, count, 7)
+          // below the last row the key is not the grid's: in the menu its own rows are next
+          if (down === EmojiPicker.GRID_BELOW) { event.accepted = false; return }
+          currentIndex = down
+          positionViewAtIndex(down, GridView.Contain)
+        }
         delegate: ToolButton {
           required property var modelData
           required property int index

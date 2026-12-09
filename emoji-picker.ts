@@ -53,6 +53,27 @@ export function composerEmoji(query: string, group = "All", first: readonly stri
 
 // ---- the emoji used lately (emoji-recents.ts), with what counts as an emoji
 export { RECENTS_SHOWN };
+
+/** Up and Down in a grid of emoji `columns` wide that holds `n` cells, from
+ *  cell `i` (-1: none marked yet). One rule for every grid: the full picker's,
+ *  the tapback picker's and the list a typed `:` opens.
+ *
+ *  Down is the cell below. Where the last row is short and has no cell there,
+ *  it is the last cell, so every row can be reached from every column (a
+ *  GridView's own Down stops there). With none marked, Down is the first cell.
+ *
+ *  GRID_ABOVE and GRID_BELOW say the step leaves the grid: Up from the top row
+ *  and Down from the last. What is there is the caller's to say (the search
+ *  field above, a menu's rows below, or nothing, and the marker stays). */
+export const GRID_ABOVE = -1;
+export const GRID_BELOW = -2;
+export function stepGrid(i: number, dy: number, n: number, columns: number): number {
+  if (!(n > 0) || !(columns > 0)) return dy < 0 ? GRID_ABOVE : GRID_BELOW;
+  if (!(i >= 0 && i < n)) return dy > 0 ? 0 : GRID_ABOVE;
+  if (dy < 0) return i >= columns ? i - columns : GRID_ABOVE;
+  if (i + columns < n) return i + columns;
+  return Math.floor(i / columns) < Math.floor((n - 1) / columns) ? n - 1 : GRID_BELOW;
+}
 /** Whatever was stored or handed over, as a list that holds only emoji. */
 export function emojiRecents(value: unknown): RecentEmoji[] {
   return cleanRecents(value, validReactionEmoji);
