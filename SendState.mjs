@@ -4,6 +4,9 @@ function markSendFailed(items, id, reason, fallback) {
   const current = fallback && !items.some((item) => item.localId === id) ? items.concat([fallback]) : items;
   return current.map((item) => item.localId === id ? Object.assign({}, item, { failed: true, failureReason: safeReason }) : item);
 }
+function sendInFlight(bubbles) {
+  return Array.isArray(bubbles) && bubbles.some((b) => !!b && b.pending === true && b.failed !== true);
+}
 function sendServiceArg(chat, group, listService, loadedChat, loadedService) {
   if (group)
     return "";
@@ -38,5 +41,6 @@ export {
   replyCanRestore,
   replyExitCode,
   replyFailure,
+  sendInFlight,
   sendServiceArg
 };

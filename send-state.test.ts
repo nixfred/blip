@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { markSendFailed, friendlySendError, sendServiceArg } from "./send-state";
+import { markSendFailed, friendlySendError, sendInFlight, sendServiceArg } from "./send-state";
 import { pendingBubble, withPendingSends, DEFAULT_FORMATS } from "./thread";
 
 test("failure targets one of two sends in the same second and keeps the original immutable", () => {
@@ -34,6 +34,31 @@ test("the deployed QML module agrees with the TypeScript state reducer", async (
   const items = [{localId: "1"}, {localId: "2"}];
   expect(runtime.markSendFailed(items, "2", "Mac unreachable"))
     .toEqual(markSendFailed(items, "2", "Mac unreachable"));
+});
+
+// 2026-12-09: whose status line it is. The message above a send in flight shows no receipt, so the
+// receipt leaves with the new bubble instead of a second later, when the row lands.
+test("a send in flight holds the receipt; a failed one, a landed one and no list do not", async () => {
+  const send = {localId: "1", chat: "+15551234567", text: "see you there", ts: "2026-09-09 12:00:00"};
+  const above = {...pendingBubble(undefined, {...send, text: "leaving now"}, "2026-09-09").bubble, pending: false, receipt: "Read 12:00 PM"};
+  const drawn = withPendingSends([above], [send], "2026-09-09", DEFAULT_FORMATS, Date.parse("2026-09-09T12:00:05"));
+  expect(drawn.bubbles.map((b) => b.pending === true)).toEqual([false, true]);
+  // thread.ts leaves the receipt where the Mac's rows put it: holding it is the view's, from this answer
+  expect(drawn.bubbles[0]!.receipt).toBe("Read 12:00 PM");
+  expect(sendInFlight(drawn.bubbles)).toBe(true);
+
+  const failed = markSendFailed(drawn.bubbles, "1", "Mac unreachable");
+  expect(failed[1]).toMatchObject({pending: true, failed: true});
+  expect(sendInFlight(failed)).toBe(false);
+
+  const landed = withPendingSends([above, {...drawn.bubbles[1]!, pending: false}], [send], "2026-09-09", DEFAULT_FORMATS, Date.parse("2026-09-09T12:00:05"));
+  expect(landed.pending).toEqual([]);
+  expect(sendInFlight(landed.bubbles)).toBe(false);
+
+  for (const none of [[], null, undefined, [null], "pending"]) expect(sendInFlight(none as never)).toBe(false);
+
+  const runtime = await import("./SendState.mjs");
+  for (const list of [drawn.bubbles, failed, landed.bubbles, [], null]) expect(runtime.sendInFlight(list)).toBe(sendInFlight(list as never));
 });
 
 

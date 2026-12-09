@@ -14,6 +14,16 @@ export function markSendFailed<T extends LocalSend>(items: T[], id: string, reas
     ? Object.assign({}, item, { failed: true, failureReason: safeReason }) : item);
 }
 
+/** True while the list on screen holds a send in flight: a bubble drawn before the Mac wrote its row,
+ *  and not a failed one. That bubble is the newest sent message from the moment it is drawn, so the
+ *  status line is its own ("Sending…") and the message above it shows no receipt meanwhile. The
+ *  receipt would leave that message anyway when the row lands a second later; leaving WITH the new
+ *  bubble is what keeps the list from stepping down then, and back up at "Delivered" (2026-12-09).
+ *  A failed send is not a sent message: the receipt above it stands. */
+export function sendInFlight(bubbles: ReadonlyArray<{ pending?: boolean; failed?: boolean } | null | undefined> | null | undefined): boolean {
+  return Array.isArray(bubbles) && bubbles.some((b) => !!b && b.pending === true && b.failed !== true);
+}
+
 /** The `--service` a send in this conversation carries, or "" for none: iMessage
  *  is imsg-send's default, and a group sends by chat id and never carries one.
  *  The opened conversation's own rows (thread.ts `service`, kept with the chat
