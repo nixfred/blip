@@ -42,10 +42,6 @@ jobs:
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
           python3 scripts/test-reaction-ui.py
-      - name: Typing in the window's list is a reply (real key handlers, real text field)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-type-reply-ui.py
       - name: Reply target banner (synthetic QtTest)
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts

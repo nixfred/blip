@@ -2,7 +2,6 @@ import "EmojiText.mjs" as EmojiText
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
-import "WindowKeys.mjs" as WindowKeys
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "SourceId.mjs" as SourceId
@@ -2943,38 +2942,18 @@ FocusScope {
     if (text === "a" || text === "A") { markAllRead(); return true }
     return false
   }
-  /** In the window, a key typed while the LIST has the keyboard starts a reply
-   *  to the conversation beside it: the draft takes the keyboard and the
-   *  character. This is when, and it is what the draft's placeholder says.
-   *  Not the popout: its list shows no conversation. */
-  readonly property bool replyByTyping: splitView && inThread && !editorActive && shareUrl === ""
-    && !searching && !newMode && online && isSendable(active)
-  function typeReply(text) {
-    if (!splitView || editorActive) return false
-    // The cursor row is who this answers, and its conversation is on screen
-    // only 250 ms after the cursor stops. A key typed sooner must not land in
-    // the draft of the one still showing: show the row first.
-    if (peekTimer.running) { peekTimer.stop(); peekCursor() }
-    if (!replyByTyping) return false
-    composeField.forceActiveFocus()   // answering is reading: this commits the peek
-    composeField.insert(composeField.cursorPosition, text)
-    return true
-  }
-  /** One key press in the window, from its two key handlers: true when it was
-   *  used. WindowKeys says what the key asks for. Typing is a reply, so New
-   *  Message and Mark as Unread are on Ctrl there and the digits do nothing.
-   *  Nothing is taken from an open popup, menu or share sheet, and the slash
-   *  and the two chords stand down for a draft that has text. */
-  function catchListKey(key, text, modifiers) {
+  function catchNavText(text) {
     if (contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || shareUrl !== "")
       return false
-    var k = WindowKeys.windowListKey(key, text, modifiers)
-    if (k.action === "") return false
-    if (k.action === "type") return typeReply(k.text)
+    var jump = text === "/" || text === "n" || text === "N"
+      || text === "u" || text === "U"
+      || (text >= "1" && text <= "9")
+    if (!jump) return false
     if (searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null) return false
+    if ((text === "u" || text === "U") && composeField.activeFocus) return false
     if (composeField.activeFocus && (composeField.text.length > 0 || root.attachCount > 0))
       return false
-    return handleTextKey(k.action === "search" ? "/" : k.action === "new" ? "n" : "u") === true
+    return handleTextKey(text) === true
   }
   /** Arrow/Enter list navigation for a host without a PanelKeyCatcher (the
    *  window): true if the key was consumed. A focused editor keeps its arrows
@@ -5305,7 +5284,9 @@ FocusScope {
                 // instead; send() is the authoritative online/sendability guard.
                 enabled: true
                 readOnly: !root.online || !root.isSendable(root.active)
-                placeholderText: WindowKeys.composePlaceholder(root.attachCount, root.isSendable(root.active), root.replyByTyping)
+                placeholderText: root.attachCount > 0
+                  ? "caption (optional) — Enter sends the file"
+                  : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
                 color: root.foreground
                 placeholderTextColor: root.dim
                 selectionColor: Style.selectionFillFor(root.foreground, root.mineFill)
