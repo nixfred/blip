@@ -301,6 +301,13 @@ describe("QML safety invariants", () => {
     expect(window).toContain("view.catchEscape()");
     expect(window).toContain("navCatcher.forceActiveFocus()");
     expect(window).toContain("win.navText(");
+    // The window's catcher is a gate and nothing else: the letters are handleTextKey's, for both
+    // surfaces. Its own letter list is why the window never had j, k, r or a.
+    const gate = panel.slice(panel.indexOf("function catchNavText"), panel.indexOf("function catchNavKey"));
+    expect(gate).toContain('if (editorActive || shareUrl !== "") return false');
+    expect(gate).toContain("return handleTextKey(text) === true");
+    expect(gate.replace(/\/\*\*[\s\S]*?\*\//, "")).not.toMatch(/text ===|text >=|Qt\.Key_/);
+    expect(handleTextKeySource()).toContain('if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }');
     const nav = window.slice(window.indexOf("function navText"), window.indexOf("function saveWinState"));
     expect(nav.indexOf("var typed = event.text")).toBeLessThan(nav.indexOf("Qt.Key_1"));
     expect(nav).toContain("Qt.ShiftModifier");
@@ -348,16 +355,14 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('if (text >= "1" && text <= "9")');
     expect(panel).toContain("openThread(threads[i])");
     const catcher = panel.slice(panel.indexOf("function catchNavText"), panel.indexOf("function catchEscape"));
-    expect(catcher).toContain('text >= "1" && text <= "9"');
-    // Popups, menus, share sheet, and typing u/U in a focused composer are never hijacked.
-    expect(catcher).toContain("emojiPopup.visible");
-    expect(catcher).toContain("messageMenu.visible");
-    expect(catcher).toContain("contactMenu.visible");
+    // Popups, menus, every field (the draft included, so a caption for a queued file too), a
+    // selected bubble and the share sheet are never hijacked: editorActive is the popout's own gate.
+    const editor = panel.slice(panel.indexOf("readonly property bool editorActive:"), panel.indexOf("property var focusedAudio"));
+    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "composeField.activeFocus",
+                        "searchField.activeFocus", "newField.activeFocus", "bubbleFocused"])
+      expect(editor).toContain(held);
+    expect(catcher).toContain("editorActive");
     expect(catcher).toContain('shareUrl !== ""');
-    expect(catcher).toContain('(text === "u" || text === "U") && composeField.activeFocus');
-    // A queued attachment still blocks the 1-9 jump: with a draft armed the
-    // keystroke belongs to the caption, not to thread navigation.
-    expect(catcher).toContain("root.attachCount > 0");
     expect(catcher).toContain("return handleTextKey(text) === true");
     const fn = handleTextKeySource();
     expect(fn).toContain("if (searching || newMode) return false");

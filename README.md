@@ -852,8 +852,8 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | panel or window | *(opening it)* | the cursor starts on the conversation with the newest message you received, so `Enter` opens it and the arrows go from there; in the window the right pane shows it without marking it read |
 | panel | *(hiding it on a conversation: its hotkey, a click outside)* | the next open is that conversation again, with your place in it and your draft; `Esc` out to the list first for an open that starts at the list |
 | list | `j` / `k` · `↑` / `↓` | move |
-| list | `Enter` · `1`–`9` | open thread (the first nine rows show the digit; Super+M jumps from an empty compose) |
-| list (window) | rest on a row | the right pane shows that thread, like Messages' sidebar — without marking it read; `Enter`, a click or typing commits it |
+| list | `Enter` · `Space` · `1`–`9` | open the cursor row (in the window: put the keyboard in its draft) · open one of the first nine rows |
+| list (window) | rest on a row | the right pane shows that thread, like Messages' sidebar — without marking it read; `Enter`, `→` or a click commits it. `Esc` from the draft hands the keyboard back to the list and leaves the conversation beside it, unread-safe again; `Esc` on the list closes the window |
 | window | `→` · `←` | into the compose field · back to the sidebar (from the start of the text, or an empty field) |
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
 | list | `r` | refresh |
