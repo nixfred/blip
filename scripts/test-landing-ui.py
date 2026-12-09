@@ -95,6 +95,8 @@ Item {
     property bool rendered: true
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
+    property var blockConfirmTarget: null
+    property bool blockedDrawerOpen: false
     QtObject { id: hostWidget; function refresh(deep, read) { root.refreshes++ } }
     // Panel.qml's open() talks to these two
     readonly property Item view: root

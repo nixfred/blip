@@ -90,7 +90,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    emojiPopup.visible || messageMenu.visible || contactMenu.visible || contactReview.opened || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    emojiPopup.visible || messageMenu.visible || contactMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -213,6 +213,38 @@ FocusScope {
   readonly property bool toastAllowlistBusy: hostWidget ? hostWidget.toastAllowlistBusy === true : false
   readonly property bool toastAllowlistReady: hostWidget ? hostWidget.toastAllowlistReady === true : false
   readonly property string toastAllowlistError: hostWidget ? String(hostWidget.toastAllowlistError || "") : ""
+  readonly property var blockedList: hostWidget ? hostWidget.blockedList : []
+  readonly property bool blocklistBusy: hostWidget ? hostWidget.blocklistBusy === true : false
+  readonly property string blocklistError: hostWidget ? String(hostWidget.blocklistError || "") : ""
+  property var blockConfirmTarget: null
+  property bool blockedDrawerOpen: false
+  function closeBlockConfirm() {
+    blockConfirmTarget = null
+    focusDefault()
+  }
+  function closeBlockedDrawer() {
+    blockedDrawerOpen = false
+    focusDefault()
+  }
+  function requestBlock(t) {
+    if (!t || !isDmChat(t)) return
+    blockConfirmTarget = t
+    Qt.callLater(function() { blockConfirmCard.forceActiveFocus() })
+  }
+  function confirmBlock() {
+    var t = blockConfirmTarget
+    blockConfirmTarget = null
+    if (!t || !hostWidget) { focusDefault(); return }
+    var c = String(t.chat || "")
+    var h = String(t.handle || "")
+    var a = Array.isArray(t.aliases) ? t.aliases : []
+    if (active && String(active.chat || "") === c) {
+      clearThread()
+      if (!splitView) cursor = -1
+    }
+    hostWidget.blockConversation(c, h, a)
+    focusDefault()
+  }
   /** Mark-all is offered whenever the Mac can be told, not only while Blip counts an unread.
    *  Under the default push_read=all a conversation read in Blip clears Blip's dot and tells
    *  the iPhone nothing, so "ALL CAUGHT UP" here can sit beside unread dots on the phone, and
@@ -648,6 +680,8 @@ FocusScope {
     contactReview.selectedCard = null
     contactReview.savingHandle = ""
     contactReview.opened = false
+    blockConfirmTarget = null
+    blockedDrawerOpen = false
     cursor = -1
     composeField.text = ""
     searching = false
@@ -2932,7 +2966,7 @@ FocusScope {
    *  Nothing is taken from an open popup, menu or share sheet, and the slash
    *  and the two chords stand down for a draft that has text. */
   function catchListKey(key, text, modifiers) {
-    if (contactReview.opened || emojiPopup.visible || messageMenu.visible || contactMenu.visible || shareUrl !== "")
+    if (contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || shareUrl !== "")
       return false
     var k = WindowKeys.windowListKey(key, text, modifiers)
     if (k.action === "") return false
@@ -2973,6 +3007,8 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
+    if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
+    if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
     if (contactReview.opened) { contactReview.back(); return true }
     if (shareUrl !== "") { closeShare(); return true }
     if (catchEscape()) return true
@@ -3082,6 +3118,17 @@ FocusScope {
           Layout.fillWidth: true
           visible: root.toastAllowlistError !== ""
           text: "Blip notifications: " + root.toastAllowlistError
+          textFormat: Text.PlainText
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: root.fontBodySmall
+          wrapMode: Text.WordWrap
+        }
+        Text {
+          objectName: "blipBlockErrorList"
+          Layout.fillWidth: true
+          visible: root.blocklistError !== ""
+          text: "Blocklist: " + root.blocklistError
           textFormat: Text.PlainText
           color: root.urgent
           font.family: root.fontFamily
@@ -3249,6 +3296,24 @@ FocusScope {
               Item {
                 visible: !root.newMode
                 Layout.fillWidth: true
+              }
+              Text {
+                id: blockedListBtn
+                objectName: "blipBlockedListBtn"
+                visible: root.blockedList.length > 0 && !root.searchShowing && !root.newMode
+                text: "blocked (" + root.blockedList.length + ")"
+                textFormat: Text.PlainText
+                color: blockedListHover.hovered ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: root.fontBodySmall
+                font.underline: blockedListHover.hovered
+                HoverHandler { id: blockedListHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                  onTapped: {
+                    root.blockedDrawerOpen = true
+                    Qt.callLater(function() { blockedDrawerCard.forceActiveFocus() })
+                  }
+                }
               }
               // Clear local marks and, unless push_read=off, ask Messages
               // on the Mac to mark its conversations read too.
@@ -4151,6 +4216,17 @@ FocusScope {
           Layout.fillWidth: true
           visible: !root.listShowing && root.toastAllowlistError !== ""
           text: "Blip notifications: " + root.toastAllowlistError
+          textFormat: Text.PlainText
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: root.fontBodySmall
+          wrapMode: Text.WordWrap
+        }
+        Text {
+          objectName: "blipBlockErrorThread"
+          Layout.fillWidth: true
+          visible: !root.listShowing && root.blocklistError !== ""
+          text: "Blocklist: " + root.blocklistError
           textFormat: Text.PlainText
           color: root.urgent
           font.family: root.fontFamily
@@ -5617,7 +5693,7 @@ FocusScope {
 
   property var contactContext: null
   function isDmChat(t) {
-    var c = t ? String(t.chat || "") : ""
+    var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
     return /^\+?[0-9]{3,15}$/.test(c) || c.indexOf("@") > 0
   }
   function blipNotificationsAllowed(t) {
@@ -5729,6 +5805,22 @@ FocusScope {
         root.hostWidget.setToastAllowed(String(t.chat), String(t.handle || ""), !root.blipNotificationsAllowed(t))
       }
     }
+    MenuSeparator {
+      visible: root.isDmChat(root.contactContext)
+      height: visible ? implicitHeight : 0
+    }
+    MenuItem {
+      objectName: "blipBlockSender"
+      visible: root.isDmChat(root.contactContext)
+      height: visible ? implicitHeight : 0
+      enabled: visible && !root.blocklistBusy
+      text: "Block…"
+      icon.source: root.menuIcon("block")
+      onTriggered: {
+        var t = root.contactContext
+        if (t && root.isDmChat(t)) root.requestBlock(t)
+      }
+    }
   }
   ContactReview {
     id: contactReview
@@ -5789,6 +5881,235 @@ FocusScope {
         drop.accept()
       }
     }
+
+  // ---------------------------------------------------- block confirm sheet
+  Item {
+    id: blockConfirmSheet
+    objectName: "blipBlockConfirmSheet"
+    anchors.fill: parent
+    visible: root.blockConfirmTarget !== null
+    z: 600
+    Rectangle {
+      anchors.fill: parent
+      color: Qt.rgba(0, 0, 0, 0.5)
+      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockConfirm() }
+    }
+    Rectangle {
+      id: blockConfirmCard
+      anchors.centerIn: parent
+      width: Math.min(parent.width - Style.space(28), Style.space(332))
+      height: blockConfirmCol.implicitHeight + Style.space(28)
+      radius: Style.cornerRadius
+      color: Commons.Color.background
+      border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.22)
+      border.width: 1
+      focus: blockConfirmSheet.visible
+      Keys.onEscapePressed: root.closeBlockConfirm()
+      Keys.onReturnPressed: root.confirmBlock()
+      Keys.onEnterPressed: root.confirmBlock()
+      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds }
+      ColumnLayout {
+        id: blockConfirmCol
+        anchors.left: parent.left; anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Style.space(16); anchors.rightMargin: Style.space(16)
+        spacing: Style.space(10)
+        Text {
+          Layout.fillWidth: true
+          text: {
+            var t = root.blockConfirmTarget
+            if (!t) return ""
+            var label = String(t.name || t.handle || t.chat || "").replace(/\(filtered\)$/i, "")
+            return "Block " + label + "?"
+          }
+          textFormat: Text.PlainText
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: root.fontTitle
+          font.weight: Font.DemiBold
+          wrapMode: Text.Wrap
+        }
+        Text {
+          Layout.fillWidth: true
+          text: {
+            var t = root.blockConfirmTarget
+            if (!t) return ""
+            var handle = String(t.handle || t.chat || "").replace(/\(filtered\)$/i, "")
+            return "Hides this conversation in Blip and blocks " + handle + " in Apple Messages."
+          }
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: root.fontBodySmall
+          wrapMode: Text.Wrap
+        }
+        RowLayout {
+          Layout.fillWidth: true
+          Layout.topMargin: Style.space(4)
+          spacing: Style.space(8)
+          Item { Layout.fillWidth: true }
+          Rectangle {
+            objectName: "blipBlockCancelBtn"
+            width: cancelLabel.implicitWidth + Style.space(24)
+            height: Style.space(32)
+            radius: Style.cornerRadius
+            color: cancelHover.hovered ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
+            border.width: 1
+            border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.24)
+            Text {
+              id: cancelLabel
+              anchors.centerIn: parent
+              text: "Cancel"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+            }
+            HoverHandler { id: cancelHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockConfirm() }
+          }
+          Rectangle {
+            objectName: "blipBlockConfirmBtn"
+            width: confirmLabel.implicitWidth + Style.space(24)
+            height: Style.space(32)
+            radius: Style.cornerRadius
+            color: confirmHover.hovered ? Qt.lighter(root.urgent, 1.12) : root.urgent
+            Text {
+              id: confirmLabel
+              anchors.centerIn: parent
+              text: "Block"
+              textFormat: Text.PlainText
+              color: "#ffffff"
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+              font.weight: Font.DemiBold
+            }
+            HoverHandler { id: confirmHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.confirmBlock() }
+          }
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------- blocked list sheet
+  Item {
+    id: blockedDrawerSheet
+    objectName: "blipBlockedDrawerSheet"
+    anchors.fill: parent
+    visible: root.blockedDrawerOpen
+    z: 590
+    Rectangle {
+      anchors.fill: parent
+      color: Qt.rgba(0, 0, 0, 0.5)
+      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockedDrawer() }
+    }
+    Rectangle {
+      id: blockedDrawerCard
+      anchors.centerIn: parent
+      width: Math.min(parent.width - Style.space(28), Style.space(340))
+      height: Math.min(parent.height - Style.space(40), Style.space(340))
+      radius: Style.cornerRadius
+      color: Commons.Color.background
+      border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.22)
+      border.width: 1
+      focus: blockedDrawerSheet.visible
+      Keys.onEscapePressed: root.closeBlockedDrawer()
+      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds }
+      ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Style.space(14)
+        spacing: Style.space(8)
+        RowLayout {
+          Layout.fillWidth: true
+          Text {
+            Layout.fillWidth: true
+            text: "Blocked in Blip (" + root.blockedList.length + ")"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fontTitle
+            font.weight: Font.DemiBold
+          }
+          Rectangle {
+            width: Style.space(26); height: Style.space(26)
+            radius: Style.cornerRadius
+            color: closeBlockedHover.hovered ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14) : "transparent"
+            Text {
+              anchors.centerIn: parent
+              text: "✕"
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+            }
+            HoverHandler { id: closeBlockedHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockedDrawer() }
+          }
+        }
+        ListView {
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          clip: true
+          spacing: Style.space(4)
+          model: root.blockedList
+          ScrollIndicator.vertical: ScrollIndicator {}
+          delegate: Rectangle {
+            required property string modelData
+            width: ListView.view ? ListView.view.width : 0
+            height: Style.space(34)
+            radius: Style.cornerRadius
+            color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(8)
+              spacing: Style.space(8)
+              Text {
+                Layout.fillWidth: true
+                text: modelData
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: root.fontBodySmall
+                elide: Text.ElideRight
+              }
+              Rectangle {
+                width: unblockLbl.implicitWidth + Style.space(16)
+                height: Style.space(24)
+                radius: Style.cornerRadius
+                color: unblockHover.hovered ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2) : "transparent"
+                border.width: 1
+                border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.2)
+                Text {
+                  id: unblockLbl
+                  anchors.centerIn: parent
+                  text: "Unblock"
+                  textFormat: Text.PlainText
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontCaption
+                }
+                HoverHandler { id: unblockHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                  gesturePolicy: TapHandler.ReleaseWithinBounds
+                  onTapped: if (root.hostWidget) root.hostWidget.unblockConversation(modelData)
+                }
+              }
+            }
+          }
+        }
+        Text {
+          Layout.fillWidth: true
+          text: "Apple Blocked Contacts stay hidden automatically (manage in Messages Settings)."
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: root.fontCaption
+          wrapMode: Text.Wrap
+        }
+      }
+    }
+  }
 
   // ---------------------------------------------------- share sheet
   // Right-click a link (bubble text or link card): open · copy · QR for a

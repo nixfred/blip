@@ -50,6 +50,9 @@ paste.ts                            clipboard snapshot → draft image in $XDG_R
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
                                     RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
+blocklist.ts                        local blocklist (~/.config/blip/blocklist.json, 0600 atomic) + normalized DM matching;
+                                    hides blocked 1:1 senders locally while `imsg` also hides Apple Blocked Contacts
+                                    (com.apple.cmfsyncagent.plist) and `imsg-read --block` syncs blocks to Apple Messages.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.

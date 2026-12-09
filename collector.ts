@@ -29,6 +29,9 @@ import { mergeStickers, type StickerOverlay } from "./stickers";
 import { parseReadSnapshot, parseReadIntents, queueReadIntent, retryReadIntent, reconcileReadIntents,
   classifyReadSync, parseReadAction, settleReadAction, type ReadAction,
   type ReadSnapshot, type ReadIntents, type ReadSyncNotice } from "./read-sync";
+import { BLOCKLIST_PATH, buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
+
+export { BLOCKLIST_PATH, loadBlocklist };
 
 const HOME = process.env.HOME ?? homedir();
 
@@ -1002,6 +1005,49 @@ export function dropMuted(msgs: ImsgMessage[], muted: string[]): ImsgMessage[] {
   return msgs.filter((m) => !gone.has(chatKey(m)));
 }
 
+/** True when a non-group chat id (or its folded canonical alias) is in Blip's
+ *  local blocklist (~/.config/blip/blocklist.json). Groups are never hidden by
+ *  an individual block. */
+export function isBlockedChatId(
+  chat: string,
+  blocked: Set<string>,
+  aliases: Record<string, string> = {},
+): boolean {
+  if (blocked.size === 0 || !chat || isGroupIdentifier(chat)) return false;
+  if (isBlockedHandle(chat, blocked)) return true;
+  const canon = aliases[chat];
+  if (canon && !isGroupIdentifier(canon) && isBlockedHandle(canon, blocked)) return true;
+  for (const [alias, target] of Object.entries(aliases)) {
+    if (target === chat && !isGroupIdentifier(alias) && isBlockedHandle(alias, blocked)) return true;
+  }
+  return false;
+}
+
+/** Drop messages belonging to locally blocked 1:1 conversations before unread
+ *  counts, thread lists, toasts, links, OTPs, or failure toasts are computed. */
+export function dropBlockedMessages(
+  msgs: ImsgMessage[],
+  blocked: Set<string>,
+  aliases: Record<string, string> = {},
+): ImsgMessage[] {
+  if (blocked.size === 0) return msgs;
+  return msgs.filter((m) => {
+    const c = chatKey(m);
+    if (isGroupIdentifier(c)) return true;
+    return !isBlockedChatId(c, blocked, aliases) && !isBlockedHandle(m.handle, blocked);
+  });
+}
+
+/** Drop locally blocked 1:1 conversations from `imsg chats` rows (checking the
+ *  canonical id and every folded alias). Group chats stay visible. */
+export function dropBlockedChats(chats: ChatInfo[] | null, blocked: Set<string>): ChatInfo[] | null {
+  if (chats === null || blocked.size === 0) return chats;
+  return chats.filter((c) => {
+    if (c.is_group || isGroupIdentifier(c.id)) return true;
+    return ![c.id, ...c.aliases].some((id) => isBlockedHandle(id, blocked));
+  });
+}
+
 /**
  * The same cut on `imsg chats` rows. A deep run completes the sidebar from the
  * chat list, which reaches back further than the message window — without
@@ -1341,16 +1387,17 @@ export function canPushChat(chat: string): boolean {
 
 const CONVERSATION_ACTS: Record<string, string> = {
   pin: "--pin", unpin: "--unpin", mute: "--mute", unmute: "--unmute",
-  read: "--chat", unread: "--unread",
+  read: "--chat", unread: "--unread", block: "--block",
 };
 
-/** Pin / mute / read / unread through Messages' Conversation menu. DMs only. */
+/** Pin / mute / read / unread / block through Messages' Conversation menu. DMs only. */
 export function conversationAct(act: string, chat: string, home = HOME, runner = spawnSync): { ok: boolean; error: string } {
   const flag = CONVERSATION_ACTS[act];
   if (!flag) return { ok: false, error: "unknown action" };
-  if (!pushUnreadArgs(chat)) return { ok: false, error: "groups cannot use this action from here" };
+  const target = act === "block" ? prettyHandle(chat) : chat;
+  if (!pushUnreadArgs(target)) return { ok: false, error: "groups cannot use this action from here" };
   try {
-    const r = runner(shimPath("imsg-read", home), [flag, chat], { encoding: "utf8", timeout: 60000 });
+    const r = runner(shimPath("imsg-read", home), [flag, target], { encoding: "utf8", timeout: 60000 });
     if ((r.status ?? 1) === 0) return { ok: true, error: "" };
     const msg = String(r.stderr || r.stdout || "action failed").trim().split("\n").pop() || "action failed";
     return { ok: false, error: msg.slice(0, 240) };
@@ -2702,7 +2749,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // fetch failed, the conversation has more rows than the limit, or it sat past
   // the per-poll cap — keeps the count it already had (never fewer), which is
   // what the capped global walk did for the same chats before.
-  const stale = staleUnreadChats(state.unreadOldest, state.unreadCounts, minTs(fetched.msgs, ""));
+  const blocked = buildBlockedSet(loadBlocklist());
+  const stale = staleUnreadChats(state.unreadOldest, state.unreadCounts, minTs(fetched.msgs, ""))
+    .filter((chat) => !isBlockedChatId(chat, blocked, state.chatAliases));
   const unverified = new Set<string>(stale.slice(CATCHUP_MAX_CHATS));
   let caughtUp = fetched.msgs;
   for (const chat of stale.slice(0, CATCHUP_MAX_CHATS)) {
@@ -2777,13 +2826,15 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // of the window months ago must not toast now.
   const deduped = dedupeSelfEcho(caughtUp, selfChats);
   const { muted, muteKey } = resolveMuted(deduped, mute, state);
-  const msgs = dropMuted(deduped, muted);
+  const msgs = dropBlockedMessages(dropMuted(deduped, muted), blocked, state.chatAliases);
   let exactCounts = unreadCounts(msgs, state.readMark, readMarks, selfChats, unreadSince);
   let exactOldest = unreadOldest(msgs, state.readMark, readMarks, selfChats, unreadSince);
   // Deep runs complete the sidebar from `imsg chats`. A capped catch-up
   // needs that list too: otherwise a chat hide_spam dropped in SQL is
   // restored from the ledger (Astra B#3) and pins every later poll.
-  const listed = (deep || fetched.capped) ? dropMutedChats(fetchChats(), mute, muted) : null;
+  const listed = (deep || fetched.capped)
+    ? dropBlockedChats(dropMutedChats(fetchChats(), mute, muted), blocked)
+    : null;
   if (fetched.capped) {
     const inWindow = new Set(msgs.map(chatKey));
     const kept = keepCappedUnread(
@@ -2860,9 +2911,11 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     exactCounts = {};
     exactOldest = {};
     for (const [chat, row] of Object.entries(remoteReads)) {
-      if (selfChats.includes(chat) || muted.includes(chat) || mute.includes(chat)) continue;
+      if (selfChats.includes(chat) || muted.includes(chat) || mute.includes(chat)
+          || isBlockedChatId(chat, blocked, chatAliases)) continue;
       const canonical = chatAliases[chat] ?? chat;
-      if (selfChats.includes(canonical) || muted.includes(canonical) || mute.includes(canonical)) continue;
+      if (selfChats.includes(canonical) || muted.includes(canonical) || mute.includes(canonical)
+          || isBlockedChatId(canonical, blocked, chatAliases)) continue;
       if (row.unread > 0) {
         exactCounts[chat] = row.unread;
         exactOldest[chat] = row.oldest;
@@ -2900,16 +2953,26 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   if (readPush === "off") {
     for (const [chat, since] of Object.entries(unreadSince)) {
+      if (isBlockedChatId(chat, blocked, chatAliases)) continue;
       exactCounts[chat] = Math.max(1, exactCounts[chat] ?? 0);
       exactOldest[chat] ||= since;
     }
   }
   for (const [chat, intent] of Object.entries(pendingReads)) {
+    if (isBlockedChatId(chat, blocked, chatAliases)) continue;
     if (intent.unread) { exactCounts[chat] = Math.max(1, exactCounts[chat] ?? 0); exactOldest[chat] ||= unreadSince[chat] || now; }
   }
   exactCounts = foldChatRecord(exactCounts, chatAliases, (a, b) => a + b);
   exactOldest = foldChatRecord(exactOldest, chatAliases, (a, b) => (a < b ? a : b));
-  const foldedWindow = foldThreadAliases(windowThreads, chatAliases).map(t => ({ ...t, unread: exactCounts[t.chat] ?? 0 }));
+  for (const chat of Object.keys(exactCounts)) {
+    if (isBlockedChatId(chat, blocked, chatAliases)) {
+      delete exactCounts[chat];
+      delete exactOldest[chat];
+    }
+  }
+  const foldedWindow = foldThreadAliases(windowThreads, chatAliases)
+    .filter((t) => !isBlockedChatId(t.chat, blocked, chatAliases))
+    .map(t => ({ ...t, unread: exactCounts[t.chat] ?? 0 }));
   const alertsOff = messagesMutedIds(listed, state.alertsOff ?? []);
   const threads = chats
     ? mergeChats(foldedWindow, chats, groups, exactCounts)
@@ -2921,7 +2984,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const quiet = new Set(alertsOff);
   const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow)
     .filter((t) => !quiet.has(t.chat));
-  const failures = selectFailures(fetched.msgs, state.toasted, now);
+  const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats);
   const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats);
   // Header/badge count conversations with a blue dot, not inbound rows.
@@ -3057,7 +3120,11 @@ if (import.meta.main && process.argv[2] === "--read-worker") {
       const did = readActionRunning()
         ? { ok: false, error: "Messages is still working on a read update; try again shortly" }
         : conversationAct(act, actTarget);
-      if (!did.ok) actionError = did.error;
+      if (!did.ok) {
+        actionError = act === "block"
+          ? `Blocked in Blip; Apple Messages sync failed: ${did.error}`
+          : did.error;
+      }
     }
     const out = collect(deep, markRead, readChat, seenTs, unreadChat, act === "read");
     if (actionError) out.error = actionError;

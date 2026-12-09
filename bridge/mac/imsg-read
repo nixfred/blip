@@ -20,6 +20,7 @@ Going through Messages means the change syncs the way any read does.
     imsg-read --unpin <handle>   unpin a DM
     imsg-read --mute <handle>    Hide Alerts
     imsg-read --unmute <handle>  Show Alerts
+    imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
     imsg-read --status           report whether this Mac can do it at all
 
 --all leaves the Mac alone: no window is raised, no selection changes, and
@@ -418,6 +419,46 @@ def dnd_list_now(mod) -> Optional[set]:
         return None
 
 
+def cmf_block_list_now(mod) -> Optional[set]:
+    """Apple's Blocked Contacts list (imsg.blocked_ids), asked of cfprefsd.
+
+    Same contract as dnd_list_now: `defaults export` sees a newly confirmed
+    Block right away, before cfprefsd flushes com.apple.cmfsyncagent.plist to
+    disk. Returns None when unreadable or malformed (fail closed)."""
+    try:
+        r = subprocess.run(["defaults", "export", "com.apple.cmfsyncagent", "-"],
+                           capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        return mod.blocked_ids(plistlib.loads(r.stdout))
+    except (plistlib.InvalidFileException, ValueError, TypeError):
+        return None
+
+
+def chat_blocked(handle: str) -> Optional[bool]:
+    """Whether this DM handle (or any alias in its cluster) is in Apple's
+    Blocked Contacts list; None when unknown."""
+    mod = imsg_module()
+    blocked = cmf_block_list_now(mod)
+    if blocked is None:
+        return None
+    ids = {handle}
+    try:
+        con = open_db()
+        try:
+            ids |= set(mod.chat_cluster_ids(con, handle))
+        finally:
+            con.close()
+    except Exception:
+        pass
+    norms = {mod.normalize_block_id(cid) for cid in ids if cid}
+    norms.discard("")
+    return any(n in blocked for n in norms)
+
+
 def pin_list():
     """Messages' ordered pins (one alias set each), or None when no copy of
     the pin list can be read in the layout `imsg` understands.
@@ -804,6 +845,160 @@ def conversation_action(flag: str, handle: str) -> None:
     print(word)
 
 
+BLOCK_MENU_ITEMS = ("Block Person…", "Block Person...", "Block Contact…", "Block Contact...")
+
+# Confirm Messages' "Are you sure you want to block ...?" sheet via AX.
+# Only presses an exact Block / Block Contact / Block Person button on a sheet
+# whose text explicitly mentions "block" — never Cancel, never Delete.
+CONFIRM_BLOCK_JS = r"""
+ObjC.import('ApplicationServices');
+function attr(el, name) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(name), ref) !== 0) return null;
+  try { return ObjC.unwrap(ObjC.castRefToObject(ref[0])); } catch (e) { return null; }
+}
+function kids(el) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $('AXChildren'), ref) !== 0) return [];
+  const arr = ObjC.castRefToObject(ref[0]), out = [];
+  for (let i = 0; i < Number(arr.count); i++) out.push(arr.objectAtIndex(i));
+  return out;
+}
+function walk(root, limit) {
+  const stack = [root], out = [];
+  let budget = limit || 500;
+  while (stack.length && budget-- > 0) {
+    const el = stack.pop();
+    out.push(el);
+    for (const k of kids(el)) stack.push(k);
+  }
+  return out;
+}
+function run(argv) {
+  const pid = Number(argv[0]);
+  if (!(pid > 0)) return 'none';
+  const app = $.AXUIElementCreateApplication(pid);
+  const wins = kids(app).filter(k => {
+    const role = attr(k, 'AXRole');
+    return role === 'AXWindow' || role === 'AXSheet' || role === 'AXDialog';
+  });
+  const sheets = [];
+  for (const w of wins) {
+    const role = attr(w, 'AXRole');
+    if (role === 'AXSheet' || role === 'AXDialog') sheets.push(w);
+    for (const k of kids(w)) {
+      const r = attr(k, 'AXRole');
+      if (r === 'AXSheet' || r === 'AXDialog') sheets.push(k);
+    }
+  }
+  for (const sheet of sheets) {
+    const nodes = walk(sheet, 400);
+    const text = nodes.filter(n => attr(n, 'AXRole') === 'AXStaticText')
+      .map(n => String(attr(n, 'AXValue') || '')).filter(t => t !== '').join(' ').replace(/\s+/g, ' ').slice(0, 300);
+    if (!/\bblock\b/i.test(text)) continue;
+    const buttons = nodes.filter(n => attr(n, 'AXRole') === 'AXButton');
+    for (const b of buttons) {
+      const title = String(attr(b, 'AXTitle') || attr(b, 'AXDescription') || '').trim().toLowerCase();
+      if (title === 'block' || title === 'block contact' || title === 'block person') {
+        if ($.AXUIElementPerformAction(b, $('AXPress')) === 0) return 'pressed';
+        return 'press-failed ' + text;
+      }
+    }
+    return 'no-button ' + text;
+  }
+  return 'none';
+}
+"""
+
+
+def confirm_block_sheet(tries: int = 20, pause: float = 0.2) -> tuple[bool, str]:
+    """Wait for Messages' Block confirmation sheet and press its Block button."""
+    pid = messages_pid()
+    if pid is None:
+        return False, "Messages is not running"
+    last_out = "none"
+    for attempt in range(tries):
+        try:
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", CONFIRM_BLOCK_JS, str(pid)],
+                               capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return False, "confirming Messages' Block dialog timed out"
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        last_out = out
+        if r.returncode == 0 and out == "pressed":
+            return True, ""
+        if out.startswith("press-failed"):
+            return False, "Messages showed the Block dialog but clicking Block failed"
+        if out.startswith("no-button"):
+            return False, "Messages showed the Block dialog without a Block button"
+        if attempt + 1 < tries:
+            time.sleep(pause)
+    return False, f"Messages did not show the Block confirmation dialog ({last_out})"
+
+
+def block_action(handle: str) -> None:
+    """Block a DM sender in Apple Messages via Conversation -> Block Person...,
+    confirming the sheet and verifying in com.apple.cmfsyncagent via cfprefsd."""
+    if GROUP_ID.fullmatch(handle):
+        sys.stderr.write("imsg-read: --block is for direct messages; this is a group\n")
+        sys.exit(64)
+    try:
+        chat_url(handle)
+    except ValueError as exc:
+        sys.stderr.write(f"imsg-read: {exc}\n")
+        sys.exit(64)
+    now = chat_blocked(handle)
+    if now is True:
+        print("blocked")
+        return
+    if now is None:
+        sys.stderr.write("imsg-read: Messages' block list cannot be read, so Block Person was not clicked\n")
+        sys.exit(75)
+    prev = frontmost()
+    try:
+        why = select_chat(handle)
+        if why:
+            sys.stderr.write(f"imsg-read: {why}\n")
+            sys.exit(64)
+        ok, err, clicked_item = False, "", BLOCK_MENU_ITEMS[0]
+        for candidate in BLOCK_MENU_ITEMS:
+            ok, err = click(candidate)
+            if ok or err:
+                clicked_item = candidate
+                break
+        if not ok and not err:
+            wake_messages()
+            for candidate in BLOCK_MENU_ITEMS:
+                ok, err = click(candidate)
+                if ok or err:
+                    clicked_item = candidate
+                    break
+        if err:
+            sys.stderr.write(f"imsg-read: {err}\n")
+            sys.exit(1)
+        if not ok:
+            sys.stderr.write(f"imsg-read: {clicked_item!r} was not available in Messages\n")
+            sys.exit(1)
+        # Check if already recorded (some macOS versions skip sheet) or confirm the sheet.
+        confirmed, conf_err = confirm_block_sheet()
+        if not confirmed:
+            # Re-check CMF in case Messages blocked without a confirmation sheet.
+            if chat_blocked(handle) is not True:
+                sys.stderr.write(f"imsg-read: {conf_err}\n")
+                sys.exit(75)
+        got = settle_flag(lambda: chat_blocked(handle), True, tries=20, pause=0.5)
+    finally:
+        restore_front(prev)
+    if got is True:
+        print("blocked")
+        return
+    if got is None:
+        sys.stderr.write("imsg-read: Block Person was clicked but Messages' block list cannot confirm it\n")
+        sys.exit(75)
+    sys.stderr.write("imsg-read: Block Person was clicked but the sender is not in Apple's block list\n")
+    sys.exit(75)
+
+
 def frontmost() -> str:
     code, out = osa('tell application "System Events" to name of first application process whose frontmost is true')
     return out if code == 0 else ""
@@ -1045,6 +1240,13 @@ def main() -> None:
             sys.stderr.write(f"imsg-read: {argv[0]} needs a handle\n")
             sys.exit(64)
         conversation_action(argv[0], argv[1])
+        return
+
+    if argv[0] == "--block":
+        if len(argv) < 2:
+            sys.stderr.write("imsg-read: --block needs a handle\n")
+            sys.exit(64)
+        block_action(argv[1])
         return
 
     sys.stderr.write(f"imsg-read: unknown option {argv[0]!r}\n")

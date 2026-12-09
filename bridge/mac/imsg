@@ -56,6 +56,13 @@ PINNING_PLIST_PATHS = (
 DND_LIST_PATHS = (
     os.path.expanduser("~/Library/Preferences/com.apple.MobileSMS.CKDNDList.plist"),
 )
+# Apple Blocked Contacts (iCloud-synced across iPhone/iPad/Mac by cmfsyncagent).
+# Conversations with blocked 1:1 senders stay in chat.db; hide them by default
+# (IMSG_INCLUDE_BLOCKED=1 or --include-blocked restores them).
+CMF_BLOCKLIST_PATHS = (
+    os.path.expanduser("~/Library/Preferences/com.apple.cmfsyncagent.plist"),
+)
+_CMF_BLOCK_CACHE: dict[tuple, set[str]] = {}
 APPLE_EPOCH = 978307200  # 2001-01-01 UTC
 # chat.db leaves mime_type EMPTY on some rows and only the UTI says what the
 # file is: every iPhone voice message ("Audio Message.caf") is uti
@@ -1499,12 +1506,151 @@ def filtered_chat_predicate(hide_spam: bool, hide_unknown: bool, has_is_filtered
     return f"(c.ROWID IS NULL OR c.is_filtered NOT IN ({', '.join(skip)}))"
 
 
+def normalize_block_id(raw: str) -> str:
+    """Canonical key for comparing a chat_identifier / handle against Apple's
+    Blocked Contacts list (com.apple.cmfsyncagent.plist).
+
+    Strips Messages' trailing '(filtered)' suffix, lowercases emails, aligns
+    10-digit US/NANP numbers with +1 E.164, and keeps short codes exact so a
+    5-digit short code never collides with a full number."""
+    s = re.sub(r"\(filtered\)$", "", (raw or "").strip(), flags=re.I).strip()
+    if not s:
+        return ""
+    if "@" in s:
+        return s.lower()
+    digits = "".join(c for c in s if c.isdigit())
+    if not digits:
+        return s.lower()
+    if len(digits) == 10:
+        return "+1" + digits
+    if len(digits) == 11 and digits.startswith("1"):
+        return "+" + digits
+    if s.startswith("+"):
+        return "+" + digits
+    return digits
+
+
+def blocked_ids(data) -> set[str] | None:
+    """Normalized identifiers in Apple's Blocked Contacts plist
+    (com.apple.cmfsyncagent.plist).
+
+    Returns None when the plist shape is unrecognized (fail closed for write
+    verification in imsg-read; imsg treats None as empty so a corrupt plist
+    never breaks polling). Missing top-level key means nobody is blocked."""
+    if not isinstance(data, dict):
+        return None
+    top = data.get("__kCMFBlockListStoreTopLevelKey")
+    if top is None:
+        return set()
+    if not isinstance(top, dict):
+        return None
+    items = top.get("__kCMFBlockListStoreArrayKey", [])
+    if not isinstance(items, list):
+        return None
+    out: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in ("__kCMFItemPhoneNumberUnformattedKey", "__kCMFItemEmailUnformattedKey"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                norm = normalize_block_id(val)
+                if norm:
+                    out.add(norm)
+    return out
+
+
+def blocked_list() -> set[str]:
+    """Current Apple Blocked Contacts set from disk, stat-cached so `imsg serve`
+    stays fast while picking up iPhone/Mac block changes on the next poll."""
+    sig_parts: list[tuple[str, int, int]] = []
+    existing: list[str] = []
+    for path in CMF_BLOCKLIST_PATHS:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig_parts.append((path, st.st_mtime_ns, st.st_size))
+        existing.append(path)
+    if not existing:
+        return set()
+    sig = tuple(sig_parts)
+    cached = _CMF_BLOCK_CACHE.get(sig)
+    if cached is not None:
+        return cached
+    out: set[str] = set()
+    for path in existing:
+        try:
+            with open(path, "rb") as f:
+                ids = blocked_ids(plistlib.load(f))
+        except (OSError, plistlib.InvalidFileException, ValueError, TypeError):
+            continue
+        if ids:
+            out |= ids
+    _CMF_BLOCK_CACHE.clear()
+    _CMF_BLOCK_CACHE[sig] = out
+    return out
+
+
+def blocked_chat_predicate(con, include_blocked: bool = False) -> str:
+    """Boolean SQL over alias `c` (chat) hiding Apple-blocked 1:1 conversations
+    and `chat.is_blackholed = 1` rows. Empty when disabled or nothing applies."""
+    if con is None or include_blocked or os.environ.get("IMSG_INCLUDE_BLOCKED") == "1":
+        return ""
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(chat)")}
+    except Exception:
+        return ""
+    parts: list[str] = []
+    if "is_blackholed" in cols:
+        parts.append("(c.ROWID IS NULL OR COALESCE(c.is_blackholed, 0) = 0)")
+    blocked = blocked_list()
+    if blocked:
+        blocked_cids: set[str] = set()
+        try:
+            clusters = _group_cluster_map(con)
+            if clusters:
+                # Expand blocked DM clusters: if any alias in a DM cluster is
+                # blocked, every alias in that DM cluster is blocked too.
+                # Group rows (style=43) are never hidden by an individual block.
+                by_canon: dict[str, list[str]] = {}
+                for cid, canon in clusters.items():
+                    by_canon.setdefault(canon, []).append(cid)
+                for canon, members in by_canon.items():
+                    all_ids = [canon, *members]
+                    if any(normalize_block_id(cid) in blocked for cid in all_ids):
+                        blocked_cids.update(all_ids)
+        except Exception:
+            pass
+
+        def _is_blocked(cid, style) -> int:
+            if style == 43 or not cid:
+                return 0
+            s = str(cid)
+            if s in blocked_cids:
+                return 1
+            return 1 if normalize_block_id(s) in blocked else 0
+
+        con.create_function("blip_is_blocked", 2, _is_blocked)
+        style_expr = "c.style" if "style" in cols else "0"
+        parts.append(f"(c.ROWID IS NULL OR blip_is_blocked(c.chat_identifier, {style_expr}) = 0)")
+    return " AND ".join(parts)
+
+
+def chat_filter_predicate(con, args) -> str:
+    parts = [
+        filtered_chat_predicate(
+            bool(getattr(args, "hide_spam", False)),
+            bool(getattr(args, "hide_unknown", False)),
+            _chat_has_col(con, "is_filtered"),
+        ),
+        blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False))),
+    ]
+    return " AND ".join(p for p in parts if p)
+
+
 def chat_filter_sql(con, args, *, already_where: bool) -> str:
-    pred = filtered_chat_predicate(
-        bool(getattr(args, "hide_spam", False)),
-        bool(getattr(args, "hide_unknown", False)),
-        _chat_has_col(con, "is_filtered"),
-    )
+    pred = chat_filter_predicate(con, args)
     if not pred:
         return ""
     return (" AND " if already_where else " WHERE ") + pred
@@ -1612,9 +1758,11 @@ def cmd_thread(con, args):
         canon = clusters.get(args.chat, args.chat)
         ids = sorted({c for c, k in clusters.items() if k == canon} | {args.chat, canon})
         placeholders = ",".join("?" for _ in ids)
+        blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)))
+        blk_sql = f" AND {blk}" if blk else ""
         rows = con.execute(
             base_select(con)
-            + f" WHERE c.chat_identifier IN ({placeholders}) ORDER BY m.date DESC LIMIT ?",
+            + f" WHERE c.chat_identifier IN ({placeholders}){blk_sql} ORDER BY m.date DESC LIMIT ?",
             (*ids, n),
         ).fetchall()
         render(reversed(rows), args.json,
@@ -1622,9 +1770,11 @@ def cmd_thread(con, args):
         return
     if not args.handle:
         sys.exit("error: pass a handle, or --chat <chat_identifier>")
+    blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)))
+    blk_sql = f" AND {blk}" if blk else ""
     rows = con.execute(
         base_select(con)
-        + " WHERE h.id LIKE ? ORDER BY m.date DESC LIMIT ?",
+        + f" WHERE h.id LIKE ?{blk_sql} ORDER BY m.date DESC LIMIT ?",
         (f"%{args.handle}%", args.n),
     ).fetchall()
     render(reversed(rows), args.json,
@@ -1863,7 +2013,7 @@ def cmd_chats(con, args):
     # Metadata selection is cheap; only selected rows resolve names/previews.
     # A quiet unread must not disappear behind the normal sidebar row limit.
     try:
-        unread_rows = read_state(con)
+        unread_rows = read_state(con, chat_filter_predicate(con, args), include_deleted=not HIDE_DELETED)
     except sqlite3.OperationalError:
         unread_rows = []  # legacy/minimal schemas retain the bounded list
     rows = conversation_window(rows, args.n, unread_rows)
@@ -2742,9 +2892,7 @@ def cmd_attachment(con, args):
 
 
 def cmd_read_state(con, args):
-    predicate = filtered_chat_predicate(
-        bool(getattr(args, "hide_spam", False)),
-        bool(getattr(args, "hide_unknown", False)), _chat_has_col(con, "is_filtered"))
+    predicate = chat_filter_predicate(con, args)
     rows = read_state(con, predicate, include_deleted=not HIDE_DELETED)
     for row in rows:
         row["oldest"] = fmt_ts(row["oldest"]) if row["oldest"] is not None else ""
@@ -3069,6 +3217,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="omit chats with is_filtered=2 (iPhone Spam)")
     common.add_argument("--hide-unknown", action="store_true", default=argparse.SUPPRESS,
                         help="omit chats with is_filtered=1 (Filter Unknown Senders)")
+    common.add_argument("--include-blocked", action="store_true", default=argparse.SUPPRESS,
+                        help="include chats whose sender is in Apple's Blocked Contacts list")
     # also accept on the parent for `imsg --json recent 5` style
     p.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--chrono", action="store_true", help=argparse.SUPPRESS)
@@ -3076,6 +3226,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rich", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--hide-spam", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--hide-unknown", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--include-blocked", action="store_true", help=argparse.SUPPRESS)
 
     sub = p.add_subparsers(dest="cmd", required=True)
 

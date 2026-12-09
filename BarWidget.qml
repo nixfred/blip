@@ -43,6 +43,8 @@ BarWidget {
 
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string blocklistScript:
+    decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
     decodeURIComponent(Qt.resolvedUrl("facetime-launch.ts").toString().replace(/^file:\/\//, ""))
   // Clock and date patterns from this widget's shell.json entry — Qt format
@@ -495,7 +497,7 @@ BarWidget {
     onFileChanged: { reload(); root.reloadToastAllowlist() }
     Component.onCompleted: root.reloadToastAllowlist()
   }
-  onLeaderChanged: if (root.leader) root.reloadToastAllowlist()
+  onLeaderChanged: if (root.leader) { root.reloadToastAllowlist(); root.reloadBlocklist() }
   Process {
     id: toastAllowlistProc
     command: ["bun", root.toastAllowlistScript]
@@ -512,6 +514,132 @@ BarWidget {
       toastAllowlistProc.sawExit = true
       // Settle after both output collectors have delivered their streams.
       Qt.callLater(function() { root.finishToastAllowlist(code) })
+    }
+  }
+
+  // Local Blip blocklist (~/.config/blip/blocklist.json) + Mac Apple Messages sync.
+  // Blocking saves locally first so the conversation vanishes immediately even if
+  // the Mac is locked/offline, then asks collector/imsg-read to block on Apple too.
+  property var blockedList: []
+  property bool blocklistLoaded: false
+  property string blocklistAction: ""
+  readonly property bool blocklistBusy: blocklistAction !== ""
+  property bool blocklistReloadPending: false
+  property string blocklistError: ""
+  property string pendingMacBlockTarget: ""
+
+  function reloadBlocklist() {
+    if (!root.leader) return
+    root.blocklistReloadPending = true
+    blocklistRefresh.restart()
+  }
+  function runBlocklist(request) {
+    if (root.blocklistBusy || blocklistProc.running) return false
+    root.blocklistAction = request.action
+    blocklistProc.reply = ""
+    blocklistProc.lastErr = ""
+    blocklistProc.sawExit = false
+    blocklistProc.stdinEnabled = true
+    blocklistProc.running = true
+    blocklistProc.write(JSON.stringify(request))
+    blocklistProc.stdinEnabled = false
+    return true
+  }
+  function blockConversation(chat, handle, aliases) {
+    if (!root.leader) return false
+    var c = String(chat || "").trim()
+    var h = String(handle || "").trim()
+    var a = Array.isArray(aliases) ? aliases : []
+    if (!c) return false
+    if (root.blocklistBusy || blocklistProc.running) return false
+    root.blocklistError = ""
+    // Optimistically remove the conversation right away so it disappears on click.
+    var drop = {}
+    drop[c] = true
+    if (h) drop[h] = true
+    for (var i = 0; i < a.length; i++) drop[String(a[i])] = true
+    var nextThreads = root.threads.filter(function(t) {
+      return !drop[String(t.chat || "")] && !drop[String(t.handle || "")]
+    })
+    if (nextThreads.length !== root.threads.length) {
+      root.threads = nextThreads
+      root.unread = root.unreadChatCount(nextThreads)
+    }
+    var nextTyping = TypingState.clearChatTyping(root.typingState, c, a)
+    if (nextTyping !== root.typingState) root.typingState = nextTyping
+    root.pendingMacBlockTarget = c
+    if (!root.runBlocklist({ action: "block", chat: c, handle: h, aliases: a })) {
+      root.pendingMacBlockTarget = ""
+      return false
+    }
+    return true
+  }
+  function unblockConversation(chat) {
+    if (!root.leader) return false
+    var c = String(chat || "").trim()
+    if (!c || root.blocklistBusy || blocklistProc.running) return false
+    root.blocklistError = ""
+    return root.runBlocklist({ action: "unblock", chat: c })
+  }
+  function finishBlocklist(code) {
+    var action = root.blocklistAction
+    if (action === "") return
+    var macTarget = root.pendingMacBlockTarget
+    root.pendingMacBlockTarget = ""
+    var reply = null
+    try { reply = JSON.parse(blocklistProc.reply) } catch (e) {}
+    if (code === 0 && reply && reply.ok === true && Array.isArray(reply.block)) {
+      root.blockedList = reply.block
+      root.blocklistLoaded = true
+      root.blocklistError = ""
+      if (action === "block" && macTarget !== "") {
+        root.refresh(true, false, "", "", "", "block", macTarget)
+      } else if (action === "unblock") {
+        root.refresh(true, false)
+      }
+    } else {
+      var error = reply && typeof reply.error === "string" ? reply.error
+        : code < 0 ? "Could not start the Blip blocklist helper."
+        : blocklistProc.lastErr || (code === 0 ? "The Blip blocklist helper returned an invalid reply."
+          : "The Blip blocklist helper failed (exit " + code + ").")
+      root.blocklistError = error
+      if (action === "block") root.refresh(true, false)
+    }
+    root.blocklistAction = ""
+    if (root.blocklistReloadPending) blocklistRefresh.restart()
+  }
+  Timer {
+    id: blocklistRefresh
+    interval: 0
+    onTriggered: {
+      if (!root.leader || root.blocklistBusy || !root.blocklistReloadPending) return
+      root.blocklistReloadPending = false
+      root.runBlocklist({ action: "load" })
+    }
+  }
+  FileView {
+    id: blocklistFile
+    path: root.leader ? root.home + "/.config/blip/blocklist.json" : ""
+    watchChanges: root.leader
+    printErrors: false
+    onFileChanged: { reload(); root.reloadBlocklist() }
+    Component.onCompleted: root.reloadBlocklist()
+  }
+  Process {
+    id: blocklistProc
+    command: ["bun", root.blocklistScript]
+    property string reply: ""
+    property string lastErr: ""
+    property bool sawExit: false
+    stdout: StdioCollector { onStreamFinished: blocklistProc.reply = text }
+    stderr: StdioCollector { onStreamFinished: blocklistProc.lastErr = text.trim() }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!blocklistProc.sawExit && !blocklistProc.running && root.blocklistBusy)
+        root.finishBlocklist(-1)
+    })
+    onExited: function(code, status) {
+      blocklistProc.sawExit = true
+      Qt.callLater(function() { root.finishBlocklist(code) })
     }
   }
 
@@ -1691,6 +1819,9 @@ BarWidget {
     function bubbles(): string { if (!root.automationOn) return root.automationOff; return panelLoader.item ? panelLoader.item.bubbleModel() : "[]" }
     function find(query: string): string { if (!root.automationOn) return root.automationOff; return panelLoader.item ? panelLoader.item.searchFor(query) : "no panel" }
     function newchat(query: string): string { if (!root.automationOn) return root.automationOff; return panelLoader.item ? panelLoader.item.newChatFor(query) : "no panel" }
+    function blocked(): string { if (!root.automationOn) return root.automationOff; return JSON.stringify(root.blockedList) }
+    function block(chat: string): string { if (!root.automationOn) return root.automationOff; return root.blockConversation(chat, "", []) ? "blocking" : "block unavailable" }
+    function unblock(chat: string): string { if (!root.automationOn) return root.automationOff; return root.unblockConversation(chat) ? "unblocking" : "unblock unavailable" }
     function window(): string { return root.toggleWindow() ? "window shown" : "window hidden" }
     function app(): string { root.showApp(); return "app shown + focused" }
     function windowgoto(chat: string): string {

@@ -190,7 +190,7 @@ describe("message menu: tapbacks", () => {
     expect(view).toContain("if (keyHints) composeField.forceActiveFocus()");
     // the row has the keys on open, and Menu's Up/Down reach it: Qt skips an
     // item without activeFocusOnTab and gives focus only to a MenuItem
-    expect(menu).toContain("    if (menu.tapbacksShown) menu.currentIndex = 0");
+    expect(menu).toMatch(/if \(menu\.tapbacksShown\)\s*\{?\s*menu\.currentIndex = 0/);
     expect(menu).toContain("onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()");
     expect(menu).toContain("    activeFocusOnTab: menu.tapbacksShown");
     expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("MenuItem {"));

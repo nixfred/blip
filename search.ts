@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { chatKey, dedupeSelfEcho, isGroupChat, type ImsgMessage } from "./collector";
+import { buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
 import { fuzzyScore } from "./contact-search";
 
 const HOME = process.env.HOME ?? homedir();
@@ -162,6 +163,7 @@ export function runSearch(
   limit: number,
   runner = spawnSync,
   threads: Parameters<typeof matchConversations>[0] = [],
+  blockedEntries?: string[],
 ): SearchOutput {
   const fail = (error: string, online = true): SearchOutput =>
     ({ ok: false, online, error, results: [] });
@@ -184,10 +186,25 @@ export function runSearch(
   try {
     const parsed = JSON.parse(res.stdout as string);
     if (!Array.isArray(parsed)) throw new Error("not an array");
-    const messages = shapeResults(parsed, q, limit);
+    const blocked = buildBlockedSet(blockedEntries ?? loadBlocklist());
+    const visibleMsgs = blocked.size > 0
+      ? parsed.filter((m: ImsgMessage) => {
+          const c = chatKey(m);
+          if (isGroupIdentifier(c)) return true;
+          return !isBlockedHandle(c, blocked) && !isBlockedHandle(m.handle, blocked);
+        })
+      : parsed;
+    const visibleThreads = blocked.size > 0
+      ? threads.filter((t) => {
+          const c = String(t.chat || "");
+          if (isGroupIdentifier(c)) return true;
+          return !isBlockedHandle(c, blocked) && !isBlockedHandle(t.handle, blocked);
+        })
+      : threads;
+    const messages = shapeResults(visibleMsgs, q, limit);
     return {
       ok: true, online: true, error: "",
-      results: mergeSearchResults(matchConversations(threads, q), messages),
+      results: mergeSearchResults(matchConversations(visibleThreads, q), messages),
     };
   } catch (e) {
     return fail(`bad JSON from imsg: ${e}`);
