@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 - 2026-12-10 - FaceTime Web Links, typing indicators, Undo Send, Block, emoji overhaul, and full hardening
+
+Sixty-three commits since 2.8.1, including fifteen merged pull requests from four outside contributors (#176 Gerald LaMontagne, #177 Ian Swope, #178 through #185 and #187 through #192 Jon Kinney, #186 SoMaCoSF), new native features (opt-in FaceTime Web Links, opt-in incoming typing indicators, native Block + Apple-blocked contact hiding, group tapbacks), and a full 5-agent top-to-bottom security, bridge, state-machine, and QML lifecycle audit. The entries below are newest first.
+
+**Before you update**
+- **Re-run `blip-setup` on your Linux machine (or sync both the Mac `~/.blip/bin/` tools and Linux `~/bin/` shims + `blip-bridged`), copy the updated plugin files, then run `omarchy-restart-shell`.** New Mac bridge tools landed (`imsg-facetime`, `imsg-typing`, `imsg-unsend`, `group_compose.py`) alongside updates to `blip-dispatch`, `imsg`, `imsg-read`, `imsg-react`, `imsg-reply`, `imsg-send`, `contacts`, `contact-repair.js`, `findmy_city.py`, `blip-bridged`, and `blip-shim`.
+- **New interactive capabilities are opt-in in `~/.config/blip/bridge.conf`:** `facetime=on`, `typing=on`, `unsend=on`, `sms_links=on`, and `hide_spam=on` all default to off so existing setups stay unchanged until you opt in. Apple-blocked 1:1 contacts are hidden automatically (`IMSG_INCLUDE_BLOCKED=1` or `--include-blocked` overrides).
+- **Bun 1.3.13+ compatibility:** top-level `await` has been removed from all twelve CLI TypeScript modules so CJS/mixed imports and scripts stay clean across Bun versions.
 
 - **Full 5-expert top-to-bottom bug audit and hardening pass across Mac bridge, Linux bridge, collector/read-sync, and QML UI.**
   - **Mac bridge (`bridge/mac/imsg`, `imsg-read`, `imsg-typing`, `imsg-facetime`, `imsg-reply`, `imsg-react`, `imsg-send`, `group_compose.py`, `contacts`, `contact-repair.js`, `findmy_city.py`, `install.sh`):**
