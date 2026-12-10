@@ -8,7 +8,8 @@ import QtQuick.Controls
 // in place of the text rows; which rows show comes from
 // MessageActions.attachmentActions. With
 // tapbacks=on, classic tapbacks and the expandable emoji picker lead it:
-// 1–6 pick a classic, or Left/Right and Enter/Space choose from the strip.
+// 1–6 pick a classic, or Left/Right and Enter/Space choose from the strip;
+// Down goes on to the row of emoji used lately, and from there to the rows below.
 Menu {
   id: menu
   implicitWidth: 314

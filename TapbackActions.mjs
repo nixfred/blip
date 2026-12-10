@@ -3989,9 +3989,32 @@ function tapbackForKey(text) {
   const i = ["1", "2", "3", "4", "5", "6"].indexOf(String(text || ""));
   return i >= 0 ? TAPBACKS[i].kind : "";
 }
-function initialTapbackCursor(current, keyboard) {
+function initialTapbackCursor(current, keyboard, second = []) {
   const i = TAPBACKS.findIndex((t) => t.kind === current);
-  return i >= 0 ? i : keyboard ? 0 : -1;
+  if (i >= 0)
+    return i;
+  const j = current ? second.indexOf(current) : -1;
+  return j >= 0 ? TAPBACK_STRIP + j : keyboard ? 0 : -1;
+}
+var TAPBACK_STRIP = TAPBACKS.length + 1;
+function moveTapbackCursorRows(cursor, dir, second, top = TAPBACK_STRIP) {
+  if (second > 0 && cursor >= top && cursor < top + second)
+    return top + moveTapbackCursor(cursor - top, dir, second);
+  return moveTapbackCursor(cursor, dir, top);
+}
+function stepTapbackRow(cursor, dy, second, top = TAPBACK_STRIP) {
+  if (second <= 0 || cursor < 0)
+    return null;
+  if (dy > 0 && cursor < top)
+    return top + Math.min(cursor, second - 1);
+  if (dy < 0 && cursor >= top && cursor < top + second)
+    return Math.min(cursor - top, top - 1);
+  return null;
+}
+function clampTapbackCursor(cursor, second, top = TAPBACK_STRIP) {
+  if (cursor < top + Math.max(0, second))
+    return cursor;
+  return second > 0 ? top + second - 1 : top - 1;
 }
 function moveTapbackCursor(cursor, dir, n = TAPBACKS.length) {
   if (n <= 0)
@@ -4224,32 +4247,36 @@ function unsendFailure(code, stderr) {
   return "unsend: " + (why || "imsg-unsend exit " + code);
 }
 export {
-  EMOJI_GROUPS,
-  SETTLE_TRIES,
-  TAPBACKS,
-  TAPBACK_NOT_STARTED,
-  UNSEND_NOT_STARTED,
-  canTapback,
-  confOn,
-  confValue,
-  emojiKind,
-  initialTapbackCursor,
-  moveTapbackCursor,
-  myTapback,
-  pendingAfterLoad,
-  pendingTapback,
-  reactionEmoji,
-  repliesOn,
-  searchReactionEmoji,
-  shownTapbacks,
-  tapbackArgs,
-  tapbackFailure,
-  tapbackForKey,
-  tapbackKind,
-  tapbackRequest,
-  tapbackSettled,
-  tapbacksOn,
-  unsendFailure,
+  validReactionEmoji,
   unsendOn,
-  validReactionEmoji
+  unsendFailure,
+  tapbacksOn,
+  tapbackSettled,
+  tapbackRequest,
+  tapbackKind,
+  tapbackForKey,
+  tapbackFailure,
+  tapbackArgs,
+  stepTapbackRow,
+  shownTapbacks,
+  searchReactionEmoji,
+  repliesOn,
+  reactionEmoji,
+  pendingTapback,
+  pendingAfterLoad,
+  myTapback,
+  moveTapbackCursorRows,
+  moveTapbackCursor,
+  initialTapbackCursor,
+  emojiKind,
+  confValue,
+  confOn,
+  clampTapbackCursor,
+  canTapback,
+  UNSEND_NOT_STARTED,
+  TAPBACK_STRIP,
+  TAPBACK_NOT_STARTED,
+  TAPBACKS,
+  SETTLE_TRIES,
+  EMOJI_GROUPS
 };

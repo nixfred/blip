@@ -1118,7 +1118,18 @@ first among the matches, so Enter still gives what was typed. A popup takes the 
 OPENS (`emojiPopup.first`, `MessageMenu.reactionFirst`): bound live, the grid reshuffled under
 the pointer as the pick that closed it was recorded. Under the six classic tapbacks the list
 leaves those six out (`ReactionPicker.lead`): they are right above, and the same glyph picked from
-the grid is a different reaction on the Mac (type 2006, not 2000 to 2005). The list lives on
+the grid is a different reaction on the Mac (type 2006, not 2000 to 2005). That row under the
+strip is reached by key as well as by click (Jon, 2026-12-09: Down from the strip skipped it for
+the menu's rows): the picker's `cursor` is one number over both rows, the strip's seven and then
+the row's cells, and `stepTapbackRow` says where Down and Up go or `null` when the key is not the
+picker's, which is how the menu gets it (a key the picker does not accept). No marker (a menu
+opened with the mouse) leaves Down the menu's, as before. In every emoji GRID (the tapback
+picker's, the composer's, the list a `:` opens) Up and Down are one rule, `stepGrid` in
+emoji-picker.ts: the cell above or below, the last cell where a short last row has none below, and
+`GRID_ABOVE` / `GRID_BELOW` when the step leaves the grid, which the caller answers (the search
+field above; in the tapback menu the menu's own rows below, by not accepting the key). A GridView's
+own Up and Down stop at both of those, so the way into a grid was not a way out. Left and Right
+stay the view's own. The way in is the way out everywhere: grid, search field, strip. The list lives on
 BarWidget (`emojiRecents`, `setEmojiRecents`), because the panel and the window are rebuilt on
 every show; `EmojiRecents.qml` runs one helper at a time and saves the whole list as it stands
 when the helper is free, so quick picks cannot write out of order. And the list STARTS from the

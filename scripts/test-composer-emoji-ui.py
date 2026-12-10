@@ -840,6 +840,37 @@ Item {
       grabImage(root).save("/tmp/blip-composer-emoji-recents.png")
       root.openEmojiPicker()
     }
+    function test_the_full_grid_moves_every_way_and_up_from_its_top_row_is_the_search_field() {
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      var search = findChild(emojiPicker, "reactionEmojiSearch")
+      var grid = findChild(emojiPicker, "reactionEmojiGrid")
+      tryVerify(function() { return search.activeFocus })
+      keyClick(Qt.Key_Down)
+      verify(grid.activeFocus)
+      compare(grid.currentIndex, 0)
+      keyClick(Qt.Key_Right); keyClick(Qt.Key_Down)
+      compare(grid.currentIndex, 8)
+      keyClick(Qt.Key_Left); keyClick(Qt.Key_Up)
+      compare(grid.currentIndex, 0)
+      keyClick(Qt.Key_Up)                    // out the way in
+      verify(search.activeFocus)
+      verify(!grid.activeFocus)
+      compare(composeField.text, "A draft stays here")
+      // a short last row is reached from every column
+      search.text = "heart"
+      tryVerify(function() { return grid.count > 14 && grid.count % 7 !== 0 })
+      var n = grid.count, lastRow = Math.floor((n - 1) / 7) * 7
+      keyClick(Qt.Key_Down)
+      grid.currentIndex = lastRow - 1
+      keyClick(Qt.Key_Down)
+      compare(grid.currentIndex, n - 1)
+      keyClick(Qt.Key_Down)                  // nothing below: it stays, and the draft is not sent to
+      compare(grid.currentIndex, n - 1)
+      verify(grid.activeFocus)
+      compare(root.sends, 0)
+      root.openEmojiPicker()
+    }
     function test_a_pick_does_not_reshuffle_the_open_grid() {
       pick("🎉")
       root.openEmojiPicker()

@@ -37,10 +37,10 @@ Control {
     var i = Math.max(0, grid.currentIndex)
     if (key === Qt.Key_Left) i = Math.max(0, i - 1)
     else if (key === Qt.Key_Right) i = Math.min(n - 1, i + 1)
-    else if (key === Qt.Key_Up) i = i >= columns ? i - columns : i
-    else if (key === Qt.Key_Down) {
-      if (i + columns < n) i += columns
-      else if (Math.floor(i / columns) < Math.floor((n - 1) / columns)) i = n - 1
+    else if (key === Qt.Key_Up || key === Qt.Key_Down) {
+      // the same step as the full grid's; nothing is above or below this list, so there the marker stays
+      var step = EmojiPicker.stepGrid(i, key === Qt.Key_Down ? 1 : -1, n, columns)
+      if (step >= 0) i = step
     }
     grid.currentIndex = i
     grid.positionViewAtIndex(i, GridView.Contain)
@@ -155,6 +155,18 @@ Control {
         Keys.onReturnPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEnterPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEscapePressed: search.forceActiveFocus()
+        // Left and Right are the view's own. Up and Down are EmojiPicker.stepGrid:
+        // Up from the top row goes back to the search field, and Down over a short
+        // last row lands on its last cell, where the view's own would stop.
+        Keys.onUpPressed: {
+          var up = EmojiPicker.stepGrid(currentIndex, -1, count, picker.columns)
+          if (up === EmojiPicker.GRID_ABOVE) search.forceActiveFocus()
+          else { currentIndex = up; positionViewAtIndex(up, GridView.Contain) }
+        }
+        Keys.onDownPressed: {
+          var down = EmojiPicker.stepGrid(currentIndex, 1, count, picker.columns)
+          if (down >= 0) { currentIndex = down; positionViewAtIndex(down, GridView.Contain) }
+        }
         delegate: ToolButton {
           required property var modelData
           required property int index

@@ -27,6 +27,10 @@ Control {
     : first.filter(function(e) { return TapbackActions.tapbackKind(e) === "" })
   /** One row of them sits under the classics, a click away as in Messages. */
   readonly property var quick: showClassics ? lead.slice(0, 7) : []
+  /** How many cells of that row the arrows can reach: none while the grid is
+   *  open over it. `cursor` runs on into them after the strip's seven. */
+  readonly property int quickShown: expanded ? 0 : quick.length
+  onQuickShownChanged: cursor = TapbackActions.clampTapbackCursor(cursor, quickShown)
   signal chosen(string kind)
   signal emojiChosen(string emoji)
   function choose(kind) {
@@ -40,24 +44,43 @@ Control {
     expanded = !showClassics
     search.text = ""
     categories.currentIndex = 0
-    cursor = TapbackActions.initialTapbackCursor(currentKind, keyboard)
+    cursor = TapbackActions.initialTapbackCursor(currentKind, keyboard, quick.map(function(e) { return TapbackActions.emojiKind(e) }))
   }
   Keys.onPressed: function(event) {
     if (search.activeFocus || grid.activeFocus || categories.activeFocus) return
     if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
     if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
-      cursor = TapbackActions.moveTapbackCursor(cursor, event.key === Qt.Key_Right ? 1 : -1, 7)
+      cursor = TapbackActions.moveTapbackCursorRows(cursor, event.key === Qt.Key_Right ? 1 : -1, quickShown)
+      event.accepted = true
+      return
+    }
+    // Down from the strip is the row of emoji used lately, and Up comes back.
+    // Past either row the key is not taken, so it is the menu's: its own rows
+    // are next. The row was there to click and could not be reached by key.
+    // With the grid open the next thing down is its search field, and Up from
+    // there comes back here: the way in is also the way out.
+    if (event.key === Qt.Key_Down && expanded) {
+      search.forceActiveFocus()
+      event.accepted = true
+      return
+    }
+    if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+      var next = TapbackActions.stepTapbackRow(cursor, event.key === Qt.Key_Down ? 1 : -1, quickShown)
+      if (next === null) return
+      cursor = next
       event.accepted = true
       return
     }
     var marked = cursor >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
-    if (marked && cursor === 6) {
+    if (marked && cursor === TapbackActions.TAPBACK_STRIP - 1) {
       expanded = !expanded
       if (expanded) search.forceActiveFocus()
       event.accepted = true
       return
     }
-    var kind = marked ? TapbackActions.TAPBACKS[cursor].kind : TapbackActions.tapbackForKey(event.text)
+    var kind = !marked ? TapbackActions.tapbackForKey(event.text)
+      : cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || "")
+      : TapbackActions.TAPBACKS[cursor].kind
     if (kind) { event.accepted = true; choose(kind) }
   }
   contentItem: Column {
@@ -128,6 +151,7 @@ Control {
         delegate: ToolButton {
           id: recent
           required property string modelData
+          required property int index
           readonly property string kind: TapbackActions.emojiKind(modelData)
           readonly property bool selected: kind !== "" && picker.currentKind === kind
           objectName: "reactionRecent"
@@ -140,6 +164,8 @@ Control {
             radius: 8
             color: recent.selected ? Qt.alpha(picker.palette.highlight, 0.3)
               : recent.hovered ? Qt.alpha(picker.palette.windowText, 0.10) : "transparent"
+            border.width: picker.activeFocus && picker.cursor === TapbackActions.TAPBACK_STRIP + recent.index ? 2 : 0
+            border.color: picker.palette.highlight
           }
           contentItem: Text {
             text: recent.modelData
@@ -178,6 +204,12 @@ Control {
         selectByMouse: true
         Accessible.name: "Search emoji"
         Keys.onDownPressed: { grid.currentIndex = 0; grid.forceActiveFocus() }
+        // back up to the strip, onto the button that opened this
+        Keys.onUpPressed: function(event) {
+          if (!picker.showClassics) { event.accepted = false; return }
+          picker.cursor = TapbackActions.TAPBACK_STRIP - 1
+          picker.forceActiveFocus()
+        }
         onAccepted: if (grid.count > 0) picker.choose(grid.model[0].kind)
         onTextChanged: grid.currentIndex = -1
       }
@@ -215,6 +247,21 @@ Control {
         Keys.onReturnPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEnterPressed: if (currentIndex >= 0) picker.choose(model[currentIndex].kind)
         Keys.onEscapePressed: search.forceActiveFocus()
+        // Left and Right are the view's own. Up and Down are EmojiPicker.stepGrid,
+        // because the view's own stop where a way on exists: Up from the top row
+        // (the search field is there) and Down over a short last row.
+        Keys.onUpPressed: {
+          var up = EmojiPicker.stepGrid(currentIndex, -1, count, 7)
+          if (up === EmojiPicker.GRID_ABOVE) search.forceActiveFocus()
+          else { currentIndex = up; positionViewAtIndex(up, GridView.Contain) }
+        }
+        Keys.onDownPressed: function(event) {
+          var down = EmojiPicker.stepGrid(currentIndex, 1, count, 7)
+          // below the last row the key is not the grid's: in the menu its own rows are next
+          if (down === EmojiPicker.GRID_BELOW) { event.accepted = false; return }
+          currentIndex = down
+          positionViewAtIndex(down, GridView.Contain)
+        }
         delegate: ToolButton {
           required property var modelData
           required property int index

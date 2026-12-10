@@ -91,10 +91,21 @@ Rectangle {
             for (var i = 0; i < n && i < grid.count; i++) out.push(grid.model[i].emoji)
             return out
         }
-        /** The row's cells, once the column has put the row under the strip (a frame after it shows). */
+        /** The row's cells, once the column has put the row under the strip (a frame after it shows)
+         *  and the picker has stopped moving. A picker shown before already has its row in place while
+         *  the rest is still as it was left (the grid open, in a menu being fitted again), and a click
+         *  aimed at a cell then lands beside it. */
         function recentRow(inside) {
             var row = findChild(inside, "reactionRecentRow")
             tryVerify(function() { return row.visible && row.y >= 44 })
+            var was = ""
+            tryVerify(function() {
+                var at = row.mapToItem(null, 0, 0)
+                var now = [at.x, at.y, row.width, inside.width, inside.height, row.children.length].join(",")
+                var still = now === was
+                was = now
+                return still
+            })
             var out = []
             for (var i = 0; i < row.children.length; i++) if (row.children[i].objectName === "reactionRecent") out.push(row.children[i])
             return out
@@ -190,6 +201,235 @@ Rectangle {
             menu.tapbackRequested.disconnect(take)
             compare(asked, ["emoji:🎉"])
             tryVerify(function() { return !menu.visible })
+        }
+        // ---- the row of emoji used lately, by key ----
+        function test_down_from_the_strip_reaches_the_row_and_enter_picks_from_it() {
+            picker.first = ["🚀", "🎉", "🦀", "🔥", "😀", "🙏", "💯"]
+            picker.reset(true)
+            var cells = recentRow(picker)
+            compare(cells.length, 7)
+            picker.forceActiveFocus()
+            compare(picker.cursor, 0)
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, 7)                // the first of the row, under the first of the strip
+            tryVerify(function() { return cells[0].background.border.width === 2 })
+            keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            compare(picker.cursor, 9)
+            compare(cells[2].background.border.width, 2)
+            compare(cells[0].background.border.width, 0)
+            keyClick(Qt.Key_Return)
+            compare(choice.count, 1)
+            compare(choice.signalArguments[0][0], "emoji:🦀")
+            keyClick(Qt.Key_Left); keyClick(Qt.Key_Space)
+            compare(choice.signalArguments[1][0], "emoji:🎉")
+            // round at the row's own ends, not on to the strip
+            picker.cursor = 13
+            keyClick(Qt.Key_Right)
+            compare(picker.cursor, 7)
+            keyClick(Qt.Key_Left)
+            compare(picker.cursor, 13)
+        }
+        function test_up_comes_back_to_the_strip_in_the_same_column() {
+            picker.first = ["🚀", "🎉", "🦀", "🔥", "😀", "🙏", "💯"]
+            picker.reset(true)
+            recentRow(picker)
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Right); keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            compare(picker.cursor, 3)
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, 10)
+            keyClick(Qt.Key_Up)
+            compare(picker.cursor, 3)
+            keyClick(Qt.Key_Return)                  // and the strip is still the strip
+            compare(choice.signalArguments[0][0], "laugh")
+            // the number keys are the classics from either row
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_2)
+            compare(choice.signalArguments[1][0], "like")
+        }
+        function test_a_short_row_takes_its_last_cell() {
+            picker.first = ["🚀", "🎉"]
+            picker.reset(true)
+            compare(recentRow(picker).length, 2)
+            picker.forceActiveFocus()
+            picker.cursor = 5
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, 8)
+            keyClick(Qt.Key_Return)
+            compare(choice.signalArguments[0][0], "emoji:🎉")
+            keyClick(Qt.Key_Up)
+            compare(picker.cursor, 1)
+        }
+        function test_with_no_row_or_no_marker_down_is_not_the_pickers() {
+            picker.reset(true)                       // nothing used yet: no row
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, 0)
+            picker.first = ["🚀", "🎉"]
+            picker.reset(false)                      // opened with the mouse: no marker
+            compare(picker.cursor, -1)
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, -1)
+            compare(choice.count, 0)
+        }
+        function test_opening_the_grid_over_the_row_moves_the_marker_off_it() {
+            picker.first = ["🚀", "🎉", "🦀"]
+            picker.reset(true)
+            recentRow(picker)
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            compare(picker.cursor, 7)
+            picker.expanded = true                   // the row makes way for the grid
+            compare(picker.cursor, 6)
+            picker.expanded = false
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Return)                  // "more", never a cell that is gone
+            verify(picker.expanded)
+            compare(choice.count, 0)
+        }
+        function test_the_marker_starts_on_yours_when_it_is_in_the_row() {
+            picker.first = ["🚀", "🎉", "🦀"]
+            picker.currentKind = "emoji:🎉"
+            picker.reset(false)
+            compare(picker.cursor, 8)
+            picker.currentKind = ""
+        }
+        function test_in_the_menu_down_goes_row_then_menu_and_up_comes_back() {
+            picker.visible = false
+            menu.reactionFirst = ["🚀", "🎉", "🦀"]
+            menu.keyHints = true                     // opened from the keyboard
+            menu.popup(root, 20, 200)
+            tryVerify(function() { return menu.opened })
+            var inner = findChild(menu, "blipReactionPicker")
+            tryVerify(function() { return inner.activeFocus })
+            recentRow(inner)
+            compare(inner.cursor, 0)
+            compare(menu.currentIndex, 0)
+            keyClick(Qt.Key_Down)
+            compare(inner.cursor, 7)                 // the row, not the menu's rows
+            compare(menu.currentIndex, 0)
+            verify(inner.activeFocus)
+            keyClick(Qt.Key_Down)
+            tryVerify(function() { return menu.currentIndex > 0 })   // now the menu's own
+            verify(!inner.activeFocus)
+            compare(inner.cursor, 7)
+            keyClick(Qt.Key_Up)
+            tryCompare(menu, "currentIndex", 0)
+            tryVerify(function() { return inner.activeFocus })
+            compare(inner.cursor, 7)                 // back where it was left
+            var asked = []
+            var take = function(kind) { asked.push(kind) }
+            menu.tapbackRequested.connect(take)
+            keyClick(Qt.Key_Right); keyClick(Qt.Key_Return)
+            menu.tapbackRequested.disconnect(take)
+            compare(asked, ["emoji:🎉"])
+            tryVerify(function() { return !menu.visible })
+            menu.keyHints = false
+        }
+        // ---- the grid, every way, and back out the way in ----
+        function openGrid(query) {
+            picker.cursor = 6
+            picker.forceActiveFocus(); keyClick(Qt.Key_Return)
+            verify(picker.expanded)
+            var search = findChild(picker, "reactionEmojiSearch")
+            tryVerify(function() { return search.activeFocus })
+            if (query) search.text = query
+            return { search: search, grid: findChild(picker, "reactionEmojiGrid") }
+        }
+        function test_the_grid_moves_every_way() {
+            var at = openGrid("")
+            keyClick(Qt.Key_Down)
+            verify(at.grid.activeFocus)
+            compare(at.grid.currentIndex, 0)
+            keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            compare(at.grid.currentIndex, 2)
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
+            compare(at.grid.currentIndex, 16)
+            keyClick(Qt.Key_Left)
+            compare(at.grid.currentIndex, 15)
+            keyClick(Qt.Key_Up)
+            compare(at.grid.currentIndex, 8)
+            keyClick(Qt.Key_Up)
+            compare(at.grid.currentIndex, 1)
+            verify(at.grid.activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(glyph.count, 1)
+            compare(glyph.signalArguments[0][0], at.grid.model[1].emoji)
+        }
+        function test_up_from_the_grids_top_row_is_the_search_field_and_up_again_the_strip() {
+            var at = openGrid("")
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_Right); keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            compare(at.grid.currentIndex, 3)
+            keyClick(Qt.Key_Up)                      // out the way in
+            verify(at.search.activeFocus)
+            verify(!at.grid.activeFocus)
+            keyClick(Qt.Key_Up)                      // and on up to the button that opened the grid
+            verify(picker.activeFocus)
+            verify(!at.search.activeFocus)
+            compare(picker.cursor, 6)
+            keyClick(Qt.Key_Left)                    // the strip is the strip again
+            compare(picker.cursor, 5)
+            keyClick(Qt.Key_Down)                    // and with the grid open, down from it is the search field
+            verify(at.search.activeFocus)
+            compare(choice.count, 0)
+            keyClick(Qt.Key_Down)
+            verify(at.grid.activeFocus)
+            compare(at.grid.currentIndex, 0)
+        }
+        function test_down_over_a_short_last_row_lands_on_its_last_cell() {
+            var at = openGrid("heart")
+            tryVerify(function() { return at.grid.count > 14 && at.grid.count % 7 !== 0 })
+            var n = at.grid.count, lastRow = Math.floor((n - 1) / 7) * 7
+            verify(n - lastRow < 7)                  // the fixture really has a short last row
+            keyClick(Qt.Key_Down)
+            at.grid.currentIndex = lastRow - 1       // the last column of the row above it: no cell under this one
+            keyClick(Qt.Key_Down)
+            compare(at.grid.currentIndex, n - 1)
+            keyClick(Qt.Key_Up)
+            compare(at.grid.currentIndex, n - 1 - 7)
+            at.grid.currentIndex = n - 1
+            keyClick(Qt.Key_Down)                    // nothing below: the marker stays
+            compare(at.grid.currentIndex, n - 1)
+            verify(at.grid.activeFocus)
+        }
+        function test_the_composers_grid_has_no_strip_above_its_search_field() {
+            picker.showClassics = false
+            picker.reset(false)
+            var search = findChild(picker, "reactionEmojiSearch")
+            var grid = findChild(picker, "reactionEmojiGrid")
+            search.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            verify(grid.activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(search.activeFocus)
+            keyClick(Qt.Key_Up)                      // nothing above: the field keeps the keyboard
+            verify(search.activeFocus)
+            compare(picker.cursor, -1)
+        }
+        function test_in_the_menu_down_past_the_grids_last_row_is_the_menus_rows() {
+            picker.visible = false
+            menu.keyHints = true
+            menu.popup(root, 20, 120)
+            tryVerify(function() { return menu.visible })
+            var inner = findChild(menu, "blipReactionPicker")
+            tryVerify(function() { return inner.activeFocus })
+            var search = findChild(inner, "reactionEmojiSearch")
+            var grid = findChild(inner, "reactionEmojiGrid")
+            inner.cursor = 6
+            keyClick(Qt.Key_Return)
+            tryVerify(function() { return search.activeFocus })
+            search.text = "rocket"
+            tryCompare(grid, "count", 1)
+            keyClick(Qt.Key_Down)
+            verify(grid.activeFocus)
+            compare(menu.currentIndex, 0)
+            keyClick(Qt.Key_Down)                    // one row of matches: below it are the menu's own
+            tryVerify(function() { return menu.currentIndex > 0 })
+            verify(!grid.activeFocus)
+            keyClick(Qt.Key_Up)                      // and back to the picker
+            tryCompare(menu, "currentIndex", 0)
+            tryVerify(function() { return inner.activeFocus })
+            menu.close()
+            menu.keyHints = false
         }
         // ---- a tapback given is an emoji used: the view's own sendTapback ----
         function bubble(mine) {

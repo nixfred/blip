@@ -6164,6 +6164,19 @@ function composerEmoji(query, group = "All", first = []) {
   }
   return out.concat(rest);
 }
+var GRID_ABOVE = -1;
+var GRID_BELOW = -2;
+function stepGrid(i, dy, n, columns) {
+  if (!(n > 0) || !(columns > 0))
+    return dy < 0 ? GRID_ABOVE : GRID_BELOW;
+  if (!(i >= 0 && i < n))
+    return dy > 0 ? 0 : GRID_ABOVE;
+  if (dy < 0)
+    return i >= columns ? i - columns : GRID_ABOVE;
+  if (i + columns < n)
+    return i + columns;
+  return Math.floor(i / columns) < Math.floor((n - 1) / columns) ? n - 1 : GRID_BELOW;
+}
 function emojiRecents(value) {
   return cleanRecents(value, validReactionEmoji);
 }
@@ -6278,6 +6291,7 @@ function validReactionEmoji(value) {
 }
 export {
   validReactionEmoji,
+  stepGrid,
   shortcodeToken,
   shortcodeSuggest,
   shortcodeEmoji,
@@ -6293,5 +6307,7 @@ export {
   canonicalEmoji,
   SHORTCODE_MIN_QUERY,
   RECENTS_SHOWN,
+  GRID_BELOW,
+  GRID_ABOVE,
   EMOJI_GROUPS
 };

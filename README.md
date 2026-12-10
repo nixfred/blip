@@ -529,7 +529,8 @@ you, or to SMS, so the send does not stick. Groups are unchanged
 **Tapbacks (experimental).** Right-click a message, or select it
 (`Shift+PgUp`) and press `Ctrl+E`: the six classic tapbacks (❤️ 👍 👎 😂 ‼️ ❓)
 lead the menu, yours highlighted, and `1`–`6` (or `←`/`→` and `Enter`) pick one; choosing yours again
-takes it back. Behind it, `imsg-react` performs Messages' own tapback action on the
+takes it back. `↓` goes on to the row of emoji you used lately, `←`/`→` and `Enter` pick there too,
+and `↓` again is the menu's own rows. Behind it, `imsg-react` performs Messages' own tapback action on the
 Mac through Accessibility, the grant `imsg-read` already holds. Those actions
 are named in the Mac's language and Apple may rename them, so the menu row and
 the tool are off unless you turn them on:
@@ -869,7 +870,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
 | thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open its attachment or link · copy its text, or the picture itself when the bubble is only a picture · quote it into the compose field (`> …`) |
 | thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
-| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
+| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |

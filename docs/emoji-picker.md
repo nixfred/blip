@@ -1,6 +1,6 @@
 # Composer emoji picker
 
-Choose the smiley beside Send, search by Unicode name or category, then click an emoji or use Down and Enter. Exact pasted emoji are available too. Insertion replaces the current selection and returns focus to the composer without sending. Escape closes the popup; drafts stay in memory.
+Choose the smiley beside Send, search by Unicode name or category, then click an emoji or use Down and Enter. In the grid the four arrows move every way, Up from its top row goes back to the search field, and Down over a short last row lands on its last emoji. Exact pasted emoji are available too. Insertion replaces the current selection and returns focus to the composer without sending. Escape closes the popup; drafts stay in memory.
 
 The Unicode catalogue and licence are included. No Mac tool, permission or bridge setting is added. Run `bun test` and `python3 scripts/test-composer-emoji-ui.py`.
 

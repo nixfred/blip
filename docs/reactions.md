@@ -1,7 +1,12 @@
 # Reaction picker and native bridge
 
 Right-click an eligible message or press Ctrl+E with a history bubble selected.
-The six classic Tapbacks remain first; 1–6 or the arrow keys choose one.
+The six classic Tapbacks remain first; 1–6 or the arrow keys choose one. Down
+from them is the row of emoji used lately, chosen the same way; Down again
+leaves for the menu's own rows and Up comes back. With the catalogue open,
+Down from the strip is its search field and Down again the grid, where the
+four arrows move every way; Up from the grid's top row is the search field
+again, and Up from there the strip.
 The plus button opens a searchable, categorized emoji catalogue. A pasted
 emoji keeps its complete sequence, including skin tone and joined characters.
 Choosing the reaction already on the message requests removal. The same

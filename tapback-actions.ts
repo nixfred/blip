@@ -44,9 +44,43 @@ export function tapbackForKey(text: string): string {
 /** Where the row's marker starts when the menu opens: on the tapback you
  *  have, so the arrows move from it; with none, on the first when the menu was
  *  opened from the keyboard (Enter picks at once), else nowhere (-1). */
-export function initialTapbackCursor(current: string, keyboard: boolean): number {
+export function initialTapbackCursor(current: string, keyboard: boolean, second: string[] = []): number {
   const i = TAPBACKS.findIndex((t) => t.kind === current);
-  return i >= 0 ? i : keyboard ? 0 : -1;
+  if (i >= 0) return i;
+  // yours may be an emoji in the row under the strip (`second`: that row's kinds)
+  const j = current ? second.indexOf(current) : -1;
+  return j >= 0 ? TAPBACK_STRIP + j : keyboard ? 0 : -1;
+}
+
+/** The picker's marker runs over two rows with one number. The strip is
+ *  TAPBACK_STRIP cells: the six tapbacks and "more". Under it, when there is
+ *  one, the row of emoji used lately is `second` cells, numbered on from there. */
+export const TAPBACK_STRIP = TAPBACKS.length + 1;
+
+/** Left/Right, round at the ends of the row the marker is on. */
+export function moveTapbackCursorRows(cursor: number, dir: number, second: number, top = TAPBACK_STRIP): number {
+  if (second > 0 && cursor >= top && cursor < top + second) return top + moveTapbackCursor(cursor - top, dir, second);
+  return moveTapbackCursor(cursor, dir, top);
+}
+
+/** Up/Down between the two rows, keeping the column; a shorter row takes its
+ *  last cell. null when the key is not the picker's: Down from the lower row
+ *  and Up from the strip (the menu's own rows are next), no second row to go
+ *  to, and no marker at all (-1, a menu opened with the mouse), which leaves
+ *  Down meaning what it meant before the second row could be reached. */
+export function stepTapbackRow(cursor: number, dy: number, second: number, top = TAPBACK_STRIP): number | null {
+  if (second <= 0 || cursor < 0) return null;
+  if (dy > 0 && cursor < top) return top + Math.min(cursor, second - 1);
+  if (dy < 0 && cursor >= top && cursor < top + second) return Math.min(cursor - top, top - 1);
+  return null;
+}
+
+/** The marker after the lower row changed under it (the grid opened over it,
+ *  or the list got shorter): a cell that is gone hands the marker to the last
+ *  one left in that row, or to the end of the strip when the row is gone. */
+export function clampTapbackCursor(cursor: number, second: number, top = TAPBACK_STRIP): number {
+  if (cursor < top + Math.max(0, second)) return cursor;
+  return second > 0 ? top + second - 1 : top - 1;
 }
 
 /** Left/Right along the menu's row, round at the ends. From no selection
