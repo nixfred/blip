@@ -25,6 +25,7 @@ no pomp, no em dashes. Plain text below the marker; X renders no markdown.
 | W45 | DRAFT 2026-11-08 (due Sun 8 Nov; covers W44 + W45) | 2026-W45 | #132 half fix, #149 (Ian Swope), #150 (Ian Swope), #151 (Dima Grigorchuk), #152 (Matt), #153 (Jason Meller); text below, notes in WEEKLY-NOTES.md |
 | 8 | READY 2026-11-14 (on vic's clipboard; Fred posts) | 2026-09-26 to 2026-11-14 | One big thank-you post replacing the unsent drafts 5, 6, 7 and W45: 40 PRs from 18 outside people, 1 cherry-pick, 1 reporter, plus what is in review. Text docs/x-post-2026-11-14.txt, image docs/img/x-post-2026-11-14.png (source .html) |
 | 9 | DRAFT 2026-11-23 (Fred posts) | 2026-W47 + W48 | Blip 2.8.0: Tim Pearson's two PRs (#170 text ramp, #169 geometry follows the scale) as the story, Danny Cecil's #168 pill, a line for 2.7.0. Text docs/x-post-2026-11-23.txt. No image yet |
+| 10 | READY 2026-12-10 (on vic and gus clipboards; Fred posts) | 2026-W49 + W50 | Blip 2.9.0 release: 63 commits, 15 outside PRs (Jon Kinney 13 PRs, Ian Swope #177, Gerald LaMontagne #176, SoMaCoSF #186), FaceTime Web Links, typing indicators, Block, group tapbacks, 5-agent audit. Text docs/x-post-2026-12-10.txt |
 
 ---
 
@@ -239,3 +240,44 @@ Handle notes for Fred before posting:
 - Dima Grigorchuk: no X account found (GitHub profile empty, @dimagrigorchuk does not exist on X); named without @. I asked him on #151.
 - Jason Meller: @jmeller is on his GitHub profile (twitter_username and social accounts) and the X name matches.
 - Matt: @MattDbrow is the handle he gave on #152 and `x user` resolves it (name Matthew Disbrow, new account, 0 followers). The #152 paragraph says I have not watched it against the real Find My window; if that changes before you post, update the last sentence.
+
+---
+
+## Post 10 (READY, 2026-12-10), Blip 2.9.0 (W49 + W50)
+
+Text also saved at `docs/x-post-2026-12-10.txt`.
+
+----- paste below this line -----
+
+Blip 2.9.0 is out. Blip puts iMessage on the Omarchy desktop, using a Mac you already own as the gateway.
+
+63 commits since 2.8.1, including 15 merged pull requests from 4 outside contributors, new opt-in features on both sides of the bridge, and a full 5-agent audit.
+
+Jon Kinney (@jondkinney), 13 merged PRs (#178 through #185 and #187 through #192):
+He shipped new group chat creation from New Message (2 to 31 recipients with verification before send), Slack-style :name: emoji shortcodes with a match popup above the draft, Messages-sized emoji in bubbles and tapbacks, recent emoji seeded from the Mac, full arrow-key navigation in every emoji picker, opt-in sms: link handling (sms_links=on), unified popout keys in the app window, u to toggle read/unread, mark all read gated on real Mac unread state, Esc surviving bubble rebuilds, and non-shifting read-sync notices and Delivered/Read receipts.
+
+Ian Swope (@ianfs), #177:
+Opt-in Undo Send (unsend=on) for your own plain-text 1:1 messages under two minutes old, verified directly against chat.db with SIP still on.
+
+Gerald LaMontagne (@gjlama94), #176:
+Follow-up to his 2.8.1 session-leak fix: an orphaned bridge daemon now checks its parent on every accept and exits on the next request instead of waiting for a 30-second lull.
+
+SoMaCoSF (github.com/SoMaCoSF), #186, first PR:
+Laid down the Walkie seats foundation (SHA-384 seat cards, an unregistered source seam that keeps stock Blip byte-identical, and call/video escalation grammar).
+
+Also new in 2.9.0:
+- Opt-in FaceTime Web Links (facetime=on) with a standalone Chromium/Brave app window for outgoing and incoming facetime.apple.com links.
+- Opt-in incoming typing indicators (typing=on, animated "..." without turning SIP off).
+- Native Block Person + automatic hiding of Apple-blocked 1:1 contacts.
+- Outgoing tapbacks now work in group chats and appear on link cards.
+- 5-agent audit across the Mac bridge, Linux shims, security, collector/read-sync state, and QML lifecycle, plus removing top-level await across all 12 CLI TypeScript modules for Bun 1.3.13+.
+
+Tested with 1,193 Bun tests, 644 Python bridge tests, and 17 QtTest QML suites, all green on CI. Re-run blip-setup (or sync both Mac and Linux bridge tools) and restart the Omarchy shell to pick up the new tools.
+
+https://github.com/nixfred/blip/releases/tag/v2.9.0
+
+----- end -----
+
+Handle notes for Fred before posting:
+- Jon Kinney (@jondkinney), Ian Swope (@ianfs), and Gerald LaMontagne (@gjlama94) are all verified in CHANGE.log.
+- SoMaCoSF (github.com/SoMaCoSF, #186): GitHub profile has no X link (checked 2026-12-09). Named without @ until confirmed; if you confirm @somaco_sf is them, swap `(github.com/SoMaCoSF)` to `(@somaco_sf)` before posting.

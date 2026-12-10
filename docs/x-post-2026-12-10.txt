@@ -1,0 +1,26 @@
+Blip 2.9.0 is out. Blip puts iMessage on the Omarchy desktop, using a Mac you already own as the gateway.
+
+63 commits since 2.8.1, including 15 merged pull requests from 4 outside contributors, new opt-in features on both sides of the bridge, and a full 5-agent audit.
+
+Jon Kinney (@jondkinney), 13 merged PRs (#178 through #185 and #187 through #192):
+He shipped new group chat creation from New Message (2 to 31 recipients with verification before send), Slack-style :name: emoji shortcodes with a match popup above the draft, Messages-sized emoji in bubbles and tapbacks, recent emoji seeded from the Mac, full arrow-key navigation in every emoji picker, opt-in sms: link handling (sms_links=on), unified popout keys in the app window, u to toggle read/unread, mark all read gated on real Mac unread state, Esc surviving bubble rebuilds, and non-shifting read-sync notices and Delivered/Read receipts.
+
+Ian Swope (@ianfs), #177:
+Opt-in Undo Send (unsend=on) for your own plain-text 1:1 messages under two minutes old, verified directly against chat.db with SIP still on.
+
+Gerald LaMontagne (@gjlama94), #176:
+Follow-up to his 2.8.1 session-leak fix: an orphaned bridge daemon now checks its parent on every accept and exits on the next request instead of waiting for a 30-second lull.
+
+SoMaCoSF (github.com/SoMaCoSF), #186, first PR:
+Laid down the Walkie seats foundation (SHA-384 seat cards, an unregistered source seam that keeps stock Blip byte-identical, and call/video escalation grammar).
+
+Also new in 2.9.0:
+- Opt-in FaceTime Web Links (facetime=on) with a standalone Chromium/Brave app window for outgoing and incoming facetime.apple.com links.
+- Opt-in incoming typing indicators (typing=on, animated "..." without turning SIP off).
+- Native Block Person + automatic hiding of Apple-blocked 1:1 contacts.
+- Outgoing tapbacks now work in group chats and appear on link cards.
+- 5-agent audit across the Mac bridge, Linux shims, security, collector/read-sync state, and QML lifecycle, plus removing top-level await across all 12 CLI TypeScript modules for Bun 1.3.13+.
+
+Tested with 1,193 Bun tests, 644 Python bridge tests, and 17 QtTest QML suites, all green on CI. Re-run blip-setup (or sync both Mac and Linux bridge tools) and restart the Omarchy shell to pick up the new tools.
+
+https://github.com/nixfred/blip/releases/tag/v2.9.0

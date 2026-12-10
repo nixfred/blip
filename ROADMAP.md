@@ -108,7 +108,7 @@ a daemon only returns if the app ever has to run outside the shell).
   deep list) when the shell comes back. Verified across a real restart.
 - [x] **Keybind** — `SUPER+M` on the Linux box (Lua `o.bind` → IPC `window`, 1.8.1;
   documented in README for others). Esc closes (unwinds first). Size
-  persisted. Still open: unread count in the window title; sidebar search.
+  persisted. Unread count in the window title and sidebar search shipped in 2.0.0.
 - [ ] ~~`blipd` daemon~~ — retired (see above).
 
 ## Release readiness — Omarchy plugin site
@@ -129,8 +129,9 @@ on the Mac plus hand-made the Linux box shims with `the gateway Mac` hardcoded.
   on the Linux box. 1.9.0: `bridge/mac/blip-check` (chat.db / Messages automation /
   Contacts, checked over ssh — the automation check itself pops the Allow
   prompt) with a grant-then-recheck loop in the wizard.
-- [ ] Self-handles: auto-detected from chat.db already (`imsg-send
-  --list-self`); allowlist editor still open. Machine-specific strings removed (1.7.0).
+- [x] Self-handles: auto-detected from chat.db (`imsg-send --list-self`);
+  in-app allowlist toggle shipped in #148 (right-click and thread header menu,
+  atomic 0600 writes). Machine-specific strings removed (1.7.0).
 
 **B. Finish the app.**
 - [x] Shared `BlipView` (docs/app-design-review.md) so the window has the
@@ -164,8 +165,8 @@ on the Mac plus hand-made the Linux box shims with `the gateway Mac` hardcoded.
   so the bubble can never re-fetch it once the outbox is swept. Keep sent
   files until the row points into ~/Library/Messages/Attachments, or cache
   the outgoing bytes locally under the attachment id.
-- [ ] README rewrite for non-Fred users; screenshots/GIF; manifest fields
-  (description, author, screenshots); CHANGELOG; version 2.0.0.
+- [x] README rewrite for non-Fred users; synthetic screenshots (`scripts/demo/blip-shots`);
+  manifest fields (description, author); CHANGELOG; released through 2.9.0.
 - [ ] Test on a second Mac/Linux pair before publishing — DEFERRED (Fred,
   2026-08-31: "not interested in trying another machine yet"); revisit only
   when he raises it.
@@ -179,18 +180,11 @@ panel (3 lenses × finding, against current main) confirmed 11 closed and
 - [x] One BarWidget per monitor → leader election (2.2.0; follower bars
   show the badge from state.json and forward clicks over IPC).
 - [x] SMS/RCS threads send on their own service (2.2.0).
-- [ ] **Sending tapbacks may be possible after all** (2026-09-07). The
-  "needs SIP-off injection" verdict predates macOS 26: Messages now has
-  `Edit ▸ Tapback Message…` as a real menu item (also `Reply to Message…`
-  and `Edit Last Message…`), enumerated over System Events. That is the same
-  shape `imsg-read` used to overturn "marking read is impossible". Unproven:
-  the items read `enabled=false` from the background, which proves nothing
-  (responder-chain validation — test with Messages frontmost); the item acts
-  on the SELECTED message and selecting an arbitrary bubble from Linux is the
-  open problem; the picker needs navigating for the emoji; and it steals
-  focus. Groups remain unaddressable. #69 is discussing a working
-  Accessibility-on-balloons approach (SIP on); nothing from that issue is
-  in-tree yet.
+- [x] **Sending tapbacks, replies, Undo Send, FaceTime Web Links, incoming typing, and native Block (SIP ON)** —
+  shipped across 2.7.0 through 2.9.0 via Messages'/FaceTime's native Accessibility actions and unified log
+  without disabling SIP: `imsg-react` (`tapbacks=on`, 1:1 and group plain-text bubbles, classic + any custom
+  emoji), `imsg-reply` (`replies=on`), `imsg-unsend` (`unsend=on`, #177), `imsg-facetime` (`facetime=on`),
+  `imsg-typing` (`typing=on`, read-only incoming "..."), and `imsg-read --block` + Apple `CMFBlockList` sync.
 
 - [x] **3–4 digit short codes classify as groups** — widened to `{3,15}`
   (E.164 max is 15), tested against a real one (`2536`, T-Mobile). The rule
@@ -221,8 +215,8 @@ panel (3 lenses × finding, against current main) confirmed 11 closed and
 - [x] Self-chat promotion needs two twins to persist (2.2.0).
 - [x] Failure toasts re-fired (ring normalizer dropped the `fail:` prefix) (2.2.0).
 - [x] `country_code=` in bridge.conf for non-NANP numbers (2.2.0).
-- [ ] `searching` sticks on after a click into the field; `bubbleFocused`
-  can stick after a reload; link colour inside the accent bubble.
+- [ ] `searching` sticks on after a click into the field; link colour inside the
+  accent bubble. (`bubbleFocused` sticking after reload was fixed in #181.)
 - [ ] Send-target resolution exists twice (QML text path, TS file path) —
   unify on TS.
 - [ ] `--read` clears a chat's ledger count but only marks through
@@ -287,9 +281,12 @@ panel (3 lenses × finding, against current main) confirmed 11 closed and
 
 ## Not possible (and why)
 
-- **Outbound tapbacks / edits / typing indicators** — no public API; requires
-  BlueBubbles-style code injection into Messages.app, which requires disabling
-  SIP (System Integrity Protection) on the Mac. Rejected for the gateway Mac: daily
-  driver, not worth the security downgrade.
-- **Sending read receipts** — `open imessage://` does not flip `is_read`.
+- **Outbound message edits / outgoing typing indicators** — no clean SIP-on API;
+  BlueBubbles-style code injection into Messages.app requires disabling SIP
+  (System Integrity Protection) on the Mac, which is rejected for a daily-driver
+  gateway. (Outbound tapbacks including groups, inline replies, Undo Send,
+  FaceTime Web Links, and read-only incoming typing indicators all shipped with
+  SIP on via Accessibility actions and unified logs.)
+- **Sending read receipts** — `open imessage://` does not flip `is_read` on its
+  own (`imsg-read` uses Messages' AX UI when `push_read` is enabled).
 - **Group add/rename** — AppleScript cannot.
