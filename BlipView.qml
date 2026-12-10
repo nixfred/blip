@@ -1155,6 +1155,16 @@ FocusScope {
     if (!root.hostWidget || !root.canMarkAllRead) return
     root.hostWidget.markAllRead()
   }
+  /** `u` on a row: Mark as Unread, or Mark as Read when the row is unread.
+   *  One key for both, as Messages has one shortcut (Shift-Command-U) and as
+   *  the conversation menu has one slot that reads `unread` this same way, so
+   *  the key always does what the menu would offer. Both cases of the letter:
+   *  Caps Lock must not turn one into the other. */
+  function toggleRead(t) {
+    if (!t) return
+    if (Number(t.unread || 0) > 0) markContextRead(t)
+    else markUnread(t)
+  }
   function markUnread(t) {
     if (!t || !root.hostWidget) return
     if (isShowing(t) || (inThread && String(active.chat) === String(t.chat))) back()
@@ -2970,7 +2980,7 @@ FocusScope {
     if (text === "u" || text === "U") {
       if (searching || newMode) return false
       var t = threads[cursor]
-      if (t) markUnread(t)
+      if (t) toggleRead(t)
       return true
     }
     if ((inThread && !splitView) || searching || newMode) return false

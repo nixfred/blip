@@ -334,6 +334,14 @@ describe("QML safety invariants", () => {
     expect(widget).toContain('--mark-unread');
     const fn = handleTextKeySource();
     expect(fn).toContain('text === "u"');
+    // one key for both directions, as Messages' Shift-Command-U: it asks the row's unread count
+    // exactly as the menu's one slot does, and calls what the menu's item would
+    expect(fn).toContain("if (t) toggleRead(t)");
+    const toggle = qmlFunction("toggleRead");
+    expect(toggle).toContain("if (Number(t.unread || 0) > 0) markContextRead(t)");
+    expect(toggle).toContain("else markUnread(t)");
+    expect(panel).toContain("visible: root.contactContext && Number(root.contactContext.unread || 0) > 0");
+    expect(panel).toContain("visible: !(root.contactContext && Number(root.contactContext.unread || 0) > 0)");
     expect(fn.indexOf('text === "u"')).toBeLessThan(fn.indexOf("inThread"));
   });
 
