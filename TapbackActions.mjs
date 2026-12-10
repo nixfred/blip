@@ -3985,6 +3985,7 @@ var TAPBACKS = [
   { kind: "emphasize", emoji: "‼️" },
   { kind: "question", emoji: "❓" }
 ];
+var TAPBACK_STRIP = TAPBACKS.length + 1;
 function tapbackForKey(text) {
   const i = ["1", "2", "3", "4", "5", "6"].indexOf(String(text || ""));
   return i >= 0 ? TAPBACKS[i].kind : "";
@@ -3996,7 +3997,6 @@ function initialTapbackCursor(current, keyboard, second = []) {
   const j = current ? second.indexOf(current) : -1;
   return j >= 0 ? TAPBACK_STRIP + j : keyboard ? 0 : -1;
 }
-var TAPBACK_STRIP = TAPBACKS.length + 1;
 function moveTapbackCursorRows(cursor, dir, second, top = TAPBACK_STRIP) {
   if (second > 0 && cursor >= top && cursor < top + second)
     return top + moveTapbackCursor(cursor - top, dir, second);
@@ -4247,36 +4247,36 @@ function unsendFailure(code, stderr) {
   return "unsend: " + (why || "imsg-unsend exit " + code);
 }
 export {
-  validReactionEmoji,
-  unsendOn,
-  unsendFailure,
-  tapbacksOn,
-  tapbackSettled,
-  tapbackRequest,
-  tapbackKind,
-  tapbackForKey,
-  tapbackFailure,
-  tapbackArgs,
-  stepTapbackRow,
-  shownTapbacks,
-  searchReactionEmoji,
-  repliesOn,
-  reactionEmoji,
-  pendingTapback,
-  pendingAfterLoad,
-  myTapback,
-  moveTapbackCursorRows,
-  moveTapbackCursor,
-  initialTapbackCursor,
-  emojiKind,
-  confValue,
-  confOn,
-  clampTapbackCursor,
-  canTapback,
-  UNSEND_NOT_STARTED,
-  TAPBACK_STRIP,
-  TAPBACK_NOT_STARTED,
-  TAPBACKS,
+  EMOJI_GROUPS,
   SETTLE_TRIES,
-  EMOJI_GROUPS
+  TAPBACKS,
+  TAPBACK_NOT_STARTED,
+  TAPBACK_STRIP,
+  UNSEND_NOT_STARTED,
+  canTapback,
+  clampTapbackCursor,
+  confOn,
+  confValue,
+  emojiKind,
+  initialTapbackCursor,
+  moveTapbackCursor,
+  moveTapbackCursorRows,
+  myTapback,
+  pendingAfterLoad,
+  pendingTapback,
+  reactionEmoji,
+  repliesOn,
+  searchReactionEmoji,
+  shownTapbacks,
+  stepTapbackRow,
+  tapbackArgs,
+  tapbackFailure,
+  tapbackForKey,
+  tapbackKind,
+  tapbackRequest,
+  tapbackSettled,
+  tapbacksOn,
+  unsendFailure,
+  unsendOn,
+  validReactionEmoji
 };

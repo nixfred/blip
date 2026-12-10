@@ -34,6 +34,11 @@ export const TAPBACKS: readonly { kind: string; emoji: string }[] = [
   { kind: "question", emoji: "❓" },
 ];
 
+/** The picker's marker runs over two rows with one number. The strip is
+ *  TAPBACK_STRIP cells: the six tapbacks and "more". Under it, when there is
+ *  one, the row of emoji used lately is `second` cells, numbered on from there. */
+export const TAPBACK_STRIP = TAPBACKS.length + 1;
+
 /** The menu's number keys: "1" … "6" pick a tapback in the row's order,
  *  anything else is not one (and stays the menu's). */
 export function tapbackForKey(text: string): string {
@@ -51,11 +56,6 @@ export function initialTapbackCursor(current: string, keyboard: boolean, second:
   const j = current ? second.indexOf(current) : -1;
   return j >= 0 ? TAPBACK_STRIP + j : keyboard ? 0 : -1;
 }
-
-/** The picker's marker runs over two rows with one number. The strip is
- *  TAPBACK_STRIP cells: the six tapbacks and "more". Under it, when there is
- *  one, the row of emoji used lately is `second` cells, numbered on from there. */
-export const TAPBACK_STRIP = TAPBACKS.length + 1;
 
 /** Left/Right, round at the ends of the row the marker is on. */
 export function moveTapbackCursorRows(cursor: number, dir: number, second: number, top = TAPBACK_STRIP): number {

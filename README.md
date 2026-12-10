@@ -552,8 +552,8 @@ Success is the tapback row appearing in `chat.db`, never the screen. Your
 choice shows on the bubble at once, dimmed, until the conversation reloads with
 what `chat.db` says; a failure takes it away and says why on the status line,
 once. A bubble that does not offer the action is reported
-and left alone; there is no guess at a neighbouring action and no retry. It works on 1:1 conversations and
-text bubbles only (no groups, pictures, links or cards yet), with an
+and left alone; there is no guess at a neighbouring action and no retry. It works on plain-text bubbles
+in 1:1 and group conversations (no pictures, links or cards yet), with an
 English-language Mac. Messages comes to the front for a few seconds while it
 runs: anyone typing on the Mac just then types into that conversation, as with
 `push_read=thread`. It needs the read-push grants first: run
@@ -617,6 +617,39 @@ Blip renders a pulsing three-dot bubble at the bottom of the open thread, a
 Covers pinned conversations, top visible rows in Messages' sidebar, and
 whichever conversation Messages currently has open; pauses cleanly while the
 Mac screen is locked. `~/.blip/typing.log` holds non-PII diagnostic codes only.
+
+**FaceTime Web Links (experimental).** Off unless you turn it on:
+
+```
+# ~/.config/blip/bridge.conf
+facetime=on
+```
+
+When enabled, sendable 1:1 and group headers show a FaceTime video button.
+Clicking it asks `imsg-facetime` on the Mac to create an official
+`https://facetime.apple.com/join#...` link via Native Accessibility, posts the
+link into the conversation over stdin, opens a dedicated Chromium or Brave
+`--app` window on Linux (persisting mic/camera permissions under
+`~/.cache/blip/facetime-browser`), and silently holds the room on the Mac with
+camera off and mic muted so it can auto-approve your Linux guest. Closing the
+call window or clicking **End** on Blip's active-call banner leaves the room on
+the Mac cleanly. Incoming `facetime.apple.com/join#...` links in any
+conversation also open in the standalone app window even when `facetime=off`.
+`imsg-facetime` uses its own `~/.blip/facetime-ui.lock` so active calls never
+block Messages read pushes or tapbacks.
+
+**Blocking contacts.** Blip automatically hides 1:1 conversations whose sender
+is in Apple's iCloud-synced Blocked Contacts list (`com.apple.cmfsyncagent`) or
+marked blackholed in `chat.db`, across chats, recent messages, read-state,
+search, and threads (groups stay visible; pass `--include-blocked` or set
+`IMSG_INCLUDE_BLOCKED=1` to override). Right-clicking any 1:1 conversation or
+pinned tile, or opening the thread header `…` menu, also offers **Block
+Person**: Blip records the handle in `~/.config/blip/blocklist.json` (`0600`)
+so the conversation, unread dot, toasts, typing state, and search hits vanish
+immediately even if the Mac is locked or offline, while `imsg-read --block`
+syncs the block to Messages in the background. Locally blocked handles can be
+reviewed and unblocked from the `blocked (N)` sheet beside `mark all read` (or
+via `block`, `unblock`, and `blocked` IPC when `automation=on`).
 
 **Two or more monitors:** one bar widget per screen is normal; only the one
 on the first screen polls and owns the app window, the others show the
@@ -762,20 +795,23 @@ omarchy-restart-shell
 (`omarchy plugin disable nixfred.blip` instead, to take it off the bar but keep
 the checkout.)
 
-**2. The shims.** `blip-setup` installs `blip-shim` as five tools in `~/bin`,
-backing up anything it displaced as `<tool>.pre-blip.<epoch>`:
+**2. The shims and daemon.** `blip-setup` installs `blip-shim` as ten tools
+plus `blip-bridged` in `~/bin`, backing up anything it displaced as
+`<tool>.pre-blip.<epoch>`:
 
 ```bash
-rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/contacts ~/bin/contact-save
+rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/imsg-reply \
+  ~/bin/imsg-unsend ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
+  ~/bin/blip-bridged
 ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```
 
 **3. Config, state and caches.**
 
 ```bash
-rm -rf ~/.config/blip       # bridge.conf, allowlist.json, mutelist.json
+rm -rf ~/.config/blip       # bridge.conf, allowlist.json, mutelist.json, blocklist.json, emoji-recents.json
 rm -rf ~/.local/state/blip  # state.json, window.json, push-read.log, audit-cache.json
-rm -rf ~/.cache/blip        # fetched attachments, avatars, link previews
+rm -rf ~/.cache/blip        # fetched attachments, avatars, link previews, facetime-browser
 rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/blip"   # draft images; cleared on reboot anyway
 ```
 
@@ -1083,12 +1119,13 @@ The 273,000-message history stays on the Mac where it lives.
 
 ## What it can't do
 
-- **Send edits or threaded replies.** Blip *displays* both and sends neither.
-  Tapbacks are the opt-in exception (above): not SIP-off code injection, but
-  Messages' own action on the bubble, through the Accessibility grant
-  `imsg-read` already uses with SIP on. It reaches 1:1 text bubbles only; a
-  group cannot be addressed yet. Typing indicators have no action at all and
-  stay out. Issue #69 has the history.
+- **Send message edits or outgoing typing indicators.** Blip *displays* message
+  edits and can show read-only incoming typing indicators (`typing=on`), plus
+  opt-in tapbacks (1:1 and group text bubbles, `tapbacks=on`), inline replies
+  (`replies=on`), Undo Send (`unsend=on`), and FaceTime Web Links
+  (`facetime=on`) through Messages'/FaceTime's own Accessibility actions with
+  SIP on. Sending edits and broadcasting your own typing state have no clean
+  SIP-on path and stay out. Issue #69 has the history.
   (Showing *their* receipts on your messages works fine — that's in.)
 - **Work without a Mac, or while the Mac sleeps.** Inherent to the approach.
   The widget dims and tells you.
@@ -1096,7 +1133,7 @@ The 273,000-message history stays on the Mac where it lives.
 ## Development
 
 ```sh
-bun test                                     # 312 tests, ~110 ms
+bun test                                     # 1193 tests across 51 files
 bun collector.ts --deep | jq '.unread, (.threads|length)'
 bun thread.ts +15551234567 40 | jq '.bubbles[-1]'
 scripts/demo/blip-shots                      # regenerate docs/img/*.png

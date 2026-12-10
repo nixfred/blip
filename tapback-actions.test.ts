@@ -256,6 +256,14 @@ test("no QML module uses object spread or rest", () => {
   expect(offenders).toEqual([]);
 });
 
+test("TapbackActions.mjs declares TAPBACK_STRIP before initialTapbackCursor (no QML usedbeforedeclared warning)", () => {
+  const src = readFileSync(new URL("./TapbackActions.mjs", import.meta.url), "utf8");
+  const decl = src.indexOf("var TAPBACK_STRIP =");
+  const fn = src.indexOf("function initialTapbackCursor(");
+  expect(decl).toBeGreaterThan(-1);
+  expect(fn).toBeGreaterThan(decl);
+});
+
 test("1–6 pick the tapbacks in the row's order; nothing else is one", () => {
   expect(["1", "2", "3", "4", "5", "6"].map(tapbackForKey)).toEqual(TAPBACKS.map((t) => t.kind));
   for (const k of ["", "0", "7", "12", "a", " ", "\r"]) expect(tapbackForKey(k)).toBe("");
