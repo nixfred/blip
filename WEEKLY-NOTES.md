@@ -25,6 +25,24 @@ reconstructed on Sunday from memory.
 
 ---
 
+## 2026-W50 (Mon 7 Dec to Sun 13 Dec): OPEN, post due Sun 13 Dec
+
+### Handles Fred still needs to answer
+- **SoMaCoSF** (github.com/SoMaCoSF, #186): GitHub profile has no X link (checked 2026-12-09); `@somaco_sf` replied on X earlier, asked on #186 to confirm before tagging publicly.
+
+### Wed 9 Dec: #186 through #192 merged + full 5-expert bug audit & hardening pass
+
+- **#186 Walkie seats: identity addressing, second source, and video escalation.** SoMaCoSF (github.com/SoMaCoSF, X unverified, checked 2026-12-09). First PR. Adds `walkie-address.ts` (SHA-384 pin-before-trust seat cards), `walkie-source.ts` (unregistered #70 source leaving stock Blip byte-identical), `walkie-call.ts` (call lifecycle, native-first vs FaceTime interop video escalation, metadata-only receipts), and `docs/WALKIE.md` with 23 tests.
+- **#187 App window conversation list gets the popout keys (reverting #179 type-to-reply).** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Unifies `j`/`k`, `/`, `n`, `u`, `r`, `a`, `1`-`9`, `Enter`/`Space`, and `Esc` across both surfaces with 57 QtTest cases (`scripts/test-window-list-keys-ui.py`).
+- **#188 Read-sync paused notice no longer shifts list layout.** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Keeps `readSyncPill` flush with the status line height (`scripts/test-read-sync-layout-ui.py`).
+- **#189 `u` toggles read/unread on a row, matching Messages.** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Single key marks unread rows read and read rows unread.
+- **#190 Offer `mark all read` only while the Mac has unread messages.** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Reads `macUnread` from the full Mac read-state snapshot.
+- **#191 Arrow keys reach every emoji in pickers and exit cleanly.** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Fixes short-row and search-field transitions in both pickers.
+- **#192 Draw `Delivered` and `Read` on the timestamp line without shifting.** Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney). Moves delivery/read labels onto the timestamp line (`scripts/test-receipt-line-ui.py`).
+- **Full 5-expert top-to-bottom bug audit and hardening pass.** Fixed ~50 verified issues across Mac bridge (`imsg`, `imsg-read`, `imsg-typing`, `imsg-facetime`, `imsg-reply`, `imsg-react`, `imsg-send`, `group_compose.py`, `contacts`, `contact-repair.js`, `findmy_city.py`, `install.sh`), Linux bridge/setup/security/media (`blip-bridged`, `blip-shim`, `blip-setup`, `blocklist.ts`, `toast-allowlist.ts`, `facetime-launch.ts`, `send-file.ts`, `send-group.ts`, `fetch.ts`, `paste.ts`, `linkpreview.ts`, `otp-desktop.py`, `walkie-address.ts`, `walkie-call.ts`, `bin-dir.ts`/`BinDir.mjs`, plus removing top-level `await` from all 12 CLI `.ts` modules), collector/read-sync (`collector.ts`, `thread.ts`, `search.ts`, `contact-review.ts`), and QML lifecycle/process races (`BlipView.qml`, `BarWidget.qml`, `BlipWindow.qml`, `DemoShell.qml`), plus added `mjs-parity.test.ts` and `test_send_unloaded_chat.py` to CI.
+
+---
+
 ## 2026-W49 (Mon 30 Nov to Sun 6 Dec): OPEN, post due Sun 6 Dec
 
 ### What people said this week (quote with attribution in the post)

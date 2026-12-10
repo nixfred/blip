@@ -278,12 +278,21 @@ def _chat_match_tokens(chat: dict) -> set[str]:
 
 def _row_matches_chat(desc: str, chat: dict) -> bool:
     segs = split_desc(desc)
-    head = " ".join(segs[:3]).lower()
-    hdigits = "".join(c for c in head if c.isdigit())
+    non_status = [s for s in segs if s.lower() not in _STATUS_SEGS and not _TIME_SEG_RE.fullmatch(s.lower())]
+    if not non_status:
+        return False
+    # Only match against the conversation name segment (non_status[0]), not
+    # status prefixes ("Hide Alerts", "Pinned", "Muted") or message previews,
+    # so short first names ("Al", "Ed") cannot falsely match status words.
+    name_seg = non_status[0].lower()
+    name_words = set(re.findall(r"[a-z0-9]+", name_seg))
+    hdigits = "".join(c for c in name_seg if c.isdigit())
     for tok in _chat_match_tokens(chat):
         if len(tok) < 2:
             continue
-        if tok in head:
+        if tok == name_seg or tok in name_words:
+            return True
+        if " " in tok and tok in name_seg:
             return True
         if tok.isdigit() and tok in hdigits:
             return True
@@ -546,11 +555,15 @@ class BackgroundMessagesAX:
             return False
         return bool(self.cf.CFBooleanGetValue(ref))
 
-    def _children(self, el: int, owned: list[int], cap: int = 80) -> list[int]:
+    def _children(self, el: int, owned: list[int], cap: int = 80, *, tail: bool = False) -> list[int]:
         arr = self._attr(el, "AXChildren", owned)
         if not arr or self.cf.CFGetTypeID(arr) != self.arr_t:
             return []
-        count = min(self.cf.CFArrayGetCount(arr), cap)
+        total = self.cf.CFArrayGetCount(arr)
+        if tail:
+            start = max(0, total - cap)
+            return [self.cf.CFArrayGetValueAtIndex(arr, i) for i in range(start, total)]
+        count = min(total, cap)
         return [self.cf.CFArrayGetValueAtIndex(arr, i) for i in range(count)]
 
     def _find_by_id(self, el: int, want: str, owned: list[int], depth: int = 0) -> int | None:
@@ -613,7 +626,7 @@ class BackgroundMessagesAX:
             transcript_nodes: list[dict] = []
             transcript = self._find_by_id(w0, "TranscriptCollectionView", owned)
             if transcript:
-                t_kids = self._children(transcript, owned, cap=80)
+                t_kids = self._children(transcript, owned, cap=80, tail=True)
                 for node in t_kids[-6:]:
                     n_kids = self._children(node, owned, cap=8)
                     transcript_nodes.append({
@@ -844,13 +857,14 @@ def run_stream() -> int:
 
     signal.signal(signal.SIGTERM, handle_sig)
     signal.signal(signal.SIGINT, handle_sig)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, handle_sig)
 
     log_proc = subprocess.Popen(
         ["/usr/bin/log", "stream", "--info", "--style", "ndjson", "--predicate", LOG_PREDICATE],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
-        bufsize=1,
+        bufsize=0,
     )
 
     def publish(chats: list[str]) -> None:
@@ -896,6 +910,9 @@ def run_stream() -> int:
         last_active_poll = last_hb
         scheduled: list[tuple[float, str]] = []  # (due_monotonic, trigger)
         stdout_fd = log_proc.stdout.fileno() if log_proc.stdout else -1
+        if stdout_fd >= 0:
+            os.set_blocking(stdout_fd, False)
+        read_buf = bytearray()
 
         while not stop_flag["stop"]:
             if log_proc.poll() is not None:
@@ -916,21 +933,39 @@ def run_stream() -> int:
             ready_r, _, _ = select.select([stdout_fd], [], [], wait_s)
             now = time.monotonic()
 
-            if ready_r and log_proc.stdout:
-                line = log_proc.stdout.readline()
-                if not line:
+            if ready_r and stdout_fd >= 0:
+                eof = False
+                while True:
+                    try:
+                        chunk = os.read(stdout_fd, 8192)
+                    except BlockingIOError:
+                        break
+                    if not chunk:
+                        eof = True
+                        break
+                    read_buf.extend(chunk)
+                    if len(read_buf) > 262144:
+                        # Cap buffer against runaway non-newline log output.
+                        del read_buf[:-65536]
+                while True:
+                    nl = read_buf.find(b"\n")
+                    if nl < 0:
+                        break
+                    raw_line = bytes(read_buf[:nl])
+                    del read_buf[:nl + 1]
+                    ev = parse_log_event(raw_line.decode("utf-8", "replace"))
+                    if ev == "start":
+                        log_diag("log-start")
+                        # Coalesce start scans to avoid flooding AX on burst log lines
+                        scheduled = [(t, k) for (t, k) in scheduled if k != "start"]
+                        for delay in START_SCAN_DELAYS:
+                            scheduled.append((now + delay, "start"))
+                    elif ev == "stop":
+                        log_diag("log-stop")
+                        scheduled = [(t, k) for (t, k) in scheduled if k != "stop"]
+                        scheduled.append((now + STOP_SCAN_DELAY, "stop"))
+                if eof:
                     break
-                ev = parse_log_event(line)
-                if ev == "start":
-                    log_diag("log-start")
-                    # Coalesce start scans to avoid flooding AX on burst log lines
-                    scheduled = [(t, k) for (t, k) in scheduled if k != "start"]
-                    for delay in START_SCAN_DELAYS:
-                        scheduled.append((now + delay, "start"))
-                elif ev == "stop":
-                    log_diag("log-stop")
-                    scheduled = [(t, k) for (t, k) in scheduled if k != "stop"]
-                    scheduled.append((now + STOP_SCAN_DELAY, "stop"))
 
             # Run due scheduled scans
             due_now = [k for (t, k) in scheduled if t <= now]

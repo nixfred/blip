@@ -441,6 +441,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
   const newDay = !prev || localDay(prev.ts) !== localDay(ts);
   const groupStart = !prev || newDay || !prev.from_me || minutesBetween(prev.ts, ts) > GROUP_GAP_MINUTES;
   const bubble: Bubble = {
+    guid: "",
     ts,
     from_me: true,
     name: "",
@@ -454,8 +455,6 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     attachments: [],
     stickers: [],
     stickersOverflow: 0,
-    replyText: "",
-    replyMine: false,
     replyText: send.replyText ?? "",
     replyMine: send.replyMine ?? false,
     replyAttachment: send.replyAttachment ?? null,
@@ -497,7 +496,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     // words clears with it and an in-flight send of those words can still claim it.
     if (p.failed === true) {
       const want = p.text.trim();
-      const sent = bubbles.some((b) => b.from_me && !b.retracted && !b.pending && !b.failed
+      const sent = bubbles.some((b) => b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
         && b.text === want && stampMs(b.ts) > stampMs(p.ts));
       if (!sent) open.push(p);
       continue;
@@ -506,19 +505,24 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     let hit = -1;
     for (let i = bubbles.length - 1; i >= 0; i--) {
       const b = bubbles[i]!;
-      if (taken.has(i) || !b.from_me || b.retracted || b.pending) continue;
+      if (taken.has(i) || !b.from_me || b.retracted || b.pending || b.scheduled) continue;
       if (b.text !== want || stampMs(b.ts) < stampMs(p.ts) - PENDING_SKEW_MS) continue;
       hit = i; break;
     }
     if (hit >= 0) taken.add(hit); else open.push(p);
   }
-  const out = bubbles.slice();
+  // Splice pending bubbles BEFORE any trailing future-scheduled Send Later bubbles
+  // so a freshly sent message never appears below a queued future Send Later card.
+  let split = bubbles.length;
+  while (split > 0 && bubbles[split - 1]!.scheduled === true) split--;
+  const head = bubbles.slice(0, split);
+  const tail = bubbles.slice(split);
   for (const p of open) {
-    const { bubble, prev } = pendingBubble(out[out.length - 1], p, today, formats);
-    if (prev && out.length) out[out.length - 1] = prev;
-    out.push(bubble);
+    const { bubble, prev } = pendingBubble(head[head.length - 1], p, today, formats);
+    if (prev && head.length) head[head.length - 1] = prev;
+    head.push(bubble);
   }
-  return { bubbles: out, pending: open };
+  return { bubbles: tail.length ? head.concat(tail) : head, pending: open };
 }
 
 /** `--pending-stdin`: the view's in-flight sends, JSON on stdin (message
@@ -638,7 +642,7 @@ export function loadThread(
   const args = ["--json", "--rich", "thread", "--chat", chat, String(limit)];
   const res = bridgeRun(args, runner, {}, chat);
 
-  if (res.status === 69 || res.status === 255) {
+  if (res.error || res.status === null || res.status === 69 || res.status === 255) {
     return { ok: false, online: false, error: "Mac unreachable", bubbles: [] };
   }
   if (res.status !== 0) {

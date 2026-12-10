@@ -45,6 +45,7 @@ PEOPLE (verified handles)
   Colton Fitzgerald github.com/coltonfitzgerald X: none found (checked 2026-10-28: GitHub profile and social accounts empty, coltonfitzgerald.me did not load, @coltonfitzgerald does not resolve on X; asked him on #146 and Fred)
   Gerald LaMontagne github.com/lama7        X https://x.com/gjlama94 (GitHub profile twitter_username AND social accounts, which were empty at our 2026-11-09 check and now publish it; `x user @gjlama94` resolves it, X name "Gerry LaMontagne", 80 followers, checked 2026-11-30; the earlier "Lama" account was rightly not guessed; CONFIRMED by Gerald himself on #175, 2026-12-01: "`@gjlama94` is correct", and he is glad to be named in the weekly post)
   Tim Pearson       github.com/ttiimmaahh   X https://x.com/ttiimmaahh_ (GitHub profile twitter_username AND social accounts; `x user @ttiimmaahh_` resolves it, X name "ttiimmaahh" matches his login, 467 followers, checked 2026-11-23; the trailing underscore is part of the handle)
+  SoMaCoSF          github.com/SoMaCoSF     X: unverified (checked 2026-12-09: GitHub profile has no twitter_username/X link; @somaco_sf seen replying on X; asked on #186 and Fred to confirm before tagging)
   Fred Nix          github.com/nixfred      X https://x.com/nixfred
 
 Earlier contributors and their handles: CONTRIBUTORS-X-POST.md.
@@ -53,6 +54,30 @@ Earlier contributors and their handles: CONTRIBUTORS-X-POST.md.
 LAST X POST: CONTRIBUTORS-X-POST.md (2026-09-11). Everything below the
 marker for Post 2 is in the Post 2 draft in X-POSTS.md.
 ------------------------------------------------------------------------
+
+2026-12-09  #192 Draw Delivered and Read on the timestamp line without shifting layout (`SendState.sendInFlight`, `scripts/test-receipt-line-ui.py`).
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #191 Arrow keys reach every emoji in ReactionPicker and ComposerEmojiPicker (including short last rows, recent strips, and search field) and exit cleanly.
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #190 Offer "mark all read" only while the Mac has unread messages (`macUnread` in collector snapshot; hides once both Blip and Mac are caught up).
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #188 Read-sync paused pill no longer shifts the search box or conversation list layout (`scripts/test-read-sync-layout-ui.py`).
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #189 `u`/`U` toggles read/unread on a conversation row (Mark as Read on unread, Mark as Unread on read), matching Apple Messages.
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #187 Give the app window conversation list the popout keys (`j`/`k`, `/`, `n`, `u`, `r`, `a`, `1`-`9`, `Enter`/`Space`, `Esc`) and revert type-to-reply (#179); adds 57 QtTest cases (`scripts/test-window-list-keys-ui.py`).
+                 Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
+
+2026-12-09  #186 Walkie seats: identity addressing with SHA-384 pin-before-trust cards (`walkie-address.ts`), unregistered second source on the #70 seam (`walkie-source.ts`), call lifecycle and video escalation grammar (`walkie-call.ts`), and design doc (`docs/WALKIE.md`).
+                 SoMaCoSF (github.com/SoMaCoSF, X: unverified, checked 2026-12-09; @somaco_sf pending confirmation).
+
+2026-12-09  Audit Full 5-expert top-to-bottom bug audit and hardening pass across Mac bridge, Linux bridge/setup/security/media, collector/thread/read-sync state machine, QML UI lifecycle/process races, and `.ts`<->`.mjs` parity + top-level await cleanup.
+                 Fred Nix (github.com/nixfred, X https://x.com/nixfred).
 
 2026-12-01  #176 (follow-up to #175) An orphaned bridge daemon now leaves on the next request, not the next lull. #175 made blip-bridged exit
                  when its parent is gone, but `parent_gone()` ran only when accept() had been quiet for 30 s, so a shell reload that landed

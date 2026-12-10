@@ -362,6 +362,25 @@ class ImsgReadBlockAction(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(err, "")
 
+    def test_international_10_digit_e164_not_rewritten_to_us(self) -> None:
+        # Norway/Denmark/Singapore 10-digit E.164 (+47...) must keep its country code
+        imsg = self.read.imsg_module()
+        self.assertEqual(imsg.normalize_block_id("+4712345678"), "+4712345678")
+        self.assertEqual(imsg.normalize_block_id("5551234567"), "+15551234567")
+
+    def test_empty_ordered_pins_never_falls_through_to_flatten(self) -> None:
+        from unittest.mock import patch
+        imsg = self.read.imsg_module()
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "pins.plist"
+            # Empty pD.pP with leftover pZ alias: unpinning the last pin must return []
+            p.write_bytes(plistlib.dumps({"pD": {"pP": [], "pZ": {"old": {"o": "ghost"}}}}))
+            with patch.object(imsg, "PINNING_PLIST_PATHS", [str(p)]):
+                self.assertEqual(imsg._pinned_chat_identifiers_uncached(), [])
+            with patch.object(self.read, "imsg_module", return_value=imsg), \
+                 patch.object(imsg, "PINNING_PLIST_PATHS", [str(p)]):
+                self.assertEqual(self.read.pin_list(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

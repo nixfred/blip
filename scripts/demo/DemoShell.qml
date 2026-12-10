@@ -28,13 +28,22 @@ ShellRoot {
     property bool healthy: true
     property string lastError: ""
     property var readSync: null
+    property string readPush: "off"
+    property int macUnread: 0
+    property string binDir: Quickshell.env("HOME") + "/bin"
     property var replyPending: []
+    property var toastAllowlist: []
+    property var typingState: ({})
     property var blockedList: []
     property bool blocklistBusy: false
     property string blocklistError: ""
     property var draftCache: ({})
     property var avatarCache: ({})
     signal tapbackExited(string chat, bool ok)
+    signal replyExited(var job, int code, string reason)
+    signal facetimeUpdated(string chat, string phase, bool ok)
+    signal unsendExited(string chat, int code, string reason)
+    signal conversationBlocked(string chat)
     // The version, from the same manifest.json the shipped widget reads.
     property string version: ""
     // Clock and date patterns, as BarWidget would supply them (README defaults);
@@ -51,6 +60,10 @@ ShellRoot {
     function unblockConversation(chat) { return true }
     function showApp() { }
     function takeTapbackFailure(chat) { return "" }
+    function takeFaceTimeFailure(chat) { return "" }
+    function reconcileReplies(chat, pending) { }
+    function reloadToastAllowlist() { }
+    function openFaceTimeLink(u) { return false }
   }
 
   FileView {

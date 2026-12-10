@@ -14,15 +14,15 @@
  */
 
 import { bridgeFor } from "./shim-path";
-import { readFileSync } from "node:fs";
+import { constants, fstatSync, openSync, readSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { openSync, readSync, closeSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { isGroupChat, loadState } from "./collector";
 
 const HOME = process.env.HOME ?? homedir();
 export const SEND_MAX_BYTES = 100 * 1024 * 1024;
+export const CAPTION_MAX_BYTES = 64 * 1024;
 
 export interface SendTarget { args: string[]; error: string }
 
@@ -31,12 +31,18 @@ export function resolveTarget(
   chat: string,
   groups: Record<string, { guid?: string } | undefined>,
 ): SendTarget {
-  if (isGroupChat(chat)) {
-    const guid = groups[chat]?.guid ?? "";
-    if (!guid) return { args: [], error: "group id unknown — refusing to send" };
+  const clean = String(chat ?? "").trim();
+  if (!clean || clean.startsWith("-") || /[\x00-\x1f\x7f]/.test(clean)) {
+    return { args: [], error: "invalid recipient" };
+  }
+  if (isGroupChat(clean)) {
+    const guid = groups[clean]?.guid ?? "";
+    if (!guid || guid.startsWith("-") || /[\x00-\x1f\x7f]/.test(guid)) {
+      return { args: [], error: "group id unknown — refusing to send" };
+    }
     return { args: ["--chat-id", guid], error: "" };
   }
-  return { args: ["--to", chat], error: "" };
+  return { args: ["--to", clean], error: "" };
 }
 
 export interface SendFileResult { ok: boolean; online: boolean; error: string }
@@ -50,24 +56,22 @@ export function sendFile(
 ): SendFileResult {
   const fail = (error: string, online = true): SendFileResult => ({ ok: false, online, error });
 
-  let st;
-  try {
-    st = statSync(path);
-  } catch {
-    return fail(`no such file: ${path}`);
-  }
-  if (!st.isFile()) return fail("not a regular file");
-  if (st.size === 0) return fail("file is empty");
-  if (st.size > SEND_MAX_BYTES) return fail(`file exceeds ${SEND_MAX_BYTES} bytes`);
-
   const target = resolveTarget(chat, loadState().groups ?? {});
   if (target.error) return fail(target.error);
 
-  // Read the whole file up front: the size is already capped, and handing
-  // spawnSync a buffer keeps the stdin pipe binary-clean end to end.
-  const fd = openSync(path, "r");
+  // Open non-blocking and inspect the open fd (avoid TOCTOU + FIFO hangs).
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return fail(`no such file: ${path}`);
+  }
   let buf: Buffer;
   try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return fail("not a regular file");
+    if (st.size === 0) return fail("file is empty");
+    if (st.size > SEND_MAX_BYTES) return fail(`file exceeds ${SEND_MAX_BYTES} bytes`);
     buf = Buffer.alloc(st.size);
     let off = 0;
     while (off < st.size) {
@@ -104,17 +108,52 @@ export function sendFile(
   return { ok: true, online: true, error: "" };
 }
 
+function readBoundedStdin(maxBytes = CAPTION_MAX_BYTES): string {
+  const chunks: Buffer[] = [];
+  const scratch = Buffer.allocUnsafe(4096);
+  let total = 0;
+  while (true) {
+    let n = 0;
+    try {
+      n = readSync(0, scratch, 0, scratch.length, null);
+    } catch (e: any) {
+      if (e?.code === "EAGAIN") continue;
+      throw e;
+    }
+    if (n <= 0) break;
+    total += n;
+    if (total > maxBytes) throw new Error(`caption exceeds ${maxBytes} bytes`);
+    chunks.push(Buffer.from(scratch.subarray(0, n)));
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+export function parseSendFileCli(argv: string[]): { chat: string; path: string; service: string; captionStdin: boolean; captionArgs: string[] } {
+  const chat = argv[0] ?? "";
+  const path = argv[1] ?? "";
+  let service = "";
+  let captionStdin = false;
+  const captionArgs: string[] = [];
+  for (let i = 2; i < argv.length; i++) {
+    const tok = argv[i]!;
+    if (tok === "--service") {
+      service = String(argv[i + 1] ?? "");
+      i++;
+    } else if (tok === "--caption-stdin") {
+      captionStdin = true;
+    } else {
+      captionArgs.push(tok);
+    }
+  }
+  return { chat, path, service, captionStdin, captionArgs };
+}
+
 if (import.meta.main) {
-  const chat = process.argv[2] ?? "";
-  const path = process.argv[3] ?? "";
-  const svcIdx = process.argv.indexOf("--service");
-  const service = svcIdx > 0 ? String(process.argv[svcIdx + 1] ?? "") : "";
-  // Caption arrives on stdin (--caption-stdin) so it never sits in this process's argv.
-  const caption = process.argv[4] === "--caption-stdin"
-    ? readFileSync(0, "utf8")
-    : process.argv.slice(4).join(" ");
   try {
-    console.log(JSON.stringify(sendFile(chat, path, caption, undefined, service)));
+    const parsed = parseSendFileCli(process.argv.slice(2));
+    // Caption arrives on stdin (--caption-stdin) so it never sits in this process's argv.
+    const caption = parsed.captionStdin ? readBoundedStdin() : parsed.captionArgs.join(" ");
+    console.log(JSON.stringify(sendFile(parsed.chat, parsed.path, caption, undefined, parsed.service)));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, error: String(e) }));
   }

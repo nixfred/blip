@@ -113,11 +113,22 @@ function composer() {
   }
   return null;
 }
+function phoneKey(s) {
+  const d = String(s || "").replace(/\D/g, "");
+  if (d.length === 11 && d[0] === "1") return d.slice(1);
+  return d.length >= 7 ? d : "";
+}
 function identity(q) {
   const w = safe(() => proc.windows[0], null);
   if (!w || safe(() => w.sheets.length, 1) !== 0) return false;
   const title = norm(safe(() => w.name(), ""));
-  return (q.chatNames || []).some(n => norm(n) === title);
+  const titlePhone = phoneKey(title);
+  return (q.chatNames || []).some(n => {
+    const candidate = norm(n);
+    if (candidate === title) return true;
+    const candPhone = phoneKey(candidate);
+    return !!titlePhone && !!candPhone && titlePhone === candPhone;
+  });
 }
 function send(q) {
   let el = null, i = null;
@@ -161,7 +172,7 @@ function run() {
   }
   return JSON.stringify({ ok: false, error: "bad-mode" });
 }
-""".replace("REACTED_SOURCE", json.dumps("^" + rx._REACTION + "(, " + rx._REACTION + ")*$"))
+""".replace("REACTED_SOURCE", json.dumps(rx.REACTED.pattern))
 
 
 def jxa(request: dict) -> dict:
@@ -396,9 +407,13 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
             if opened:
                 run({"mode": "close"})
                 pause(0.4)
-            ui.restore_front(prev)
         except Exception:
             pass  # Cleanup cannot change a confirmed or uncertain send outcome.
+        finally:
+            try:
+                ui.restore_front(prev)
+            except Exception:
+                pass
 
 
 def log_outcome(code: str, exit_code: int, seconds=None) -> None:
@@ -447,12 +462,16 @@ def main(argv=None) -> int:
             self_handles = []
         con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
         con.row_factory = sqlite3.Row
-        target = resolve(con, imsg, a.guid, self_handles)
-        if not a.yes:
-            return emit({"ok": True, "result": "dry-run", "target": "picture" if target.get("picture") else "text"})
-        ui = rx.sibling("imsg-read")
-        with ui.messages_ui_lock():
-            return emit(reply(con, imsg, target, text, ui))
+        try:
+            target = resolve(con, imsg, a.guid, self_handles)
+            if not a.yes:
+                return emit({"ok": True, "result": "dry-run", "target": "picture" if target.get("picture") else "text"})
+            ui = rx.sibling("imsg-read")
+            with ui.messages_ui_lock():
+                target = resolve(con, imsg, a.guid, self_handles)
+                return emit(reply(con, imsg, target, text, ui))
+        finally:
+            con.close()
     except Stop as stop:
         return emit(stop)
     except TimeoutError as exc:

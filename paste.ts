@@ -14,11 +14,12 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const RUNTIME = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}`;
+const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}`;
 export const DRAFT_DIR = join(RUNTIME, "blip");
 const DRAFT_GC_MS = 3600_000;
 
@@ -58,7 +59,7 @@ export function existingLocalFile(text: string): string {
     : (t.startsWith("/") && !t.startsWith("//") ? t : "");
   if (path === "") return "";
   try {
-    if (statSync(path).isFile()) return path;
+    if (lstatSync(path).isFile()) return path;
   } catch { /* not a file */ }
   return "";
 }
@@ -88,7 +89,7 @@ export function localFileFromPayload(mime: string, payload: string): string {
   }
 }
 
-const DRAFT_NAME = /^draft-\d+-\d+\.[a-z0-9]+$/;
+const DRAFT_NAME = /^draft-\d+-\d+(?:-[0-9a-f-]+)?\.[a-z0-9]+$/i;
 
 export function gcDrafts(dir = DRAFT_DIR, now = Date.now()): void {
   try {
@@ -131,23 +132,16 @@ export function snapshotClipboard(runner = spawnSync): Record<string, string> {
       // are separate wl-paste calls — an inherent, tiny race). Fall through
       // to the text read rather than swallowing the paste.
     } else {
-    mkdirSync(DRAFT_DIR, { recursive: true, mode: 0o700 });
-    gcDrafts();
-    const path = join(DRAFT_DIR, `draft-${Date.now()}-${process.pid}.${extFor(imageMime)}`);
-    writeFileSync(path, bytes, { mode: 0o600 });
-    return { kind: "image", path, url: pathToFileURL(path).href };
+      mkdirSync(DRAFT_DIR, { recursive: true, mode: 0o700 });
+      const dirSt = lstatSync(DRAFT_DIR);
+      if (!dirSt.isDirectory() || (typeof process.getuid === "function" && dirSt.uid !== process.getuid()) || (dirSt.mode & 0o077) !== 0) {
+        return { kind: "none" };
+      }
+      gcDrafts();
+      const path = join(DRAFT_DIR, `draft-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}.${extFor(imageMime)}`);
+      writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
+      return { kind: "image", path, url: pathToFileURL(path).href };
     }
-  }
-
-  // File managers put the path as text/uri-list (and often text/plain), not
-  // image/*. Treat that as an attachment, matching drag-and-drop.
-  for (const mime of ["text/uri-list", "x-special/gnome-copied-files"]) {
-    if (!offered.includes(mime)) continue;
-    const dump = paste(mime);
-    if (dump.status !== 0) continue;
-    const decoded = firstFileUri(String(dump.stdout || ""));
-    const path = decoded !== "" ? existingLocalFile(decoded) : "";
-    if (path !== "") return asFile(path);
   }
 
   const text = runner("wl-paste", ["--no-newline", "-t", "text"], { encoding: "utf8", timeout: 4000 });

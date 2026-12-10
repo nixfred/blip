@@ -147,8 +147,10 @@ fi
 # spell, otp_autofill, ui_font, ui_font_size, anything set by hand — must survive
 # a re-run; a wholesale rewrite silently re-enabled what the user had turned off (Astra #18).
 kept=""
-[[ -r "$conf" ]] && kept="$(grep -vE '^[[:space:]]*(#|$|host=|remote_bin=|python=|key=|automation=|country_code=|bin_dir[[:space:]]*=)' "$conf" || true)"
-mkdir -p "$conf_dir"
+[[ -r "$conf" ]] && kept="$(grep -vE '^[[:space:]]*(#|$|(host|remote_bin|python|key|automation|country_code|bin_dir)[[:space:]]*=)' "$conf" || true)"
+(umask 077 && mkdir -p "$conf_dir")
+chmod 0700 "$conf_dir"
+conf_tmp="$(umask 077 && mktemp "$conf_dir/.bridge.conf.XXXXXX")"
 {
   echo "# Blip bridge — read (never sourced) by the imsg, imsg-send, imsg-read, imsg-react, imsg-reply, imsg-unsend, imsg-facetime, imsg-typing, contacts, contact-save shims"
   echo "host=$host"
@@ -165,14 +167,16 @@ mkdir -p "$conf_dir"
     echo "bin_dir=$bin_dir"
   fi
   if [[ -n "$kept" ]]; then echo "# kept from the previous bridge.conf"; printf '%s\n' "$kept"; fi
-} > "$conf"
-chmod 0600 "$conf"
+} > "$conf_tmp"
+chmod 0600 "$conf_tmp"
+mv -f "$conf_tmp" "$conf"
 echo "✓ $conf"
 
 # 2. ssh ControlMaster (append a block only if this host has none)
-mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+(umask 077 && mkdir -p "$HOME/.ssh") && chmod 700 "$HOME/.ssh"
 sshcfg="$HOME/.ssh/config"
-touch "$sshcfg"
+(umask 077 && touch "$sshcfg")
+chmod 600 "$sshcfg"
 hostname_only="${host##*@}"
 if ! grep -qE "^Host[[:space:]]+.*\b${hostname_only}\b" "$sshcfg"; then
   cat >> "$sshcfg" <<EOF
@@ -219,7 +223,8 @@ fi
 # Without the key the entry is removed again: the key is the one switch.
 apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 sms_desktop="$apps_dir/blip-sms.desktop"
-if grep -qE '^[[:space:]]*sms_links[[:space:]]*=[[:space:]]*on[[:space:]]*$' "$conf"; then
+sms_links_val="$(awk -F= '{sub(/#.*/,""); gsub(/[[:space:]"\x27]/,"")} $1=="sms_links"{v=tolower($2)} END{print v}' "$conf" 2>/dev/null || true)"
+if [[ "$sms_links_val" =~ ^(on|yes|true|1)$ ]]; then
   plugin_dir="$HOME/.config/omarchy/plugins/nixfred.blip"
   [[ -f "$plugin_dir/sms-link.ts" ]] || plugin_dir="$here"
   # The path goes into an Exec= line, where quotes, $, ` and \ are syntax.
@@ -302,6 +307,9 @@ if ssh -n -o ConnectTimeout=6 -o BatchMode=yes -- "$host" true 2>/dev/null; then
   key="$HOME/.ssh/blip_ed25519"
   [[ -f "$key" ]] || ssh-keygen -q -t ed25519 -N "" -C "blip@${HOSTNAME:-$(uname -n)}" -f "$key"
   pub="$(cut -d" " -f1,2 < "$key.pub")"
+  if ! [[ "$pub" =~ ^ssh-ed25519[[:space:]][A-Za-z0-9+/=]+$ ]]; then
+    echo "✗ refusing to enroll empty or malformed public key in $key.pub" >&2; exit 1
+  fi
   seen="$(ssh -n -- "$host" 'printf %s "$SSH_CONNECTION"')"
   seen="${seen%% *}"
   from_opt="$(blip_key_from "$seen")"

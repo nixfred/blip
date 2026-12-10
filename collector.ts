@@ -545,8 +545,15 @@ export function dedupeSelfEcho(msgs: ImsgMessage[], knownSelfChats: string[] = [
   const contentKey = (m: ImsgMessage) => `${contextKey(m)}\u0000${m.text}`;
   const selfChats = new Set([...knownSelfChats, ...detectSelfChats(msgs)]);
   const selfContexts = new Set(msgs.filter((m) => selfChats.has(chatKey(m))).map(contextKey));
+  const inboundContexts = new Set(
+    msgs.filter((m) => selfChats.has(chatKey(m)) && !m.from_me).map(contextKey),
+  );
+  const isEmptyStub = (m: ImsgMessage) =>
+    selfChats.has(chatKey(m)) && m.from_me && m.text === ""
+    && (inboundContexts.has(contextKey(m))
+        || (!(m.attachments && m.attachments.length > 0) && !m.link && m.scheduled !== true && !m.error));
   const emptySent = new Set(
-    msgs.filter((m) => selfChats.has(chatKey(m)) && m.from_me && m.text === "").map(contextKey),
+    msgs.filter(isEmptyStub).map(contextKey),
   );
   // Messages attaches a tapback to ONE of the two rows of a self-thread
   // message — whichever the reacting device considers the message. Whatever
@@ -557,7 +564,7 @@ export function dedupeSelfEcho(msgs: ImsgMessage[], knownSelfChats: string[] = [
   const emptySentStickers = new Map<string, StickerOverlay[] | undefined>();
   const emptySentActivity = new Map<string, string>();
   for (const m of msgs) {
-    if (selfChats.has(chatKey(m)) && m.from_me && m.text === "") {
+    if (isEmptyStub(m)) {
       const k = contextKey(m);
       emptySentReceipt.set(k, sentReceipt(emptySentReceipt.get(k), m));
       emptySentTapbacks.set(k, mergeTapbacks(emptySentTapbacks.get(k), m.tapbacks));
@@ -585,16 +592,16 @@ export function dedupeSelfEcho(msgs: ImsgMessage[], knownSelfChats: string[] = [
     // Send never reached — so there the echo goes and the row stays.
     if (retractedSent.has(context)) {
       if (!m.from_me) continue;
-    } else if (selfChats.has(chatKey(m)) && m.from_me && m.text === "") continue;
+    } else if (isEmptyStub(m)) continue;
 
     if (selfContexts.has(context) && m.text !== "") {
       const key = contentKey(m);
       const idx = selfText.get(key);
-      if (idx !== undefined && out[idx]!.from_me !== m.from_me) {
+      if (idx !== undefined && (out[idx]!.from_me !== m.from_me || (!out[idx]!.from_me && !m.from_me && emptySent.has(context)))) {
         const kept = out[idx]!;
         const stickers = mergeStickers(kept.stickers, m.stickers);
         const activity = [kept.activity_ts ?? "", m.activity_ts ?? ""].sort().at(-1);
-        out[idx] = { ...kept, ...sentReceipt(kept, m), from_me: kept.from_me || m.from_me, tapbacks: mergeTapbacks(kept.tapbacks, m.tapbacks),
+        out[idx] = { ...kept, ...sentReceipt(kept, m), from_me: kept.from_me || m.from_me || emptySent.has(context), tapbacks: mergeTapbacks(kept.tapbacks, m.tapbacks),
           ...(stickers ? { stickers } : {}), ...(activity ? { activity_ts: activity } : {}) };
         continue;
       }
@@ -749,7 +756,7 @@ export function sendServiceForMessages(
 ): SendService {
   const rows = target === undefined ? msgs : msgs.filter((m) => chatKey(m) === target);
   if (!rows.length) return "iMessage";
-  const sorted = [...rows].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  const sorted = [...rows].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
   const chat = target ?? chatKey(sorted[sorted.length - 1]);
   const svc = decideSendService(sorted, preferImessage, chat);
   if (svc === "iMessage" || /^\+?[0-9]{3,15}$/.test(chat)) return svc;
@@ -828,7 +835,7 @@ export function buildThreads(
 
   const threads: Thread[] = [];
   for (const [chat, list] of byChat) {
-    const sorted = [...list].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    const sorted = [...list].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
     const sent = sorted.filter((m) => m.scheduled !== true);
     const last = sent.length ? sent[sent.length - 1]! : sorted[sorted.length - 1]!;
     let activityTs = last.ts;
@@ -1304,15 +1311,17 @@ export type PushRead = "off" | "all" | "thread";
  * SMS lock still runs first.
  */
 export function preferImessagePolicy(path = BRIDGE_CONF): boolean {
+  let prefer = false;
   try {
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const m = /^\s*prefer_imessage\s*=\s*([A-Za-z0-9]+)\s*$/.exec(line);
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const line = raw.replace(/#.*$/, "");
+      const m = /^\s*prefer_imessage\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(line);
       if (!m) continue;
       const v = m[1]!.toLowerCase();
-      return v === "on" || v === "true" || v === "1" || v === "yes";
+      prefer = v === "on" || v === "true" || v === "1" || v === "yes";
     }
   } catch { /* no conf: the default */ }
-  return false;
+  return prefer;
 }
 
 /**
@@ -1325,17 +1334,19 @@ export function preferImessagePolicy(path = BRIDGE_CONF): boolean {
  * front of whatever the Mac is doing. So per-thread pushing is opt-in.
  */
 export function pushReadPolicy(path = BRIDGE_CONF): PushRead {
+  let policy: PushRead = "all";
   try {
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const m = /^\s*push_read\s*=\s*([A-Za-z]+)\s*$/.exec(line);
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const line = raw.replace(/#.*$/, "");
+      const m = /^\s*push_read\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(line);
       if (!m) continue;
       const v = m[1]!.toLowerCase();
-      if (v === "off" || v === "no" || v === "false") return "off";
-      if (v === "thread" || v === "chat") return "thread";
-      return "all";
+      if (v === "off" || v === "no" || v === "false" || v === "0") policy = "off";
+      else if (v === "thread" || v === "chat") policy = "thread";
+      else policy = "all";
     }
   } catch { /* no conf: the default */ }
-  return "all";
+  return policy;
 }
 
 /** What to hand `imsg-read`, or null when this run should tell the Mac nothing. */
@@ -1362,7 +1373,7 @@ export function pushReadArgs(
 /** Explicit "mark as unread" always tells the Mac (unless push_read=off).
  *  Groups have no imessage:// form, same as per-thread mark-read. */
 export function pushUnreadArgs(chat: string): string[] | null {
-  const id = String(chat || "");
+  const id = prettyHandle(String(chat || ""));
   if (!/^\+?[0-9]{3,15}$/.test(id) && !/^[^@\s]+@[^@\s]+$/.test(id)) return null;
   return ["--unread", id];
 }
@@ -1399,7 +1410,7 @@ const CONVERSATION_ACTS: Record<string, string> = {
 export function conversationAct(act: string, chat: string, home = HOME, runner = spawnSync): { ok: boolean; error: string } {
   const flag = CONVERSATION_ACTS[act];
   if (!flag) return { ok: false, error: "unknown action" };
-  const target = act === "block" ? prettyHandle(chat) : chat;
+  const target = prettyHandle(chat);
   if (!pushUnreadArgs(target)) return { ok: false, error: "groups cannot use this action from here" };
   try {
     const r = runner(shimPath("imsg-read", home), [flag, target], { encoding: "utf8", timeout: 60000 });
@@ -2019,7 +2030,7 @@ export function trailingUnread(
   localMark: string,
   forceSince = "",
 ): { count: number; oldest: string } {
-  const list = [...inbound].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  const list = [...inbound].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
   if (forceSince) {
     const hit = list.filter((m) => isUnread(m, forceSince, true));
     return { count: hit.length, oldest: hit[0]?.ts ?? "" };
@@ -2716,13 +2727,17 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // the result is saved into; the marker goes only after that save succeeded.
   // Returns the action still outstanding, or null when the next one may start.
   let syncError = "";
+  let settledErrorChat = "";
   const settle = (base: BlipState): ReadAction | null => {
     const action = loadReadAction();
     if (!action) return null;
     const r = settleReadAction(pendingReads, action, Date.now());
     if (!r.settled) return action;
     pendingReads = r.pending;
-    if (r.error) syncError = r.error;
+    if (r.error) {
+      syncError = r.error;
+      settledErrorChat = action.chat;
+    }
     if (!saveState({ ...base, pendingReads })) {
       syncError = "read acknowledgement could not be saved; will verify again";
       return action;
@@ -2755,6 +2770,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       }
     }
     pendingReads = reconcileReadIntents(pendingReads, remoteReads);
+    if (settledErrorChat && !(settledErrorChat in pendingReads)) {
+      syncError = "";
+    }
   }
   // Per-chat catch-up. A single global oldest-unread cutoff made every poll
   // walk the whole history; windowCutoff stays at the watermark and stale
@@ -2818,41 +2836,72 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     const c = chatKey(m);
     if (!chatMax[c] || m.ts > chatMax[c]!) chatMax[c] = m.ts;
   }
+  // Fetch raw chat metadata first so chatAliases is fresh BEFORE mutelist,
+  // blocklist, readChat, and unreadChat run.
+  const rawListed = (deep || fetched.capped) ? fetchChats() : null;
+  const chatAliases = { ...(rawListed ? aliasesFromChats(rawListed) : state.chatAliases) };
+  for (const [chat, row] of Object.entries(remoteReads ?? {})) {
+    // read_state.py clusters 1:1 DMs only and emits retired group rows as
+    // top-level keys with aliases:[]; never wipe group aliases from imsg chats.
+    if (isGroupChat(chat)) continue;
+    delete chatAliases[chat];
+    for (const alias of row.aliases ?? []) chatAliases[alias] = chat;
+  }
+  const canonReadChat = readChat ? (chatAliases[readChat] ?? readChat) : "";
+  const canonUnreadChat = unreadChat ? (chatAliases[unreadChat] ?? unreadChat) : "";
+
   // Badge counts against readMark (what the user has seen); toasts fire against
   // watermark (what the collector has seen). See BlipState.
   const readMark = markRead ? (highest <= now ? highest : now) : state.readMark;
   // Opening one conversation clears only that thread's dot — marked with
   // THAT chat's newest ts, never the global max.
-  // Under thread sync, confirmed Mac state replaces historical local marks.
-  // Legacy permanent unread overrides are retired as soon as a full snapshot
-  // is available. Failed actions are represented by pendingReads instead.
+  // Under thread sync, confirmed Mac state replaces historical local marks for
+  // chats that Messages can push; non-pushable chats keep local readMarks.
+  // Under push_read=all, keep unreadSince while Mac shows unread or push is
+  // pending, and retire it once the Mac reports unread === 0.
   const readMarks = remoteReads && readPush === "thread"
-    ? Object.fromEntries(Object.entries(state.readMarks).filter(([chat]) => isGroupChat(chat)))
+    ? Object.fromEntries(Object.entries(state.readMarks).filter(([chat]) => !canPushChat(chat)))
     : { ...state.readMarks };
-  const unreadSince = remoteReads && readPush !== "off" ? {} : { ...state.unreadSince };
+  const unreadSince: Record<string, string> = remoteReads && readPush === "thread"
+    ? {}
+    : { ...state.unreadSince };
+  if (remoteReads && readPush === "all") {
+    for (const c of Object.keys(unreadSince)) {
+      const canon = chatAliases[c] ?? c;
+      const pendingUnread = Boolean(pendingReads[c]?.unread || pendingReads[canon]?.unread);
+      const row = remoteReads[c] ?? remoteReads[canon];
+      if (!pendingUnread && row && row.unread === 0) {
+        delete unreadSince[c];
+      }
+    }
+  }
   if (markRead) {
     for (const [c, ts] of Object.entries(chatMax)) {
       readMarks[c] = ts > now ? ts : now;
     }
     for (const c of Object.keys(unreadSince)) delete unreadSince[c];
   }
-  if (unreadChat) {
-    const inbound = lastInboundTs(fetched.msgs, unreadChat);
-    const pivot = inbound || chatMax[unreadChat] || now;
-    unreadSince[unreadChat] = stampBefore(pivot) || "1970-01-01T00:00:00Z";
-    delete readMarks[unreadChat];
+  if (canonUnreadChat) {
+    const cluster = [...new Set([canonUnreadChat, unreadChat, ...aliasesOf(chatAliases, canonUnreadChat)])].filter(Boolean);
+    const inbound = cluster.map((c) => lastInboundTs(fetched.msgs, c)).filter(Boolean).sort().at(-1) || "";
+    const clusterMax = cluster.map((c) => chatMax[c] || "").filter(Boolean).sort().at(-1) || "";
+    const pivot = inbound || clusterMax || now;
+    const since = stampBefore(pivot) || "1970-01-01T00:00:00Z";
+    for (const a of cluster) {
+      unreadSince[a] = since;
+      delete readMarks[a];
+    }
   }
-  if (readChat && readChat !== unreadChat) {
-    delete unreadSince[readChat];
-    // Mark through what the user actually SAW (the panel passes the newest
-    // bubble ts as --seen; it includes a future-dated row when the chat has
-    // one on screen). A message arriving between the click and this run has
-    // ts > seen and stays unread. Fallback without --seen: through now, or
-    // the chat's own future row.
-    const own = chatMax[readChat] ?? "";
-    readMarks[readChat] = seenTs !== "" ? seenTs : (own > now ? own : now);
+  if (canonReadChat && canonReadChat !== canonUnreadChat) {
+    const cluster = [...new Set([canonReadChat, readChat, ...aliasesOf(chatAliases, canonReadChat)])].filter(Boolean);
+    const own = cluster.map((c) => chatMax[c] ?? "").filter(Boolean).sort().at(-1) || "";
+    const mark = seenTs !== "" ? seenTs : (own > now ? own : now);
+    for (const a of cluster) {
+      delete unreadSince[a];
+      readMarks[a] = mark;
+    }
   }
-  const readSeen = readChat && readChat !== unreadChat ? readMarks[readChat]! : "";
+  const readSeen = canonReadChat && canonReadChat !== canonUnreadChat ? readMarks[canonReadChat]! : "";
   // Group metadata is ~1000 rows; refresh it only on a deep (panel) fetch and
   // keep the last good copy if the lookup fails.
   const groups = (deep ? fetchGroups() : null) ?? state.groups;
@@ -2867,15 +2916,22 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // older than the watermark by construction, and a message that scrolled out
   // of the window months ago must not toast now.
   const deduped = dedupeSelfEcho(caughtUp, selfChats);
-  const { muted, muteKey } = resolveMuted(deduped, mute, state);
-  const msgs = dropBlockedMessages(dropMuted(deduped, muted), blocked, state.chatAliases);
+  const { muted: mutedRaw, muteKey } = resolveMuted(deduped, mute, state);
+  const mutedSet = new Set<string>(mutedRaw);
+  for (const m of mutedRaw) {
+    const canon = chatAliases[m] ?? m;
+    mutedSet.add(canon);
+    for (const a of aliasesOf(chatAliases, canon)) mutedSet.add(a);
+  }
+  const muted = [...mutedSet];
+  const msgs = dropBlockedMessages(dropMuted(deduped, muted), blocked, chatAliases);
   let exactCounts = unreadCounts(msgs, state.readMark, readMarks, selfChats, unreadSince);
   let exactOldest = unreadOldest(msgs, state.readMark, readMarks, selfChats, unreadSince);
   // Deep runs complete the sidebar from `imsg chats`. A capped catch-up
   // needs that list too: otherwise a chat hide_spam dropped in SQL is
   // restored from the ledger (Astra B#3) and pins every later poll.
-  const listed = (deep || fetched.capped)
-    ? dropBlockedChats(dropMutedChats(fetchChats(), mute, muted), blocked)
+  const listed = rawListed
+    ? dropBlockedChats(dropMutedChats(rawListed, mute, muted), blocked)
     : null;
   if (fetched.capped) {
     const inWindow = new Set(msgs.map(chatKey));
@@ -2900,35 +2956,37 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   // Per-chat counts were already calculated through --seen above. Do not
   // zero them wholesale: that would hide arrivals newer than the rendered view.
-  if (unreadChat && (exactCounts[unreadChat] ?? 0) === 0) {
-    exactCounts[unreadChat] = 1;
-    if (!exactOldest[unreadChat]) exactOldest[unreadChat] = unreadSince[unreadChat] || now;
+  if (canonUnreadChat && (exactCounts[canonUnreadChat] ?? 0) === 0) {
+    exactCounts[canonUnreadChat] = 1;
+    if (!exactOldest[canonUnreadChat]) exactOldest[canonUnreadChat] = unreadSince[canonUnreadChat] || now;
   }
-  // Prune per-thread marks the global mark has overtaken (Codex finding #13):
+  // Prune per-thread marks the global mark (or confirmed Mac read) has overtaken:
   // they no longer affect any count and would otherwise accumulate forever.
   for (const [chat, ts] of Object.entries(readMarks)) {
-    if (!remoteReads && ts <= readMark) delete readMarks[chat];
+    const canon = chatAliases[chat] ?? chat;
+    if (isBlockedChatId(chat, blocked, chatAliases)) {
+      delete readMarks[chat];
+      continue;
+    }
+    if (!remoteReads && ts <= readMark) {
+      delete readMarks[chat];
+    } else if (remoteReads && readPush !== "thread" && ts <= readMark) {
+      delete readMarks[chat];
+    } else if (remoteReads && remoteReads[canon]?.unread === 0 && (remoteReads[canon]?.latest ?? "") <= ts) {
+      delete readMarks[chat];
+    }
   }
   const preferImessage = preferImessagePolicy();
   const windowThreads = buildThreads(msgs, readMark, readMarks, groups, exactCounts, unreadSince, preferImessage);
   // A shallow poll returns the window's rows; the widget keeps its last
   // complete list in memory (it skips identical assignments anyway).
   const chats = deep ? listed : null;
-  // One entry per CONVERSATION. A re-keyed group has several chat rows; the
-  // bridge names the older ones as aliases of the live row, and the map is
-  // cached so shallow polls fold identically (a conversation must never
-  // blink into two between a deep run and the next poll).
-  const chatAliases = { ...(chats ? aliasesFromChats(chats) : state.chatAliases) };
-  for (const [chat, row] of Object.entries(remoteReads ?? {})) {
-    // read_state.py clusters 1:1 DMs only and emits retired group rows as
-    // top-level keys with aliases:[]; never wipe group aliases from imsg chats.
-    if (isGroupChat(chat)) continue;
-    delete chatAliases[chat];
-    for (const alias of row.aliases ?? []) chatAliases[alias] = chat;
+  const pins = chats ? pinsFromChats(chats) : { ...state.pins };
+  for (const pChat of Object.keys(pins)) {
+    if (isBlockedChatId(pChat, blocked, chatAliases)) delete pins[pChat];
   }
-  const pins = chats ? pinsFromChats(chats) : state.pins;
-  if (readChat && readChat !== unreadChat) {
-    for (const a of aliasesOf(chatAliases, readChat)) {
+  if (canonReadChat && canonReadChat !== canonUnreadChat) {
+    for (const a of aliasesOf(chatAliases, canonReadChat)) {
       if (remoteReads || readSeen > readMark) readMarks[a] = readSeen;   // same prune rule as the canonical
       delete unreadSince[a];
       const remaining = unreadCounts(msgs, state.readMark, readMarks, selfChats, unreadSince);
@@ -2942,12 +3000,30 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       }
     }
   }
-  if (unreadChat) {
-    for (const a of [unreadChat, ...aliasesOf(chatAliases, unreadChat)]) {
-      unreadSince[a] = unreadSince[unreadChat]!;
+  if (canonUnreadChat) {
+    for (const a of [canonUnreadChat, ...aliasesOf(chatAliases, canonUnreadChat)]) {
+      unreadSince[a] = unreadSince[canonUnreadChat]!;
       delete readMarks[a];
       if ((exactCounts[a] ?? 0) === 0) exactCounts[a] = 1;
     }
+  }
+  // Purge blocked chats from pendingReads and unreadSince so blocked threads
+  // never retry on the Mac forever.
+  for (const key of Object.keys(pendingReads)) {
+    if (key !== "*" && isBlockedChatId(key, blocked, chatAliases)) {
+      const next = { ...pendingReads };
+      delete next[key];
+      pendingReads = next;
+    }
+  }
+  if (pendingReads["*"]?.chats) {
+    const kept = pendingReads["*"].chats.filter((c) => !isBlockedChatId(c, blocked, chatAliases));
+    if (kept.length !== pendingReads["*"].chats.length) {
+      pendingReads = { ...pendingReads, "*": { ...pendingReads["*"], chats: kept } };
+    }
+  }
+  for (const key of Object.keys(unreadSince)) {
+    if (isBlockedChatId(key, blocked, chatAliases)) delete unreadSince[key];
   }
   if (remoteReads) {
     exactCounts = {};
@@ -2962,38 +3038,39 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
         exactCounts[chat] = row.unread;
         exactOldest[chat] = row.oldest;
       }
-      const reading = canonical === readChat && readChat !== unreadChat;
+      const reading = canonical === canonReadChat && canonReadChat !== canonUnreadChat;
       // Compare to the visible snapshot BEFORE advancing any read mark. An
       // unseen inbound must keep its dot and must not be cleared on the Mac.
-      if (reading && readPush === "thread" && row.unread > 0 && seenTs && row.latest <= seenTs && canPushChat(readChat)) {
-        pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
+      if (reading && readPush === "thread" && row.unread > 0 && seenTs && row.latest <= seenTs && canPushChat(canonReadChat)) {
+        pendingReads = queueReadIntent(pendingReads, canonReadChat, false, seenTs);
       }
       const bulk = pendingReads["*"];
       const intent = pendingReads[canonical] ?? pendingReads[chat] ??
         (bulk && (!bulk.chats || bulk.chats.includes(chat)) ? bulk : undefined);
       const localMark = readMarks[chat] || readMarks[canonical] || "";
+      const forcedUnread = Boolean(unreadSince[chat] || unreadSince[canonical] || intent?.unread);
       if (markRead || (reading && seenTs && row.latest <= seenTs) ||
           // Outside per-thread sync, the global mark is what mark-all and the
           // first-run adoption write. It covers chats the recent window never
           // fetched, including when the Mac push failed or push_read is off.
-          // A later inbound has a newer latest and stays unread. Thread sync
-          // does not use it: mark-unread has to sit below that floor.
-          (readPush !== "thread" && row.latest <= readMark) ||
-          (readPush !== "thread" && localMark && row.latest <= localMark) ||
+          // Exempt explicit Mark as Unread (forcedUnread) so it survives Poll 2
+          // under push_read=all.
+          (readPush !== "thread" && !forcedUnread && row.latest <= readMark) ||
+          ((readPush !== "thread" || !canPushChat(canonical)) && localMark && row.latest <= localMark) ||
           (intent && !intent.unread && intent.seen !== "" && row.latest <= intent.seen)) {
         delete exactCounts[chat]; delete exactOldest[chat];
       }
     }
-  } else if (readPush === "thread" && readChat && canPushChat(readChat) && readChat !== unreadChat) {
+  } else if (readPush === "thread" && canonReadChat && canPushChat(canonReadChat) && canonReadChat !== canonUnreadChat) {
     // Older/offline bridges still retain the transition until it is verified.
     const before = unreadCounts(msgs, state.readMark, state.readMarks, selfChats, state.unreadSince);
-    if (seenTs && lastInboundTs(msgs, readChat) > seenTs) {
-      delete pendingReads[readChat];
-    } else if ((before[readChat] ?? 0) > 0 || (state.unreadCounts[readChat] ?? 0) > 0) {
-      pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
+    if (seenTs && lastInboundTs(msgs, canonReadChat) > seenTs) {
+      delete pendingReads[canonReadChat];
+    } else if ((before[canonReadChat] ?? 0) > 0 || (state.unreadCounts[canonReadChat] ?? 0) > 0) {
+      pendingReads = queueReadIntent(pendingReads, canonReadChat, false, seenTs);
     }
   }
-  if (readPush === "off") {
+  if (readPush === "off" || (readPush === "all" && !remoteReads)) {
     for (const [chat, since] of Object.entries(unreadSince)) {
       if (isBlockedChatId(chat, blocked, chatAliases)) continue;
       exactCounts[chat] = Math.max(1, exactCounts[chat] ?? 0);
@@ -3015,14 +3092,15 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const foldedWindow = foldThreadAliases(windowThreads, chatAliases)
     .filter((t) => !isBlockedChatId(t.chat, blocked, chatAliases))
     .map(t => ({ ...t, unread: exactCounts[t.chat] ?? 0 }));
-  const alertsOff = messagesMutedIds(listed, state.alertsOff ?? []);
+  const alertsOff = messagesMutedIds(listed, state.alertsOff ?? [])
+    .filter((c) => !isBlockedChatId(c, blocked, chatAliases));
   const threads = chats
     ? mergeChats(foldedWindow, chats, groups, exactCounts)
     : applyAlertsOff(applyPins(foldedWindow, pins), alertsOff);
   // The conversation on screen covers its alias rows, exactly as the read
   // marks above do: a message arriving under a retired chat row is the same
   // conversation you are looking at.
-  const readingNow = readChat ? [readChat, ...aliasesOf(chatAliases, readChat)] : [];
+  const readingNow = canonReadChat ? [canonReadChat, ...aliasesOf(chatAliases, canonReadChat)] : [];
   const quiet = new Set(alertsOff);
   const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow)
     .filter((t) => !quiet.has(t.chat));

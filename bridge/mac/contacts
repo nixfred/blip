@@ -35,6 +35,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -144,11 +145,12 @@ def source_dbs() -> list[str]:
     return sorted(paths, key=lambda item: (-record_count(item), item))
 
 
-def open_db(path: str) -> sqlite3.Connection:
-    # mode=ro WITHOUT immutable=1 so we still see WAL writes
+def open_db(path: str):
+    # mode=ro WITHOUT immutable=1 so we still see WAL writes.
+    # Return a closing context manager so `with open_db(...) as con:` closes the FD.
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
-    return con
+    return contextlib.closing(con)
 
 
 def source_identifier(path: str) -> str:
@@ -518,10 +520,9 @@ def selected_card(handle: object, token: object) -> tuple[str, str, dict, dict, 
     original, candidates, by_name = contact_candidates(handle)
     _, key, _ = normalize_resolve_handle(original)
     for candidate in candidates:
-        records = sorted(
-            by_name[candidate["name"].casefold()],
-            key=lambda record: (-int(record["photo"]), -record["modified"], record["uid"]),
-        )
+        # by_name already holds ordered_records in the exact source_rank order
+        # used to build candidate["cards"]; do not re-sort or indices drift.
+        records = by_name[candidate["name"].casefold()]
         for index, record in enumerate(records):
             if card_token(key, record["source"], record["uid"]) != token_text:
                 continue

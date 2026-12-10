@@ -32,13 +32,16 @@ def activate_accessibility():
         pass  # Browser-wide manual mode remains available without AT-SPI.
 
 
+stopping = False
+
+
 def wait_for_accessibility_bus(timeout=30.0):
     # libatspi aborts the whole process (g_error) when it cannot reach the
     # accessibility bus, and that bus refuses connections for a moment while
     # the shell restarts. Probe it here, where a failure is catchable.
     deadline = time.monotonic() + timeout
     delay = 0.25
-    while True:
+    while not stopping:
         try:
             session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             address = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
@@ -48,10 +51,11 @@ def wait_for_accessibility_bus(timeout=30.0):
                 None, None).close_sync(None)
             return True
         except Exception:
-            if time.monotonic() + delay > deadline:
+            if stopping or time.monotonic() + delay > deadline:
                 return False
             time.sleep(delay)
             delay = min(delay * 2, 4.0)
+    return False
 
 
 loop = GLib.MainLoop()
@@ -69,8 +73,11 @@ def emit(event):
     data = json.dumps(event, separators=(",", ":"))
     if len(data.encode()) > 4096:
         raise RuntimeError("metadata limit")
-    sys.stdout.write(data + "\n")
-    sys.stdout.flush()
+    try:
+        sys.stdout.write(data + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        loop.quit()
 
 
 def endpoint():
@@ -160,7 +167,7 @@ def web_origin(obj):
             if len(raw) > 2048:
                 return True, ""
             url = urlsplit(raw)
-            if url.scheme == "https" and url.hostname and not url.username and not url.password:
+            if url.scheme == "https" and url.hostname and not url.username and not url.password and "@" not in url.netloc:
                 origin = "https://" + url.netloc.lower()
                 return True, origin if len(origin) <= 512 else ""
             return True, ""
@@ -402,40 +409,53 @@ def fill(event):
 
 def readable(_fd, condition):
     global buffer
-    if condition & (GLib.IO_HUP | GLib.IO_ERR):
-        loop.quit()
-        return False
-    chunk = os.read(0, 4096)
-    if not chunk:
-        loop.quit()
-        return False
-    buffer.extend(chunk)
-    while b"\n" in buffer:
-        line, _, buffer = buffer.partition(b"\n")
-        if len(line) > 4096:
+    if condition & GLib.IO_IN:
+        chunk = os.read(0, 4096)
+        if not chunk:
             loop.quit()
             return False
-        try:
-            event = json.loads(line)
-            if event.get("type") == "fill":
-                fill(event)
-        except Exception:
-            pass
-    if len(buffer) > 4096:
+        buffer.extend(chunk)
+        while b"\n" in buffer:
+            line, _, buffer = buffer.partition(b"\n")
+            if len(line) > 4096:
+                loop.quit()
+                return False
+            try:
+                event = json.loads(line)
+                if event.get("type") == "fill":
+                    fill(event)
+            except Exception:
+                pass
+        if len(buffer) > 4096:
+            loop.quit()
+            return False
+    if condition & (GLib.IO_HUP | GLib.IO_ERR):
         loop.quit()
         return False
     return True
 
 
+def _request_stop(*_):
+    global stopping
+    stopping = True
+    loop.quit()
+    return False
+
+
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: loop.quit())
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _request_stop)
     if not wait_for_accessibility_bus():
-        sys.exit(75)  # EX_TEMPFAIL: OtpAutofill.qml respawns the helper later.
+        sys.exit(0 if stopping else 75)  # EX_TEMPFAIL: OtpAutofill.qml respawns the helper later.
+    if stopping:
+        sys.exit(0)
     Atspi.init()
     Atspi.set_timeout(100, 100)
     activate_accessibility()
     listener = Atspi.EventListener.new(on_focus)
     listener.register("object:state-changed:focused")
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, _request_stop)
     GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, readable)
     GLib.timeout_add(350, poll)
     emit({"type": "ready"})

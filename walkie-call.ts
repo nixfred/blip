@@ -67,7 +67,7 @@ export function advanceCall(call: WalkieCall, event: CallEvent): WalkieCall {
     case "ceremony":
       return event === "established" ? { ...call, phase: "open" } : call;
     case "open":
-      return event === "escalating" ? { ...call, phase: "escalating" } : call;
+      return event === "escalating" && call.cls !== "video" ? { ...call, phase: "escalating" } : call;
     case "escalating":
       return event === "escalated" ? { ...call, phase: "open", cls: "video" } : call;
     default:
@@ -136,6 +136,8 @@ export type WalkieReceiptKind =
  *  is closed by construction — seats (by address), the peer's pin, frame
  *  counts, duration, a verify result — so no call content can ride a
  *  receipt, the same discipline as the daemon's receipts.jsonl. */
+const SAFE_META_STR = /^[^\x00-\x1f\x7f]{1,128}$/;
+
 export function receiptLine(
   kind: WalkieReceiptKind,
   fields: {
@@ -148,11 +150,11 @@ export function receiptLine(
   },
 ): string {
   const out: Record<string, unknown> = { receipt: "walkie-" + kind };
-  if (fields.seat !== undefined) out.seat = fields.seat;
-  if (fields.peer !== undefined) out.peer = fields.peer;
-  if (fields.pin !== undefined) out.pin = fields.pin;
-  if (fields.frames !== undefined) out.frames = fields.frames;
-  if (fields.durationMs !== undefined) out.duration_ms = fields.durationMs;
-  if (fields.verify !== undefined) out.verify = fields.verify;
+  if (typeof fields.seat === "string" && SAFE_META_STR.test(fields.seat)) out.seat = fields.seat;
+  if (typeof fields.peer === "string" && SAFE_META_STR.test(fields.peer)) out.peer = fields.peer;
+  if (typeof fields.pin === "string" && /^[0-9a-f]{96}$/i.test(fields.pin)) out.pin = fields.pin.toLowerCase();
+  if (typeof fields.frames === "number" && Number.isFinite(fields.frames) && fields.frames >= 0) out.frames = Math.trunc(fields.frames);
+  if (typeof fields.durationMs === "number" && Number.isFinite(fields.durationMs) && fields.durationMs >= 0) out.duration_ms = Math.trunc(fields.durationMs);
+  if (typeof fields.verify === "string" && SAFE_META_STR.test(fields.verify)) out.verify = fields.verify;
   return JSON.stringify(out);
 }

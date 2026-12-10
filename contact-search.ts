@@ -59,10 +59,10 @@ export function normalizeHandle(s: string, cc: string = defaultCountryCode()): s
     return "";
   }
   // Outside NANP: a national number with a leading trunk 0 dropped, or
-  // already prefixed with the country code. Lengths vary; accept 6–12 digits.
-  if (digits.startsWith(cc) && digits.length >= cc.length + 6) return "+" + digits;
+  // already prefixed with the country code. Lengths vary; E.164 caps at 15 digits.
+  if (digits.startsWith(cc) && digits.length >= cc.length + 6 && digits.length <= 15) return "+" + digits;
   const national = digits.replace(/^0/, "");
-  if (national.length >= 6 && national.length <= 12) return "+" + cc + national;
+  if (national.length >= 6 && national.length <= 12 && cc.length + national.length <= 15) return "+" + cc + national;
   return "";
 }
 

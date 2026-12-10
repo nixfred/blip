@@ -25,11 +25,11 @@ export interface BlocklistReply {
 
 type BlocklistDocument = unknown[] | { block: unknown[]; [key: string]: unknown };
 
-/** True for group chat identifiers (32-hex GUID or chat<digits>) or non-DM ids. */
+/** True only for group chat identifiers (32-hex GUID, chat<digits>, or new-group:). */
 export function isGroupIdentifier(chat: string): boolean {
   const clean = stripFiltered(chat);
-  if (/^\+?[0-9]{3,15}$/.test(clean) || clean.indexOf("@") > 0) return false;
-  return /^[0-9a-f]{32}$/i.test(clean) || /^chat[0-9]+$/i.test(clean) || clean !== "";
+  if (!clean) return false;
+  return /^[0-9a-f]{32}$/i.test(clean) || /^chat[0-9]+$/i.test(clean) || /^new-group:/i.test(clean);
 }
 
 /** Strip Messages' trailing "(filtered)" marker from unknown-sender chat ids. */
@@ -46,9 +46,9 @@ export function normalizeBlockId(raw: string): string {
   if (s.includes("@")) return s.toLowerCase();
   const digits = s.replace(/\D/g, "");
   if (!digits) return s.toLowerCase();
+  if (s.startsWith("+")) return `+${digits}`;
   if (digits.length === 10) return `+1${digits}`;
   if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
-  if (s.startsWith("+")) return `+${digits}`;
   return digits;
 }
 
@@ -219,17 +219,19 @@ export async function readBlockRequest(input: AsyncIterable<Uint8Array | string>
 }
 
 if (import.meta.main) {
-  const timer = setTimeout(() => {
-    process.stdout.write(JSON.stringify({ ok: false, block: [], error: "Blocklist request timed out" }) + "\n");
-    process.exit(1);
-  }, 5000);
-  let reply: BlocklistReply;
-  try {
-    reply = blocklistRequest(await readBlockRequest(process.stdin));
-  } catch (error) {
-    reply = { ok: false, block: [], error: error instanceof Error ? error.message : "Blocklist request failed" };
-  }
-  clearTimeout(timer);
-  process.stdout.write(JSON.stringify(reply) + "\n");
-  if (!reply.ok) process.exitCode = 1;
+  (async () => {
+    const timer = setTimeout(() => {
+      process.stdout.write(JSON.stringify({ ok: false, block: [], error: "Blocklist request timed out" }) + "\n");
+      process.exit(1);
+    }, 5000);
+    let reply: BlocklistReply;
+    try {
+      reply = blocklistRequest(await readBlockRequest(process.stdin));
+    } catch (error) {
+      reply = { ok: false, block: [], error: error instanceof Error ? error.message : "Blocklist request failed" };
+    }
+    clearTimeout(timer);
+    process.stdout.write(JSON.stringify(reply) + "\n");
+    if (!reply.ok) process.exitCode = 1;
+  })();
 }

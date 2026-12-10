@@ -5,7 +5,6 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {shimPath} from './shim-path';
 import {normalizeHandle, identityKey, readStdinBounded} from './contact-review';
-import {shimPath} from './shim-path';
 const MAX_BYTES = 48 * 1024;
 const TOKEN = /^sha256:[0-9a-f]{64}$/;
 const LABELS: Record<string,string> = {
@@ -45,16 +44,18 @@ export function cardDetails(request: any, runner = spawnSync) {
   return {ok:true,name:text(body.name,160),source:text(body.sourceName,120)+' · Account '+body.accountNumber,fields};
 }
 if (import.meta.main) {
-  const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
-  try {
-    const request=JSON.parse(await readStdinBounded()); clearTimeout(timer);
-    const result=cardDetails(request);
-    const output=JSON.stringify(result);
-    if (Buffer.byteLength(output)>MAX_BYTES) throw new Error('Contact details are too large');
-    process.stdout.write(output+'\n');
-  } catch (error) {
-    clearTimeout(timer);
-    process.stdout.write(JSON.stringify({ok:false,error:String(error instanceof Error ? error.message : error).slice(0,180)})+'\n');
-    process.exitCode=1;
-  }
+  (async () => {
+    const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
+    try {
+      const request=JSON.parse(await readStdinBounded()); clearTimeout(timer);
+      const result=cardDetails(request);
+      const output=JSON.stringify(result);
+      if (Buffer.byteLength(output)>MAX_BYTES) throw new Error('Contact details are too large');
+      process.stdout.write(output+'\n');
+    } catch (error) {
+      clearTimeout(timer);
+      process.stdout.write(JSON.stringify({ok:false,error:String(error instanceof Error ? error.message : error).slice(0,180)})+'\n');
+      process.exitCode=1;
+    }
+  })();
 }

@@ -3,7 +3,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ALLOWLIST_PATH, isGroupChat } from "./collector";
+import { ALLOWLIST_PATH, isGroupChat, prettyHandle } from "./collector";
 
 export const MAX_TOAST_REQUEST_BYTES = 4096;
 export interface ToastAllowlistReply { ok: boolean; allow: string[]; error?: string }
@@ -44,7 +44,7 @@ function writeDocument(path: string, document: AllowlistDocument): void {
 function key(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length > 320 || /[\x00-\x1f\x7f]/.test(value))
     throw new Error(`Invalid ${label}`);
-  return value;
+  return value.trim();
 }
 
 /** Each request re-reads disk. The host serializes set requests. */
@@ -62,9 +62,12 @@ export function toastAllowlistRequest(value: unknown, path = ALLOWLIST_PATH): To
     if (request.action !== "set") throw new Error("Unknown desktop-toast action");
     const chat = key(request.chat, "chat");
     const handle = key(request.handle, "handle");
-    if (!chat || isGroupChat(chat)) throw new Error("Desktop-toast controls are only available for direct phone or email chats");
+    const chatClean = prettyHandle(chat);
+    if (!chatClean || isGroupChat(chatClean) || (handle !== "" && isGroupChat(prettyHandle(handle))))
+      throw new Error("Desktop-toast controls are only available for direct phone or email chats");
     if (typeof request.enabled !== "boolean") throw new Error("enabled must be a boolean");
-    const matches = (entry: unknown) => entry === chat || entry === handle;
+    const matches = (entry: unknown) =>
+      entry === chat || entry === chatClean || (handle !== "" && entry === handle);
     const next = request.enabled
       ? (current.some(matches) ? current : [...current, chat])
       : current.filter(entry => !matches(entry));
@@ -95,16 +98,18 @@ export async function readToastRequest(input: AsyncIterable<Uint8Array | string>
 }
 
 if (import.meta.main) {
-  const timer = setTimeout(() => {
-    process.stdout.write(JSON.stringify({ ok: false, allow: [], error: "Desktop-toast request timed out" }) + "\n");
-    process.exit(1);
-  }, 5000);
-  let reply: ToastAllowlistReply;
-  try { reply = toastAllowlistRequest(await readToastRequest(process.stdin)); }
-  catch (error) {
-    reply = { ok: false, allow: [], error: error instanceof Error ? error.message : "Desktop-toast request failed" };
-  }
-  clearTimeout(timer);
-  process.stdout.write(JSON.stringify(reply) + "\n");
-  if (!reply.ok) process.exitCode = 1;
+  (async () => {
+    const timer = setTimeout(() => {
+      process.stdout.write(JSON.stringify({ ok: false, allow: [], error: "Desktop-toast request timed out" }) + "\n");
+      process.exit(1);
+    }, 5000);
+    let reply: ToastAllowlistReply;
+    try { reply = toastAllowlistRequest(await readToastRequest(process.stdin)); }
+    catch (error) {
+      reply = { ok: false, allow: [], error: error instanceof Error ? error.message : "Desktop-toast request failed" };
+    }
+    clearTimeout(timer);
+    process.stdout.write(JSON.stringify(reply) + "\n");
+    if (!reply.ok) process.exitCode = 1;
+  })();
 }

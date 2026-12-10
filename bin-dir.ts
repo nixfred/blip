@@ -8,9 +8,14 @@
  *  plain absolute path (no `..`, no shell characters) means the default. */
 export function parseBinDir(conf: string, home: string): string {
   const fallback = home + "/bin";
-  const m = /^[ \t]*bin_dir[ \t]*=[ \t]*(.*?)[ \t]*$/m.exec(String(conf || ""));
-  if (!m) return fallback;
-  let v = m[1]!.replace(/\s+/g, "").replace(/^(['"])(.*)\1$/, "$2");
+  let raw: string | null = null;
+  for (const line of String(conf || "").split(/\r?\n/)) {
+    const clean = line.replace(/#.*$/, "");
+    const m = /^[ \t]*bin_dir[ \t]*=[ \t]*(.*?)[ \t]*$/.exec(clean);
+    if (m) raw = m[1]!;
+  }
+  if (raw === null) return fallback;
+  let v = raw.replace(/\s+/g, "").replace(/^(['"])(.*)\1$/, "$2");
   if (v === "~" || v === "$HOME" || v === "${HOME}") v = home;
   else {
     const pre = /^(~|\$HOME|\$\{HOME\})\//.exec(v);

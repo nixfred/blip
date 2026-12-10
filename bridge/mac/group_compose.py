@@ -199,8 +199,10 @@ function main() {
         body.value = request.text;
         body.attributes.byName("AXFocused").value = true;
         verifyRecipients();
-        if (!process.frontmost() || attr(body, "AXFocused") !== true || String(body.value()) !== request.text)
+        if (!process.frontmost() || attr(body, "AXFocused") !== true || String(body.value()) !== request.text) {
+            try { body.value = ""; } catch (_) {}
             return {ok:false, error:"Messages focus changed. The draft was not sent.", uncertain:false};
+        }
         console.log("BLIP_GROUP_SEND_ATTEMPT");
         attempted = true;
         events.keyCode(36);
@@ -266,9 +268,11 @@ def existing_group(con, handles):
 
 def existing_send_source(guid, text):
     sender = tool_module("imsg-send")
-    # Reuse the established GUID send, with the same bounded process reader as
-    # new-group automation. Errors cannot echo a message body back to Linux.
-    return ('log "BLIP_GROUP_SEND_ATTEMPT"\n'
+    # Resolve the chat id BEFORE logging BLIP_GROUP_SEND_ATTEMPT so an unloaded
+    # group (-1728) fails with uncertain=False instead of looking sent.
+    # Errors cannot echo a message body back to Linux.
+    return (f'tell application "Messages" to get id of chat id "{sender.as_q(guid)}"\n'
+            + 'log "BLIP_GROUP_SEND_ATTEMPT"\n'
             + sender.applescript_send_chat(guid, text)
             + 'return "{\\"ok\\":true,\\"submitted\\":true}"\n')
 
@@ -315,7 +319,12 @@ def tool_module(name):
 def send_group(request, prepare_only=False):
     read = tool_module("imsg-read")
     imsg = tool_module("imsg")
-    with read.messages_ui_lock():
+    try:
+        lock = read.messages_ui_lock()
+        lock.__enter__()
+    except (OSError, TimeoutError) as exc:
+        return {"ok": False, "error": str(exc), "uncertain": False}
+    try:
         previous = read.frontmost()
         try:
             con = sqlite3.connect("file:" + CHAT_DB + "?mode=ro", uri=True, timeout=5)
@@ -327,7 +336,12 @@ def send_group(request, prepare_only=False):
                 if existing:
                     if prepare_only:
                         return {"ok": True, "prepared": True, "reused": True}
-                    result = run_script(existing_send_source(existing["guid"], request["text"]), language="AppleScript")
+                    script = existing_send_source(existing["guid"], request["text"])
+                    result = run_script(script, language="AppleScript")
+                    if not result.get("ok") and not result.get("uncertain"):
+                        sender = tool_module("imsg-send")
+                        if sender.load_chat(existing["guid"]):
+                            result = run_script(script, language="AppleScript")
                 else:
                     preflight = run_script(ui_source(request, True).replace("JSON.stringify(main());", "JSON.stringify(checkDraft());"))
                     if not preflight.get("ok"):
@@ -352,3 +366,5 @@ def send_group(request, prepare_only=False):
                 con.close()
         finally:
             read.restore_front(previous)
+    finally:
+        lock.__exit__(None, None, None)

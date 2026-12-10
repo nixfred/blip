@@ -225,6 +225,15 @@ class SiblingContract(unittest.TestCase):
         self.assertTrue(hasattr(imsg_read, "screen_locked"))
         self.assertIn("screen_locked", src)
 
+    def test_short_name_does_not_false_match_status_badges(self):
+        al = {"id": "+15551230001", "name": "Al Smith"}
+        ed = {"id": "+15551230002", "name": "Ed Jones"}
+        # "Hide Alerts" contains "al" and "Pinned" contains "ed"; neither is the name segment
+        self.assertFalse(tool._row_matches_chat("Hide Alerts, Pinned, Bob, 2:15 PM", al))
+        self.assertFalse(tool._row_matches_chat("Pinned, Bob, 2:15 PM", ed))
+        self.assertTrue(tool._row_matches_chat("Hide Alerts, Al Smith, 2:15 PM", al))
+        self.assertTrue(tool._row_matches_chat("Pinned, Ed, 2:15 PM", ed))
+
 
 if __name__ == "__main__":
     unittest.main()

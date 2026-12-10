@@ -54,12 +54,14 @@ export function check(text:string, runner = spawnSync, dicts = dictionaries()) {
   return result.status === 0 ? misspellings(text, result.stdout) : [];
 }
 if (import.meta.main) {
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for await (const chunk of Bun.stdin.stream()) {
-    bytes += chunk.byteLength;
-    if (bytes > MAX_BYTES) { console.log('[]'); process.exit(0); }
-    chunks.push(chunk);
-  }
-  console.log(JSON.stringify(check(Buffer.concat(chunks).toString('utf8'))));
+  (async () => {
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const chunk of Bun.stdin.stream()) {
+      bytes += chunk.byteLength;
+      if (bytes > MAX_BYTES) { console.log('[]'); process.exit(0); }
+      chunks.push(chunk);
+    }
+    console.log(JSON.stringify(check(Buffer.concat(chunks).toString('utf8'))));
+  })();
 }

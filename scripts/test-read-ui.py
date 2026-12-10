@@ -29,6 +29,7 @@ Item {
     property var threads: []
     property var localReads: ({})
     property var localUnreads: ({})
+    property var localBlocks: ({})
     property int unread: 0
     property int generation: 0
     @BINDING@
@@ -51,6 +52,7 @@ Item {
             root.threads = []
             root.localReads = ({})
             root.localUnreads = ({})
+            root.localBlocks = ({})
             root.unread = 0
         }
         function test_expired_read_then_identical_poll() {

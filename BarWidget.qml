@@ -226,13 +226,16 @@ BarWidget {
     root.replyJob = root.replyQueue[0]
     root.replyQueue = root.replyQueue.slice(1)
     replyProc.lastErr = ""
+    replyProc.sawExit = false
     replyProc.command = SourceId.bridgeArgv(root.replyJob.chat, "imsg-reply", root.binDir).concat(["--guid", root.replyJob.reply.guid, "--yes", "--text-stdin"])
     replyProc.stdinEnabled = true
     replyProc.running = true
     replyProc.write(root.replyJob.text)
     replyProc.stdinEnabled = false
   }
-  function finishReply(code) {
+  function finishReply(code, defer) {
+    replyProc.sawExit = true
+    if (defer) { Qt.callLater(function() { root.finishReply(code) }); return }
     var job = root.replyJob
     if (!job) return
     root.replyJob = null
@@ -245,9 +248,10 @@ BarWidget {
   Process {
     id: replyProc
     property string lastErr: ""
-    onRunningChanged: if (!running) Qt.callLater(function() { if (!replyProc.running && root.replyJob) root.finishReply(SendState.REPLY_NOT_STARTED) })
+    property bool sawExit: false
+    onRunningChanged: if (!running) Qt.callLater(function() { if (!replyProc.sawExit && !replyProc.running && root.replyJob) root.finishReply(SendState.REPLY_NOT_STARTED) })
     stderr: StdioCollector { onStreamFinished: replyProc.lastErr = text }
-    onExited: function(code, status) { root.finishReply(SendState.replyExitCode(code, status)) }
+    onExited: function(code, status) { root.finishReply(SendState.replyExitCode(code, status), true) }
   }
 
   // FaceTime calls outlive either view, just like tapbacks and replies: closing
@@ -527,6 +531,8 @@ BarWidget {
   property bool blocklistReloadPending: false
   property string blocklistError: ""
   property string pendingMacBlockTarget: ""
+  property var localBlocks: ({})
+  signal conversationBlocked(string chat)
 
   function reloadBlocklist() {
     if (!root.leader) return
@@ -553,20 +559,29 @@ BarWidget {
     if (!c) return false
     if (root.blocklistBusy || blocklistProc.running) return false
     root.blocklistError = ""
-    // Optimistically remove the conversation right away so it disappears on click.
+    // Optimistically remove the conversation right away so it disappears on click
+    // and stays hidden from any in-flight poll that finishes before disk sync.
     var drop = {}
     drop[c] = true
     if (h) drop[h] = true
     for (var i = 0; i < a.length; i++) drop[String(a[i])] = true
-    var nextThreads = root.threads.filter(function(t) {
+    var lb = Object.assign({}, root.localBlocks)
+    var now = Date.now()
+    for (var k in drop) lb[k] = now
+    root.localBlocks = lb
+    var notDropped = function(t) {
       return !drop[String(t.chat || "")] && !drop[String(t.handle || "")]
-    })
+    }
+    var nextDeep = root.deepThreads.filter(notDropped)
+    if (nextDeep.length !== root.deepThreads.length) root.deepThreads = nextDeep
+    var nextThreads = root.threads.filter(notDropped)
     if (nextThreads.length !== root.threads.length) {
       root.threads = nextThreads
       root.unread = root.unreadChatCount(nextThreads)
     }
     var nextTyping = TypingState.clearChatTyping(root.typingState, c, a)
     if (nextTyping !== root.typingState) root.typingState = nextTyping
+    root.conversationBlocked(c)
     root.pendingMacBlockTarget = c
     if (!root.runBlocklist({ action: "block", chat: c, handle: h, aliases: a })) {
       root.pendingMacBlockTarget = ""
@@ -579,6 +594,11 @@ BarWidget {
     var c = String(chat || "").trim()
     if (!c || root.blocklistBusy || blocklistProc.running) return false
     root.blocklistError = ""
+    if (root.localBlocks[c]) {
+      var lb = Object.assign({}, root.localBlocks)
+      delete lb[c]
+      root.localBlocks = lb
+    }
     return root.runBlocklist({ action: "unblock", chat: c })
   }
   function finishBlocklist(code) {
@@ -1042,8 +1062,19 @@ BarWidget {
     var now = Date.now()
     var m = Object.assign({}, localReads)
     var u = Object.assign({}, localUnreads)
+    var lb = Object.assign({}, root.localBlocks || {})
     var dirty = false
-    var out = list.map(function(t) {
+    var lbDirty = false
+    for (var bk in lb) {
+      if (now - lb[bk] > 60000) { delete lb[bk]; lbDirty = true }
+    }
+    if (lbDirty) root.localBlocks = lb
+    var filtered = list.filter(function(t) {
+      var id = String(t.chat || "")
+      var h = String(t.handle || "")
+      return !lb[id] && !(h !== "" && lb[h])
+    })
+    var out = filtered.map(function(t) {
       var id = String(t.chat)
       var forced = u[id]
       if (forced) {
@@ -1757,7 +1788,7 @@ BarWidget {
       root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
-      root.smsLinks = /^\s*sms_links\s*=\s*on\s*$/mi.test(t)
+      root.smsLinks = TapbackActions.confOn(t, "sms_links")
       // ui_font=theme keeps Omarchy's family even where SF Pro is installed.
       root.uiFontTheme = TapbackActions.confValue(t, "ui_font").toLowerCase() === "theme"
       var sf = TapbackActions.confValue(t, "ui_font_size")
@@ -1825,7 +1856,18 @@ BarWidget {
     function find(query: string): string { if (!root.automationOn) return root.automationOff; return panelLoader.item ? panelLoader.item.searchFor(query) : "no panel" }
     function newchat(query: string): string { if (!root.automationOn) return root.automationOff; return panelLoader.item ? panelLoader.item.newChatFor(query) : "no panel" }
     function blocked(): string { if (!root.automationOn) return root.automationOff; return JSON.stringify(root.blockedList) }
-    function block(chat: string): string { if (!root.automationOn) return root.automationOff; return root.blockConversation(chat, "", []) ? "blocking" : "block unavailable" }
+    function block(chat: string): string {
+      if (!root.automationOn) return root.automationOff
+      var want = String(chat || "").trim()
+      for (var i = 0; i < root.threads.length; i++) {
+        var c = String(root.threads[i].chat)
+        if (c === want || c === "+" + want) {
+          return root.blockConversation(c, String(root.threads[i].handle || ""), root.threads[i].aliases || [])
+            ? "blocking" : "block unavailable"
+        }
+      }
+      return root.blockConversation(want, "", []) ? "blocking" : "block unavailable"
+    }
     function unblock(chat: string): string { if (!root.automationOn) return root.automationOff; return root.unblockConversation(chat) ? "unblocking" : "unblock unavailable" }
     function window(): string { return root.toggleWindow() ? "window shown" : "window hidden" }
     function app(): string { root.showApp(); return "app shown + focused" }

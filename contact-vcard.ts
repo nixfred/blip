@@ -197,14 +197,16 @@ export function exportContactVcard(request:any,runner=spawnSync,runtimeRoot=proc
   return copyContactVcard(request,runner,runtimeRoot);
 }
 if(import.meta.main) {
-  const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
-  try {
-    const request=JSON.parse(await readStdinBounded()); clearTimeout(timer);
-    process.stdout.write(JSON.stringify(exportContactVcard(request))+'\n');
-  }
-  catch(error) {
-    clearTimeout(timer);
-    const message=String(error instanceof Error?error.message:error).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,180);
-    process.stdout.write(JSON.stringify({ok:false,error:message})+'\n');process.exitCode=1;
-  }
+  (async () => {
+    const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
+    try {
+      const request=JSON.parse(await readStdinBounded()); clearTimeout(timer);
+      process.stdout.write(JSON.stringify(exportContactVcard(request))+'\n');
+    }
+    catch(error) {
+      clearTimeout(timer);
+      const message=String(error instanceof Error?error.message:error).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,180);
+      process.stdout.write(JSON.stringify({ok:false,error:message})+'\n');process.exitCode=1;
+    }
+  })();
 }

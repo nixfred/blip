@@ -58,10 +58,10 @@ if [[ -z "$host" ]]; then
   echo "blip: no Mac configured — run blip-setup (or set host= in $CONF)" >&2
   exit 78   # EX_CONFIG
 fi
-if ! [[ "$host" =~ ^([A-Za-z0-9._-]+@)?[A-Za-z0-9._:-]+$ ]]; then
+if ! [[ "$host" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._:-]*$ ]]; then
   echo "blip: refusing host '$host' — expected [user@]hostname" >&2; exit 78
 fi
-if ! [[ "$python" =~ ^[A-Za-z0-9._/-]+$ && "$remote_bin" =~ ^[A-Za-z0-9._/\$-]+$ && "$key" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+if ! [[ "$python" =~ ^[A-Za-z0-9._/-]+$ && "$remote_bin" =~ ^(\$HOME/|/)[A-Za-z0-9._/-]+$ && "$key" =~ ^[A-Za-z0-9._/-]+$ ]]; then
   echo "blip: refusing python/remote_bin in $CONF — plain paths only" >&2; exit 78
 fi
 
@@ -166,7 +166,7 @@ if [[ -r "$key" ]]; then
   # shell and the confinement this script relies on would not apply.
   ssh=(ssh -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none)
   if (( longlived )); then
-    ssh+=(-o ControlMaster=no -o ControlPath=none)
+    ssh+=(-o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
   else
     ssh+=(-o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-blip-%r@%h:%p"
           -o ControlPersist=10m)
@@ -174,7 +174,7 @@ if [[ -r "$key" ]]; then
   remote="$tool$quoted_flags $(shq "$@")"
 else
   if (( longlived )); then
-    ssh=(ssh -o ControlMaster=no -o ControlPath=none)
+    ssh=(ssh -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
   else
     ssh=(ssh)
   fi

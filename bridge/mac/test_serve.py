@@ -222,5 +222,39 @@ class ContactsGenerationSeesTheWal(unittest.TestCase):
         self.assertEqual(imsg._home_calling_code.cache_info().currsize, 0)
 
 
+class ServeResilience(unittest.TestCase):
+    def test_system_exit_and_bad_stdin_do_not_kill_serve_loop(self):
+        import io
+        import json
+        con = sqlite3.connect(":memory:")
+        con.row_factory = sqlite3.Row
+        reqs = (
+            json.dumps({"argv": ["search", "--stdin", "5"], "stdin": ""}) + "\n"
+            + json.dumps({"argv": ["search", "--stdin", "5"], "stdin": 12345}) + "\n"
+        ).encode()
+        in_buf = io.BytesIO(reqs)
+        out_buf = io.BytesIO()
+        in_wrap = io.TextIOWrapper(in_buf)
+        out_wrap = io.TextIOWrapper(out_buf)
+        saved_in, saved_out = sys.stdin, sys.stdout
+        try:
+            sys.stdin = in_wrap
+            sys.stdout = out_wrap
+            imsg.cmd_serve(con, type("NS", (), {})())
+            out_wrap.flush()
+            raw = out_buf.getvalue()
+        finally:
+            sys.stdin, sys.stdout = saved_in, saved_out
+            in_wrap.detach()
+            out_wrap.detach()
+            con.close()
+        # Both requests must yield a framed header (not crash on first SystemExit)
+        lines = raw.splitlines()
+        headers = [json.loads(l) for l in lines if l.startswith(b"{")]
+        self.assertEqual(len(headers), 2)
+        self.assertEqual(headers[0]["status"], 1)
+        self.assertEqual(headers[1]["status"], 64)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

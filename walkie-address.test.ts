@@ -89,5 +89,10 @@ describe("seat cards and pins", () => {
     expect(parseSeatCard("[]")).toBeNull();
     expect(parseSeatCard("")).toBeNull();
     expect(parseSeatCard("x".repeat(20000))).toBeNull();
+    // Non-string fields and weird host/port values must be rejected
+    expect(parseSeatCard(JSON.stringify({ ...CARD, seat_id: 123 }))).toBeNull();
+    expect(endpointOk("192.0.2.10:08799")).toBe(false);
+    expect(endpointOk("-bad.host:8799")).toBe(false);
+    expect(endpointOk("host;rm:8799")).toBe(false);
   });
 });

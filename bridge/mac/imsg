@@ -853,7 +853,7 @@ def _pinned_chat_identifiers_uncached() -> list[set[str]]:
         except (OSError, plistlib.InvalidFileException, ValueError, TypeError):
             continue
         out = ordered_pins(data)
-        if out:
+        if out is not None:
             return out
         flat: list[set[str]] = []
         flatten(data, flat, set())
@@ -1521,11 +1521,11 @@ def normalize_block_id(raw: str) -> str:
     digits = "".join(c for c in s if c.isdigit())
     if not digits:
         return s.lower()
+    if s.startswith("+"):
+        return "+" + digits
     if len(digits) == 10:
         return "+1" + digits
     if len(digits) == 11 and digits.startswith("1"):
-        return "+" + digits
-    if s.startswith("+"):
         return "+" + digits
     return digits
 
@@ -1563,14 +1563,14 @@ def blocked_ids(data) -> set[str] | None:
 def blocked_list() -> set[str]:
     """Current Apple Blocked Contacts set from disk, stat-cached so `imsg serve`
     stays fast while picking up iPhone/Mac block changes on the next poll."""
-    sig_parts: list[tuple[str, int, int]] = []
+    sig_parts: list[tuple[str, int, int, int]] = []
     existing: list[str] = []
     for path in CMF_BLOCKLIST_PATHS:
         try:
             st = os.stat(path)
         except OSError:
             continue
-        sig_parts.append((path, st.st_mtime_ns, st.st_size))
+        sig_parts.append((path, st.st_ino, st.st_mtime_ns, st.st_size))
         existing.append(path)
     if not existing:
         return set()
@@ -1579,20 +1579,26 @@ def blocked_list() -> set[str]:
     if cached is not None:
         return cached
     out: set[str] = set()
+    had_error = False
     for path in existing:
         try:
             with open(path, "rb") as f:
                 ids = blocked_ids(plistlib.load(f))
         except (OSError, plistlib.InvalidFileException, ValueError, TypeError):
+            had_error = True
+            continue
+        if ids is None:
+            had_error = True
             continue
         if ids:
             out |= ids
-    _CMF_BLOCK_CACHE.clear()
-    _CMF_BLOCK_CACHE[sig] = out
+    if not had_error:
+        _CMF_BLOCK_CACHE.clear()
+        _CMF_BLOCK_CACHE[sig] = out
     return out
 
 
-def blocked_chat_predicate(con, include_blocked: bool = False) -> str:
+def blocked_chat_predicate(con, include_blocked: bool = False, *, has_handle: bool = False) -> str:
     """Boolean SQL over alias `c` (chat) hiding Apple-blocked 1:1 conversations
     and `chat.is_blackholed = 1` rows. Empty when disabled or nothing applies."""
     if con is None or include_blocked or os.environ.get("IMSG_INCLUDE_BLOCKED") == "1":
@@ -1633,24 +1639,34 @@ def blocked_chat_predicate(con, include_blocked: bool = False) -> str:
 
         con.create_function("blip_is_blocked", 2, _is_blocked)
         style_expr = "c.style" if "style" in cols else "0"
-        parts.append(f"(c.ROWID IS NULL OR blip_is_blocked(c.chat_identifier, {style_expr}) = 0)")
+        if has_handle:
+            parts.append(
+                f"blip_is_blocked(COALESCE(c.chat_identifier, h.id), "
+                f"CASE WHEN c.ROWID IS NULL THEN 0 ELSE {style_expr} END) = 0"
+            )
+        else:
+            parts.append(f"(c.ROWID IS NULL OR blip_is_blocked(c.chat_identifier, {style_expr}) = 0)")
     return " AND ".join(parts)
 
 
-def chat_filter_predicate(con, args) -> str:
+def chat_filter_predicate(con, args, *, has_handle: bool = False) -> str:
     parts = [
         filtered_chat_predicate(
             bool(getattr(args, "hide_spam", False)),
             bool(getattr(args, "hide_unknown", False)),
             _chat_has_col(con, "is_filtered"),
         ),
-        blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False))),
+        blocked_chat_predicate(
+            con,
+            bool(getattr(args, "include_blocked", False)),
+            has_handle=has_handle,
+        ),
     ]
     return " AND ".join(p for p in parts if p)
 
 
-def chat_filter_sql(con, args, *, already_where: bool) -> str:
-    pred = chat_filter_predicate(con, args)
+def chat_filter_sql(con, args, *, already_where: bool, has_handle: bool = False) -> str:
+    pred = chat_filter_predicate(con, args, has_handle=has_handle)
     if not pred:
         return ""
     return (" AND " if already_where else " WHERE ") + pred
@@ -1726,7 +1742,7 @@ def base_select(con) -> str:
 
 def cmd_recent(con, args):
     rows = con.execute(
-        base_select(con) + chat_filter_sql(con, args, already_where=False)
+        base_select(con) + chat_filter_sql(con, args, already_where=False, has_handle=True)
         + " ORDER BY m.date DESC LIMIT ?", (args.n,)
     ).fetchall()
     render(reversed(rows) if args.chrono else rows, args.json,
@@ -1758,7 +1774,7 @@ def cmd_thread(con, args):
         canon = clusters.get(args.chat, args.chat)
         ids = sorted({c for c, k in clusters.items() if k == canon} | {args.chat, canon})
         placeholders = ",".join("?" for _ in ids)
-        blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)))
+        blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)), has_handle=True)
         blk_sql = f" AND {blk}" if blk else ""
         rows = con.execute(
             base_select(con)
@@ -1770,7 +1786,7 @@ def cmd_thread(con, args):
         return
     if not args.handle:
         sys.exit("error: pass a handle, or --chat <chat_identifier>")
-    blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)))
+    blk = blocked_chat_predicate(con, bool(getattr(args, "include_blocked", False)), has_handle=True)
     blk_sql = f" AND {blk}" if blk else ""
     rows = con.execute(
         base_select(con)
@@ -1814,7 +1830,7 @@ def cmd_search(con, args):
         WHERE (m.text LIKE ?
            OR (m.attributedBody IS NOT NULL AND ({blob_or})))
         """
-        + chat_filter_sql(con, args, already_where=True)
+        + chat_filter_sql(con, args, already_where=True, has_handle=True)
         + " ORDER BY m.date DESC LIMIT ?",
         (f"%{args.query}%", *needles, args.n),
     ).fetchall()
@@ -2025,11 +2041,25 @@ def cmd_chats(con, args):
         clusters = _group_cluster_map(con)
         pin_candidates = _cluster_pin_candidates(con, clusters)
         muted = muted_conversations(con, clusters)
+        # If a conversation's newest alias was filtered out (e.g. spam/unknown
+        # filter), promote the newest surviving row in that cluster rather than
+        # dropping the surviving inbox conversation entirely.
+        surviving_ids = {r["chat_identifier"] for r in rows}
+        effective_canon: dict[str, str] = {}
+        for r in rows:
+            cid = r["chat_identifier"]
+            raw_canon = clusters.get(cid, cid)
+            if raw_canon in surviving_ids:
+                effective_canon[raw_canon] = raw_canon
+            elif raw_canon not in effective_canon:
+                effective_canon[raw_canon] = cid
+
         merged_counts: dict = {}
         pin_orders: dict[str, int] = {}
         for r in rows:
             chat_id = r["chat_identifier"]
-            canon = clusters.get(chat_id, chat_id)
+            raw_canon = clusters.get(chat_id, chat_id)
+            canon = effective_canon.get(raw_canon, raw_canon)
             merged_counts[canon] = merged_counts.get(canon, 0) + r["n"]
             order = pin_order_for(pin_ids, chat_id, r["guid"],
                                   r["group_id"], r["original_group_id"],
@@ -2044,7 +2074,8 @@ def cmd_chats(con, args):
             if chat_id in seen_ids:
                 continue
             seen_ids.add(chat_id)
-            canon = clusters.get(chat_id)
+            raw_canon = clusters.get(chat_id)
+            canon = effective_canon.get(raw_canon, raw_canon) if raw_canon else None
             if canon and canon != chat_id:
                 continue                 # an older row of a conversation listed under `canon`
             selected.append(r)
@@ -3167,15 +3198,31 @@ def cmd_serve(con, args) -> None:
             reply(64, f"serve: '{getattr(ns, 'cmd', '?')}' is not available on this channel\n".encode())
             continue
 
+        stdin_val = req.get("stdin")
+        if stdin_val is not None and not isinstance(stdin_val, str):
+            sys.stdout, sys.stderr, sys.stdin = real_out, real_err, real_in
+            reply(64, b"serve: bad request: stdin must be a string\n")
+            continue
+
         buf = io.StringIO()
-        sys.stdout = buf
-        sys.stderr = real_err          # a warning belongs in the ssh log, not the payload
-        sys.stdin = io.StringIO(req.get("stdin") or "")
         status = 0
         try:
+            sys.stdout = buf
+            sys.stderr = real_err          # a warning belongs in the ssh log, not the payload
+            sys.stdin = io.StringIO(stdin_val or "")
             ns.func(con, ns)
         except BrokenPipeError:
             raise
+        except SystemExit as e:
+            # Subcommands (empty search, bad thread args) call sys.exit();
+            # return an error frame instead of killing the persistent channel.
+            if isinstance(e.code, int):
+                status = e.code
+            else:
+                status = 1
+                if e.code is not None:
+                    buf = io.StringIO()
+                    buf.write(f"{e.code}\n")
         except Exception as e:
             # One bad row, one bad request — never the whole channel.
             buf = io.StringIO()

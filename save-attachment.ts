@@ -97,9 +97,12 @@ export function saveBytesAs(bytes: Buffer, folder: string, filename: string): st
 }
 
 function readBounded(path: string): Buffer {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const size = fstatSync(fd).size;
+    const st = fstatSync(fd);
+    if (!st.isFile() || (typeof process.getuid === "function" && st.uid !== process.getuid()))
+      throw new Error("Attachment is not a readable regular file");
+    const size = st.size;
     if (size === 0 || size > FETCH_MAX_BYTES) throw new Error("Attachment is empty or too large");
     const bytes = Buffer.alloc(size);
     let read = 0;

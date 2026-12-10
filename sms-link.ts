@@ -42,11 +42,13 @@ function recipientPart(scheme: string, rest: string): string | null {
   // Apple's form: sms:/open?addresses=+15551234567,+15557654321&body=…
   const open = /^\/?open\?(.*)$/i.exec(rest);
   if (open) {
+    const found: string[] = [];
     for (const pair of open[1]!.split("&")) {
       const eq = pair.indexOf("=");
-      if (eq > 0 && pair.slice(0, eq).toLowerCase() === "addresses") return pair.slice(eq + 1);
+      if (eq > 0 && pair.slice(0, eq).toLowerCase() === "addresses") found.push(pair.slice(eq + 1));
     }
-    return "";
+    if (found.length > 1) return null;
+    return found[0] ?? "";
   }
   // SMSTO:<number>:<message>, the QR-code form.
   if (scheme === "smsto") rest = rest.split(":")[0]!;
@@ -85,7 +87,10 @@ export function parseSmsLink(url: unknown, cc: string = defaultCountryCode()): S
   // A national number: the same rule as a number typed into New Conversation,
   // which returns "" rather than guess at an ambiguous one.
   const handle = normalizeHandle(one, cc);
-  return handle.startsWith("+") ? { ok: true, handle, digits: handle.slice(1) } : refuse("not-a-number");
+  const normDigits = handle.startsWith("+") ? handle.slice(1) : "";
+  return normDigits.length >= 7 && normDigits.length <= 15
+    ? { ok: true, handle, digits: normDigits }
+    : refuse("not-a-number");
 }
 
 export type Runner = (cmd: string, args: string[]) => { status: number | null; stdout?: string | Buffer | null; error?: unknown };

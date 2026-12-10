@@ -64,16 +64,18 @@ export async function readCityRequest(input: AsyncIterable<Uint8Array | string>)
 }
 
 if (import.meta.main) {
-  const timer = setTimeout(() => {
-    process.stdout.write('{"ok":false,"chat":"","city":null}\n'); process.exit(1);
-  }, 3000);
-  try {
-    const request = await readCityRequest(process.stdin);
-    clearTimeout(timer);
-    process.stdout.write(JSON.stringify(loadCity(request)) + "\n");
-  } catch {
-    clearTimeout(timer);
-    process.stdout.write('{"ok":false,"chat":"","city":null}\n');
-    process.exitCode = 1;
-  }
+  (async () => {
+    const timer = setTimeout(() => {
+      process.stdout.write('{"ok":false,"chat":"","city":null}\n'); process.exit(1);
+    }, 3000);
+    try {
+      const request = await readCityRequest(process.stdin);
+      clearTimeout(timer);
+      process.stdout.write(JSON.stringify(loadCity(request)) + "\n");
+    } catch {
+      clearTimeout(timer);
+      process.stdout.write('{"ok":false,"chat":"","city":null}\n');
+      process.exitCode = 1;
+    }
+  })();
 }

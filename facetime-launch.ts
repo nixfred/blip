@@ -117,11 +117,11 @@ async function readFirstLine(limit = 8192): Promise<{ first: string; rest: Async
 
 /** Focus the Blip FaceTime Chromium window on Hyprland (Omarchy sets
  *  focus_on_activate=false so newly spawned windows can open unfocused). */
-function focusFaceTimeWindow(): void {
+function focusFaceTimeWindow(maxAttempts = 20): Promise<void> {
   const hyprctl = Bun.which("hyprctl");
-  if (!hyprctl) return;
-  (async () => {
-    for (let i = 0; i < 20; i++) {
+  if (!hyprctl) return Promise.resolve();
+  return (async () => {
+    for (let i = 0; i < maxAttempts; i++) {
       await Bun.sleep(250);
       try {
         const p = Bun.spawn([hyprctl, "clients", "-j"], { stdout: "pipe", stderr: "ignore" });
@@ -131,10 +131,10 @@ function focusFaceTimeWindow(): void {
         const hit = clients.find((c) => {
           const cls = `${c.class || ""} ${c.initialClass || ""}`.toLowerCase();
           const title = String(c.title || "").toLowerCase();
-          return cls.includes("blip-facetime") || (cls.includes("facetime.apple.com") || title === "facetime");
+          return cls.includes("blip-facetime") || cls.includes("facetime.apple.com") || title === "facetime";
         });
-        if (hit?.address) {
-          const f = Bun.spawn([hyprctl, "dispatch", `hl.dsp.focus({ window = "${hit.address}" })`], {
+        if (hit?.address && /^0x[0-9a-fA-F]+$/.test(hit.address)) {
+          const f = Bun.spawn([hyprctl, "dispatch", "focuswindow", `address:${hit.address}`], {
             stdout: "ignore",
             stderr: "ignore",
           });
@@ -157,8 +157,7 @@ async function openOnly(): Promise<number> {
   const args = browserArgs(browser, url, prof);
   const child = Bun.spawn([browser, ...args], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   child.unref();
-  focusFaceTimeWindow();
-  await Bun.sleep(300);
+  await Promise.race([focusFaceTimeWindow(16), Bun.sleep(4500)]);
   return 0;
 }
 
@@ -175,7 +174,7 @@ function validateTargetArgs(args: unknown): string[] {
   }
   const out = args.map((x) => String(x));
   if (out[0] !== "--to" && out[0] !== "--chat-id") fail("targetArgs must start with --to or --chat-id", 64);
-  if (!out[1] || /[\r\n\x00]/.test(out[1])) fail("invalid recipient target", 64);
+  if (!out[1] || out[1].startsWith("-") || /[\r\n\x00]/.test(out[1])) fail("invalid recipient target", 64);
   if (out.length === 4 && (out[2] !== "--service" || !/^(iMessage|SMS|RCS)$/i.test(out[3]))) {
     fail("invalid --service argument", 64);
   }
@@ -193,18 +192,83 @@ async function runStart(): Promise<number> {
   }
   const chat = String(req?.chat || "").trim();
   const binDir = String(req?.binDir || "").trim();
-  if (!chat || !binDir || !binDir.startsWith("/")) fail("missing chat or absolute binDir", 64);
+  if (!chat || !binDir || !/^\/[A-Za-z0-9._\/-]+$/.test(binDir) || /(^|\/)\.\.(\/|$)/.test(binDir)) {
+    fail("missing chat or valid absolute binDir", 64);
+  }
   const targetArgs = validateTargetArgs(req.targetArgs);
+
+  let ending = false;
+  let createProc: ReturnType<typeof Bun.spawn> | null = null;
+  let browserProc: ReturnType<typeof Bun.spawn> | null = null;
+  let hostProc: ReturnType<typeof Bun.spawn> | null = null;
+  let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const stopAll = async (killBrowser: boolean) => {
+    if (ending) return;
+    ending = true;
+    emit({ event: "ending" });
+    if (createProc) {
+      try { createProc.kill(); } catch {}
+    }
+    if (hostProc) {
+      try {
+        hostProc.stdin?.write(JSON.stringify({ cmd: "leave" }) + "\n");
+        hostProc.stdin?.end();
+      } catch {
+        // already closed
+      }
+      if (!killTimer) {
+        const hp = hostProc;
+        killTimer = setTimeout(() => {
+          try { hp.kill("SIGTERM"); } catch {}
+          setTimeout(() => { try { hp.kill("SIGKILL"); } catch {} }, 3000);
+        }, 10000);
+      }
+    }
+    if (killBrowser && browserProc) {
+      try {
+        browserProc.kill();
+      } catch {
+        // already exited
+      }
+    }
+  };
+
+  process.on("SIGTERM", () => { void stopAll(true); });
+  process.on("SIGINT", () => { void stopAll(true); });
+  process.on("SIGHUP", () => { void stopAll(true); });
+
+  // Watch parent stdin immediately for explicit "leave" OR parent death (EOF).
+  const controlTask = (async () => {
+    try {
+      for await (const line of rest) {
+        const trimmed = line.trim().toLowerCase();
+        if (trimmed === "leave" || trimmed === "stop" || trimmed.includes('"leave"')) {
+          await stopAll(true);
+          return;
+        }
+      }
+      // Parent closed stdin (shell/widget exited): clean up host + browser.
+      await stopAll(true);
+    } catch {
+      await stopAll(true);
+    }
+  })();
 
   // 1. Create the official FaceTime link on the Mac.
   emit({ event: "creating" });
   const createCmd = bridgeArgv(chat, "imsg-facetime", binDir).concat(["create", "--yes"]);
-  const createProc = Bun.spawn(createCmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  createProc = Bun.spawn(createCmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [createOut, createErr, createCode] = await Promise.all([
     new Response(createProc.stdout).text(),
     new Response(createProc.stderr).text(),
     createProc.exited,
   ]);
+  createProc = null;
+  if (ending) {
+    emit({ event: "ended" });
+    return 0;
+  }
   if (createCode !== 0) {
     if (createErr.trim()) process.stderr.write(createErr);
     return createCode;
@@ -218,6 +282,10 @@ async function runStart(): Promise<number> {
   }
   if (!isFaceTimeUrl(url)) {
     fail("Mac did not return a valid FaceTime link", 75);
+  }
+  if (ending) {
+    emit({ event: "ended" });
+    return 0;
   }
 
   // 2. Send the FaceTime link into the active conversation via imsg-send (--text-stdin).
@@ -238,6 +306,10 @@ async function runStart(): Promise<number> {
     else process.stderr.write(`imsg-send: could not send FaceTime link (exit ${sendCode})\n`);
     return sendCode;
   }
+  if (ending) {
+    emit({ event: "ended" });
+    return 0;
+  }
 
   // 3. Open the standalone Chromium/Brave --app window on Linux.
   emit({ event: "opening" });
@@ -245,24 +317,24 @@ async function runStart(): Promise<number> {
   const prof = profileDir();
   if (browser !== "xdg-open") mkdirSync(prof, { recursive: true, mode: 0o700 });
   const bArgs = browserArgs(browser, url, prof);
-  const browserProc = Bun.spawn([browser, ...bArgs], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
-  focusFaceTimeWindow();
+  const browserStartedAt = Date.now();
+  browserProc = Bun.spawn([browser, ...bArgs], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  void focusFaceTimeWindow();
 
   // 4. Start the silent Mac host (cam off, mic muted, auto-approve Linux guest,
   //    anchor the room until this Linux call window closes or Blip asks to end).
   emit({ event: "hosting" });
   const hostCmd = bridgeArgv(chat, "imsg-facetime", binDir).concat(["host", "--url-stdin", "--yes"]);
-  const hostProc = Bun.spawn(hostCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
+  hostProc = Bun.spawn(hostCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
   hostProc.stdin.write(JSON.stringify({ url, approveLimit: 1, approveSeconds: 90 }) + "\n");
   hostProc.stdin.flush();
 
-  let ending = false;
   let hostErrText = "";
 
   const hostStdoutTask = (async () => {
     const decoder = new TextDecoder();
     let buf = "";
-    for await (const chunk of hostProc.stdout) {
+    for await (const chunk of hostProc!.stdout as ReadableStream<Uint8Array>) {
       buf += decoder.decode(chunk, { stream: true });
       let nl = buf.indexOf("\n");
       while (nl >= 0) {
@@ -282,53 +354,31 @@ async function runStart(): Promise<number> {
   })();
 
   const hostStderrTask = (async () => {
-    hostErrText = await new Response(hostProc.stderr).text();
+    hostErrText = await new Response(hostProc!.stderr as ReadableStream<Uint8Array>).text();
   })();
 
-  const stopAll = async (killBrowser: boolean) => {
-    if (ending) return;
-    ending = true;
-    emit({ event: "ending" });
+  if (ending) {
     try {
       hostProc.stdin.write(JSON.stringify({ cmd: "leave" }) + "\n");
       hostProc.stdin.end();
-    } catch {
-      // already closed
-    }
-    if (killBrowser) {
-      try {
-        browserProc.kill();
-      } catch {
-        // already exited
-      }
-    }
-  };
-
-  process.on("SIGTERM", () => { void stopAll(true); });
-  process.on("SIGINT", () => { void stopAll(true); });
-  process.on("SIGHUP", () => { void stopAll(true); });
-
-  // Watch parent stdin for explicit "leave" command from Blip's End button.
-  const controlTask = (async () => {
-    try {
-      for await (const line of rest) {
-        const trimmed = line.trim().toLowerCase();
-        if (trimmed === "leave" || trimmed === "stop" || trimmed.includes('"leave"')) {
-          await stopAll(true);
-          return;
-        }
-      }
-    } catch {
-      // parent closed stdin
-    }
-  })();
+    } catch {}
+  }
 
   // Wait for EITHER the dedicated Linux call window to close OR the Mac host to exit.
-  // With xdg-open (no Chromium-family browser installed) the launcher exits immediately,
-  // so stay anchored until the user clicks End FaceTime in Blip or the Mac exits.
+  // If Chromium hands off to an already-running browser instance it exits 0 in <2 s;
+  // treat that fast hand-off as untracked so we don't immediately tear down the call.
   const trackedBrowser = browser !== "xdg-open";
+  const browserClosed = trackedBrowser
+    ? browserProc.exited.then((code) => {
+        if (code === 0 && Date.now() - browserStartedAt < 2000) {
+          return new Promise<never>(() => {}); // fast hand-off to existing Chromium profile
+        }
+        return "browser" as const;
+      })
+    : new Promise<never>(() => {});
+
   const firstDone = await Promise.race([
-    ...(trackedBrowser ? [browserProc.exited.then(() => "browser" as const)] : []),
+    browserClosed,
     hostProc.exited.then((code) => ({ who: "host" as const, code })),
   ]);
 
@@ -340,16 +390,20 @@ async function runStart(): Promise<number> {
       Bun.sleep(10000).then(() => -1),
     ]);
     if (hostDone === -1) {
-      try { hostProc.kill(); } catch {}
+      try { hostProc.kill("SIGTERM"); } catch {}
+      await Promise.race([hostProc.exited, Bun.sleep(3000)]);
+      try { hostProc.kill("SIGKILL"); } catch {}
     }
+    if (killTimer) clearTimeout(killTimer);
     await Promise.allSettled([hostStdoutTask, hostStderrTask]);
     emit({ event: "ended" });
     return 0;
   }
 
   // Mac host exited first (either an error or FaceTime closed on the Mac).
+  if (killTimer) clearTimeout(killTimer);
   await Promise.allSettled([hostStdoutTask, hostStderrTask]);
-  if (firstDone.code !== 0) {
+  if (firstDone.code !== 0 && !ending) {
     try { browserProc.kill(); } catch {}
     if (hostErrText.trim()) process.stderr.write(hostErrText);
     return firstDone.code;
@@ -360,12 +414,14 @@ async function runStart(): Promise<number> {
 }
 
 if (import.meta.main) {
-  const mode = process.argv[2];
-  if (mode === "--open-stdin") {
-    process.exit(await openOnly());
-  } else if (mode === "--start") {
-    process.exit(await runStart());
-  } else {
-    fail("usage: facetime-launch.ts --open-stdin | --start", 64);
-  }
+  (async () => {
+    const mode = process.argv[2];
+    if (mode === "--open-stdin") {
+      process.exit(await openOnly());
+    } else if (mode === "--start") {
+      process.exit(await runStart());
+    } else {
+      fail("usage: facetime-launch.ts --open-stdin | --start", 64);
+    }
+  })();
 }

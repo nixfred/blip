@@ -50,16 +50,33 @@ ShellRoot {
     property var avatarCache: ({})
     property string binDir: Quickshell.env("HOME") + "/bin"
     property string readPush: "off"
+    property int macUnread: 0
     property bool tapbacks: false
+    property var replyPending: []
+    property var toastAllowlist: []
+    property var typingState: ({})
+    property var blockedList: []
+    property bool blocklistBusy: false
+    property string blocklistError: ""
     property int readActions: 0
     signal tapbackExited(string chat, bool ok)
+    signal replyExited(var job, int code, string reason)
+    signal facetimeUpdated(string chat, string phase, bool ok)
+    signal unsendExited(string chat, int code, string reason)
+    signal conversationBlocked(string chat)
     function refresh() {}
     function markAllRead() { readActions++ }
     function markThreadRead() { readActions++ }
     function markThreadUnread() { readActions++ }
     function conversationAct() {}
+    function blockConversation() { return true }
+    function unblockConversation() { return true }
     function showApp() {}
     function takeTapbackFailure() { return "" }
+    function takeFaceTimeFailure() { return "" }
+    function reconcileReplies() {}
+    function reloadToastAllowlist() {}
+    function openFaceTimeLink() { return false }
   }
   FloatingWindow {
     visible: false

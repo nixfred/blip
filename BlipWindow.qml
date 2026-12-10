@@ -179,18 +179,27 @@ FloatingWindow {
   Process {
     id: prepareRestore
     command: ["bun", win.restoreScript, "prepare", win.savedWorkspace]
+    property bool sawExit: false
     stdout: StdioCollector {
       onStreamFinished: {
         try { win.restorationTitle = JSON.parse(text).title || "" } catch (e) { }
       }
     }
-    onExited: (code, status) => {
+    function finishRestore(code) {
+      if (win.restoreReady) return
       win.restoreReady = true
       win.restoring = false
       // Failure leaves the window closed rather than stealing the workspace.
       // An explicit launch can still open it normally.
       if (code === 0 || win.explicitShow) win.visible = true
       if (win.hostWidget && win.visible) win.hostWidget.refresh(true, false)
+    }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!prepareRestore.sawExit && !prepareRestore.running && !win.restoreReady) prepareRestore.finishRestore(-1)
+    })
+    onExited: (code, status) => {
+      prepareRestore.sawExit = true
+      Qt.callLater(function() { prepareRestore.finishRestore(code) })
     }
   }
   FileView {
@@ -215,7 +224,7 @@ FloatingWindow {
       // base-size is too small for a larger one and falls back to the default.
       if (d && d.width >= win.minimumSize.width && d.height >= win.minimumSize.height) { implicitWidth = d.width; implicitHeight = d.height }
       if (d && typeof d.workspace === "string") savedWorkspace = d.workspace
-      if (d && d.visible === true) { prepareRestore.running = true; return }
+      if (d && d.visible === true) { prepareRestore.sawExit = false; prepareRestore.running = true; return }
     } catch (e) { /* first run */ }
     Qt.callLater(function() { win.restoring = false; win.restoreReady = true; if (win.explicitShow) win.visible = true })
   }

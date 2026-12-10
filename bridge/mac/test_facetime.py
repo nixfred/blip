@@ -328,6 +328,42 @@ class LockAndCLITests(unittest.TestCase):
         self.assertIn('sibling("imsg-read")', src)
         self.assertIn('sibling("imsg-react")', src)
 
+    def test_create_link_waits_for_new_url_when_clipboard_already_has_stale_link(self):
+        stale = "https://facetime.apple.com/join#v=1&p=stale&k=1111"
+        fresh = "https://facetime.apple.com/join#v=1&p=fresh&k=2222"
+        clips = iter([stale.encode(), stale.encode(), fresh.encode()])
+        restored = []
+        ax = FakeAX([node("AXWindow", children=[
+            node("AXButton", ident="CreateLinkButton"),
+            node("AXPopover", ident="ShareSheet.Popover", children=[
+                node("AXButton", desc="Copy Link"),
+            ]),
+        ])])
+        res = ft.create_link(
+            FakeUI(), FakeRX(),
+            ax_factory=lambda _pid: ax,
+            pause=lambda _s: None,
+            read_clip=lambda: next(clips),
+            write_clip=lambda b: restored.append(b),
+            ensure_app=lambda: 123,
+            dismiss=lambda: None,
+        )
+        self.assertEqual(res["url"], fresh)
+        self.assertEqual(restored, [stale.encode()])
+
+    def test_unbuffered_line_reader_handles_burst_without_losing_second_line(self):
+        r_fd, w_fd = os.pipe()
+        try:
+            payload = (json.dumps({"url": SAMPLE_URL}) + "\n" + json.dumps({"cmd": "leave"}) + "\n").encode()
+            os.write(w_fd, payload)
+            reader = ft._UnbufferedLineReader(r_fd)
+            req = ft.read_host_request(reader)
+            self.assertEqual(req["url"], SAMPLE_URL)
+            self.assertEqual(ft._stdin_command(reader, 0.05), "leave")
+        finally:
+            os.close(r_fd)
+            os.close(w_fd)
+
 
 if __name__ == "__main__":
     unittest.main()

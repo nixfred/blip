@@ -150,7 +150,7 @@ describe("the bar opens an sms: link only when asked to, and only a conversation
 
   test("the IPC is one call into a function that checks sms_links first", () => {
     expect(widget).toContain("function smslink(number: string): string { return root.openSmsLink(number) }");
-    expect(widget).toContain("root.smsLinks = /^\\s*sms_links\\s*=\\s*on\\s*$/mi.test(t)");
+    expect(widget).toContain('root.smsLinks = TapbackActions.confOn(t, "sms_links")');
     expect(widget).toContain("root.smsLinks = false;");   // an unreadable bridge.conf turns it off
     const lines = fn.split("\n").filter(l => /^\s+(if|var|for|return|panelLoader)/.test(l));
     expect(lines[0]).toContain("if (!root.smsLinks) return root.smsLinksOff");
@@ -169,7 +169,8 @@ describe("the bar opens an sms: link only when asked to, and only a conversation
 
   test("blip-setup registers the handler only with sms_links=on, and removes it otherwise", () => {
     const step = setup.slice(setup.indexOf("# 3b. sms: links"), setup.indexOf("blip_key_from() {"));
-    expect(step).toContain("sms_links[[:space:]]*=[[:space:]]*on[[:space:]]*$' \"$conf\"");
+    expect(step).toContain('$1=="sms_links"{v=tolower($2)} END{print v}');
+    expect(step).toContain('[[ "$sms_links_val" =~ ^(on|yes|true|1)$ ]]');
     expect(step).toContain('echo "Exec=bun $plugin_dir/sms-link.ts %u"');
     expect(step).toContain('echo "MimeType=x-scheme-handler/sms;x-scheme-handler/smsto;"');
     // The path lands in an Exec= line: only a plain absolute path may.

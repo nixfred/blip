@@ -132,6 +132,7 @@ function perform(request) {
   // raw per-account databases can retain inactive cache rows.
   ObjC.import("AddressBook");
   const book = $.ABAddressBook.sharedAddressBook;
+  if (!ObjC.unwrap(book)) throw new Error("Contacts access is not available");
   if (request.operation === "details") {
     const person = book.recordForUniqueId($(request.personUids[0]));
     if (!ObjC.unwrap(person)) throw new Error("This contact card is no longer available");

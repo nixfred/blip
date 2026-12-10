@@ -551,7 +551,7 @@ console.log('PASS');
         reader = FakeAX()
         runner = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=b"123\n"))
         self.assertEqual(city.read_rows(enabled=True, reader_factory=lambda: reader, runner=runner), [row()])
-        self.assertEqual(runner.call_args.args[0], ["/usr/bin/pgrep", "-x", "FindMy"])
+        self.assertEqual(runner.call_args.args[0], ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FindMy"])
         self.assertEqual(runner.call_count, 1)
 
     def test_new_launch_is_explicitly_background_only(self):
@@ -660,28 +660,28 @@ class QuitAfterLaunchTests(unittest.TestCase):
     """NixNet 2026-11-16: Find My must not be left open by a shared-city read."""
 
     def _run(self, running_before):
-        calls = []
+        killed = []
         state = {"running": running_before}
 
         def fake(cmd, **kwargs):
-            calls.append(cmd[0])
             if cmd[0] == "/usr/bin/pgrep":
-                return SimpleNamespace(returncode=0 if state["running"] else 1, stdout="")
-            return SimpleNamespace(returncode=0, stdout="")
+                return SimpleNamespace(returncode=0 if state["running"] else 1, stdout=b"4321\n" if state["running"] else b"")
+            return SimpleNamespace(returncode=0, stdout=b"")
 
         def reader(enabled):
             state["running"] = True
             return []
 
-        with mock.patch.object(city.subprocess, "run", side_effect=fake):
+        with mock.patch.object(city.subprocess, "run", side_effect=fake), \
+             mock.patch.object(city.os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))):
             city.shared_city("+15555550100", None, enabled=True, row_reader=reader)
-        return calls
+        return killed
 
     def test_quits_find_my_it_launched(self):
-        self.assertIn("/usr/bin/osascript", self._run(running_before=False))
+        self.assertEqual(self._run(running_before=False), [(4321, city.signal.SIGTERM)])
 
     def test_leaves_find_my_the_user_had_open(self):
-        self.assertNotIn("/usr/bin/osascript", self._run(running_before=True))
+        self.assertEqual(self._run(running_before=True), [])
 
     def test_disabled_never_touches_find_my(self):
         with mock.patch.object(city.subprocess, "run") as run:

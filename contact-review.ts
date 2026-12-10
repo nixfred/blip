@@ -483,8 +483,16 @@ export function resolveOnMac(
     throw new Error("Contacts returned too much data");
   let response: unknown;
   try { response = JSON.parse(stdout); }
-  catch { throw new Error("Contacts returned invalid JSON"); }
-  if (result.status !== 0) throw new Error("Contacts bridge failed");
+  catch {
+    if (result.status !== 0) throw new Error("Contacts bridge failed");
+    throw new Error("Contacts returned invalid JSON");
+  }
+  if (result.status !== 0) {
+    const errMsg = response && typeof response === "object" && !Array.isArray(response)
+      ? (response as Record<string, unknown>).error
+      : undefined;
+    throw new Error(safeError(errMsg || "Contacts bridge failed"));
+  }
   if (operation === "candidates") {
     const candidates = normalizeBridgeCandidates(response, normalizedHandle);
     return { handle: normalizedHandle, candidates };
@@ -577,9 +585,13 @@ export function conversationPeople(value: unknown): ReviewPerson[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   const conversation = value as Record<string, unknown>;
   let direct = false;
-  try { normalizeHandle(conversation.chat); direct = true; } catch { /* group */ }
+  let cleanedChat: unknown = conversation.chat;
+  if (typeof conversation.chat === "string") {
+    cleanedChat = conversation.chat.trim().replace(/\(filtered\)$/i, "").trim();
+  }
+  try { normalizeHandle(cleanedChat); direct = true; } catch { /* group */ }
   const source = direct
-    ? [{ handle: conversation.chat, name: conversation.name }]
+    ? [{ handle: cleanedChat, name: conversation.name }]
     : (Array.isArray(conversation.participants) ? conversation.participants.slice(0, 64) : []);
   const seen = new Set<string>();
   const people: ReviewPerson[] = [];

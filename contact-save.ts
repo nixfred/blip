@@ -79,17 +79,19 @@ export function saveContact(value: any, runner = spawnSync) {
   return {ok:true,name:previewContact(draft).name};
 }
 if (import.meta.main) {
-  const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
-  try {
-    const value=JSON.parse(await readStdinBounded(process.stdin as any,MAX_CONTACT_SAVE_BYTES));
-    clearTimeout(timer);
-    const mode=process.argv[2];
-    const result=mode==='prepare' ? {ok:true,draft:prepareContact(value)} : mode==='preview' ? previewContact(value)
-      : mode==='save' ? saveContact(value) : (()=>{throw new Error('Invalid contact operation');})();
-    process.stdout.write(JSON.stringify(result)+'\n');
-  } catch (error) {
-    clearTimeout(timer);
-    process.stdout.write(JSON.stringify({ok:false,error:error instanceof Error ? error.message : 'Contact request failed'})+'\n');
-    process.exitCode=1;
-  }
+  (async () => {
+    const timer=setTimeout(()=>{process.stdout.write('{"ok":false,"error":"Contact request timed out"}\n');process.exit(1);},5000);
+    try {
+      const value=JSON.parse(await readStdinBounded(process.stdin as any,MAX_CONTACT_SAVE_BYTES));
+      clearTimeout(timer);
+      const mode=process.argv[2];
+      const result=mode==='prepare' ? {ok:true,draft:prepareContact(value)} : mode==='preview' ? previewContact(value)
+        : mode==='save' ? saveContact(value) : (()=>{throw new Error('Invalid contact operation');})();
+      process.stdout.write(JSON.stringify(result)+'\n');
+    } catch (error) {
+      clearTimeout(timer);
+      process.stdout.write(JSON.stringify({ok:false,error:error instanceof Error ? error.message : 'Contact request failed'})+'\n');
+      process.exitCode=1;
+    }
+  })();
 }

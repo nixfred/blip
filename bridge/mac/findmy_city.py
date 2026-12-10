@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -388,11 +389,12 @@ def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subpr
     reader = reader_factory()
     if not reader.ax.AXIsProcessTrusted():
         return []
-    result = runner(["/usr/bin/pgrep", "-x", "FindMy"], capture_output=True, timeout=1)
+    pgrep_cmd = ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FindMy"]
+    result = runner(pgrep_cmd, capture_output=True, timeout=1)
     if result.returncode != 0:
         runner(["/usr/bin/open", "-g", "-a", "FindMy"], stdout=subprocess.DEVNULL,
                stderr=subprocess.DEVNULL, timeout=1)
-        result = runner(["/usr/bin/pgrep", "-x", "FindMy"], capture_output=True, timeout=1)
+        result = runner(pgrep_cmd, capture_output=True, timeout=1)
     raw = result.stdout.decode("ascii") if isinstance(result.stdout, bytes) else result.stdout
     if (result.returncode != 0 or not raw or len(raw) > 32
             or not re.fullmatch(r"[0-9]{1,10}\s*", raw)
@@ -560,9 +562,31 @@ def unavailable_reason(target: object, now: datetime) -> str:
     return "unsupported-location"
 
 
+def _findmy_pid() -> int | None:
+    try:
+        res = subprocess.run(
+            ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FindMy"],
+            capture_output=True, timeout=1,
+        )
+        if res.returncode != 0:
+            return None
+        raw = res.stdout.decode("ascii", "replace") if isinstance(res.stdout, bytes) else str(res.stdout or "")
+        toks = raw.split()
+        if len(toks) == 1 and toks[0].isdigit():
+            pid = int(toks[0])
+            if 0 < pid < 2 ** 31:
+                return pid
+        return None
+    except Exception:
+        return None
+
+
 def _findmy_running() -> bool:
     try:
-        return subprocess.run(["/usr/bin/pgrep", "-x", "FindMy"], capture_output=True, timeout=1).returncode == 0
+        return subprocess.run(
+            ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FindMy"],
+            capture_output=True, timeout=1,
+        ).returncode == 0
     except Exception:
         return True
 
@@ -575,12 +599,13 @@ def shared_city(handle: object, contacts, *, enabled: bool, row_reader=read_rows
         return _shared_city_impl(handle, contacts, enabled=enabled, row_reader=row_reader,
                                  card_loader=card_loader, refresher=refresher, now=now)
     finally:
-        if not was_running and _findmy_running():
-            try:
-                subprocess.run(["/usr/bin/osascript", "-e", 'tell application id "com.apple.findmy" to quit'],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-            except Exception:
-                pass
+        if not was_running:
+            pid = _findmy_pid()
+            if pid is not None:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
 
 
 def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=read_rows,

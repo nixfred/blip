@@ -36,7 +36,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "handleTextKey",
+FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "isGroupId", "markUnread",
              "toggleRead", "markContextRead", "isDmChat",
@@ -129,14 +129,14 @@ def harness(source, window):
         function catchPagingKey(key) { return false }
         function markAllRead() { allReads++ }
         QtObject { id: searchWatch; property string lastQ: "" }
-        QtObject { id: contactReview; property bool opened: false; function back() {} }
+        QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
-        QtObject { id: contactMenu; property bool visible: false }
+        QtObject { id: contactMenu; property bool visible: false; function close() {} }
         property var blockConfirmTarget: null
         property bool blockedDrawerOpen: false
-        function closeBlockConfirm() { blockConfirmTarget = null }
-        function closeBlockedDrawer() { blockedDrawerOpen = false }
+        function closeBlockConfirm() { blockConfirmTarget = null; focusDefault() }
+        function closeBlockedDrawer() { blockedDrawerOpen = false; focusDefault() }
         property var acts: []
         // as BarWidget does at once, before the Mac answers: the row's count follows the gesture
         function setUnread(chat, n) {

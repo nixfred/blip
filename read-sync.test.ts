@@ -830,4 +830,18 @@ describe("settleReadAction", () => {
     expect(parseReadAction({ ...a, alive: true })!.alive).toBeUndefined(); // never trusted from disk
     expect(parseReadAction({ ...a, done: { ok: true, error: "x\u0007y", at: 1 } })!.done!.error).toBe("x y");
   });
+
+  test("push_read=all preserves Mark as Unread on subsequent polls until read", () => {
+    const f = fixture(0);
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=all\n");
+    f.run(); // adopt watermark/readMark >= old
+    expect(f.run("--mark-unread", chat).unread).toBe(1);
+    // Mac applies --unread: remoteReads now shows unread=1 at timestamp <= readMark
+    f.put("remote.json", snapshot(1, old));
+    expect(f.run().unread).toBe(1);
+    expect(f.run().unread).toBe(1);
+    // Once read on the Mac (remoteReads unread=0), unreadSince retires cleanly
+    f.put("remote.json", snapshot(0, old));
+    expect(f.run().unread).toBe(0);
+  });
 });

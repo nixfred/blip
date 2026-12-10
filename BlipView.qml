@@ -36,9 +36,10 @@ FocusScope {
     pins: root.pinnedThreads
     active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""
     onChosen: function(thread) {
+      if (root.blockConfirmTarget !== null || root.blockedDrawerOpen) return
       if (root.newMode) root.exitNew()
       if (root.searching) root.exitSearch()
-      if (root.inThread && String(root.active.chat) === String(thread.chat)) root.focusDefault()
+      if (root.inThread && !root.peeking && String(root.active.chat) === String(thread.chat)) root.focusDefault()
       else root.openThread(thread)
     }
   }
@@ -232,17 +233,34 @@ FocusScope {
   }
   function confirmBlock() {
     var t = blockConfirmTarget
-    blockConfirmTarget = null
-    if (!t || !hostWidget) { focusDefault(); return }
+    if (!t || !hostWidget || hostWidget.blocklistBusy) {
+      if (!t || !hostWidget) { blockConfirmTarget = null; focusDefault() }
+      return
+    }
     var c = String(t.chat || "")
     var h = String(t.handle || "")
     var a = Array.isArray(t.aliases) ? t.aliases : []
+    var started = typeof hostWidget.blockConversation === "function" ? hostWidget.blockConversation(c, h, a) : false
+    if (!started) return
+    blockConfirmTarget = null
     if (active && String(active.chat || "") === c) {
+      root.stopAudio()
+      clearAttachments()
       clearThread()
       if (!splitView) cursor = -1
     }
-    hostWidget.blockConversation(c, h, a)
+    if (cursor >= threads.length) cursor = threads.length - 1
+    if (splitView && !inThread && cursor >= 0) peekTimer.restart()
     focusDefault()
+  }
+  function dismissTransients() {
+    blockConfirmTarget = null
+    blockedDrawerOpen = false
+    closeShare()
+    contactReview.selectedCard = null
+    contactReview.savingHandle = ""
+    contactMenu.close()
+    messageMenu.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -579,16 +597,16 @@ FocusScope {
   onThreadsChanged: {
     // the cursor an open landed stays on its conversation as the list fills in
     settleLanding()
-    // LIST view: a rebuilt Repeater collapses contentHeight for a frame and
-    // StopAtBounds clamps contentY to 0 — the reader's place in a long list
-    // was lost on every genuine refresh. Restore it once layout settles.
-    if (!inThread && surfaceOpen) {
+    // LIST view (including splitView sidebar): a rebuilt Repeater collapses
+    // contentHeight for a frame and StopAtBounds clamps contentY to 0.
+    // Restore it once layout settles without skipping the open-thread check below.
+    if (listShowing && surfaceOpen) {
       var y = threadFlick.contentY
       if (y > 0) Qt.callLater(function() {
-        if (!root.inThread)
-          threadFlick.contentY = Math.max(0, Math.min(y, threadFlick.contentHeight - threadFlick.height))
+        if (root.listShowing)
+          threadFlick.contentY = Math.max(0, Math.min(y, Math.max(0, threadFlick.contentHeight - threadFlick.height)))
       })
-      return
+      if (!inThread) return
     }
     // `opened` too, not just inThread: a CLOSED panel still holds `active`,
     // and reloading a hidden thread marks it read without it ever being
@@ -741,6 +759,17 @@ FocusScope {
    *  opens on the conversation it was hidden on. */
   function resume() {
     contactReview.opened = false
+    dismissTransients()
+    // If the hidden conversation was blocked while the surface was closed, drop it.
+    if (active) {
+      var ac = String(active.chat || "")
+      var ah = String(active.handle || "")
+      if (blockedList.indexOf(ac) >= 0 || (ah !== "" && blockedList.indexOf(ah) >= 0)) {
+        clearThread()
+        if (hostWidget) hostWidget.refresh(true, false)
+        return
+      }
+    }
     // the whole list, as any open asks for: Esc goes back to it
     if (hostWidget) hostWidget.refresh(true, false)
     var chat = String(active.chat)
@@ -854,6 +883,10 @@ FocusScope {
     // by itself) otherwise floats over this one, offering a QR for a link that
     // is no longer on screen. Found by driving the live panel, 2026-09-07.
     closeShare()
+    blockConfirmTarget = null
+    blockedDrawerOpen = false
+    contactMenu.close()
+    messageMenu.close()
     // Enter on the row already peeked commits it (the compose field's focus
     // handler marks it read) without reloading what is on screen — unless the
     // peeked load failed, in which case reload it.
@@ -905,7 +938,7 @@ FocusScope {
     // a tapback that failed while you were elsewhere, or with Blip closed, is said where it was sent
     var failed = hostWidget ? hostWidget.takeTapbackFailure(String(t.chat)) : ""
     if (failed !== "") note = failed
-    var ftFailed = hostWidget ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
+    var ftFailed = hostWidget && typeof hostWidget.takeFaceTimeFailure === "function" ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
     if (ftFailed !== "" && note === "") note = ftFailed
     loading = true
     composeField.text = drafts[String(t.chat)] || ""   // this conversation's unsent text
@@ -935,6 +968,7 @@ FocusScope {
                           "--date-format", root.dateFormat,
                           "--date-format-with-year", root.dateFormatWithYear]
                          .concat(pending.length ? ["--pending-stdin"] : [])
+    threadProc.sawExit = false
     if (pending.length) {
       // In-flight sends ride stdin (message text never in argv) so their
       // bubbles survive the reload until the Mac has the row.
@@ -1176,7 +1210,7 @@ FocusScope {
     else markUnread(t)
   }
   function markUnread(t) {
-    if (!t || !root.hostWidget) return
+    if (!t || !root.hostWidget || !isDmChat(t)) return
     if (isShowing(t) || (inThread && String(active.chat) === String(t.chat))) back()
     root.hostWidget.markThreadUnread(String(t.chat))
   }
@@ -1279,6 +1313,8 @@ FocusScope {
   function pumpPreview() {
     if (previewProc.running || previewQueue.length === 0) return
     previewProc.url = previewQueue.shift()
+    previewProc.reply = ""
+    previewProc.sawExit = false
     // The URL is message content: stdin, never argv (Astra #6).
     previewProc.command = ["bun", root.previewScript, "--stdin"]
     previewProc.stdinEnabled = true
@@ -1289,21 +1325,33 @@ FocusScope {
   Process {
     id: previewProc
     property string url: ""
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var card = null
-        try {
-          var d = JSON.parse(text.trim())
-          if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
-                                      image: String(d.image || ""), url: String(d.url || previewProc.url) }
-        } catch (e) {}
-        var m = Object.assign({}, root.linkCards)
-        m[previewProc.url] = card
-        root.linkCards = m
-        root.pumpPreview()
-      }
+    property string reply: ""
+    property bool sawExit: false
+    stdout: StdioCollector { onStreamFinished: previewProc.reply = text }
+    function settle() {
+      var u = previewProc.url
+      if (u === "") return
+      var raw = previewProc.reply
+      previewProc.url = ""
+      previewProc.reply = ""
+      var card = null
+      try {
+        var d = JSON.parse(raw.trim())
+        if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
+                                    image: String(d.image || ""), url: String(d.url || u) }
+      } catch (e) {}
+      var m = Object.assign({}, root.linkCards)
+      m[u] = card
+      root.linkCards = m
+      Qt.callLater(root.pumpPreview)
     }
-    onExited: Qt.callLater(root.pumpPreview)
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!previewProc.sawExit && !previewProc.running && previewProc.url !== "") previewProc.settle()
+    })
+    onExited: {
+      previewProc.sawExit = true
+      Qt.callLater(previewProc.settle)
+    }
   }
 
   // handle → file:// url, "" = no photo. Lives on the host (BarWidget.avatarCache)
@@ -1350,8 +1398,9 @@ FocusScope {
     // (and a landing nobody acted on: a closed list has no cursor to keep)
     if (!surfaceOpen) root.endLanding()
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
-    // talking after he clicked away).
+    // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
+    if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
     if (avatarProc.running || avatarQueue.length === 0) return
@@ -1380,7 +1429,7 @@ FocusScope {
         } catch (e) {}
       }
     }
-    onExited: {
+    onExited: Qt.callLater(function() {
       // Anything the run never answered (it crashed, bun is missing) becomes
       // letters, which the next open retries, instead of never being asked again.
       var m = null
@@ -1391,7 +1440,7 @@ FocusScope {
       if (m) root.putAvatarFiles(m)
       root.avatarInFlight = []
       Qt.callLater(root.pumpAvatar)
-    }
+    })
   }
   // Exactly one inline audio message plays. A paused source keeps its
   // position; leaving the conversation resets every player and pending intent.
@@ -1525,6 +1574,8 @@ FocusScope {
     fetchJobMime = job.mime
     fetchJobName = job.name
     fetchJobSticker = job.sticker === true
+    fetchProc.sawExit = false
+    fetchProc.streamDone = false
     // Auto-pulls carry a hard transfer cap: claimed metadata is not the limit.
     fetchProc.command = ["bun", root.fetchScript, job.id, job.name, job.mime, job.auto ? "5242880" : ""].concat(job.sticker ? ["--sticker"] : [])
     fetchProc.running = true
@@ -2109,6 +2160,7 @@ FocusScope {
     var localId = String(++nextSendId)
     groupSendProc.job = { thread: active, text: text, stamp: stamp, localId: localId }
     groupSendProc.result = null
+    groupSendProc.sawExit = false
     pendingRevision++
     pendingSends = pendingSends.concat([{ chat: chat, text: text, ts: stamp, localId: localId }])
     bubbles = appendPendingBubble(bubbles, text, stamp, localId)
@@ -2127,13 +2179,14 @@ FocusScope {
     id: groupSendProc
     property var job: null
     property var result: null
+    property bool sawExit: false
     stdout: StdioCollector {
       onStreamFinished: {
         if (text.length > 4096) return
         try { groupSendProc.result = JSON.parse(text) } catch (_) {}
       }
     }
-    onExited: function(code, status) {
+    function settle(code, status) {
       var job = groupSendProc.job
       var result = groupSendProc.result
       groupSendProc.job = null
@@ -2164,6 +2217,13 @@ FocusScope {
         }
       }
       if (belongsHere) composeField.forceActiveFocus()
+    }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!groupSendProc.sawExit && !groupSendProc.running && groupSendProc.job) groupSendProc.settle(-1, 1)
+    })
+    onExited: function(code, status) {
+      groupSendProc.sawExit = true
+      Qt.callLater(function() { groupSendProc.settle(code, status) })
     }
   }
 
@@ -2228,6 +2288,7 @@ FocusScope {
     root.sendStamp = job.stamp
     root.sendLocalId = job.localId
     sendProc.lastErr = ""
+    sendProc.sawExit = false
     root.reloadTries = 0
     // Body on STDIN (--text-stdin), never argv: argv is readable by every
     // process on this machine and travels through ssh into the Mac's ps.
@@ -2325,6 +2386,7 @@ FocusScope {
   // ------------------------------------------------------------ processes
   Process {
     id: threadProc
+    property bool sawExit: false
     stdout: StdioCollector {
       onStreamFinished: {
         // `opened` matters: a load finishing after the panel closed must not
@@ -2363,7 +2425,7 @@ FocusScope {
             if (Array.isArray(d.pending)) {
               var chat = root.threadRunningChat
               root.pendingSends = root.pendingSends.filter(function(p) { return p.chat !== chat }).concat(d.pending.filter(function(p) { return !p.replyText }))
-              if (hostWidget) hostWidget.reconcileReplies(chat, d.pending)
+              if (hostWidget && typeof hostWidget.reconcileReplies === "function") hostWidget.reconcileReplies(chat, d.pending)
               if (d.pending.some(function(p) { return p.failed !== true }) && root.reloadTries < 8) {
                 root.reloadTries++
                 root.reloadChat = chat
@@ -2411,24 +2473,34 @@ FocusScope {
         }
       }
     }
-    onExited: function(code, status) {
+    function finishExit(code) {
       var completedChat = root.threadRunningChat
+      if (completedChat === "") return
       var belongsHere = root.inThread && String(root.active.chat) === completedChat
       root.threadRunningChat = ""
       if (belongsHere && root.pendingThreadChat === "") root.loading = false
       if (belongsHere && code !== 0) root.note = "thread loader failed (exit " + code + ")"
       if (root.pendingThreadChat !== "") Qt.callLater(root.startNextThreadLoad)
     }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!threadProc.sawExit && !threadProc.running && root.threadRunningChat !== "") threadProc.finishExit(-1)
+    })
+    onExited: function(code, status) {
+      threadProc.sawExit = true
+      Qt.callLater(function() { threadProc.finishExit(code) })
+    }
   }
 
   Process {
     id: sendProc
     property string lastErr: ""
+    property bool sawExit: false
     // imsg-send says WHY it refused (too long, not authorized, no SMS chat) on
     // stderr; "send failed (exit 1)" told the user nothing (war room #24).
     stderr: StdioCollector { onStreamFinished: sendProc.lastErr = text.trim().split("\n").filter(function(l) { return l.trim() !== "" }).pop() || "" }
-    onExited: function(code, status) {
+    function settle(code) {
       var completedChat = root.sendChat
+      if (completedChat === "") return
       var completedText = root.sendText
       var completedStamp = root.sendStamp
       var completedId = root.sendLocalId
@@ -2458,6 +2530,13 @@ FocusScope {
       }
       if (belongsHere) composeField.forceActiveFocus()
       Qt.callLater(root.pumpSend)
+    }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!sawExit && !running && root.sendChat !== "") sendProc.settle(-1)
+    })
+    onExited: function(code, status) {
+      sendProc.sawExit = true
+      Qt.callLater(function() { sendProc.settle(code) })
     }
   }
 
@@ -2498,7 +2577,7 @@ FocusScope {
           root.requestThreadLoad(chat)
         }
       } else if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat) {
-        var ftWhy = root.hostWidget.takeFaceTimeFailure(chat)
+        var ftWhy = root.hostWidget && typeof root.hostWidget.takeFaceTimeFailure === "function" ? root.hostWidget.takeFaceTimeFailure(chat) : ""
         if (ftWhy !== "") root.note = ftWhy
       }
     }
@@ -2509,13 +2588,23 @@ FocusScope {
         root.requestThreadLoad(chat)
       } else root.note = reason
     }
+    function onConversationBlocked(chat) {
+      if (root.active && String(root.active.chat || "") === chat) {
+        root.stopAudio()
+        root.clearAttachments()
+        root.clearThread()
+      }
+    }
   }
 
   // Attachment fetcher: one job at a time off root.fetchQueue.
   Process {
     id: fetchProc
+    property bool sawExit: false
+    property bool streamDone: false
     stdout: StdioCollector {
       onStreamFinished: {
+        fetchProc.streamDone = true
         var id = root.fetchingId
         try {
           var d = JSON.parse(text.trim())
@@ -2579,10 +2668,18 @@ FocusScope {
         }
       }
     }
-    onExited: function(code, status) {
-      root.settleAudioFetch(root.fetchingId, false, "fetch process ended")
+    function finishFetch() {
+      if (root.fetchingId === "") return
+      if (!fetchProc.streamDone) root.settleAudioFetch(root.fetchingId, false, "fetch process ended")
       root.fetchingId = ""
       Qt.callLater(root.pumpFetch)
+    }
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!fetchProc.sawExit && !fetchProc.running && root.fetchingId !== "") fetchProc.finishFetch()
+    })
+    onExited: function(code, status) {
+      fetchProc.sawExit = true
+      Qt.callLater(fetchProc.finishFetch)
     }
   }
 
@@ -3015,6 +3112,7 @@ FocusScope {
    *  — the search and new-message fields drive their own cursors. */
   function catchNavKey(key) {
     if (editorActive) return false
+    if (shareUrl !== "") return shareKey(key) === true
     if (key === Qt.Key_Down) { moveCursor(1); return true }
     if (key === Qt.Key_Up) { moveCursor(-1); return true }
     if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { activateCursor(); return true }
@@ -3034,6 +3132,7 @@ FocusScope {
     Keys.onPressed: function(event) { if (root.catchNavKey(event.key)) event.accepted = true }
   }
   function catchEscape() {
+    if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
     return false
@@ -3052,7 +3151,7 @@ FocusScope {
   }
   function focusDefault() {
     if (contactReview.opened) contactReview.forceActiveFocus()
-    else if (inThread) composeField.forceActiveFocus()
+    else if (inThread && !peeking) composeField.forceActiveFocus()
     else navigationFocusRequested()
   }
   /** The keyboard back where a conversation keeps it, after something in the
@@ -3294,7 +3393,10 @@ FocusScope {
                 Accessible.role: Accessible.Button
                 Accessible.name: root.readSync ? String(root.readSync.label || "") : ""
                 readonly property real maxPillWidth: Math.max(0,
-                  listContent.width - (markAllBtn.visible ? markAllBtn.implicitWidth + Style.space(8) : 0))
+                  listContent.width
+                  - Style.space(8)
+                  - (blockedListBtn.visible ? blockedListBtn.implicitWidth + Style.space(8) : 0)
+                  - (markAllBtn.visible ? markAllBtn.implicitWidth + Style.space(8) : 0))
                 Layout.maximumWidth: maxPillWidth
                 implicitWidth: Math.min(maxPillWidth, readSyncRow.implicitWidth + Style.space(12))
                 implicitHeight: markAllBtn.implicitHeight
@@ -3641,6 +3743,7 @@ FocusScope {
                       color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
                       readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
                       Component.onCompleted: root.requestAvatar(avatarHandle)
+                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
 
                       Image {
                         id: pinnedAvatarImg
@@ -3934,6 +4037,7 @@ FocusScope {
                       // their cached contact photo one minute, initials the next.
                       readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
                       Component.onCompleted: root.requestAvatar(avatarHandle)
+                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
                       Image {
                         id: avatarImg
                         anchors.fill: parent
@@ -4718,7 +4822,7 @@ FocusScope {
                       Component.onDestruction: {
                         if (root.focusedAudio === audioMessage) root.focusedAudio = null
                       }
-                      onEscapeRequested: { root.focusedAudio = null; composeField.forceActiveFocus() }
+                      onEscapeRequested: { root.focusedAudio = null; root.keysHome() }
                       onToggleRequested: root.toggleAudio(chipRow.modelData)
                       onContextRequested: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
                       TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
@@ -4955,7 +5059,7 @@ FocusScope {
                       font.family: root.fontFamily
                       font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody
                       onActiveFocusChanged: root.bubbleFocused = activeFocus
-                      Keys.onEscapePressed: { deselect(); composeField.forceActiveFocus() }
+                      Keys.onEscapePressed: { deselect(); root.keysHome() }
                       // Ctrl+C through wl-copy: Qt's own clipboard does not reliably
                       // reach Wayland from a layer-shell popout.
                       Keys.onPressed: function(e) {
@@ -5578,7 +5682,7 @@ FocusScope {
     var svc = root.sendServiceFor(chat)
     if (svc !== "") target = target.concat(["--service", svc])
     if (root.note.indexOf("facetime: ") === 0) root.note = ""
-    hostWidget.takeFaceTimeFailure(chat)
+    if (typeof hostWidget.takeFaceTimeFailure === "function") hostWidget.takeFaceTimeFailure(chat)
     hostWidget.startFaceTime(chat, target)
   }
 
@@ -5769,7 +5873,7 @@ FocusScope {
   function openContactMenu(t, item) {
     if (!t) return
     root.contactContext = t
-    if (root.hostWidget && root.isDmChat(t)) root.hostWidget.reloadToastAllowlist()
+    if (root.hostWidget && typeof root.hostWidget.reloadToastAllowlist === "function" && root.isDmChat(t)) root.hostWidget.reloadToastAllowlist()
     if (item) {
       var at = item.mapToItem(root, Math.max(0, item.width - contactMenu.width), item.height)
       contactMenu.popup(root, at.x, at.y)
@@ -6016,8 +6120,8 @@ FocusScope {
           Item { Layout.fillWidth: true }
           Rectangle {
             objectName: "blipBlockCancelBtn"
-            width: cancelLabel.implicitWidth + Style.space(24)
-            height: Style.space(32)
+            Layout.preferredWidth: cancelLabel.implicitWidth + Style.space(24)
+            Layout.preferredHeight: Style.space(32)
             radius: Style.cornerRadius
             color: cancelHover.hovered ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
             border.width: 1
@@ -6036,10 +6140,11 @@ FocusScope {
           }
           Rectangle {
             objectName: "blipBlockConfirmBtn"
-            width: confirmLabel.implicitWidth + Style.space(24)
-            height: Style.space(32)
+            Layout.preferredWidth: confirmLabel.implicitWidth + Style.space(24)
+            Layout.preferredHeight: Style.space(32)
             radius: Style.cornerRadius
-            color: confirmHover.hovered ? Qt.lighter(root.urgent, 1.12) : root.urgent
+            opacity: root.blocklistBusy ? 0.5 : 1
+            color: confirmHover.hovered && !root.blocklistBusy ? Qt.lighter(root.urgent, 1.12) : root.urgent
             Text {
               id: confirmLabel
               anchors.centerIn: parent
@@ -6050,8 +6155,8 @@ FocusScope {
               font.pixelSize: root.fontBodySmall
               font.weight: Font.DemiBold
             }
-            HoverHandler { id: confirmHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.confirmBlock() }
+            HoverHandler { id: confirmHover; cursorShape: root.blocklistBusy ? Qt.ArrowCursor : Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: !root.blocklistBusy; onTapped: root.confirmBlock() }
           }
         }
       }
@@ -6098,7 +6203,7 @@ FocusScope {
             font.weight: Font.DemiBold
           }
           Rectangle {
-            width: Style.space(26); height: Style.space(26)
+            Layout.preferredWidth: Style.space(26); Layout.preferredHeight: Style.space(26)
             radius: Style.cornerRadius
             color: closeBlockedHover.hovered ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14) : "transparent"
             Text {
@@ -6140,10 +6245,11 @@ FocusScope {
                 elide: Text.ElideRight
               }
               Rectangle {
-                width: unblockLbl.implicitWidth + Style.space(16)
-                height: Style.space(24)
+                Layout.preferredWidth: unblockLbl.implicitWidth + Style.space(16)
+                Layout.preferredHeight: Style.space(24)
                 radius: Style.cornerRadius
-                color: unblockHover.hovered ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2) : "transparent"
+                opacity: root.blocklistBusy ? 0.5 : 1
+                color: unblockHover.hovered && !root.blocklistBusy ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.2) : "transparent"
                 border.width: 1
                 border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.2)
                 Text {
@@ -6155,10 +6261,11 @@ FocusScope {
                   font.family: root.fontFamily
                   font.pixelSize: root.fontCaption
                 }
-                HoverHandler { id: unblockHover; cursorShape: Qt.PointingHandCursor }
+                HoverHandler { id: unblockHover; cursorShape: root.blocklistBusy ? Qt.ArrowCursor : Qt.PointingHandCursor }
                 TapHandler {
                   gesturePolicy: TapHandler.ReleaseWithinBounds
-                  onTapped: if (root.hostWidget) root.hostWidget.unblockConversation(modelData)
+                  enabled: !root.blocklistBusy
+                  onTapped: if (root.hostWidget && typeof root.hostWidget.unblockConversation === "function") root.hostWidget.unblockConversation(modelData)
                 }
               }
             }

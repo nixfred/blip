@@ -1,10 +1,16 @@
 // bin-dir.ts
 function parseBinDir(conf, home) {
   const fallback = home + "/bin";
-  const m = /^[ \t]*bin_dir[ \t]*=[ \t]*(.*?)[ \t]*$/m.exec(String(conf || ""));
-  if (!m)
+  let raw = null;
+  for (const line of String(conf || "").split(/\r?\n/)) {
+    const clean = line.replace(/#.*$/, "");
+    const m = /^[ \t]*bin_dir[ \t]*=[ \t]*(.*?)[ \t]*$/.exec(clean);
+    if (m)
+      raw = m[1];
+  }
+  if (raw === null)
     return fallback;
-  let v = m[1].replace(/\s+/g, "").replace(/^(['"])(.*)\1$/, "$2");
+  let v = raw.replace(/\s+/g, "").replace(/^(['"])(.*)\1$/, "$2");
   if (v === "~" || v === "$HOME" || v === "${HOME}")
     v = home;
   else {

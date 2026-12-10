@@ -192,4 +192,18 @@ describe("collector blocking integration", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("international 10-digit E.164 keeps its country code and alphanumeric senders are blockable", () => {
+    expect(normalizeBlockId("+4712345678")).toBe("+4712345678");
+    expect(normalizeBlockId("5551234567")).toBe("+15551234567");
+    expect(isGroupIdentifier("(555) 123-4567")).toBe(false);
+    expect(isGroupIdentifier("BankAlert")).toBe(false);
+    expect(isGroupIdentifier("chat12345")).toBe(true);
+    expect(isGroupIdentifier("0123456789abcdef0123456789abcdef")).toBe(true);
+    expect(isGroupIdentifier("new-group:1")).toBe(true);
+    const blocked = buildBlockedSet(["+4712345678", "BankAlert"]);
+    expect(isBlockedHandle("+4712345678", blocked)).toBe(true);
+    expect(isBlockedHandle("+14712345678", blocked)).toBe(false);
+    expect(isBlockedHandle("bankalert", blocked)).toBe(true);
+  });
 });

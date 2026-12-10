@@ -25,6 +25,7 @@ import {
   constants,
   fstatSync,
   fsyncSync,
+  futimesSync,
   mkdirSync,
   openSync,
   readSync,
@@ -278,6 +279,29 @@ export function imageAnimation(bytes: Buffer): ImageAnimation {
 /** Qt's PNG reader renders APNG as a still. Convert only the inline sticker
  * preview to lossless animated WebP, preserving alpha. Originals still back
  * explicit Open/Copy/Save; no conversation text enters files or argv. */
+function writeAllSync(fd: number, data: Buffer | Uint8Array | string): void {
+  const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+  let off = 0;
+  while (off < buf.length) {
+    const n = writeSync(fd, buf, off, buf.length - off);
+    if (n <= 0) throw new Error("short write");
+    off += n;
+  }
+}
+
+function touchNoFollow(path: string): void {
+  let fd = -1;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const now = new Date();
+    futimesSync(fd, now, now);
+  } catch {
+    // best-effort LRU clock update
+  } finally {
+    if (fd >= 0) try { closeSync(fd); } catch {}
+  }
+}
+
 export function stickerAnimationPreview(bytes: Buffer, runner = spawnSync, dir = CACHE_DIR): { bytes: Buffer; converted: boolean; unavailable: boolean } {
   const animation = imageAnimation(bytes.subarray(0, IMAGE_HEADER_BYTES));
   if (animation.format !== "png" || !animation.animated) return { bytes, converted: false, unavailable: false };
@@ -293,7 +317,7 @@ export function stickerAnimationPreview(bytes: Buffer, runner = spawnSync, dir =
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const fd = openSync(tmp, "wx", 0o600);
-    try { writeSync(fd, bytes); } finally { closeSync(fd); }
+    try { writeAllSync(fd, bytes); } finally { closeSync(fd); }
     const res = runner("ffmpeg", ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-max_pixels", "4194304", "-f", "apng", "-ignore_loop", "1", "-i", tmp,
       "-map_metadata", "-1", "-c:v", "libwebp_anim", "-lossless", "1", "-loop", "0",
       "-frames:v", String(Math.min(100, Math.floor(64_000_000 / (size.pixelWidth * size.pixelHeight)))), "-f", "webp", "pipe:1"],
@@ -319,7 +343,7 @@ export function stickerSequencePreview(bytes: Buffer, mime: string, runner = spa
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const fd = openSync(tmp, "wx", 0o600);
-    try { writeSync(fd, bytes); } finally { closeSync(fd); }
+    try { writeAllSync(fd, bytes); } finally { closeSync(fd); }
     const probe = runner("ffprobe", ["-v", "error", "-protocol_whitelist", "file,pipe",
       "-show_entries", "stream=index,codec_type,width,height,nb_frames,duration,pix_fmt",
       "-of", "json", "-max_pixels", "4194304", "-f", "mov", "-i", tmp], { timeout: 10000, maxBuffer: 65536 });
@@ -541,9 +565,10 @@ export function rewrapCaf(bytes: Buffer, runner = spawnSync, dir = CACHE_DIR): B
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const fd = openSync(tmp, "wx", 0o600);
-    try { writeSync(fd, bytes); } finally { closeSync(fd); }
+    try { writeAllSync(fd, bytes); } finally { closeSync(fd); }
     const res = runner("ffmpeg", [
-      "-v", "error", "-f", "caf", "-i", tmp, "-vn", "-map_metadata", "-1",
+      "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+      "-f", "caf", "-i", tmp, "-vn", "-map_metadata", "-1",
       "-c:a", "libopus", "-b:a", "48k", "-f", "ogg", "pipe:1",
     ], { timeout: 60000, maxBuffer: FETCH_MAX_BYTES + (1 << 20) });
     const out = res.stdout as Buffer | undefined;
@@ -595,8 +620,7 @@ export function fetchAttachment(
     const st = lstatSync(candidate);
     // A symlink planted in the cache must never be followed (or touched).
     if (st.isFile() && st.size > 0 && st.size <= (sticker ? Math.min(maxBytes, FETCH_MAX_BYTES) : FETCH_MAX_BYTES)) {
-      const now = new Date();
-      utimesSync(candidate, now, now); // mtime is the LRU clock
+      touchNoFollow(candidate); // mtime is the LRU clock without following symlinks
       const cachedMime = candidate === animationFile ? "image/webp" : candidate === stillFile ? "image/png" : renderMime;
       const { rasterMime, ...metrics } = cachedImageMetrics(candidate, cachedMime);
       if (sticker && !cachedMime.startsWith("video/") && (rasterMime !== (cachedMime === "image/apng" ? "image/png" : cachedMime)
@@ -668,7 +692,7 @@ export function fetchAttachment(
     } else {
       try {
         const fd = openSync(failedFile, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_TRUNC, 0o600);
-        try { writeSync(fd, "unavailable"); } finally { closeSync(fd); }
+        try { writeAllSync(fd, "unavailable"); } finally { closeSync(fd); }
         evict(failedFile.slice(failedFile.lastIndexOf("/") + 1));
       } catch { /* the failure itself must still be reported */ }
       return fail("sticker video preview unavailable; open the original attachment");
@@ -694,13 +718,21 @@ export function fetchAttachment(
   // pid alone collides after a crash + pid reuse (EEXIST forever); add entropy.
   const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   const fd = openSync(tmp, "wx", 0o600);
+  let moved = false;
   try {
-    writeSync(fd, bytes);
-    fsyncSync(fd);
+    try {
+      writeAllSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+    moved = true;
   } finally {
-    closeSync(fd);
+    if (!moved) {
+      try { unlinkSync(tmp); } catch {}
+    }
   }
-  renameSync(tmp, file);
   evict(file.slice(file.lastIndexOf("/") + 1));
   const animation = imageAnimation(bytes.subarray(0, IMAGE_HEADER_BYTES));
   const audio = String(mime).toLowerCase().startsWith("audio/") ? analyzeAudio(file, runner) : undefined;
@@ -717,7 +749,8 @@ if (import.meta.main) {
   const [id, name, mime] = [process.argv[2] ?? "", process.argv[3] ?? "file", process.argv[4] ?? ""];
   const cap = Number(process.argv[5] ?? "");
   try {
-    console.log(JSON.stringify(fetchAttachment(id, name, mime, undefined, cap > 0 ? cap : FETCH_MAX_BYTES, process.argv.includes("--sticker"))));
+    const stickerFlag = process.argv.slice(6).includes("--sticker") || process.argv[5] === "--sticker";
+    console.log(JSON.stringify(fetchAttachment(id, name, mime, undefined, cap > 0 ? cap : FETCH_MAX_BYTES, stickerFlag)));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, path: "", url: "", error: String(e) }));
   }

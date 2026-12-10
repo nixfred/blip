@@ -20,7 +20,8 @@ dest="$HOME/.blip/bin"
 # prompt; fired before that warning it expired unanswered and macOS recorded a
 # denial (#36, Astra #11).
 check=1; for a in "$@"; do [[ $a == --no-check ]] && check=0; done
-mkdir -p "$dest"
+(umask 077 && mkdir -p "$HOME/.blip" "$dest")
+chmod 0700 "$HOME/.blip"
 for t in imsg imsg-send imsg-read imsg-react imsg-reply imsg-unsend imsg-facetime imsg-typing contacts contact-repair.js contact-save contact-save.js tcc-check blip-check blip-dispatch calling_codes.py read_state.py findmy_city.py group_compose.py; do
   if [[ -f "$here/$t" ]]; then
     install -m 0755 "$here/$t" "$dest/$t"

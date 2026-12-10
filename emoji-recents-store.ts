@@ -170,24 +170,26 @@ export async function readRecentsInput(input: AsyncIterable<Uint8Array | string>
 }
 
 if (import.meta.main) {
-  const action = process.argv[2];
-  const timer = setTimeout(() => {
-    process.stdout.write(JSON.stringify({ ok: false, recents: [], error: "timed out" }) + "\n");
-    process.exit(1);
-  }, action === "history" ? 30000 : 5000);
-  let reply: RecentsReply;
-  try {
-    if (action === "load") reply = { ok: true, recents: loadRecents() };
-    else if (action === "save") reply = { ok: true, recents: saveRecents(await readRecentsInput(process.stdin)) };
-    else if (action === "history") {
-      reply = fetchHistory();
-      if (reply.ok) reply.recents = withHistory(reply.recents, loadRecents());
+  (async () => {
+    const action = process.argv[2];
+    const timer = setTimeout(() => {
+      process.stdout.write(JSON.stringify({ ok: false, recents: [], error: "timed out" }) + "\n");
+      process.exit(1);
+    }, action === "history" ? 30000 : 5000);
+    let reply: RecentsReply;
+    try {
+      if (action === "load") reply = { ok: true, recents: loadRecents() };
+      else if (action === "save") reply = { ok: true, recents: saveRecents(await readRecentsInput(process.stdin)) };
+      else if (action === "history") {
+        reply = fetchHistory();
+        if (reply.ok) reply.recents = withHistory(reply.recents, loadRecents());
+      }
+      else throw new Error("usage: emoji-recents-store.ts load | save | history");
+    } catch (error) {
+      reply = { ok: false, recents: [], error: error instanceof Error ? error.message : "failed" };
     }
-    else throw new Error("usage: emoji-recents-store.ts load | save | history");
-  } catch (error) {
-    reply = { ok: false, recents: [], error: error instanceof Error ? error.message : "failed" };
-  }
-  clearTimeout(timer);
-  process.stdout.write(JSON.stringify(reply) + "\n");
-  if (!reply.ok) process.exitCode = 1;
+    clearTimeout(timer);
+    process.stdout.write(JSON.stringify(reply) + "\n");
+    if (!reply.ok) process.exitCode = 1;
+  })();
 }

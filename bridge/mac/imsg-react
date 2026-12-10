@@ -635,6 +635,7 @@ class NativeAX:
             fn.restype, fn.argtypes = result, args
             return fn
         self.string = bind(self.cf, "CFStringCreateWithCString", P, [P, C.c_char_p, C.c_uint])
+        self.strlen = bind(self.cf, "CFStringGetLength", L, [P])
         self.getstring = bind(self.cf, "CFStringGetCString", C.c_bool, [P, C.c_char_p, L, C.c_uint])
         self.count = bind(self.cf, "CFArrayGetCount", L, [P])
         self.at = bind(self.cf, "CFArrayGetValueAtIndex", P, [P, L])
@@ -699,8 +700,9 @@ class NativeAX:
             return None
         kind = self.typeid(ref)
         if kind == self.types["String"]:
-            buf = self.C.create_string_buffer(8192)
-            return buf.value.decode("utf-8") if self.getstring(ref, buf, len(buf), 0x08000100) else None
+            n = max(256, min(self.strlen(ref) * 4 + 1, 1024 * 1024))
+            buf = self.C.create_string_buffer(n)
+            return buf.value.decode("utf-8", "replace") if self.getstring(ref, buf, len(buf), 0x08000100) else None
         if kind == self.types["Array"]:
             size = self.count(ref)
             if size > 4096:
@@ -894,9 +896,10 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
     No CharacterPalette process search, global keyboard input, or grid index.
     """
     owned = ax is None
-    ax = ax or NativeAX(time.monotonic() + 30)
     pressed = False
     try:
+        if ax is None:
+            ax = NativeAX(time.monotonic() + 30)
         matches = ax.pickers()
         for _ in range(15):
             matches = ax.pickers()
@@ -1024,7 +1027,7 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
     except Exception:
         return {"ok": False, "error": "perform-failed" if pressed else "emoji-picker-unavailable"}
     finally:
-        if owned:
+        if owned and ax is not None:
             ax.close()
 
 
@@ -1364,13 +1367,15 @@ def clear_stale_picker() -> None:
     """Before any scan: the native check never enumerates the catalogue. Each
     Escape closes one layer, the catalogue first and then the picker under it."""
     for _ in range(3):
-        ax = NativeAX(time.monotonic() + 5)
+        ax = None
         try:
+            ax = NativeAX(time.monotonic() + 5)
             stale = bool(ax.pickers() or ax.popovers())
         except Exception:
             stale = False
         finally:
-            ax.close()
+            if ax is not None:
+                ax.close()
         if not stale:
             return
         close_picker()

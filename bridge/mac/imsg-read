@@ -176,9 +176,21 @@ def newer_than_seen(handle, seen):
     try:
         boundary = int(datetime.fromisoformat(seen.replace("Z", "+00:00")).timestamp() - 978307200) * 1000000000
         # Wire stamps have second precision; include the whole visible second.
-        with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5) as con:
-            return any(row["latest"] >= boundary + 1000000000 for row in read_state(con)
-                       if row["chat"] == handle or handle in row["aliases"])
+        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+        con.row_factory = sqlite3.Row
+        try:
+            ids = set(cluster_ids(con, handle))
+            return any(
+                row["latest"] >= boundary + 1000000000
+                for row in read_state(con)
+                if (
+                    row["chat"] in ids
+                    or handle in (row["aliases"] or [])
+                    or any(alias in ids for alias in row["aliases"] or [])
+                )
+            )
+        finally:
+            con.close()
     except Exception:
         return True  # cannot safely apply a stale read
 
@@ -477,10 +489,8 @@ def pin_list():
         except (OSError, plistlib.InvalidFileException, ValueError, TypeError):
             continue
         pins = mod.ordered_pins(data)
-        if pins:
-            return pins
         if pins is not None:
-            found = []
+            return pins
     return found
 
 
@@ -880,15 +890,18 @@ function run(argv) {
   const app = $.AXUIElementCreateApplication(pid);
   const wins = kids(app).filter(k => {
     const role = attr(k, 'AXRole');
-    return role === 'AXWindow' || role === 'AXSheet' || role === 'AXDialog';
+    const sub = attr(k, 'AXSubrole');
+    return role === 'AXWindow' || role === 'AXSheet' || role === 'AXDialog' || sub === 'AXDialog';
   });
   const sheets = [];
   for (const w of wins) {
     const role = attr(w, 'AXRole');
-    if (role === 'AXSheet' || role === 'AXDialog') sheets.push(w);
+    const sub = attr(w, 'AXSubrole');
+    if (role === 'AXSheet' || role === 'AXDialog' || sub === 'AXDialog') sheets.push(w);
     for (const k of kids(w)) {
       const r = attr(k, 'AXRole');
-      if (r === 'AXSheet' || r === 'AXDialog') sheets.push(k);
+      const s = attr(k, 'AXSubrole');
+      if (r === 'AXSheet' || r === 'AXDialog' || s === 'AXDialog') sheets.push(k);
     }
   }
   for (const sheet of sheets) {
@@ -1020,8 +1033,8 @@ def wake_messages() -> str:
     return prev
 
 
-def restore_front(prev: str) -> None:
-    if prev and prev != "Messages":
+def restore_front(prev: str, *, ignore: str = "Messages") -> None:
+    if prev and prev != ignore:
         name = prev.replace("\\", "\\\\").replace('"', '\\"')
         osa(f'tell application "System Events" to set frontmost of process "{name}" to true')
 
@@ -1178,9 +1191,15 @@ def main() -> None:
         if not ok and not err and before:
             # Disabled, yet chat.db says unread: the menu is dormant, not empty.
             # A minimized or missing window keeps it dormant even while active (#164).
-            done = bring_window_back(window_state())
-            prev = wake_messages()
+            # Capture frontmost BEFORE bring_window_back() so reopening Messages
+            # does not overwrite prev with "Messages".
+            prev = frontmost()
+            done = ""
             try:
+                done = bring_window_back(window_state())
+                woke = wake_messages()
+                if not prev:
+                    prev = woke
                 ok, err = click("Mark All as Read")
             finally:
                 restore_front(prev)
@@ -1254,9 +1273,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        with messages_ui_lock():
-            main()
-    except (OSError, TimeoutError) as exc:
-        sys.stderr.write(f"imsg-read: {exc}\n")
-        sys.exit(75)
+    _argv = sys.argv[1:]
+    if not _argv or _argv[0] in ("-h", "--help", "--status"):
+        main()
+    else:
+        try:
+            with messages_ui_lock():
+                main()
+        except (OSError, TimeoutError) as exc:
+            sys.stderr.write(f"imsg-read: {exc}\n")
+            sys.exit(75)

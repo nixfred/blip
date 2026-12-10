@@ -211,11 +211,17 @@ function meta(html: string, keys: string[]): string {
     );
     const tag = re.exec(html)?.[0];
     if (!tag) continue;
-    const v = /content\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]
+    const v = /content\s*=\s*"([^"]*)"/i.exec(tag)?.[1]
+      ?? /content\s*=\s*'([^']*)'/i.exec(tag)?.[1]
       ?? /content\s*=\s*([^\s>]+)/i.exec(tag)?.[1];
     if (v && v.trim()) return decodeEntities(v.trim());
   }
   return "";
+}
+
+function safeCodePoint(cp: number): string {
+  if (!Number.isInteger(cp) || cp < 0x20 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return " ";
+  return String.fromCodePoint(cp);
 }
 
 export function decodeEntities(s: string): string {
@@ -228,8 +234,8 @@ export function decodeEntities(s: string): string {
       if (l === "quot") return '"';
       if (l === "apos" || l === "#39") return "'";
       if (l === "nbsp") return " ";
-      if (l.startsWith("#x")) return String.fromCodePoint(parseInt(l.slice(2), 16) || 32);
-      if (l.startsWith("#")) return String.fromCodePoint(parseInt(l.slice(1), 10) || 32);
+      if (l.startsWith("#x")) return safeCodePoint(parseInt(l.slice(2), 16));
+      if (l.startsWith("#")) return safeCodePoint(parseInt(l.slice(1), 10));
       return m;
     })
     .replace(/\s+/g, " ")
@@ -262,13 +268,15 @@ export function sniffImage(b: Uint8Array): string {
 
 /** `link_previews=off` in bridge.conf turns this off. Parsed, never sourced. */
 export function previewsEnabled(path = CONF_PATH): boolean {
+  let enabled = true;
   try {
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const m = /^\s*link_previews\s*=\s*([A-Za-z]+)\s*$/.exec(line);
-      if (m) return !/^(off|no|false|0)$/i.test(m[1]!);
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const line = raw.replace(/#.*$/, "");
+      const m = /^\s*link_previews\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(line);
+      if (m) enabled = !/^(off|no|false|0)$/i.test(m[1]!);
     }
   } catch { /* no conf: previews on */ }
-  return true;
+  return enabled;
 }
 
 function fresh(path: string, ttl: number): boolean {
@@ -280,9 +288,28 @@ function fresh(path: string, ttl: number): boolean {
 
 function writeAtomic(path: string, bytes: Uint8Array | string): void {
   const tmp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const buf = typeof bytes === "string" ? Buffer.from(bytes, "utf8") : bytes;
   const fd = openSync(tmp, "wx", 0o600);
-  try { writeSync(fd, bytes as never); fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(tmp, path);
+  let moved = false;
+  try {
+    try {
+      let off = 0;
+      while (off < buf.length) {
+        const n = writeSync(fd, buf, off, buf.length - off);
+        if (n <= 0) throw new Error("short write");
+        off += n;
+      }
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+    moved = true;
+  } finally {
+    if (!moved) {
+      try { unlinkSync(tmp); } catch {}
+    }
+  }
 }
 
 export interface PinnedResponse {
@@ -471,12 +498,14 @@ export async function fetchPreview(url: string): Promise<Preview> {
 }
 
 if (import.meta.main) {
-  try {
-    // `--stdin`: the URL is message content and never rides argv (BlipView).
-    const arg = process.argv[2] ?? "";
-    const url = arg === "--stdin" ? (await Bun.stdin.text()).trim() : arg;
-    console.log(JSON.stringify(await fetchPreview(url)));
-  } catch (e) {
-    console.log(JSON.stringify(fail(process.argv[2] ?? "", String(e))));
-  }
+  (async () => {
+    try {
+      // `--stdin`: the URL is message content and never rides argv (BlipView).
+      const arg = process.argv[2] ?? "";
+      const url = arg === "--stdin" ? (await Bun.stdin.text()).trim() : arg;
+      console.log(JSON.stringify(await fetchPreview(url)));
+    } catch (e) {
+      console.log(JSON.stringify(fail(process.argv[2] ?? "", String(e))));
+    }
+  })();
 }

@@ -886,3 +886,20 @@ test("reading a displayed reaction covers its activity without moving the origin
   expect(bubbles[0]!.seen_ts).toBe(reaction);
   expect(bubbles[0]!.tapbacks).toHaveLength(1);
 });
+
+test("pending sends splice before trailing Send Later bubbles and never match scheduled rows", () => {
+  const today = "2026-09-01";
+  const scheduled = decorate([
+    msg({ ts: "2026-09-01T10:00:00Z", from_me: true, text: "earlier" }),
+    msg({ ts: "2026-09-01T12:00:00Z", from_me: true, text: "hello", scheduled: true }),
+  ], today);
+  const pending = [{ chat: "+15551234567", text: "hello", ts: "2026-09-01T10:05:00Z", localId: "p1" }];
+  const res = withPendingSends(scheduled, pending, today, undefined, Date.parse("2026-09-01T10:05:05Z"));
+  expect(res.pending).toHaveLength(1);
+  expect(res.bubbles.map((b) => [b.text, !!b.pending, !!b.scheduled])).toEqual([
+    ["earlier", false, false],
+    ["hello", true, false],
+    ["hello", false, true],
+  ]);
+  expect(res.bubbles[1]!.guid).toBe("");
+});

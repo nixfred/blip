@@ -26,6 +26,7 @@ import sys
 import tempfile
 
 FUNCTIONS = ("land", "endLanding", "settleLanding", "resume", "resetToList", "pushReload",
+             "dismissTransients",
              "moveCursor", "cursorMoved", "activateCursor", "indexOfChat", "isShowing", "openThread",
              "peekCursor", "endPeek", "startSearch", "startNew")
 HANDLERS = ("onCursorChanged", "onThreadsChanged", "onSurfaceOpenChanged")
@@ -95,8 +96,11 @@ Item {
     property bool rendered: true
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
+    QtObject { id: contactMenu; function close() {} }
+    QtObject { id: messageMenu; function close() {} }
     property var blockConfirmTarget: null
     property bool blockedDrawerOpen: false
+    property var blockedList: []
     QtObject { id: hostWidget; function refresh(deep, read) { root.refreshes++ } }
     // Panel.qml's open() talks to these two
     readonly property Item view: root

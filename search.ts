@@ -13,7 +13,7 @@ import { shimPath } from "./shim-path";
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { chatKey, dedupeSelfEcho, isGroupChat, type ImsgMessage } from "./collector";
+import { chatKey, dedupeSelfEcho, isBlockedChatId, isGroupChat, loadState, type ImsgMessage } from "./collector";
 import { buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
 import { fuzzyScore } from "./contact-search";
 
@@ -178,7 +178,7 @@ export function runSearch(
     timeout: 20000,
     input: q,
   });
-  if (res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
+  if (res.error || res.status === null || res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
   if (res.status !== 0) {
     const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
     return fail(err);
@@ -187,18 +187,24 @@ export function runSearch(
     const parsed = JSON.parse(res.stdout as string);
     if (!Array.isArray(parsed)) throw new Error("not an array");
     const blocked = buildBlockedSet(blockedEntries ?? loadBlocklist());
+    const aliases = blocked.size > 0 ? (loadState().chatAliases ?? {}) : {};
     const visibleMsgs = blocked.size > 0
       ? parsed.filter((m: ImsgMessage) => {
           const c = chatKey(m);
           if (isGroupIdentifier(c)) return true;
-          return !isBlockedHandle(c, blocked) && !isBlockedHandle(m.handle, blocked);
+          return !isBlockedChatId(c, blocked, aliases) && !isBlockedHandle(m.handle, blocked);
         })
       : parsed;
     const visibleThreads = blocked.size > 0
       ? threads.filter((t) => {
           const c = String(t.chat || "");
           if (isGroupIdentifier(c)) return true;
-          return !isBlockedHandle(c, blocked) && !isBlockedHandle(t.handle, blocked);
+          const tAliases = Array.isArray((t as { aliases?: unknown }).aliases)
+            ? ((t as { aliases: unknown[] }).aliases.filter((a): a is string => typeof a === "string"))
+            : [];
+          return !isBlockedChatId(c, blocked, aliases)
+            && !isBlockedHandle(t.handle, blocked)
+            && !tAliases.some((a) => isBlockedHandle(a, blocked));
         })
       : threads;
     const messages = shapeResults(visibleMsgs, q, limit);

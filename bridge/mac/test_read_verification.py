@@ -117,6 +117,7 @@ class MinimizedWindow(unittest.TestCase):
                 patch.object(read, "unread_on_mac", side_effect=[1, 0, 0]), \
                 patch.object(read, "click", side_effect=click), \
                 patch.object(read, "osa", side_effect=osa), \
+                patch.object(read, "frontmost", return_value="Previous app"), \
                 patch.object(read, "wake_messages", side_effect=lambda: order.append("wake") or "Previous app"), \
                 patch.object(read, "restore_front", side_effect=lambda prev: order.append("front:" + prev)), \
                 patch.object(read.time, "sleep"), \

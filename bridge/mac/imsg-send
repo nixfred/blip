@@ -764,12 +764,16 @@ def main() -> None:
         except ValueError:
             result = {"ok": False, "error": "Invalid new-group request", "uncertain": False}
         else:
-            try:
-                result = send_group(request)
-            except Exception:
-                # Even a ValueError here could follow Return. Only request
-                # validation proves that no send was attempted.
-                result = {"ok": False, "error": "Could not create the group. Check Messages on the Mac before trying again.", "uncertain": True}
+            blocker = messages_prompt_blocker()
+            if blocker is not None:
+                result = {"ok": False, "error": format_prompt_blocked(blocker), "uncertain": False}
+            else:
+                try:
+                    result = send_group(request)
+                except Exception:
+                    # Even a ValueError here could follow Return. Only request
+                    # validation proves that no send was attempted.
+                    result = {"ok": False, "error": "Could not create the group. Check Messages on the Mac before trying again.", "uncertain": True}
         print(json.dumps(result))
         sys.exit(0 if result.get("ok") else 1)
 
@@ -884,7 +888,7 @@ def main() -> None:
             # osascript returning 0 proves NOTHING for files — failures
             # surface later in chat.db. Wait for Messages' own copy before
             # touching the staged file, and surface a delivery error loudly.
-            chat_ident = (args.chat_id.split(";+;")[-1] if args.chat_id else args.to) or None
+            chat_ident = (args.chat_id.split(";+;")[-1].split(";-;")[-1] if args.chat_id else handle) or None
             copied, msg_err = wait_for_copy(staged, baseline, chat_ident=chat_ident)
             if msg_err:
                 unstage(staged)

@@ -10,7 +10,7 @@
 import { bridgeFor } from "./shim-path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, unlinkSync, utimesSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -95,18 +95,41 @@ export function fetchAvatar(handle: string, runner = spawnSync, opts: { retry?: 
     return { ok: false, url: "", error: "Mac unreachable" };   // transient: no negative marker
   }
   if (res.status !== 0 || !isImage || bytes.length > AVATAR_MAX_BYTES) {
-    // Exclusive create, never following a symlink: "w" truncated whatever a
-    // planted symlink pointed at (Astra B#5).
-    try { unlinkSync(none); } catch { /* absent */ }
-    const fd = openSync(none, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); closeSync(fd);
+    // Atomic temp + rename so concurrent processes never hit EEXIST on `.none`.
+    const noneTmp = `${none}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+    const fd = openSync(noneTmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    closeSync(fd);
+    let moved = false;
+    try {
+      renameSync(noneTmp, none);
+      moved = true;
+    } finally {
+      if (!moved) { try { unlinkSync(noneTmp); } catch {} }
+    }
     const now = new Date(); utimesSync(none, now, now);
     sweepStale(AVATAR_DIR, AVATAR_TTL_MS * 2);
     return { ok: false, url: "", error: "no photo" };
   }
-  const tmp = `${file}.tmp-${process.pid}`;
-  const fd = openSync(tmp, "wx", 0o600);
-  try { writeSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(tmp, file);
+  const tmp = `${file}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  let moved = false;
+  try {
+    try {
+      let off = 0;
+      while (off < bytes.length) {
+        const n = writeSync(fd, bytes, off, bytes.length - off);
+        if (n <= 0) throw new Error("short write");
+        off += n;
+      }
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+    moved = true;
+  } finally {
+    if (!moved) { try { unlinkSync(tmp); } catch {} }
+  }
   try { unlinkSync(none); } catch { /* no marker, or already gone */ }
   return { ok: true, url: pathToFileURL(file).href, error: "" };
 }
@@ -137,18 +160,20 @@ export function fetchAvatarBatch(input: string, emit: (line: string) => void, ru
 }
 
 if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  const retry = argv.includes("--retry");
-  if (argv.includes("--batch")) {
-    fetchAvatarBatch(await Bun.stdin.text(), (line) => console.log(line), spawnSync, { retry });
-  } else {
-    const handle = argv.find((a) => a !== "--retry") ?? "";
-    try {
-      console.log(JSON.stringify(fetchAvatar(handle, spawnSync, { retry })));
-    } catch (e) {
-      console.log(JSON.stringify({ ok: false, url: "", error: String(e) }));
+  (async () => {
+    const argv = process.argv.slice(2);
+    const retry = argv.includes("--retry");
+    if (argv.includes("--batch")) {
+      fetchAvatarBatch(await Bun.stdin.text(), (line) => console.log(line), spawnSync, { retry });
+    } else {
+      const handle = argv.find((a) => a !== "--retry") ?? "";
+      try {
+        console.log(JSON.stringify(fetchAvatar(handle, spawnSync, { retry })));
+      } catch (e) {
+        console.log(JSON.stringify({ ok: false, url: "", error: String(e) }));
+      }
     }
-  }
+  })();
 }
 
 /** Drop regular files in `dir` older than `maxAgeMs`. Expiry used to mean

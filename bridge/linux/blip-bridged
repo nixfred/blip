@@ -236,7 +236,7 @@ def read_conf(env=None) -> dict:
             "remote_bin": "$HOME/.blip/bin", "python": "python3",
             "hide_spam": "", "hide_unknown": ""}
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 line = line.split("#", 1)[0]
                 line = "".join(line.split())
@@ -490,31 +490,43 @@ class Pool:
         self.cond = threading.Condition()
         self.max_queued = max_queued
         self.waiting = 0
+        self.closed = False
 
     def request(self, payload: bytes, conf: dict, deadline: float) -> bytes:
         with self.cond:
+            if self.closed:
+                raise ChannelError("pool shut down")
             if not self.free:
                 if self.waiting >= self.max_queued:
                     raise Busy("every channel is busy")
                 self.waiting += 1
                 try:
-                    while not self.free:
+                    while not self.free and not self.closed:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
                             raise ChannelTimeout("no channel came free")
                         self.cond.wait(remaining)
                 finally:
                     self.waiting -= 1
+            if self.closed:
+                raise ChannelError("pool shut down")
             ch = self.free.pop()
         try:
             return ch.request(payload, conf, deadline)
         finally:
             with self.cond:
-                self.free.append(ch)
-                self.cond.notify()
+                if self.closed:
+                    ch.kill()
+                else:
+                    self.free.append(ch)
+                    self.cond.notify()
 
     def shutdown(self) -> None:
-        for ch in self.channels:
+        with self.cond:
+            self.closed = True
+            self.cond.notify_all()
+            channels = list(self.channels)
+        for ch in channels:
             ch.kill()
 
 
@@ -705,6 +717,7 @@ def main() -> None:
             os.umask(old)
         os.chmod(path, 0o600)
         check_private_socket(path, uid)
+        bound_ino = os.lstat(path).st_ino
         srv.listen(16)
     except (OSError, UntrustedRuntime) as e:
         print(f"blip-bridged: not starting — {e}", file=sys.stderr)
@@ -730,9 +743,14 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        try:
+            srv.close()
+        except OSError:
+            pass
         pool.shutdown()
         try:
-            os.unlink(path)
+            if os.lstat(path).st_ino == bound_ino:
+                os.unlink(path)
         except OSError:
             pass
 

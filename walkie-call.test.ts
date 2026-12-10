@@ -90,5 +90,8 @@ describe("receipts", () => {
 
   test("omitted fields stay omitted", () => {
     expect(JSON.parse(receiptLine("bind-refused", { peer: ID }))).toEqual({ receipt: "walkie-bind-refused", peer: ID });
+    // Video call cannot escalate a second time via advanceCall
+    const videoOpen = call({ phase: "open", cls: "video" });
+    expect(advanceCall(videoOpen, "escalating")).toEqual(videoOpen);
   });
 });

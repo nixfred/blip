@@ -25,6 +25,10 @@ export const WALKIE_PREFIX = "walkie:";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PIN_RE = /^[0-9a-f]{96}$/;
 const HEX_RE = /^(?:[0-9a-f]{2})+$/;
+const HOST_RE = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
+const PORT_RE = /^[1-9]\d{0,4}$/;
+const MIN_PUB_HEX = 64;   // >= 32 bytes
+const MAX_PUB_HEX = 8192; // <= 4096 bytes
 const MAX_CARD_LEN = 16384;
 const MAX_SEAT_ID_LEN = 64;
 
@@ -69,10 +73,11 @@ export function isWalkieId(id: string): boolean {
 /** The seat address inside a walkie conversation id, or "". */
 export function addressOf(id: string): string {
   const s = String(id || "");
-  return s.startsWith(WALKIE_PREFIX) ? normalizeAddress(s.slice(WALKIE_PREFIX.length)) : "";
+  if (!isWalkieId(s)) return "";
+  return s.slice(WALKIE_PREFIX.length).toLowerCase();
 }
 
-/** host:port with a colon-free host token and a port in 1..65535. The
+/** host:port with a strict hostname/IPv4 token and a port in 1..65535. The
  *  walkie serves on plain endpoints; anything fancier is not an endpoint
  *  a card may carry. */
 export function endpointOk(endpoint: string): boolean {
@@ -81,8 +86,8 @@ export function endpointOk(endpoint: string): boolean {
   if (colon <= 0 || colon === s.length - 1) return false;
   const host = s.slice(0, colon);
   const port = s.slice(colon + 1);
-  if (/[\s:]/.test(host)) return false;
-  if (!/^\d+$/.test(port)) return false;
+  if (host.length > 253 || !HOST_RE.test(host)) return false;
+  if (!PORT_RE.test(port)) return false;
   const n = Number(port);
   return n >= 1 && n <= 65535;
 }
@@ -111,7 +116,7 @@ export function verifyCard(card: SeatCard | null): boolean {
   if (!seat || seat.length > MAX_SEAT_ID_LEN || /[\u0000-\u001f\u007f]/.test(seat)) return false;
   if (!endpointOk(card.endpoint)) return false;
   const pub = String(card.hybrid_pub || "").toLowerCase();
-  if (!HEX_RE.test(pub)) return false;
+  if (pub.length < MIN_PUB_HEX || pub.length > MAX_PUB_HEX || !HEX_RE.test(pub)) return false;
   const pin = String(card.pin || "").toLowerCase();
   if (!PIN_RE.test(pin)) return false;
   return pinOf(pub) === pin;
@@ -132,12 +137,15 @@ export function parseSeatCard(json: string): SeatCard | null {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
+  for (const k of ["address", "seat_id", "endpoint", "hybrid_pub", "pin"] as const) {
+    if (typeof r[k] !== "string") return null;
+  }
   const card: SeatCard = {
-    address: normalizeAddress(String(r.address || "")),
-    seat_id: String(r.seat_id || ""),
-    endpoint: String(r.endpoint || ""),
-    hybrid_pub: String(r.hybrid_pub || "").toLowerCase(),
-    pin: String(r.pin || "").toLowerCase(),
+    address: normalizeAddress(r.address as string),
+    seat_id: r.seat_id as string,
+    endpoint: r.endpoint as string,
+    hybrid_pub: (r.hybrid_pub as string).toLowerCase(),
+    pin: (r.pin as string).toLowerCase(),
   };
   return verifyCard(card) ? card : null;
 }
