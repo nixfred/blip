@@ -1280,6 +1280,33 @@ describe("a DM sends on its own rows, not the Mac's chat label", () => {
   });
 });
 
+describe("a receipt is words on the line under a bubble, never a line of its own", () => {
+  // 2026-12-09: as its own row the receipt was 20 px that came and went, and every send stepped the
+  // conversation down (the row landed, and the message above gave its receipt up) and back up
+  // ("Delivered"). What the line DOES through a send is run by scripts/test-receipt-line-ui.py
+  // (QtTest, the shipping line, the real SendState.mjs). These checks pin only the wiring.
+  test("one rule says whose it is, and a bubble reads the receipt through it alone", () => {
+    expect(panel).toContain("readonly property bool receiptHeld: SendState.sendInFlight(root.bubbles)\n");
+    expect(panel).toContain('readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")\n');
+    // the one read of the message's own field: a second would be a receipt the rule does not hold
+    expect(panel.match(/modelData\.receipt/g)?.length).toBe(1);
+  });
+
+  test("it is drawn inside the time line, which a receipt alone also shows", () => {
+    const line = panel.indexOf("// timestamp under the last bubble of a run");
+    const next = panel.indexOf("visible: unplacedStickerFlow.stickers.length > 0", line);
+    expect(line).toBeGreaterThan(-1);
+    expect(next).toBeGreaterThan(line);
+    const row = panel.slice(line, next);
+    expect(row.match(/RowLayout \{/g)?.length).toBe(2);   // the line itself, and the sticker row this slice ends in
+    expect(row).toContain('objectName: "blipReceipt"');
+    expect(row).toContain('modelData.scheduled === true || bubbleRow.receipt !== ""\n');
+    expect(row).toContain('text: (metaText.text !== "" ? " · " : "") + bubbleRow.receipt\n');
+    // nowhere else
+    expect(panel.match(/bubbleRow\.receipt/g)?.length).toBe(3);
+  });
+});
+
 describe("a multi-part send is pinned to the thread it started in", () => {
   test("the service is captured once, not re-read per part", () => {
     // root.active can change under a batch; a later part must not go out on a

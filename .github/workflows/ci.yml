@@ -36,6 +36,10 @@ jobs:
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-layouts
           python3 scripts/test-emoji-size-ui.py
+      - name: A receipt arriving moves nothing (synthetic QtTest, the shipping status line)
+        run: |
+          sudo apt-get install -y -q qml6-module-qtquick-layouts
+          python3 scripts/test-receipt-line-ui.py
       - name: Inline audio playback and captured play intent
         run: |
           sudo apt-get install -y -q ffmpeg qml6-module-qtmultimedia qml6-module-qtquick-controls qml6-module-qtquick-templates

@@ -144,6 +144,24 @@ what it is handed. Keep it that way.
   bubble until a real from-me row with the same text lands, resolving one
   send per row. The read watermark (`--seen`) skips pending bubbles: their ts
   is THIS machine's clock. A failed send retains its bubble with a failure reason in memory. Never go back to "wait 1.5 s, then reload".
+- **A receipt is words on the line under a bubble, never a line of its own** (Jon, 2026-12-09: "Delivered"
+  and "Read" popping in shifted the whole conversation). The newest sent message shows `9:42 AM · Delivered`,
+  then `9:42 AM · Read 9:43 AM`, on the time line it already has. As its own row the receipt was 20 px that
+  came and went, twice per send: when the row landed, the message above gave its receipt up and everything
+  over it stepped DOWN; a second later "Delivered" added a row under the new message and everything stepped
+  back UP. Two things keep the conversation still, and both are needed. The receipt is a second Text inside
+  the time row (plain text, so the bold is its own item, not markup), and the two share the column's width
+  in whole pixels: a row wider than the panel stretches the conversation. And a send in flight is the newest
+  sent message from the moment it is drawn: `sendInFlight` (send-state.ts) is true while a pending bubble
+  that has not failed is in the list, `receiptHeld` binds it, and every bubble reads its receipt through
+  `bubbleRow.receipt`, which is empty while it holds. So the old receipt leaves WITH the new bubble, when
+  the list moves anyway, not a second later on its own. thread.ts is not part of this: it leaves the
+  receipt where the Mac's rows put it, because a FAILED send is not a sent message and the receipt above it
+  must come back, which a list the view had edited could not do without a reload. Do not read
+  `modelData.receipt` anywhere else. `scripts/test-receipt-line-ui.py` takes the shipping line through a
+  send. Its stand-in bubble sits between the shipping row's spacers: without them a row whose status line
+  is hidden cannot grow past its bubble (a layout is capped by what its children allow), does not span the
+  column, and every position measured from it is wrong.
 - **A DM sends on what its own messages say, never on the Mac's chat label.** `imsg chats` reports the
   chat row's `service_name`. On a gateway where one row holds the whole conversation (observed on macOS
   27.2), that label follows the Mac's OWN last send, Blip's included, so trusting it loops. On 2026-11-12, a

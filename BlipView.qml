@@ -502,6 +502,9 @@ FocusScope {
     }
   }
   property bool pinToBottom: false   // scroll to the newest bubble once layout settles
+  // A send in flight is the newest sent message, so the status line is its own ("Sending…") and no
+  // other bubble shows a receipt while it is on screen (send-state.ts says why).
+  readonly property bool receiptHeld: SendState.sendInFlight(root.bubbles)
   property bool bubbleFocused: false // a bubble's TextEdit has focus (text selection in progress)
   property string threadRunningChat: "" // chat owned by the current threadProc
   property string bubblesJson: ""       // last rendered bubbles, for no-op reload detection
@@ -4399,6 +4402,7 @@ FocusScope {
                 readonly property bool hasCursor: root.bubbleCursor === index
                 // with a tapback on its way drawn in (tapback-actions.ts)
                 readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)
+                readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
 
                 Layout.fillWidth: true
@@ -5003,19 +5007,27 @@ FocusScope {
                 }
 
                 // timestamp under the last bubble of a run, same spacer trick;
-                // carries the "Edited" and "sent with <effect>" tags too
+                // carries the "Edited" and "sent with <effect>" tags too, and the
+                // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||
-                           modelData.scheduled === true
+                           modelData.scheduled === true || bubbleRow.receipt !== ""
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Text {
-                    Layout.rightMargin: bubbleRow.mine ? Style.space(6) : 0
+                    id: metaText
+                    objectName: "blipBubbleMeta"
+                    Layout.rightMargin: bubbleRow.mine && !receiptText.visible ? Style.space(6) : 0
                     Layout.leftMargin: bubbleRow.mine ? 0 : Style.space(6)
-                    Layout.maximumWidth: Math.max(1, content.width * 0.78)
+                    // beside a receipt the two share the column and no more: a row
+                    // wider than the panel stretches the whole conversation (CLAUDE.md).
+                    // Whole pixels, because the layout rounds each of the two up.
+                    Layout.maximumWidth: Math.max(1, receiptText.visible
+                      ? Math.floor(content.width - Style.space(6) - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
+                      : content.width * 0.78)
                     wrapMode: Text.Wrap
                     text: [modelData.failed === true ? (modelData.failureReason === "Check Messages before sending again" ? "⚠ Delivery unconfirmed" : "⚠ Not Delivered") : "",
                            modelData.failed === true ? String(modelData.failureReason || "")
@@ -5031,6 +5043,27 @@ FocusScope {
                     font.bold: modelData.failed === true
                     font.family: root.fontFamily
                     font.pixelSize: root.fontCaption
+                    bottomPadding: Style.space(4)
+                  }
+                  // Delivered, then Read, ON this line and never on one of its own. As a
+                  // line of its own it was 20 px that came and went: every send stepped
+                  // the conversation down when the row landed (the message before gave
+                  // its receipt up) and back up at "Delivered". The line is here from
+                  // "Sending…" on, so a receipt arriving changes words, not heights.
+                  Text {
+                    id: receiptText
+                    objectName: "blipReceipt"
+                    visible: bubbleRow.receipt !== ""
+                    Layout.alignment: Qt.AlignBottom
+                    Layout.rightMargin: Style.space(6)
+                    Layout.maximumWidth: Math.max(1, content.width * 0.78)
+                    text: (metaText.text !== "" ? " · " : "") + bubbleRow.receipt
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontCaption
+                    font.bold: true
                     bottomPadding: Style.space(4)
                   }
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
@@ -5070,24 +5103,6 @@ FocusScope {
                   }
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
-                // Delivered becomes Read under the newest sent message.
-                RowLayout {
-                  Layout.fillWidth: true
-                  visible: String(modelData.receipt || "") !== ""
-                  spacing: 0
-                  Item { Layout.fillWidth: true }
-                  Text {
-                    Layout.rightMargin: Style.space(6)
-                    text: String(modelData.receipt || "")
-                    textFormat: Text.PlainText
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontCaption
-                    font.bold: true
-                    bottomPadding: Style.space(4)
-                  }
-                }
-
               }
             }
 
