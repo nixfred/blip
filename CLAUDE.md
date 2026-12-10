@@ -35,8 +35,6 @@ save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL 
 send-file.ts                        local file + caption → imsg-send --file-stdin --text-stdin-bytes N
                                     (caption ahead of the bytes; NO message text in argv anywhere). Resolves
                                     group guid from state; REFUSES unknown groups.
-window-keys.ts                      what a key pressed in the WINDOW's list asks for (typing is a reply; search, New Message,
-                                    Mark as Unread) and what the empty draft says → WindowKeys.mjs.
 avatar.ts                           handle → ~/.cache/blip/avatars (imsg avatar; JPEG/PNG magic
                                     checked; .none negative marker; 7-day TTL). `--batch`: handles on
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
@@ -250,31 +248,30 @@ what it is handed. Keep it that way.
 - **Dedupe the self-thread before counting.** A message you send yourself lands
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
-- **In the window, a key typed in the list is a reply** (Jon, 2026-12-08). The window shows the cursor
-  row's conversation beside the list, so typing there answers it: the draft takes the keyboard and the
-  character, and its placeholder says so ("Start typing to focus and reply"). `window-keys.ts` decides
-  what a key is (rebuild `WindowKeys.mjs` after touching it); BlipWindow's two handlers hand
-  `event.key`, `event.text` and `event.modifiers` to `view.catchListKey`. That leaves no bare-letter
-  shortcuts in the window: "no", "u up?" and "5 min" are replies. New Message is `Ctrl+N` and Mark as
-  Unread `Ctrl+U` there, `/` still searches, and the digits do nothing (`Ctrl+1` to `Ctrl+9` are the
-  pins). The popout keeps its single letters (`handleTextKey`, from the PanelKeyCatcher): its list
-  shows no conversation to answer. Six things to keep. `typeReply` first lands a peek that is still
-  pending (`peekTimer.running`): the cursor row is who the key answers, and for 250 ms after an arrow
-  press the PREVIOUS conversation is still on screen, so without it Down, "hey", Enter goes to the
-  wrong person. The character goes in with `insert` at the caret, as a paste does, after
-  `forceActiveFocus()`; never `Keys.forwardTo` the field, which runs ahead of every handler and would
-  hand it the list's Enter to send. The focus is what commits the peek (the field's own
-  `onActiveFocusChanged`), so the first key marks the conversation read on the same terms as clicking
-  into the draft: once it has rendered. `replyByTyping` is both the gate and the hint's condition,
-  so the hint is on screen exactly when a key would land: not offline, not a conversation that cannot
-  be sent to, not under a menu or a share sheet, not with a bubble selected, and "iMessage" again
-  once the draft has the keyboard. The two Ctrl chords are matched by KEY CODE with exactly Ctrl held
-  (a shortcut the compositor passes on arrives with no text); every other Ctrl, Alt or Super chord
-  does nothing here, as before. They are deliberately not `Shortcut`s: those fire while a draft is
-  being typed, and `Ctrl+U` would then leave the conversation. They reach the handlers only because a
-  text field ignores Ctrl+letter, and stand down for a draft with text or a queued file, as `n` did.
-  And white space is not typing: the space bar on a list must not open a draft.
-  `scripts/test-type-reply-ui.py` presses real keys on the shipping handlers with a real text field.
+- **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move, `Enter` or
+  `Space` opens, `n` is New Message, `u` Mark as Unread, `r` refresh, `a` mark all read, `/` search and
+  `1` to `9` open a row, in both. Type-to-reply (#179: every key in the window's list started a reply)
+  was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
+  the popout did not, and the two stopped being one keyboard. Keep it one: `handleTextKey` is the ONLY
+  table of the list's letters. The popout reaches it through Omarchy's PanelKeyCatcher (which takes the
+  arrows, `j`/`k`, `Enter` and `Space` itself, `blocked: view.editorActive`); the window has no catcher,
+  so BlipWindow's two handlers ask `catchNavKey` (arrows, `Enter`, `Space`, paging) and `catchNavText`
+  (characters, from `navText`, which drops every Ctrl, Alt or Super chord). `catchNavText` is only a
+  gate, the popout's `editorActive` plus the share sheet, and must never grow a letter list of its own:
+  from its first version (2026-09-02) it passed on only the letters somebody had asked for, which is
+  why the window never had `j`, `k`, `r` or `a`. One thing that gate changed on purpose: a draft that
+  has the keyboard holds every key even when it is read-only (offline, or a group that cannot be sent
+  to), as the popout's does; `n`, `/` and the digits used to fall through such a field. `Esc` first.
+  In the window the right pane always shows the cursor row's conversation. Moving peeks it (250 ms after
+  the cursor rests). `Enter` puts the keyboard in its draft, which commits the peek. `Esc` from the
+  draft calls `back()`, which in split view does not close it: `keepAsPeek()` leaves it beside the list
+  as its own row's peek, cursor on it, keyboard on the list, so it is not being read any more and a new
+  message stays unread. The draft stays in its field. `Esc` on a peek closes the window (`unwind`), as
+  `Esc` on the popout's list closes the popout. Leaving search or New Message peeks the cursor row
+  again unless a conversation opened on purpose is still there, and `peekCursor` never peeks under
+  either field. A conversation with no row (not in the list yet) is closed by `back()` as before, and
+  the cursor row is peeked in its place. `scripts/test-window-list-keys-ui.py` presses real keys on the
+  shipping handlers with a real text field.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
 - **A bubble can lose the keyboard without saying so.** `bubbleFocused` is set

@@ -2,7 +2,6 @@ import "EmojiText.mjs" as EmojiText
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
-import "WindowKeys.mjs" as WindowKeys
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "SourceId.mjs" as SourceId
@@ -792,6 +791,7 @@ FocusScope {
 
   function back() {
     root.stopAudio() // leaving the conversation stops its voice message
+    if (splitView && keepAsPeek()) return
     clearThread()
     composeField.text = ""
     clearAttachments()   // a queued file must never survive into another thread
@@ -802,6 +802,32 @@ FocusScope {
       scrollCursorIntoView()
       root.navigationFocusRequested()
     })
+    // the window's right pane shows the cursor row's conversation, never nothing
+    if (splitView) peekTimer.restart()
+  }
+  /** The window's way back to the list: the conversation stays beside it as
+   *  the peek of its own row, the cursor on that row and the keyboard on the
+   *  list. A peek is not reading (markRead and the host's readingSurface both
+   *  skip it), so a message arriving now stays unread until Enter. The draft
+   *  stays in its field, as a peek shows it. False when the conversation has
+   *  no row to rest on (one not in the list yet): back() closes it instead. */
+  function keepAsPeek() {
+    if (!active) return false
+    var i = indexOfChat(String(active.chat))
+    if (i < 0) return false
+    messageMenu.close()
+    closeShare()
+    clearAttachments()   // a queued file must never survive into another thread
+    clearBubbleCursor()
+    replyTarget = null
+    peekTimer.stop()
+    cursor = i
+    peeking = true
+    Qt.callLater(function() {
+      scrollCursorIntoView()
+      root.navigationFocusRequested()
+    })
+    return true
   }
 
   function isShowing(t) { return inThread && String(active.chat) === String(t.chat) }
@@ -828,7 +854,7 @@ FocusScope {
    *  Messages' sidebar does, but leave focus in the list and the dot alone. */
   function peekCursor() {
     var t = threads[cursor]
-    if (!t || !cursorShown || isShowing(t)) return   // no cursor shown, no peek
+    if (!t || !cursorShown || searching || newMode || isShowing(t)) return   // no cursor shown, no peek
     peeking = true
     showThread(t)
   }
@@ -1640,6 +1666,9 @@ FocusScope {
     newField.text = ""
     newField.focus = false
     root.navigationFocusRequested()
+    // the window's right pane shows the cursor row again, unless a
+    // conversation opened on purpose is still there
+    if (splitView && !inThread) peekTimer.restart()
     // The field pushed the list to the top; bring the cursor row back once
     // the rows have been rebuilt and laid out.
     Qt.callLater(scrollCursorIntoView)
@@ -1784,6 +1813,7 @@ FocusScope {
     searchField.text = ""
     searchField.focus = false
     if (!newMode) root.navigationFocusRequested()
+    if (splitView && !inThread) peekTimer.restart()   // as exitNew
     Qt.callLater(scrollCursorIntoView)   // no-op while the rows are gone
   }
 
@@ -2922,7 +2952,12 @@ FocusScope {
     if (key === Qt.Key_End) { jumpActive(true); return true }
     return false
   }
+  /** The list's letters, for the popout and the window alike. The popout
+   *  reaches this through Omarchy's PanelKeyCatcher (which takes j and k itself,
+   *  as the arrows, and hands every other character here); the window through
+   *  catchNavText. A letter for the list goes here and nowhere else. */
   function handleTextKey(text) {
+    if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     if (text === "/") { startSearch(); return true }
     if (text === "n" || text === "N") { startNew(); return true }
     if (text >= "1" && text <= "9") {
@@ -2943,47 +2978,26 @@ FocusScope {
     if (text === "a" || text === "A") { markAllRead(); return true }
     return false
   }
-  /** In the window, a key typed while the LIST has the keyboard starts a reply
-   *  to the conversation beside it: the draft takes the keyboard and the
-   *  character. This is when, and it is what the draft's placeholder says.
-   *  Not the popout: its list shows no conversation. */
-  readonly property bool replyByTyping: splitView && inThread && !editorActive && shareUrl === ""
-    && !searching && !newMode && online && isSendable(active)
-  function typeReply(text) {
-    if (!splitView || editorActive) return false
-    // The cursor row is who this answers, and its conversation is on screen
-    // only 250 ms after the cursor stops. A key typed sooner must not land in
-    // the draft of the one still showing: show the row first.
-    if (peekTimer.running) { peekTimer.stop(); peekCursor() }
-    if (!replyByTyping) return false
-    composeField.forceActiveFocus()   // answering is reading: this commits the peek
-    composeField.insert(composeField.cursorPosition, text)
-    return true
+  /** A character typed on the window's list (BlipWindow's handlers, through
+   *  navText, which drops every Ctrl, Alt and Super chord). The window has no
+   *  PanelKeyCatcher, so this is its catcher: the same gate as the popout's
+   *  (`blocked: view.editorActive`, which covers every field, the draft with
+   *  or without text or a queued file, every menu, popup and selected bubble),
+   *  plus the share sheet. What a letter does is handleTextKey's alone: keep no
+   *  list of letters here, or the window and the popout drift apart again. */
+  function catchNavText(text) {
+    if (editorActive || shareUrl !== "") return false
+    return handleTextKey(text) === true
   }
-  /** One key press in the window, from its two key handlers: true when it was
-   *  used. WindowKeys says what the key asks for. Typing is a reply, so New
-   *  Message and Mark as Unread are on Ctrl there and the digits do nothing.
-   *  Nothing is taken from an open popup, menu or share sheet, and the slash
-   *  and the two chords stand down for a draft that has text. */
-  function catchListKey(key, text, modifiers) {
-    if (contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || shareUrl !== "")
-      return false
-    var k = WindowKeys.windowListKey(key, text, modifiers)
-    if (k.action === "") return false
-    if (k.action === "type") return typeReply(k.text)
-    if (searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null) return false
-    if (composeField.activeFocus && (composeField.text.length > 0 || root.attachCount > 0))
-      return false
-    return handleTextKey(k.action === "search" ? "/" : k.action === "new" ? "n" : "u") === true
-  }
-  /** Arrow/Enter list navigation for a host without a PanelKeyCatcher (the
-   *  window): true if the key was consumed. A focused editor keeps its arrows
+  /** Arrow/Enter/Space list navigation for a host without a PanelKeyCatcher
+   *  (the window), as the catcher gives them to the popout: true if the key
+   *  was consumed. A focused editor keeps its arrows
    *  — the search and new-message fields drive their own cursors. */
   function catchNavKey(key) {
     if (editorActive) return false
     if (key === Qt.Key_Down) { moveCursor(1); return true }
     if (key === Qt.Key_Up) { moveCursor(-1); return true }
-    if (key === Qt.Key_Return || key === Qt.Key_Enter) { activateCursor(); return true }
+    if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { activateCursor(); return true }
     // Right = into the right pane: focus the compose field of the thread on
     // screen (which commits a peek). Left in an EMPTY compose field comes back.
     if (key === Qt.Key_Right && inThread) { composeField.forceActiveFocus(); return true }
@@ -3012,7 +3026,8 @@ FocusScope {
     if (contactReview.opened) { contactReview.back(); return true }
     if (shareUrl !== "") { closeShare(); return true }
     if (catchEscape()) return true
-    if (inThread) { back(); return true }
+    // a conversation only peeked is the list's: Esc there closes, as the popout's list does
+    if (inThread && !peeking) { back(); return true }
     return false
   }
   function focusDefault() {
@@ -5305,7 +5320,9 @@ FocusScope {
                 // instead; send() is the authoritative online/sendability guard.
                 enabled: true
                 readOnly: !root.online || !root.isSendable(root.active)
-                placeholderText: WindowKeys.composePlaceholder(root.attachCount, root.isSendable(root.active), root.replyByTyping)
+                placeholderText: root.attachCount > 0
+                  ? "caption (optional) — Enter sends the file"
+                  : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
                 color: root.foreground
                 placeholderTextColor: root.dim
                 selectionColor: Style.selectionFillFor(root.foreground, root.mineFill)
