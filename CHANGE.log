@@ -55,6 +55,17 @@ LAST X POST: CONTRIBUTORS-X-POST.md (2026-09-11). Everything below the
 marker for Post 2 is in the Post 2 draft in X-POSTS.md.
 ------------------------------------------------------------------------
 
+2026-12-10  RELEASE 2.9.0 (tag v2.9.0 on 3fc5b34): sixty-three commits since 2.8.1 including fifteen merged PRs from four outside
+                 contributors (#176 Gerald LaMontagne, #177 Ian Swope, #178-#185 and #187-#192 Jon Kinney, #186 SoMaCoSF).
+                 https://github.com/nixfred/blip/releases/tag/v2.9.0. Headline: opt-in FaceTime Web Links, opt-in incoming typing indicators,
+                 opt-in Undo Send (#177), native Block + Apple-blocked contact hiding, outgoing group tapbacks, new group creation (#182),
+                 Slack-style :emoji: shortcodes/sizing/recents (#183-#185, #191), opt-in sms: links (#180), unified window/list UX (#178,
+                 #181, #187-#190, #192), Walkie seats foundation (#186), and a full 5-agent audit and hardening pass (72a95f2, including
+                 removing top-level await across all 12 CLI .ts modules for Bun 1.3.13+). Users should re-run blip-setup (or sync both Mac
+                 and Linux bridges) and restart the shell. Cut by Larry:Prime on Fred's order ("do it!"): 1,192 bun tests (51 files), 644
+                 Python tests, 17 QtTest QML suites, shellcheck clean, CI green, tag v2.9.0 on origin and forgejo, GitHub Release published
+                 as latest, and 2.9.0 live on both Linux desktops and the gateway Mac.
+
 2026-12-09  #192 Draw Delivered and Read on the timestamp line without shifting layout (`SendState.sendInFlight`, `scripts/test-receipt-line-ui.py`).
                  Jon Kinney (github.com/jondkinney, X https://x.com/jondkinney).
 

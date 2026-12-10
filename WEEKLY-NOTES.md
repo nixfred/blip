@@ -30,6 +30,9 @@ reconstructed on Sunday from memory.
 ### Handles Fred still needs to answer
 - **SoMaCoSF** (github.com/SoMaCoSF, #186): GitHub profile has no X link (checked 2026-12-09); `@somaco_sf` replied on X earlier, asked on #186 to confirm before tagging publicly.
 
+### Thu 10 Dec: Blip 2.9.0 released (`v2.9.0` on `3fc5b34`)
+- Published `https://github.com/nixfred/blip/releases/tag/v2.9.0` (marked latest; tag pushed to both `origin` and `forgejo`). Sixty-three commits since `2.8.1`, crediting Jon Kinney (@jondkinney, 13 PRs: #178-#185, #187-#192), Ian Swope (@ianfs, #177 Undo Send), Gerald LaMontagne (@gjlama94, #176 orphaned daemon exit), and SoMaCoSF (github.com/SoMaCoSF, #186 Walkie seats foundation, X handle still pending confirmation). Verified: 1,192 bun tests (51 files), 644 Python tests, 17 QtTest QML suites, shellcheck clean, live on gateway Mac and both Linux desktops.
+
 ### Wed 9 Dec: #186 through #192 merged + full 5-expert bug audit & hardening pass
 
 - **#186 Walkie seats: identity addressing, second source, and video escalation.** SoMaCoSF (github.com/SoMaCoSF, X unverified, checked 2026-12-09). First PR. Adds `walkie-address.ts` (SHA-384 pin-before-trust seat cards), `walkie-source.ts` (unregistered #70 source leaving stock Blip byte-identical), `walkie-call.ts` (call lifecycle, native-first vs FaceTime interop video escalation, metadata-only receipts), and `docs/WALKIE.md` with 23 tests.
