@@ -1749,7 +1749,7 @@ describe("failure-toast keys survive the ring normalizer (2.2.0)", () => {
 });
 
 describe("pushing read state back to the Mac", () => {
-  const { pushReadArgs, pushReadPolicy } = require("./collector") as typeof import("./collector");
+  const { pushReadArgs, pushReadPolicy, hidesSenders, macUnreadCount } = require("./collector") as typeof import("./collector");
   const conf = (body: string): string => {
     const p = `${process.env.XDG_CACHE_HOME}/push-conf-${process.pid}-${Math.random().toString(36).slice(2)}`;
     writeFileSync(p, body);
@@ -1767,6 +1767,31 @@ describe("pushing read state back to the Mac", () => {
     expect(pushReadPolicy(conf("push_read = FALSE\n"))).toBe("off");
     expect(pushReadPolicy(conf("push_read=thread\n"))).toBe("thread");
     expect(pushReadPolicy(conf("push_read=chat\n"))).toBe("thread");
+  });
+
+  test("the Mac's own unread count: conversations, not messages, and only when it can be known", () => {
+    const row = (unread: number) => ({ unread, oldest: unread ? "2026-09-01T10:00:00Z" : "", latest: "2026-09-01T10:00:00Z", aliases: [] });
+    expect(macUnreadCount({ a: row(3), b: row(0), c: row(1) }, false)).toBe(2);
+    expect(macUnreadCount({ a: row(0) }, false)).toBe(0);
+    expect(macUnreadCount({}, false)).toBe(0);
+    // no snapshot this poll, or senders the snapshot is silent about: no number, not a zero
+    expect(macUnreadCount(null, false)).toBeUndefined();
+    expect(macUnreadCount({ a: row(0) }, true)).toBeUndefined();
+  });
+
+  test("hide_spam and hide_unknown are read as the shim reads them", () => {
+    expect(hidesSenders(conf("host=mac\npush_read=thread\n"))).toBe(false);
+    expect(hidesSenders(`${process.env.XDG_CACHE_HOME}/absent-${process.pid}`)).toBe(false);
+    expect(hidesSenders(conf("hide_spam=on\n"))).toBe(true);
+    expect(hidesSenders(conf("hide_unknown = YES   # no strangers\n"))).toBe(true);
+    expect(hidesSenders(conf('hide_unknown="1"\n'))).toBe(true);
+    expect(hidesSenders(conf("hide_spam='true'\n"))).toBe(true);
+    expect(hidesSenders(conf("hide_spam=off\nhide_unknown=no\n"))).toBe(false);
+    // the last line for a key wins, and a commented-out line is no line
+    expect(hidesSenders(conf("hide_spam=on\nhide_spam=off\n"))).toBe(false);
+    expect(hidesSenders(conf("hide_spam=off\nhide_spam=on\n"))).toBe(true);
+    expect(hidesSenders(conf("# hide_spam=on\n"))).toBe(false);
+    expect(hidesSenders(conf("hide_spam_extra=on\nxhide_unknown=on\n"))).toBe(false);
   });
 
   test("mark-all-read pushes --all under every policy but off", () => {

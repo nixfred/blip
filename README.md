@@ -1007,6 +1007,14 @@ for conversations outside the recent-message window. Confirmed local overrides
 are retired, allowing later Mac/iPhone changes to take effect. Both updated
 Mac tools require the sibling `read_state.py` module.
 
+The *mark all read* link (and `a`) is there while it has something to do: Blip
+counts an unread, or the Mac still does. Each poll asks the Mac for its own
+count, so with the default `push_read=all` the link stays after you read a
+conversation here (the phone has not been told) and goes once the Mac is caught
+up too. With `push_read=off` it follows Blip's count alone. When Blip cannot
+ask (no snapshot, or `hide_spam` / `hide_unknown` keep senders out of it) the
+link stays. Its line keeps its place either way, so nothing moves when it goes.
+
 Mark-all is attempted once. If it fails or is interrupted, its click timestamp
 is retained and the next complete read-state snapshot turns it into bounded
 per-conversation retries. Messages newer than the click remain unread. Service

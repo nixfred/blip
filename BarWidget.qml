@@ -658,6 +658,9 @@ BarWidget {
   // (Messages cannot start without a GUI session). "unknown" is anything unclear, and never
   // shows a notice. Straight from the collector, which asks the Mac at most every 20 s.
   property string macSession: "unknown"
+  // How many conversations the Mac itself still counts unread (the collector's macUnread), or
+  // -1 when the last poll could not say. The view offers "mark all read" on it.
+  property int macUnread: -1
   property string lastError: ""
   // Compact read-sync pause/pending notice ({pending, reason, label, detail}) or null.
   property var readSync: null
@@ -1190,6 +1193,7 @@ BarWidget {
             : null
           root.lastRun = String(d.ts || "")
           if (typeof d.readPush === "string") root.readPush = d.readPush
+          root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1
           if (d.macSession === "ok" || d.macSession === "signed-out" || d.macSession === "unknown") root.macSession = d.macSession
           if (d.ok === true) {
             // Filter through the optimistic-read ledger: a poll that was
@@ -1783,6 +1787,7 @@ BarWidget {
         + " watch=" + root.watchAlive
         + " read_push=" + (root.readPush !== "" ? root.readPush : "?")
         + (root.macSession === "signed-out" ? " mac_session=signed-out" : "")
+        + (root.macUnread >= 0 ? " mac_unread=" + root.macUnread : "")
         + (root.readSync ? " read_sync=" + root.readSync.reason + "(" + root.readSync.pending + ")" : "")
         + " autofill=" + (root.otpAutofill ? (otp.ready ? "ready" : "starting") : "off")
         + " scroll_gain=" + root.scrollGain + (root.touchpadScrollGain !== 1 ? "/" + root.touchpadScrollGain : "")

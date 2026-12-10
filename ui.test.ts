@@ -1341,11 +1341,22 @@ test("a toast click strips the + and falls back to open()", () => {
 describe("mark all read is not gated on Blip's own unread count", () => {
   const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
 
-  test("the function, the button and its row share one gate that only push_read=off closes", () => {
-    expect(view).toMatch(/readonly property bool canMarkAllRead: root\.online && \(root\.unread > 0 \|\| !hostWidget \|\| hostWidget\.readPush !== "off"\)/);
+  test("the function and the button share one gate: push_read=off closes it, and so does a Mac with nothing unread", () => {
+    // With nothing unread in Blip the link is still offered while the MAC counts an unread (its own
+    // number, each poll), which is what "ALL CAUGHT UP beside unread dots on the phone" comes to.
+    // Not knowing that number keeps the link.
+    expect(view).toMatch(/readonly property bool macHasUnread: !hostWidget \|\| Number\(hostWidget\.macUnread\) !== 0/);
+    expect(view).toMatch(/readonly property bool canMarkAllRead: root\.online && \(root\.unread > 0 \|\| !hostWidget \|\| hostWidget\.readPush !== "off" && root\.macHasUnread\)/);
     expect(view).toMatch(/function markAllRead\(\) \{\s*if \(!root\.hostWidget \|\| !root\.canMarkAllRead\) return/);
     expect(view).toMatch(/id: markAllBtn\s*visible: root\.canMarkAllRead && !root\.searchShowing && !root\.newMode/);
-    expect(view).toMatch(/\(root\.newMode \|\| root\.canMarkAllRead && !root\.searchShowing\)/);
+    const widget = readFileSync(new URL("./BarWidget.qml", import.meta.url), "utf8");
+    expect(widget).toContain("root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1");
+    expect(widget).toContain("property int macUnread: -1");
+  });
+
+  test("the link's line keeps its place and its height when the link is not on it", () => {
+    // the link comes and goes with the count; a line that went with it moved the search box and the list
+    expect(view).toMatch(/Layout\.minimumHeight: root\.newMode \? 0 : markAllBtn\.implicitHeight\s*spacing: Style\.space\(8\)\s*visible: root\.online && root\.listShowing\s*&& \(root\.newMode \|\| !root\.searchShowing\)/);
   });
 
   test("nothing in the view still short-circuits mark-all on a zero count", () => {

@@ -248,6 +248,11 @@ export interface BlipOutput {
   /** Compact non-error notice when read updates are queued waiting on a locked
    *  Mac or automatic retry. Hard bridge/permission failures stay in `error`. */
   readSync?: ReadSyncNotice;
+  /** How many conversations the MAC still counts unread, from this poll's complete
+   *  read-state snapshot. Absent when the poll cannot say: no snapshot, or senders
+   *  hidden from it. The view offers "mark all read" on it, so the link is there
+   *  exactly while it has something to do (see `macUnreadCount`). */
+  macUnread?: number;
 }
 
 // ---------------------------------------------------------------- state I/O
@@ -2564,6 +2569,40 @@ function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** hide_spam / hide_unknown in bridge.conf, read the way the shim reads them (comments and
+ *  white space dropped, quotes stripped, the last line for a key wins, on|yes|true|1). The
+ *  shim turns them into flags on EVERY imsg call, `read-state` included, so with either on
+ *  the Mac's unread snapshot is silent about those senders. Not tapback-actions' confOn:
+ *  that module brings the emoji catalogue, and this runs on every poll. */
+export function hidesSenders(path = BRIDGE_CONF): boolean {
+  const value: Record<string, string> = {};
+  try {
+    for (const raw of readFileSync(path, "utf8").split("\n")) {
+      const line = raw.replace(/#.*/, "").replace(/\s+/g, "");
+      const eq = line.indexOf("=");
+      if (eq < 0) continue;
+      value[line.slice(0, eq)] = line.slice(eq + 1).replace(/^["']/, "").replace(/["']$/, "").toLowerCase();
+    }
+  } catch { return false; }
+  const on = (v: string | undefined) => v === "on" || v === "yes" || v === "true" || v === "1";
+  return on(value["hide_spam"]) || on(value["hide_unknown"]);
+}
+
+/** How many conversations the Mac itself still counts unread, or undefined when this poll
+ *  cannot say. "ALL CAUGHT UP" in Blip is not the same thing: under the default
+ *  push_read=all a conversation read in Blip is still unread on the Mac and the phone, and
+ *  under push_read=thread a service conversation that cannot be opened one at a time keeps
+ *  only a local read mark. Mark-all is the gesture that reaches both, so the view offers it
+ *  while this is above zero, and takes the link away when the Mac has nothing left. With
+ *  senders hidden the snapshot leaves them out, so there is no saying: undefined keeps the
+ *  link, as a missing snapshot does. */
+export function macUnreadCount(snapshot: ReadSnapshot | null, hidden: boolean): number | undefined {
+  if (!snapshot || hidden) return undefined;
+  let n = 0;
+  for (const row of Object.values(snapshot)) if (row.unread > 0) n++;
+  return n;
+}
+
 /** The complete unread snapshot. It runs on EVERY poll, so it rides the persistent
  *  channel like `recent` does: one-shot it paid a Python start and a database open
  *  (~90 ms) on top of the query. A channel answer of 64 means the Mac's `serve`
@@ -2695,6 +2734,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const hasNewerUnread = (snapshot: ReadSnapshot, seen: string) =>
     Boolean(seen) && Object.values(snapshot).some(r => r.unread > 0 && r.latest > seen);
   const remoteReads = fetchReadSnapshot();
+  // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
+  // which the watcher brings within a second (a read on the Mac writes chat.db)
+  const macUnread = macUnreadCount(remoteReads, hidesSenders());
   if (remoteReads) {
     // Per-chat expansion opens each conversation on the Mac (--chat brings
     // Messages forward). Only push_read=thread promises that; under `all` a
@@ -3091,6 +3133,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     // Cached for 20 s, so this is one probe in about four polls, not one per poll.
     macSession: checkMacSession(),
     ...(syncStatus.notice ? { readSync: syncStatus.notice } : {}),
+    ...(macUnread !== undefined ? { macUnread } : {}),
   };
 }
 

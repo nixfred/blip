@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""The read-sync notice must not move the list when it appears.
+"""Nothing on the list's status line may move the list when it comes or goes.
 
 "Read sync paused (1)" sits on the line that holds the "mark all read" link,
 above the search box. It comes and goes by itself: a read or unread made in
 Blip is waiting for the Mac (its screen is locked), and then it is not. A
 notice that is taller than the link it shares a line with makes that line
 taller while it is there, and everything under it steps down and back up.
+
+The link comes and goes too: it is offered while there is something to mark,
+in Blip or on the Mac, and not when both are caught up. The line keeps its
+place and its height without it, or the search box and the list would move
+with every first message and every last read.
 
 What runs here is the shipping row, cut out of BlipView.qml with the detail
 line under it, between two markers in a column like the one it lives in. The
@@ -92,6 +97,8 @@ Item {
     function init() {
       root.readSync = null
       root.readSyncExpanded = false
+      root.canMarkAllRead = true
+      root.marked = 0
       root.newMode = false
       root.searchShowing = false
       root.fontCaption = 10
@@ -125,6 +132,53 @@ Item {
       root.readSync = null                   // and nothing steps back when it goes
       settle()
       compare(below.y, y)
+    }
+    function test_the_link_going_moves_nothing_data() { return test_the_notice_moves_nothing_data() }
+    function test_the_link_going_moves_nothing(data) {
+      root.fontCaption = data.caption; root.fontBodySmall = data.small
+      root.blockedList = data.blocked || []
+      settle()
+      var line = find(root, "statusLine")
+      var y = below.y, h = line.height
+      verify(h > 0)
+      root.canMarkAllRead = false            // nothing left to mark, here or on the Mac
+      settle()
+      compare(line.visible, true)
+      // the "blocked (N)" link lives on this line: it must not go with the other one
+      compare(find(root, "blipBlockedListBtn").visible, !!data.blocked)
+      compare(line.height, h)
+      compare(below.y, y)
+      root.canMarkAllRead = true             // the next message
+      settle()
+      compare(below.y, y)
+    }
+    function test_without_the_link_a_click_where_it_was_does_nothing() {
+      root.canMarkAllRead = false
+      settle()
+      var line = find(root, "statusLine")
+      mouseClick(line, line.width - 6, line.height / 2)
+      compare(root.marked, 0)
+    }
+    function test_the_notice_alone_on_the_line_moves_nothing_either() {
+      var line = find(root, "statusLine")
+      var y = below.y, h = line.height
+      root.canMarkAllRead = false
+      root.readSync = paused
+      settle()
+      compare(find(root, "blipReadSyncIndicator").visible, true)
+      compare(line.height, h)
+      compare(below.y, y)
+    }
+    function test_new_message_takes_the_line_for_its_heading() {
+      root.canMarkAllRead = false
+      root.newMode = true
+      settle()
+      compare(find(root, "statusLine").visible, true)
+    }
+    function test_search_still_takes_the_line_away() {
+      root.searchShowing = true
+      settle()
+      compare(find(root, "statusLine").visible, false)
     }
     function test_the_notice_is_drawn_whole() {
       root.readSync = paused

@@ -244,11 +244,18 @@ FocusScope {
     hostWidget.blockConversation(c, h, a)
     focusDefault()
   }
-  /** Mark-all is offered whenever the Mac can be told, not only while Blip counts an unread.
+  /** Whether the Mac still counts something unread: its own number, from the complete
+   *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
+   *  senders hidden from it, a host that does not report it): not knowing keeps the link. */
+  readonly property bool macHasUnread: !hostWidget || Number(hostWidget.macUnread) !== 0
+  /** Mark-all is offered while it has something to do, not only while Blip counts an unread.
    *  Under the default push_read=all a conversation read in Blip clears Blip's dot and tells
    *  the iPhone nothing, so "ALL CAUGHT UP" here can sit beside unread dots on the phone, and
-   *  this is the one gesture that reaches it. Hidden only when push_read=off keeps the Mac out. */
-  readonly property bool canMarkAllRead: root.online && (root.unread > 0 || !hostWidget || hostWidget.readPush !== "off")
+   *  this is the one gesture that reaches it. So with nothing unread in Blip the question is
+   *  the Mac's: while it still counts one the link stays, under every policy that lets the Mac
+   *  be told (a read still queued for it counts, the Mac has not got it), and when the Mac is
+   *  caught up too the link has nothing left to do and goes. push_read=off keeps the Mac out. */
+  readonly property bool canMarkAllRead: root.online && (root.unread > 0 || !hostWidget || hostWidget.readPush !== "off" && root.macHasUnread)
   /** The plugin's version, from the host (manifest.json). "" hides the tag. */
   readonly property string version: hostWidget && hostWidget.version ? String(hostWidget.version) : ""
 
@@ -3251,11 +3258,16 @@ FocusScope {
             }
 
             // ---------------------------------------------- LIST VIEW
+            // The line keeps its place and its height whether or not the link
+            // is on it: the link goes when there is nothing left to mark and
+            // comes back with the next message, and a line that went with it
+            // would move the search box and the whole list each time.
             RowLayout {
               Layout.fillWidth: true
+              Layout.minimumHeight: root.newMode ? 0 : markAllBtn.implicitHeight
               spacing: Style.space(8)
               visible: root.online && root.listShowing
-                && (root.newMode || root.canMarkAllRead && !root.searchShowing)
+                && (root.newMode || !root.searchShowing)
               PanelSectionHeader {
                 visible: root.newMode
                 Layout.fillWidth: true

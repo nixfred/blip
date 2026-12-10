@@ -418,6 +418,23 @@ what it is handed. Keep it that way.
   layout's own item the capsule was 3 px taller than the link, and the search box and the whole
   list stepped down while a read waited and back up when it went. Only the sentence a click on it
   asks for makes room. `scripts/test-read-sync-layout-ui.py` runs the shipping row.
+  **"mark all read" is offered while it has something to do, and that is the MAC's count, not the
+  policy** (Jon, 2026-12-09: "should this show if there is nothing unread?"). It stayed on screen
+  under ALL CAUGHT UP since 2026-10-15 for a good reason: under `push_read=all` a conversation read
+  in Blip is still unread on the phone, and mark-all is the one gesture that reaches it. That reason
+  is "the Mac still counts an unread", so the collector says so: `macUnread` is the number of
+  conversations unread in the poll's complete read-state snapshot (`macUnreadCount`), and
+  `canMarkAllRead` is `unread > 0`, or the Mac can be told and `macHasUnread`. Do NOT turn this into
+  a test of `push_read=thread`: there a service conversation that cannot be opened one at a time
+  keeps only a local read mark and needs mark-all exactly as `all` does, and a read still queued for
+  a locked Mac is unread there too. Both are covered by asking the Mac. Not knowing keeps the link:
+  no snapshot, a host that reports nothing, and `hide_spam` / `hide_unknown`, which the shim applies
+  to `read-state` as well, so the snapshot is silent about those senders (`hidesSenders` reads the
+  two keys as the shim does, without importing the emoji catalogue into every poll). The number is
+  the Mac as the poll found it: a push that poll starts shows in the next one, which the watcher
+  brings within a second because a read on the Mac writes chat.db. The link's LINE keeps its place
+  and height without the link (`Layout.minimumHeight`): hiding the row with it moved the search box
+  and the list on every first message and every last read. `status` prints `mac_unread=`.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
   timestamps, counts, opaque SHA-256 toast keys, self-chat ids, and group
   metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION
