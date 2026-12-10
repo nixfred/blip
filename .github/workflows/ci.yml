@@ -20,6 +20,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -q qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript
           python3 scripts/test-read-ui.py
+      - name: The read-sync notice moves nothing when it appears (synthetic QtTest, real BlipView row)
+        run: |
+          sudo apt-get install -y -q qml6-module-qtquick-layouts
+          python3 scripts/test-read-sync-layout-ui.py
       - name: Send service wiring (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
