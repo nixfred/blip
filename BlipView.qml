@@ -119,6 +119,7 @@ FocusScope {
   // Qt's default theme blue, which is illegible on the accent fill.
   function richMessageHtml(html, linkColor) {
     var color = String(linkColor || "").toLowerCase()
+    if (/^#[0-9a-f]{8}$/.test(color)) color = "#" + color.slice(3)
     if (!/^#[0-9a-f]{6}$/.test(color)) color = "#ffffff"
     return String(html || "").replace(
       /<a href=/g,
@@ -158,12 +159,15 @@ FocusScope {
   property int newCursor: 0
   property string newQueryRan: ""
 
-  // ---- search state (list view only; `/` opens, Esc closes)
+  // ---- search state (list view, or scoped to active conversation via Ctrl+F)
   property bool searching: false
+  property string searchChat: ""
+  property string searchChatName: ""
   property var searchResults: []
   property string searchNote: ""
   property int searchCursor: 0
   property string searchQueryRan: ""
+  property string flashGuid: ""
   // Results replace the thread list only once a search has actually produced
   // something to show — focusing the box alone must not blank the list.
   readonly property bool searchShowing:
@@ -636,7 +640,7 @@ FocusScope {
     }
   }
   // Same rule as collector.isGroupChat(): anything that is not a phone/email.
-  function isGroupId(c) { c = String(c || ""); return c !== "" && !/^\+?[0-9]{3,15}$/.test(c) && c.indexOf("@") < 0 }
+  function isGroupId(c) { c = String(c || ""); return c !== "" && !/^\+?[0-9]{3,15}$/.test(c) && c.indexOf("@") <= 0 }
   readonly property bool activeIsGroup: inThread && isGroupId(active.chat)
 
   SharedCity {
@@ -712,6 +716,8 @@ FocusScope {
     cursor = -1
     composeField.text = ""
     searching = false
+    searchChat = ""
+    searchChatName = ""
     searchResults = []
     searchNote = ""
     searchField.text = ""
@@ -875,6 +881,7 @@ FocusScope {
 
     if (!t) return
     endLanding()
+    if (searching && searchFieldQuery() === "" && !searchShowing) searching = false
     // A click or direct open must move the sidebar highlight too. Do not use
     // cursorMoved(): this is a committed open, not another delayed preview.
     peekTimer.stop()
@@ -940,6 +947,8 @@ FocusScope {
     if (failed !== "") note = failed
     var ftFailed = hostWidget && typeof hostWidget.takeFaceTimeFailure === "function" ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
     if (ftFailed !== "" && note === "") note = ftFailed
+    var fileFailed = hostWidget && typeof hostWidget.takeFileSendFailure === "function" ? hostWidget.takeFileSendFailure(String(t.chat)) : ""
+    if (fileFailed !== "" && note === "") note = fileFailed
     loading = true
     composeField.text = drafts[String(t.chat)] || ""   // this conversation's unsent text
     composeField.cursorPosition = composeField.length
@@ -1865,7 +1874,30 @@ FocusScope {
     if (inThread && !splitView) return
     endLanding()
     endPeek()
+    searchChat = ""
+    searchChatName = ""
     threadFlick.contentY = 0   // the field sits above the rows
+    searching = true
+    searchResults = []
+    searchNote = ""
+    searchCursor = 0
+    searchQueryRan = ""
+    searchWatch.lastQ = ""
+    Qt.callLater(function() { searchField.forceActiveFocus(); searchField.selectAll() })
+  }
+
+  /** Search inside the currently open conversation (Ctrl+F). In popout mode,
+   *  switches to the list pane so the search bar and hits are visible. */
+  function startThreadSearch() {
+    if (!inThread || !active || !active.chat) { startSearch(); return }
+    var targetChat = String(active.chat)
+    var targetName = String(active.name || active.handle || targetChat)
+    if (!splitView) clearThread()
+    endLanding()
+    endPeek()
+    searchChat = targetChat
+    searchChatName = targetName
+    threadFlick.contentY = 0
     searching = true
     searchResults = []
     searchNote = ""
@@ -1877,6 +1909,8 @@ FocusScope {
 
   function exitSearch() {
     searching = false
+    searchChat = ""
+    searchChatName = ""
     searchResults = []
     searchNote = ""
     searchCursor = 0
@@ -1952,7 +1986,7 @@ FocusScope {
     }
     searching = true
     if (q !== searchQueryRan) searchSeq++
-    searchResults = conversationHits(q)
+    searchResults = searchChat !== "" ? [] : conversationHits(q)
     searchCursor = 0
     searchNote = searchResults.length === 0 ? "searching…" : ""
     searchTimer.restart()
@@ -2001,7 +2035,7 @@ FocusScope {
     searchProc.command = ["bun", root.searchScript, "--stdin", "40"]
     searchProc.stdinEnabled = true
     searchProc.running = true
-    searchProc.write(JSON.stringify({ query: q, threads: JSON.parse(threadIdentitiesJson()) }))
+    searchProc.write(JSON.stringify({ query: q, threads: searchChat !== "" ? [] : JSON.parse(threadIdentitiesJson()), chat: searchChat }))
     searchProc.stdinEnabled = false
   }
 
@@ -2150,6 +2184,52 @@ FocusScope {
     }
     root.sendQueue = root.sendQueue.concat([{ chat: chat, text: text, stamp: stamp, localId: localId, target: target, reply: null }])
     pumpSend()
+  }
+
+  /** Requeue one definitively failed text bubble without clobbering the draft.
+   *  Uncertain deliveries ("Check Messages before sending again") are refused
+   *  by SendState.canRetryFailedSend so nothing is ever sent twice. */
+  function retryFailedBubble(b) {
+    if (!b || !SendState.canRetryFailedSend(b)) return
+    if (!root.inThread || !root.online || root.macSignedOut || !root.isLiveSendable(root.active)) return
+    var text = String(b.text || "")
+    var chat = String(root.active.chat)
+    var oldId = String(b.localId || "")
+    if (oldId !== "") {
+      root.pendingSends = root.pendingSends.filter(function(p) { return String(p.localId || "") !== oldId })
+      root.bubbles = root.bubbles.filter(function(item) { return String(item.localId || "") !== oldId })
+    }
+    var stamp = root.wireStamp()
+    var target = root.activeIsGroup ? ["--chat-id", String(root.active.guid)] : ["--to", chat]
+    var svc = root.sendServiceFor(chat)
+    if (svc !== "") target = target.concat(["--service", svc])
+    var localId = String(Date.now()) + "-" + String(++root.nextSendId)
+    root.pendingRevision++
+    var pendingSend = { chat: chat, text: text, ts: stamp, localId: localId }
+    root.pendingSends = root.pendingSends.concat([pendingSend])
+    root.bubbles = root.appendPendingBubble(root.bubbles, text, stamp, localId, null)
+    root.pinToBottom = true
+    note = ""
+    root.sendQueue = root.sendQueue.concat([{ chat: chat, text: text, stamp: stamp, localId: localId, target: target, reply: null }])
+    pumpSend()
+  }
+
+  /** Scroll the open transcript to the bubble matching `guid` and flash it briefly. */
+  function jumpToBubbleGuid(guid) {
+    var target = String(guid || "")
+    if (target === "" || !root.inThread) return
+    for (var i = 0; i < root.bubbles.length; i++) {
+      if (String(root.bubbles[i].guid || "") !== target) continue
+      var item = bubbleRepeater.itemAt(i)
+      if (!item) return
+      root.pinToBottom = false
+      var maxY = Math.max(0, flick.contentHeight - flick.height)
+      var desired = Math.max(0, Math.min(maxY, item.y - Math.round(flick.height * 0.25)))
+      flick.contentY = desired
+      root.flashGuid = target
+      flashGuidTimer.restart()
+      return
+    }
   }
 
   function sendNewGroup(text) {
@@ -2752,11 +2832,15 @@ FocusScope {
             root.note = ""
             if (composeField.text === root.fileSendText) composeField.text = ""
           }
-        } else if (belongsHere) {
-          // Stop the batch: the parts still queued stay attached, so the user
-          // can retry them rather than hunt for which of five went out.
+        } else {
+          // Stop the batch: the parts still queued stay attached when still in
+          // this thread, or record the failure on the host so returning shows it.
           var left = root.fileQueue.length
-          root.note = left > 0 ? err + " — " + (left + 1) + " still attached" : err
+          if (belongsHere) {
+            root.note = left > 0 ? err + " — " + (left + 1) + " still attached" : err
+          } else if (root.fileSendChat !== "" && root.hostWidget && typeof root.hostWidget.recordFileSendFailure === "function") {
+            root.hostWidget.recordFileSendFailure(root.fileSendChat, left > 0 ? err + " — " + (left + 1) + " not sent" : err)
+          }
           root.fileQueue = []
           root.sendDraftPath = ""
         }
@@ -2787,10 +2871,12 @@ FocusScope {
         }
         if (root.fileSendChat === "" && root.fileQueue.length === 0) return
         var belongsHere = root.inThread && String(root.active.chat) === root.fileSendChat
+        var left = root.fileQueue.length
+        var err = "file send failed (exit " + code + ")"
         if (belongsHere) {
-          var left = root.fileQueue.length
-          var err = "file send failed (exit " + code + ")"
           root.note = left > 0 ? err + " — " + (left + 1) + " still attached" : err
+        } else if (root.fileSendChat !== "" && root.hostWidget && typeof root.hostWidget.recordFileSendFailure === "function") {
+          root.hostWidget.recordFileSendFailure(root.fileSendChat, left > 0 ? err + " — " + (left + 1) + " not sent" : err)
         }
         root.fileQueue = []
         root.sendDraftPath = ""
@@ -2807,7 +2893,11 @@ FocusScope {
           if (fileSendProc.running || fileSendProc.sawExit || fileSendProc.sawResult) return
           if (root.fileSendChat === "" && root.fileQueue.length === 0) return
           var belongsHere = root.inThread && String(root.active.chat) === root.fileSendChat
-          if (belongsHere) root.note = "file send failed — could not start helper"
+          var startErr = "file send failed — could not start helper"
+          if (belongsHere) root.note = startErr
+          else if (root.fileSendChat !== "" && root.hostWidget && typeof root.hostWidget.recordFileSendFailure === "function") {
+            root.hostWidget.recordFileSendFailure(root.fileSendChat, startErr)
+          }
           fileSendProc.continueBatch = false
           root.fileQueue = []
           root.sendDraftPath = ""
@@ -2938,6 +3028,7 @@ FocusScope {
   // start a load per row; the thread loader's latest-wins queue drops whatever
   // a fast scroll still managed to start.
   Timer { id: peekTimer; interval: 250; onTriggered: root.peekCursor() }
+  Timer { id: flashGuidTimer; interval: 1400; onTriggered: root.flashGuid = "" }
   Timer {
     id: reloadTimer
     // Messages usually has the row within a few hundred ms of osascript
@@ -3632,8 +3723,8 @@ FocusScope {
               id: searchField
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.newMode
-              placeholderText: "Search"
-              Accessible.name: "Search"
+              placeholderText: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
+              Accessible.name: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
               leftPadding: horizontalPadding + searchGlyph.width + Style.space(7)
               Canvas {
                 id: searchGlyph
@@ -3663,7 +3754,13 @@ FocusScope {
               font.family: root.fontFamily
               font.pixelSize: root.fontBody
               onAccepted: root.acceptSearchField()
-              onActiveFocusChanged: if (activeFocus && !root.searching) root.searching = true
+              onActiveFocusChanged: {
+                if (activeFocus) {
+                  if (root.searchFieldQuery() !== "" && !root.searching) root.searching = true
+                } else if (root.searching && root.searchFieldQuery() === "" && !root.searchShowing) {
+                  root.searching = false
+                }
+              }
               Keys.onEscapePressed: root.exitSearch()
               Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Down) {
@@ -4583,6 +4680,12 @@ FocusScope {
                     border.color: root.dim
                     border.width: 1
                     opacity: 0.75
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: String(modelData.replyGuid || "") !== ""
+                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                      onClicked: root.jumpToBubbleGuid(modelData.replyGuid)
+                    }
                     Image {
                       visible: replyChip.thumb !== ""
                       x: Style.space(9); y: Style.space(5)
@@ -5015,6 +5118,8 @@ FocusScope {
                     Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
                     color: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
+                    border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
 
                     // iMessage squares off the corner nearest the sender on the
                     // last bubble of a run — the "tail" without drawing a tail.
@@ -5054,6 +5159,7 @@ FocusScope {
                       selectByMouse: true
                       persistentSelection: false
                       color: bubbleRow.mine ? root.mineText : root.theirsText
+                      linkColor: bubbleRow.mine ? root.mineText : root.theirsText
                       selectionColor: bubbleRow.mine ? "#ffffff" : root.mineFill
                       selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
                       font.family: root.fontFamily
@@ -5148,6 +5254,25 @@ FocusScope {
                     font.family: root.fontFamily
                     font.pixelSize: root.fontCaption
                     bottomPadding: Style.space(4)
+                  }
+                  Text {
+                    id: retryText
+                    visible: SendState.canRetryFailedSend(modelData) && root.online && !root.macSignedOut && root.isLiveSendable(root.active)
+                    Layout.leftMargin: Style.space(6)
+                    Layout.rightMargin: bubbleRow.mine ? Style.space(6) : 0
+                    text: "Try again"
+                    textFormat: Text.PlainText
+                    color: root.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontCaption
+                    font.bold: true
+                    font.underline: true
+                    bottomPadding: Style.space(4)
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.retryFailedBubble(modelData)
+                    }
                   }
                   // Delivered, then Read, ON this line and never on one of its own. As a
                   // line of its own it was 20 px that came and went: every send stepped
@@ -5516,6 +5641,11 @@ FocusScope {
                 // Enter sends (iMessage); Shift+Enter inserts a newline.
                 Keys.onPressed: (event) => {
                   if (root.shareKey(event.key)) { event.accepted = true; return }
+                  if (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
+                    event.accepted = true
+                    root.startThreadSearch()
+                    return
+                  }
                   if (event.matches(StandardKey.Paste)) {
                     event.accepted = true
                     root.startPaste()

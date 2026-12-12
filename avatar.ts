@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, unlinkSync, utimesSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isGroupChat } from "./collector";
+import { isGroupIdentifier } from "./blocklist";
 
 const HOME = process.env.HOME ?? homedir();
 export const AVATAR_DIR = join(process.env.XDG_CACHE_HOME ?? join(HOME, ".cache"), "blip", "avatars");
@@ -52,9 +52,11 @@ function fresh(path: string, ttl = AVATAR_TTL_MS): boolean {
 
 /** A person: `imsg avatar -- <handle>` (Contacts). A group id (32-hex or
  *  chat<digits>): `imsg avatar --chat <id>`, the group's own photo from
- *  Messages (the GroupPhotoImage attachment) — never a member's face. */
+ *  Messages (the GroupPhotoImage attachment) — never a member's face.
+ *  Uses the narrow group-identifier shape (not isGroupChat's catch-all) so
+ *  alphanumeric SMS sender ids like "Google" never hit `--chat`. */
 export function avatarArgs(id: string): string[] {
-  return isGroupChat(id) ? ["avatar", "--chat", id] : ["avatar", "--", id];
+  return isGroupIdentifier(id) ? ["avatar", "--chat", id] : ["avatar", "--", id];
 }
 
 /** What the disk alone can say about a handle: a fresh photo, a fresh "no
@@ -93,6 +95,10 @@ export function fetchAvatar(handle: string, runner = spawnSync, opts: { retry?: 
     (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46));
   if (res.error || res.status === null || res.status === 69 || res.status === 255) {
     return { ok: false, url: "", error: "Mac unreachable" };   // transient: no negative marker
+  }
+  const errText = String(res.stderr ?? "");
+  if (res.status !== 0 && /bad group id/i.test(errText)) {
+    return { ok: false, url: "", error: "bad group id" };      // shape refusal: never poison .none
   }
   if (res.status !== 0 || !isImage || bytes.length > AVATAR_MAX_BYTES) {
     // Atomic temp + rename so concurrent processes never hit EEXIST on `.none`.

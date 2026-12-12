@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { markSendFailed, friendlySendError, sendInFlight, sendServiceArg } from "./send-state";
+import { canRetryFailedSend, markSendFailed, friendlySendError, sendInFlight, sendServiceArg } from "./send-state";
 import { pendingBubble, withPendingSends, DEFAULT_FORMATS } from "./thread";
 
 test("failure targets one of two sends in the same second and keeps the original immutable", () => {
@@ -199,4 +199,13 @@ test("the deployed QML module picks the same service as the TypeScript", async (
     ["+1", true, "SMS", "+1", "SMS"], ["+1", false, "rcs", "", ""],
     ["pat@example.com", false, "SMS", "", ""], ["a@rbm.goog", false, "RCS", "", ""],
   ] as const) expect(runtime.sendServiceArg(...args)).toBe(sendServiceArg(...args));
+});
+
+test("canRetryFailedSend allows definite text failures and refuses uncertain or empty ones", () => {
+  expect(canRetryFailedSend({ failed: true, failureReason: "Mac unreachable", text: "hello" })).toBe(true);
+  expect(canRetryFailedSend({ failed: true, text: "hello" })).toBe(true);
+  expect(canRetryFailedSend({ failed: true, failureReason: "Check Messages before sending again", text: "hello" })).toBe(false);
+  expect(canRetryFailedSend({ failed: false, text: "hello" })).toBe(false);
+  expect(canRetryFailedSend({ failed: true, text: "   " })).toBe(false);
+  expect(canRetryFailedSend(null)).toBe(false);
 });

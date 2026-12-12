@@ -99,7 +99,7 @@ export interface ImsgMessage {
   tapbacks?: Tapback[] | null;
   attachments?: AttachmentMeta[] | null;
   stickers?: import("./stickers").StickerOverlay[] | null;
-  reply_to?: { text: string; from_me: boolean; attachment?: AttachmentMeta } | null;
+  reply_to?: { text: string; from_me: boolean; guid?: string; attachment?: AttachmentMeta } | null;
   edited?: boolean | null;
   retracted?: boolean | null;
   effect?: string | null;

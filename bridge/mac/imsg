@@ -1396,6 +1396,7 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
             e.update(_edit_flags(r["date_edited"], r["date_retracted"], r["message_summary_info"]))
         if r["orig_guid"] and r["orig_guid"] in osnip:
             e["reply_to"] = dict(osnip[r["orig_guid"]])
+            e["reply_to"]["guid"] = r["orig_guid"]
             files = origin_files.get(r["orig_guid"])
             if files:
                 # thread_originator_part opens with the part replied to ("2:0:1").
@@ -1821,6 +1822,15 @@ def cmd_search(con, args):
         args.query = sys.stdin.read().strip()
     if not args.query:
         sys.exit("error: empty query")
+    chat_sql = ""
+    chat_params: tuple = ()
+    if getattr(args, "chat", ""):
+        clusters = _group_cluster_map(con)
+        canon = clusters.get(args.chat, args.chat)
+        ids = sorted({c for c, k in clusters.items() if k == canon} | {args.chat, canon})
+        placeholders = ",".join("?" for _ in ids)
+        chat_sql = f" AND c.chat_identifier IN ({placeholders})"
+        chat_params = tuple(ids)
     # text column is null for newer messages; also scan attributedBody as bytes
     needles = _search_needles(args.query)
     blob_or = " OR ".join("instr(m.attributedBody, CAST(? AS BLOB)) > 0" for _ in needles)
@@ -1830,9 +1840,10 @@ def cmd_search(con, args):
         WHERE (m.text LIKE ?
            OR (m.attributedBody IS NOT NULL AND ({blob_or})))
         """
+        + chat_sql
         + chat_filter_sql(con, args, already_where=True, has_handle=True)
         + " ORDER BY m.date DESC LIMIT ?",
-        (f"%{args.query}%", *needles, args.n),
+        (f"%{args.query}%", *needles, *chat_params, args.n),
     ).fetchall()
     render(reversed(rows) if args.chrono else rows, args.json,
            with_names=not args.no_names, con=con, rich=args.rich)
@@ -3281,7 +3292,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("from",     parents=[common]); s.add_argument("handle"); s.add_argument("n", nargs="?", type=int, default=50); s.set_defaults(func=cmd_from)
     s = sub.add_parser("thread",   parents=[common]); s.add_argument("handle", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50); s.add_argument("--chat", default="", help="exact chat_identifier (groups: 32-hex / chat<digits>)"); s.set_defaults(func=cmd_thread)
     s = sub.add_parser("search",   parents=[common]); s.add_argument("query", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50)
-    s.add_argument("--stdin", action="store_true", help="read the query from stdin (it is message text: never argv)"); s.set_defaults(func=cmd_search)
+    s.add_argument("--stdin", action="store_true", help="read the query from stdin (it is message text: never argv)")
+    s.add_argument("--chat", default="", help="limit search to one chat_identifier"); s.set_defaults(func=cmd_search)
     s = sub.add_parser("contacts", parents=[common]); s.add_argument("n", nargs="?", type=int, default=30); s.set_defaults(func=cmd_contacts)
     s = sub.add_parser("chats",    parents=[common]); s.add_argument("n", nargs="?", type=int, default=30); s.set_defaults(func=cmd_chats)
     s = sub.add_parser("groups",   parents=[common]); s.add_argument("n", nargs="?", type=int, default=2000); s.set_defaults(func=cmd_groups)

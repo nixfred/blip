@@ -164,20 +164,36 @@ export function runSearch(
   runner = spawnSync,
   threads: Parameters<typeof matchConversations>[0] = [],
   blockedEntries?: string[],
+  chat = "",
 ): SearchOutput {
   const fail = (error: string, online = true): SearchOutput =>
     ({ ok: false, online, error, results: [] });
   const q = String(query || "").trim();
   if (q === "") return fail("empty query");
+  const scopedChat = String(chat || "").trim();
+  if (scopedChat !== "" && (scopedChat.startsWith("-") || /[\x00-\x1f\x7f]/.test(scopedChat))) {
+    return fail("invalid chat filter");
+  }
 
-  // "--" so a query starting with "-" is a query, not a flag.
   // The query is message text the moment someone pastes a sentence into the
   // box: stdin to the bridge, never argv on either machine (Astra B#2).
-  const res = runner(shimPath("imsg"), ["--json", "search", "--stdin", String(limit * 2)], {
+  const baseArgs = ["--json", "search", "--stdin"];
+  const args = scopedChat !== ""
+    ? [...baseArgs, "--chat", scopedChat, String(limit * 2)]
+    : [...baseArgs, String(limit * 2)];
+  let res = runner(shimPath("imsg"), args, {
     encoding: "utf8",
     timeout: 20000,
     input: q,
   });
+  // Graceful fallback for older Mac bridges that do not accept `search --chat`.
+  if (scopedChat !== "" && res.status !== 0 && /unrecognized arguments:.*--chat/i.test(String(res.stderr ?? ""))) {
+    res = runner(shimPath("imsg"), [...baseArgs, String(limit * 2)], {
+      encoding: "utf8",
+      timeout: 20000,
+      input: q,
+    });
+  }
   if (res.error || res.status === null || res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
   if (res.status !== 0) {
     const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
@@ -187,15 +203,23 @@ export function runSearch(
     const parsed = JSON.parse(res.stdout as string);
     if (!Array.isArray(parsed)) throw new Error("not an array");
     const blocked = buildBlockedSet(blockedEntries ?? loadBlocklist());
-    const aliases = blocked.size > 0 ? (loadState().chatAliases ?? {}) : {};
-    const visibleMsgs = blocked.size > 0
+    const aliases = (blocked.size > 0 || scopedChat !== "") ? (loadState().chatAliases ?? {}) : {};
+    const scopedMsgs = scopedChat !== ""
       ? parsed.filter((m: ImsgMessage) => {
+          const c = chatKey(m);
+          return c === scopedChat || aliases[c] === scopedChat || aliases[scopedChat] === c;
+        })
+      : parsed;
+    const visibleMsgs = blocked.size > 0
+      ? scopedMsgs.filter((m: ImsgMessage) => {
           const c = chatKey(m);
           if (isGroupIdentifier(c)) return true;
           return !isBlockedChatId(c, blocked, aliases) && !isBlockedHandle(m.handle, blocked);
         })
-      : parsed;
-    const visibleThreads = blocked.size > 0
+      : scopedMsgs;
+    const visibleThreads = scopedChat !== ""
+      ? []
+      : blocked.size > 0
       ? threads.filter((t) => {
           const c = String(t.chat || "");
           if (isGroupIdentifier(c)) return true;
@@ -218,17 +242,19 @@ export function runSearch(
 }
 
 /** ONE stdin payload: either the legacy array of sidebar identities, or
- *  `{ query, threads }` — the query is message text the moment a sentence is
+ *  `{ query, threads, chat? }` — the query is message text the moment a sentence is
  *  pasted into the box, so with `--stdin` it travels here, never argv
  *  (Astra B#2). Read exactly once. */
-export function parseStdinPayload(raw: string, wantQuery: boolean): { query: string; threads: Parameters<typeof matchConversations>[0] } {
+export function parseStdinPayload(raw: string, wantQuery: boolean): { query: string; chat?: string; threads: Parameters<typeof matchConversations>[0] } {
   try {
     const parsed = JSON.parse(raw.trim() || "null") as unknown;
     if (Array.isArray(parsed)) return { query: "", threads: parsed as Parameters<typeof matchConversations>[0] };
     if (parsed && typeof parsed === "object") {
-      const o = parsed as { query?: unknown; threads?: unknown };
+      const o = parsed as { query?: unknown; chat?: unknown; threads?: unknown };
+      const chat = String(o.chat ?? "").trim();
       return {
         query: wantQuery ? String(o.query ?? "").trim() : "",
+        ...(chat ? { chat } : {}),
         threads: Array.isArray(o.threads) ? o.threads as Parameters<typeof matchConversations>[0] : [],
       };
     }
@@ -242,7 +268,7 @@ if (import.meta.main) {
   const payload = process.stdin.isTTY ? { query: "", threads: [] } : parseStdinPayload(readFileSync(0, "utf8"), arg === "--stdin");
   const query = arg === "--stdin" ? payload.query : arg;
   try {
-    console.log(JSON.stringify(runSearch(query, limit, spawnSync, payload.threads)));
+    console.log(JSON.stringify(runSearch(query, limit, spawnSync, payload.threads, undefined, payload.chat ?? "")));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, error: String(e), results: [] }));
   }

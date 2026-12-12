@@ -382,7 +382,7 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("function conversationHits");
     expect(panel).toContain("id: searchWatch");
     expect(panel).toContain("function threadIdentitiesJson");
-    expect(panel).toContain("searchProc.write(JSON.stringify({ query: q, threads: JSON.parse(threadIdentitiesJson()) }))");
+    expect(panel).toContain("searchProc.write(JSON.stringify({ query: q, threads: searchChat !== \"\" ? [] : JSON.parse(threadIdentitiesJson()), chat: searchChat }))");
     expect(panel).toContain("onAccepted: root.acceptSearchField()");
   });
 
@@ -819,6 +819,42 @@ describe("media renders at its intended scale", () => {
   test("message links inherit the bubble's text color", () => {
     expect(panel).toContain("function richMessageHtml(html, linkColor)");
     expect(panel).toContain("root.richMessageHtml(");
+    expect(panel).toContain("linkColor: bubbleRow.mine ? root.mineText : root.theirsText");
+    expect(panel).toContain("if (/^#[0-9a-f]{8}$/.test(color)) color = \"#\" + color.slice(3)");
+  });
+
+  test("isGroupId matches collector.isGroupChat on leading @", () => {
+    expect(panel).toContain("c.indexOf(\"@\") <= 0");
+  });
+
+  test("empty search field focus/blur does not trap searching mode", () => {
+    expect(panel).not.toContain("onActiveFocusChanged: if (activeFocus && !root.searching) root.searching = true");
+    expect(panel).toContain("if (root.searchFieldQuery() !== \"\" && !root.searching) root.searching = true");
+    expect(panel).toContain("} else if (root.searching && root.searchFieldQuery() === \"\" && !root.searchShowing) {");
+  });
+
+  test("failed file sends survive leaving the thread via BarWidget", () => {
+    expect(widget).toContain("function recordFileSendFailure(chat, text)");
+    expect(widget).toContain("function takeFileSendFailure(chat)");
+    expect(panel).toContain("hostWidget.takeFileSendFailure(String(t.chat))");
+    expect(panel).toContain("root.hostWidget.recordFileSendFailure(root.fileSendChat");
+  });
+
+  test("failed text bubbles offer Try again via SendState.canRetryFailedSend", () => {
+    expect(panel).toContain("function retryFailedBubble(b)");
+    expect(panel).toContain("SendState.canRetryFailedSend(modelData)");
+    expect(panel).toContain('text: "Try again"');
+  });
+
+  test("Ctrl+F starts conversation-scoped search", () => {
+    expect(panel).toContain("function startThreadSearch()");
+    expect(panel).toContain("event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)");
+    expect(panel).toContain("chat: searchChat");
+  });
+
+  test("reply quotes jump to the original bubble GUID", () => {
+    expect(panel).toContain("function jumpToBubbleGuid(guid)");
+    expect(panel).toContain("root.jumpToBubbleGuid(modelData.replyGuid)");
   });
 
   test("tall link artwork keeps its aspect ratio", () => {
@@ -1272,9 +1308,9 @@ describe("a DM sends on its own rows, not the Mac's chat label", () => {
     expect(load.indexOf("root.noteThreadService(")).toBeLessThan(load.indexOf("if (j === root.bubblesJson)"));
   });
 
-  test("text and file sends both ask sendServiceFor, never the label directly", () => {
+  test("text, file, and retry sends all ask sendServiceFor, never the label directly", () => {
     const send = panel.slice(panel.indexOf("function send()"), panel.indexOf("function wireStamp"));
-    expect(send.match(/root\.sendServiceFor\(/g)?.length).toBe(2);
+    expect(send.match(/root\.sendServiceFor\(/g)?.length).toBe(3);
     expect(send).not.toContain("root.active.service");
     expect(send).not.toMatch(/test\(svc\)/);
   });

@@ -167,6 +167,23 @@ BarWidget {
     root.tapbackFailures = f
     return text
   }
+  property var fileSendFailures: ({})
+  function recordFileSendFailure(chat, text) {
+    var c = String(chat || "")
+    var msg = String(text || "")
+    if (c === "" || msg === "") return
+    var f = Object.assign({}, root.fileSendFailures)
+    f[c] = msg
+    root.fileSendFailures = f
+  }
+  function takeFileSendFailure(chat) {
+    var text = root.fileSendFailures[chat]
+    if (text === undefined) return ""
+    var f = Object.assign({}, root.fileSendFailures)
+    delete f[chat]
+    root.fileSendFailures = f
+    return text
+  }
   Process {
     id: reactProc
     property string lastErr: ""

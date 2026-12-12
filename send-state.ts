@@ -79,3 +79,14 @@ export function replyFailure(code: number, detail: string): string {
 
 /** Only explicit pre-send refusals prove the text is safe to hand back. */
 export function replyCanRestore(code: number): boolean { return [REPLY_NOT_STARTED, 1, 64, 65, 75, 77, 78].includes(code); }
+
+/** True when a failed outgoing bubble can be retried safely by the user.
+ *  Uncertain deliveries ("Check Messages before sending again") must NEVER
+ *  offer a retry button, because the message may already have gone out. */
+export function canRetryFailedSend(
+  bubble: { failed?: boolean; failureReason?: string; text?: string } | null | undefined,
+): boolean {
+  if (!bubble || bubble.failed !== true) return false;
+  if (String(bubble.failureReason ?? "") === "Check Messages before sending again") return false;
+  return String(bubble.text ?? "").trim() !== "";
+}

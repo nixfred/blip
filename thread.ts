@@ -92,6 +92,8 @@ export interface Bubble {
   /** Inline-reply context: the quoted snippet, "" when not a reply. */
   replyText: string;
   replyMine: boolean;
+  /** GUID of the original message replied to, "" when unavailable. */
+  replyGuid: string;
   /** The file a reply answers, when the original has no text to quote. */
   replyAttachment: AttachmentMeta | null;
   edited: boolean;
@@ -132,6 +134,7 @@ export interface PendingSend {
   inFlight?: boolean;
   replyText?: string;
   replyMine?: boolean;
+  replyGuid?: string;
   replyAttachment?: AttachmentMeta | null;
 }
 
@@ -457,6 +460,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     stickersOverflow: 0,
     replyText: send.replyText ?? "",
     replyMine: send.replyMine ?? false,
+    replyGuid: send.replyGuid ?? "",
     replyAttachment: send.replyAttachment ?? null,
     edited: false,
     link: null,
@@ -713,12 +717,13 @@ export function replyAttachmentLabel(att: AttachmentMeta): string {
   return String(att.name || "") || "Attachment";
 }
 
-function replyContext(m: ImsgMessage): Pick<Bubble, "replyText" | "replyMine" | "replyAttachment"> {
+function replyContext(m: ImsgMessage): Pick<Bubble, "replyText" | "replyMine" | "replyGuid" | "replyAttachment"> {
   const text = (m.reply_to?.text ?? "").replace(/￼/g, "").trim();
   const attachment = text === "" ? m.reply_to?.attachment ?? null : null;
   return {
     replyText: text || (attachment ? replyAttachmentLabel(attachment) : ""),
     replyMine: m.reply_to?.from_me ?? false,
+    replyGuid: String(m.reply_to?.guid ?? ""),
     replyAttachment: attachment,
   };
 }

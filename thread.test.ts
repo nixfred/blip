@@ -844,6 +844,15 @@ describe("tapback targets", () => {
     expect(out.map((b) => b.guid)).toEqual(["p-1", ""]);
   });
 
+  test("an inline reply carries the original message's GUID when provided", () => {
+    const out = decorate([
+      msg({ guid: "p-orig", text: "original", ts: "2026-08-30T12:00:00Z" }),
+      msg({ guid: "p-reply", text: "replied", ts: "2026-08-30T12:01:00Z", reply_to: { text: "original", from_me: false, guid: "p-orig" } }),
+    ], "2026-08-30");
+    expect(out[1]!.replyGuid).toBe("p-orig");
+    expect(out[0]!.replyGuid).toBe("");
+  });
+
   test("in the self-thread every tapback is yours, and its echo folds into it", () => {
     // Messages writes your tapback there as an inbound row from your own
     // address; the menu has to know it is yours to offer taking it back.

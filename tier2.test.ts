@@ -694,12 +694,23 @@ describe("contact photos", () => {
     expect(avatarArgs("chat123456789")).toEqual(["avatar", "--chat", "chat123456789"]);
     expect(avatarArgs("+15551234567")).toEqual(["avatar", "--", "+15551234567"]);
     expect(avatarArgs("them@example.com")).toEqual(["avatar", "--", "them@example.com"]);
+    expect(avatarArgs("Google")).toEqual(["avatar", "--", "Google"]);
+    expect(avatarArgs("BankAlert")).toEqual(["avatar", "--", "BankAlert"]);
     let seen: string[] = [];
     const runner = ((_c: string, args: string[]) => { seen = args; return { status: 0, stdout: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), stderr: "" }; }) as never;
     const g = "chat" + String(Date.now());
     expect(fetchAvatar(g, runner).ok).toBe(true);
     expect(seen).toEqual(["avatar", "--chat", g]);
     unlinkSync(`${AVATAR_DIR}/${avatarKey(g)}.jpg`);
+  });
+
+  test("bad group id error does not poison the .none negative cache", () => {
+    const id = `bad-group-${Date.now()}`;
+    const runner = (() => ({ status: 1, stdout: Buffer.alloc(0), stderr: "error: bad group id\n" })) as never;
+    const res = fetchAvatar(id, runner);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("bad group id");
+    expect(existsSync(`${AVATAR_DIR}/${avatarKey(id)}.none`)).toBe(false);
   });
 
   test("handles never reach imsg as flags", () => {

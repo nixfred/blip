@@ -34,8 +34,16 @@ function replyFailure(code, detail) {
 function replyCanRestore(code) {
   return [REPLY_NOT_STARTED, 1, 64, 65, 75, 77, 78].includes(code);
 }
+function canRetryFailedSend(bubble) {
+  if (!bubble || bubble.failed !== true)
+    return false;
+  if (String(bubble.failureReason ?? "") === "Check Messages before sending again")
+    return false;
+  return String(bubble.text ?? "").trim() !== "";
+}
 export {
   REPLY_NOT_STARTED,
+  canRetryFailedSend,
   friendlySendError,
   markSendFailed,
   replyCanRestore,

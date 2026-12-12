@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type ImsgMessage } from "./collector";
-import { shapeResults, runSearch } from "./search";
+import { parseStdinPayload, shapeResults, runSearch } from "./search";
 
 const message = (fields: Partial<ImsgMessage>): ImsgMessage => ({
   id: 1, chat: "chat123", handle: "+15551234567", name: "Example",
@@ -65,5 +65,57 @@ describe("search self echoes", () => {
     const result = runSearch("yes", 2, runner);
     expect(result.ok).toBe(true);
     expect(result.results).toHaveLength(2);
+  });
+});
+
+describe("thread-scoped search", () => {
+  test("passes --chat to imsg search and filters hits to that conversation", () => {
+    const rows = [
+      message({ id: 1, chat: "+15551234567", text: "meet at 5" }),
+      message({ id: 2, chat: "+15559999999", text: "meet at 6" }),
+    ];
+    let seenArgs: string[] = [];
+    const runner = ((_cmd: string, args: string[]) => {
+      seenArgs = args;
+      return { status: 0, stdout: JSON.stringify(rows), stderr: "" };
+    }) as never;
+    const result = runSearch(
+      "meet",
+      10,
+      runner,
+      [{ chat: "+15551234567", name: "Meetup", handle: "+15551234567" }],
+      [],
+      "+15551234567",
+    );
+    expect(seenArgs).toEqual(["--json", "search", "--stdin", "--chat", "+15551234567", "20"]);
+    expect(result.ok).toBe(true);
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0]!.chat).toBe("+15551234567");
+    expect(result.results[0]!.kind).toBe("message");
+  });
+
+  test("falls back to global search + local chat filter on an older bridge without --chat", () => {
+    let calls = 0;
+    const rows = [
+      message({ id: 1, chat: "+15551234567", text: "hello there" }),
+      message({ id: 2, chat: "+15559999999", text: "hello world" }),
+    ];
+    const runner = ((_cmd: string, args: string[]) => {
+      calls++;
+      if (args.includes("--chat")) {
+        return { status: 2, stdout: "", stderr: "imsg search: error: unrecognized arguments: --chat +15551234567" };
+      }
+      return { status: 0, stdout: JSON.stringify(rows), stderr: "" };
+    }) as never;
+    const result = runSearch("hello", 10, runner, [], [], "+15551234567");
+    expect(calls).toBe(2);
+    expect(result.ok).toBe(true);
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0]!.chat).toBe("+15551234567");
+  });
+
+  test("parseStdinPayload reads optional chat scope", () => {
+    expect(parseStdinPayload(JSON.stringify({ query: "hi", chat: "+15551234567", threads: [] }), true))
+      .toEqual({ query: "hi", chat: "+15551234567", threads: [] });
   });
 });
