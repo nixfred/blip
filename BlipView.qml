@@ -117,13 +117,15 @@ FocusScope {
 
   // Links inside a bubble take the bubble's readable text color instead of
   // Qt's default theme blue, which is illegible on the accent fill.
+  // TextEdit has no linkColor property in Qt Quick, so wrap the anchor text
+  // in <font color="..."> alongside the inline style.
   function richMessageHtml(html, linkColor) {
     var color = String(linkColor || "").toLowerCase()
     if (/^#[0-9a-f]{8}$/.test(color)) color = "#" + color.slice(3)
     if (!/^#[0-9a-f]{6}$/.test(color)) color = "#ffffff"
     return String(html || "").replace(
-      /<a href=/g,
-      '<a style="color: ' + color + '; text-decoration: underline;" href='
+      /<a href="([^"]*)">([\s\S]*?)<\/a>/g,
+      '<a style="color: ' + color + '; text-decoration: underline;" href="$1"><font color="' + color + '">$2</font></a>'
     )
   }
 
@@ -5159,7 +5161,6 @@ FocusScope {
                       selectByMouse: true
                       persistentSelection: false
                       color: bubbleRow.mine ? root.mineText : root.theirsText
-                      linkColor: bubbleRow.mine ? root.mineText : root.theirsText
                       selectionColor: bubbleRow.mine ? "#ffffff" : root.mineFill
                       selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
                       font.family: root.fontFamily

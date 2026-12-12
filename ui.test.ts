@@ -819,8 +819,10 @@ describe("media renders at its intended scale", () => {
   test("message links inherit the bubble's text color", () => {
     expect(panel).toContain("function richMessageHtml(html, linkColor)");
     expect(panel).toContain("root.richMessageHtml(");
-    expect(panel).toContain("linkColor: bubbleRow.mine ? root.mineText : root.theirsText");
+    expect(panel).toContain('<font color="\' + color + \'">$2</font>');
     expect(panel).toContain("if (/^#[0-9a-f]{8}$/.test(color)) color = \"#\" + color.slice(3)");
+    // TextEdit has no linkColor property in Qt Quick; assigning it breaks BlipView compilation.
+    expect(panel).not.toContain("linkColor:");
   });
 
   test("isGroupId matches collector.isGroupChat on leading @", () => {
