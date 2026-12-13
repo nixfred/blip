@@ -336,10 +336,10 @@ FocusScope {
     qrProc.stdinEnabled = false
   }
   function closeShare() { shareUrl = ""; shareQr = ""; shareUrls = [] }
-  /** First http(s) URL in a string, or "" — mirrors collector.firstUrl. */
+  /** First http(s) or www. URL in a string, or "" — matches allUrls/linkify. */
   function firstUrl(t) {
-    var m = /https?:\/\/[^\s<>"']+/i.exec(String(t || ""))
-    return m ? m[0].replace(/[.,;:!?)\]}'"]+$/, "") : ""
+    var urls = allUrls(t)
+    return urls.length > 0 ? urls[0] : ""
   }
   /** Every link in a message, in order, exactly as linkify() anchors them
    *  (same pattern, same trailing-punctuation rule, www. gets https://). */
@@ -4970,9 +4970,13 @@ FocusScope {
                 // just the card, like Messages.
                 RowLayout {
                   id: linkRow
-                  // Apple's card if there is one; otherwise the one Blip
-                  // fetched for the bare URL in this message.
-                  readonly property string bareUrl: modelData.link ? "" : root.firstUrl(modelData.text)
+                  // Apple's card if it has metadata; otherwise fetch the page's
+                  // Open Graph card (for bare URLs or empty Apple URL stubs).
+                  readonly property bool appleHasMeta: !!modelData.link
+                    && (String(modelData.link.title || "") !== ""
+                        || String(modelData.link.summary || "") !== ""
+                        || String(modelData.link.image_id || "") !== "")
+                  readonly property string bareUrl: appleHasMeta ? "" : root.firstUrl(modelData.link ? modelData.link.url : modelData.text)
                   readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
                   // URL-only messages hide textBubbleRow, so the link card carries the pill.
                   readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
@@ -5005,10 +5009,10 @@ FocusScope {
                     Rectangle {
                       id: linkCard
                       anchors.fill: parent
-                      readonly property var link: modelData.link || linkRow.fetched || ({})
+                      readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))
                       // Apple's preview is an attachment id fetched over ssh;
                       // ours is already a file on disk.
-                      readonly property string imgUrl: modelData.link
+                      readonly property string imgUrl: linkRow.appleHasMeta
                         ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
                       radius: Style.space(14)

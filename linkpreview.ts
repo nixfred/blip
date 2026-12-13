@@ -21,7 +21,7 @@
  *   - the host must resolve to a PUBLIC address (no localhost, no 10./192.168,
  *     no 169.254 metadata service) — checked on every hop, so a redirect
  *     cannot walk us into the LAN;
- *   - HTML read up to 512 KB, image up to 5 MB, whole thing under ~10 s;
+ *   - HTML read up to 1 MB (prefix kept), image up to 5 MB, whole thing under ~10 s;
  *   - no cookies, no redirect credentials, no JS;
  *   - the image is content-sniffed (PNG/JPEG/GIF/WebP) before it is cached,
  *     and the cache extension follows the SNIFF, never the URL (war room #49).
@@ -32,6 +32,7 @@ import { lookup } from "node:dns/promises";
 import * as http from "node:http";
 import * as https from "node:https";
 import { isIP } from "node:net";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
   renameSync, utimesSync, writeSync,
@@ -45,14 +46,17 @@ export const PREVIEW_DIR = join(process.env.XDG_CACHE_HOME ?? join(HOME, ".cache
 export const CONF_PATH = `${HOME}/.config/blip/bridge.conf`;
 /** A page's own card is stable; a week matches the attachment cache. */
 export const PREVIEW_TTL_MS = 7 * 24 * 3600 * 1000;
-/** "This page has no card" is only worth remembering for a day. */
-export const PREVIEW_NONE_TTL_MS = 24 * 3600 * 1000;
-export const HTML_MAX_BYTES = 512 * 1024;
+/** "This page has no card" is only worth remembering briefly so transient errors recover. */
+export const PREVIEW_NONE_TTL_MS = 30 * 60 * 1000;
+export const HTML_MAX_BYTES = 1024 * 1024;
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const FETCH_TIMEOUT_MS = 8000;
-export const MAX_HOPS = 3;
-/** Sent so a site can identify (and refuse) Blip rather than seeing a blank. */
-export const UA = "Mozilla/5.0 (X11; Linux x86_64) Blip/2.3 (+https://github.com/nixfred/blip) like Gecko";
+export const MAX_HOPS = 6;
+/** Sent so a site can identify Blip first. */
+export const UA = "Mozilla/5.0 (X11; Linux x86_64) Blip/2.9 (+https://github.com/nixfred/blip) like Gecko";
+/** Fallback preview-crawler UA (matching standard link-preview fetchers) when a site
+ *  refuses or omits Open Graph metadata for the primary UA. */
+export const PREVIEW_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 export interface Preview {
   ok: boolean;
@@ -207,14 +211,15 @@ function meta(html: string, keys: string[]): string {
     const k = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const re = new RegExp(
       `<meta[^>]+(?:property|name)\\s*=\\s*["']${k}["'][^>]*>`,
-      "i",
+      "gi",
     );
-    const tag = re.exec(html)?.[0];
-    if (!tag) continue;
-    const v = /content\s*=\s*"([^"]*)"/i.exec(tag)?.[1]
-      ?? /content\s*=\s*'([^']*)'/i.exec(tag)?.[1]
-      ?? /content\s*=\s*([^\s>]+)/i.exec(tag)?.[1];
-    if (v && v.trim()) return decodeEntities(v.trim());
+    for (const m of html.matchAll(re)) {
+      const tag = m[0];
+      const v = /content\s*=\s*"([^"]*)"/i.exec(tag)?.[1]
+        ?? /content\s*=\s*'([^']*)'/i.exec(tag)?.[1]
+        ?? /content\s*=\s*([^\s>]+)/i.exec(tag)?.[1];
+      if (v && v.trim()) return decodeEntities(v.trim());
+    }
   }
   return "";
 }
@@ -327,6 +332,8 @@ export async function fetchPinned(
   opts: {
     timeout?: number;
     cap: number;
+    truncate?: boolean;
+    userAgent?: string;
     acceptContentType?: (ctype: string) => boolean;
     resolver?: typeof lookup;
     isPrivate?: (ip: string) => boolean;
@@ -335,6 +342,8 @@ export async function fetchPinned(
   const timeout = opts.timeout ?? FETCH_TIMEOUT_MS;
   const resolver = opts.resolver ?? lookup;
   const isPrivate = opts.isPrivate ?? isPrivateAddress;
+  const truncate = opts.truncate === true;
+  const userAgent = opts.userAgent ?? UA;
   let current = url;
 
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
@@ -361,9 +370,10 @@ export async function fetchPinned(
       const req = mod.request(u, {
         method: "GET",
         headers: {
-          "user-agent": UA,
+          "user-agent": userAgent,
           accept: "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5",
-          "accept-encoding": "identity",
+          "accept-language": "en-US,en;q=0.9",
+          "accept-encoding": "gzip, deflate, br",
         },
         ...(u.protocol === "https:" && sniHost ? { servername: sniHost } : {}),
         lookup: (_hostname, lookupOpts, cb) => {
@@ -394,31 +404,61 @@ export async function fetchPinned(
         }
         const rawLen = res.headers["content-length"];
         const len = Number(Array.isArray(rawLen) ? rawLen[0] : rawLen ?? "0");
-        if (Number.isFinite(len) && len > opts.cap) {
+        if (!truncate && Number.isFinite(len) && len > opts.cap) {
           res.destroy();
           return finish({ kind: "fail" });
         }
+        const rawEnc = res.headers["content-encoding"];
+        const enc = (Array.isArray(rawEnc) ? rawEnc[0] : rawEnc ?? "").toLowerCase().trim();
+        let stream: NodeJS.ReadableStream = res;
+        let decoder: ReturnType<typeof createGunzip> | ReturnType<typeof createInflate> | ReturnType<typeof createBrotliDecompress> | null = null;
+        if (enc === "gzip" || enc === "x-gzip") decoder = createGunzip();
+        else if (enc === "deflate") decoder = createInflate();
+        else if (enc === "br") decoder = createBrotliDecompress();
+        if (decoder) {
+          res.pipe(decoder);
+          stream = decoder;
+        }
         const chunks: Uint8Array[] = [];
         let total = 0;
-        res.on("data", (chunk: Buffer | Uint8Array | string) => {
-          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-          total += buf.length;
-          if (total > opts.cap) {
-            res.destroy();
-            req.destroy();
-            return finish({ kind: "fail" });
-          }
-          chunks.push(buf);
-        });
-        res.on("end", () => {
-          if (!res.complete) return finish({ kind: "fail" });
+        let truncated = false;
+        const finishOk = () => {
           const body = new Uint8Array(total);
           let at = 0;
           for (const c of chunks) { body.set(c, at); at += c.length; }
           finish({ kind: "ok", res: { status, url: current, contentType, body } });
+        };
+        stream.on("data", (chunk: Buffer | Uint8Array | string) => {
+          if (settled) return;
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          if (total + buf.length > opts.cap) {
+            if (truncate) {
+              const take = opts.cap - total;
+              if (take > 0) {
+                chunks.push(buf.subarray(0, take));
+                total += take;
+              }
+              truncated = true;
+              decoder?.destroy();
+              res.destroy();
+              req.destroy();
+              return finishOk();
+            }
+            decoder?.destroy();
+            res.destroy();
+            req.destroy();
+            return finish({ kind: "fail" });
+          }
+          total += buf.length;
+          chunks.push(buf);
         });
-        res.on("error", () => finish({ kind: "fail" }));
-        res.on("aborted", () => finish({ kind: "fail" }));
+        stream.on("end", () => {
+          if (!truncated && !decoder && !res.complete) return finish({ kind: "fail" });
+          finishOk();
+        });
+        stream.on("error", () => { if (!truncated) finish({ kind: "fail" }); });
+        res.on("error", () => { if (!truncated) finish({ kind: "fail" }); });
+        res.on("aborted", () => { if (!truncated) finish({ kind: "fail" }); });
       });
 
       // The deadline stays armed until the BODY is consumed: a server that sends
@@ -442,7 +482,8 @@ export async function fetchPinned(
 }
 
 export async function fetchPreview(url: string): Promise<Preview> {
-  const u = url.trim();
+  let u = url.trim();
+  if (/^www\./i.test(u)) u = `https://${u}`;
   if (!previewsEnabled()) return fail(u, "link previews are off (bridge.conf)");
   const why = await safeUrl(u);
   if (why) return fail(u, why);
@@ -456,22 +497,32 @@ export async function fetchPreview(url: string): Promise<Preview> {
   }
   if (fresh(noneFile, PREVIEW_NONE_TTL_MS)) return fail(u, "no card");
 
-  const got = await fetchPinned(u, {
+  const htmlOpts = {
     timeout: FETCH_TIMEOUT_MS,
     cap: HTML_MAX_BYTES,
-    acceptContentType: (ct) => /^(text\/html|application\/xhtml)/.test(ct),
-  });
-  if (!got) {
+    truncate: true,
+    acceptContentType: (ct: string) => /^(text\/html|application\/xhtml)/.test(ct),
+  };
+  let got = await fetchPinned(u, { ...htmlOpts, userAgent: UA });
+  let card = got ? parseCard(new TextDecoder("utf-8", { fatal: false }).decode(got.body), got.url || u) : null;
+  if (!card || (!card.title && !card.summary && !card.image)) {
+    const retry = await fetchPinned(u, { ...htmlOpts, userAgent: PREVIEW_UA });
+    if (retry) {
+      got = retry;
+      card = parseCard(new TextDecoder("utf-8", { fatal: false }).decode(retry.body), retry.url || u);
+    }
+  }
+  if (!got || !card) {
     writeAtomic(noneFile, "");
     return fail(u, "no card");
   }
-  const card = parseCard(new TextDecoder("utf-8", { fatal: false }).decode(got.body), got.url || u);
 
   let image = "";
   if (card.image) {
     const igot = await fetchPinned(card.image, {
       timeout: FETCH_TIMEOUT_MS,
       cap: IMAGE_MAX_BYTES,
+      userAgent: PREVIEW_UA,
       acceptContentType: (ct) => ct.startsWith("image/"),
     });
     if (igot) {

@@ -926,6 +926,43 @@ describe("link previews for URLs Messages never decorated", () => {
     expect(await safeUrl("https://split.test/x", split)).toBe("private address");
   });
 
+  test("fetchPinned keeps bounded HTML prefix when truncate=true and decompresses gzip", async () => {
+    const { gzipSync } = await import("node:zlib");
+    const head = '<head><meta property="og:title" content=""><meta property="og:title" content="Big Page"></head>';
+    const bigHtml = `${head}<body>${"x".repeat(4096)}</body>`;
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/big") {
+        res.writeHead(200, { "content-type": "text/html", "content-length": String(bigHtml.length) });
+        res.end(bigHtml);
+      } else {
+        const gz = gzipSync(Buffer.from(bigHtml));
+        res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+        res.end(gz);
+      }
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    const resolver = (async () => [{ address: "127.0.0.1", family: 4 }]) as never;
+    const isPrivate = (ip: string) => ip !== "127.0.0.1";
+    try {
+      // Strict cap (images) rejects oversize responses
+      const strict = await fetchPinned(`http://big.example:${port}/big`, { cap: 512, resolver, isPrivate });
+      expect(strict).toBeNull();
+      // Truncated HTML cap keeps the prefix so <head> OG tags still parse
+      const pref = await fetchPinned(`http://big.example:${port}/big`, { cap: 512, truncate: true, resolver, isPrivate });
+      expect(pref).not.toBeNull();
+      expect(pref!.body.length).toBe(512);
+      expect(parseCard(new TextDecoder().decode(pref!.body), pref!.url).title).toBe("Big Page");
+      // Gzip response decompresses and enforces cap on decompressed bytes
+      const gz = await fetchPinned(`http://big.example:${port}/gz`, { cap: 512, truncate: true, resolver, isPrivate });
+      expect(gz).not.toBeNull();
+      expect(gz!.body.length).toBe(512);
+      expect(parseCard(new TextDecoder().decode(gz!.body), gz!.url).title).toBe("Big Page");
+    } finally {
+      srv.close();
+    }
+  });
+
   test("bridge.conf can turn previews off; anything else leaves them on", () => {
     const p = `${process.env.XDG_CACHE_HOME}/lp-conf-${process.pid}`;
     writeFileSync(p, "host=mac\nlink_previews=off\n");
