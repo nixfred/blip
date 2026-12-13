@@ -570,6 +570,16 @@ describe("linkify", () => {
   test("newlines become <br> in the rich path", () => {
     expect(linkify("https://a.io\nline2")).toBe('<a href="https://a.io">https://a.io</a><br>line2');
   });
+
+  test("bare domains linkify with https:// without matching emails or filenames", () => {
+    expect(linkify("sub.example.com")).toBe('<a href="https://sub.example.com">sub.example.com</a>');
+    expect(linkify("Check Radio.example.com/live.")).toBe(
+      'Check <a href="https://Radio.example.com/live">Radio.example.com/live</a>.',
+    );
+    expect(linkify("email me at user@example.com")).toBe("");
+    expect(linkify("edit BlipView.qml and install.sh and notes.md")).toBe("");
+    expect(linkify("v2.9.0")).toBe("");
+  });
 });
 
 describe("rich decoration", () => {

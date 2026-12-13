@@ -342,14 +342,18 @@ FocusScope {
     return urls.length > 0 ? urls[0] : ""
   }
   /** Every link in a message, in order, exactly as linkify() anchors them
-   *  (same pattern, same trailing-punctuation rule, www. gets https://). */
+   *  (same pattern, same trailing-punctuation rule; www. and bare domains get https://). */
   function allUrls(t) {
-    var re = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+/gi, out = [], m
-    while ((m = re.exec(String(t || ""))) !== null) {
+    var s = String(t || "")
+    var re = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw)(?=$|[/?#.,;:!?\s)\]}'"])(?:\/[^\s<>"']*)?/gi
+    var out = [], m
+    while ((m = re.exec(s)) !== null) {
+      if (m.index > 0 && /[@./\w-]/.test(s[m.index - 1])) continue
       var u = m[0].replace(/[.,;:!?\]]+$/, "")
       while (u.endsWith(")") && u.split("(").length < u.split(")").length) u = u.slice(0, -1)
       u = u.replace(/[.,;:!?\]]+$/, "")
       if (/^www\./i.test(u)) u = "https://" + u
+      else if (!/^https?:\/\//i.test(u)) u = "https://" + u
       if (out.indexOf(u) < 0) out.push(u)
     }
     return out
@@ -5101,11 +5105,11 @@ FocusScope {
                                     + (bubbleRow.shownTapbacks.length > 0 ? Style.space(12) : 0)
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
-                           // a message that is ONLY the URL shows just the card,
+                           // a message that is ONLY the URL (with or without https://) shows just the card,
                            // like Messages — for Apple's card and for ours
-                           !(modelData.link && String(modelData.text || "").trim() === String(modelData.link.url)) &&
+                           !(modelData.link && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === String(modelData.link.url || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "")) &&
                            !(!modelData.link && !!linkRow.fetched
-                             && String(modelData.text || "").trim() === linkRow.bareUrl)
+                             && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
                   spacing: 0
 
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }

@@ -483,7 +483,9 @@ export async function fetchPinned(
 
 export async function fetchPreview(url: string): Promise<Preview> {
   let u = url.trim();
-  if (/^www\./i.test(u)) u = `https://${u}`;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(u) && /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]|$)/i.test(u)) {
+    u = `https://${u}`;
+  }
   if (!previewsEnabled()) return fail(u, "link previews are off (bridge.conf)");
   const why = await safeUrl(u);
   if (why) return fail(u, why);

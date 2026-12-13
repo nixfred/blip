@@ -388,7 +388,11 @@ export function escapeHtml(s: string): string {
   return String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]!);
 }
 
-const URL_RE = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+/g;
+const BARE_TLD = "com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw";
+const URL_RE = new RegExp(
+  `\\bhttps?:\\/\\/[^\\s<>"']+|\\bwww\\.[^\\s<>"']+\\.[^\\s<>"']+|\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${BARE_TLD})(?=$|[/?#.,;:!?\\s)\\]}'"])(?:\\/[^\\s<>"']*)?`,
+  "gi",
+);
 
 /**
  * Message text → rich text with clickable anchors. The text is UNTRUSTED
@@ -401,21 +405,24 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+/g;
 export function linkify(text: string): string {
   const t = String(text ?? "");
   URL_RE.lastIndex = 0;
-  if (!URL_RE.test(t)) return "";
-  URL_RE.lastIndex = 0;
   let out = "";
   let pos = 0;
+  let matched = false;
   for (let m = URL_RE.exec(t); m !== null; m = URL_RE.exec(t)) {
+    // Reject email domains (user@example.com) and mid-path/mid-word matches
+    if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]!)) continue;
+    matched = true;
     out += escapeHtml(t.slice(pos, m.index));
     // Trailing punctuation reads as prose, not URL: "see https://x.com."
     let url = m[0].replace(/[.,;:!?\]]+$/, "");
     // A ")" that closes a "(" inside the URL belongs to it (Wikipedia_(band)).
     while (url.endsWith(")") && (url.split("(").length) < (url.split(")").length)) url = url.slice(0, -1);
     url = url.replace(/[.,;:!?\]]+$/, "");
-    const href = url.startsWith("www.") ? "https://" + url : url;
+    const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
     out += `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>`;
     pos = m.index + url.length;
   }
+  if (!matched) return "";
   out += escapeHtml(t.slice(pos));
   return out.replace(/\n/g, "<br>");
 }
