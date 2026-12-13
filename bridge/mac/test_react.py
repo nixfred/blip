@@ -146,18 +146,36 @@ class Resolve(unittest.TestCase):
 
     def test_refuses_what_it_cannot_find_on_screen(self):
         add(self.con, 1, "A", "a picture", False, T0, cache_has_attachments=1)
+        add(self.con, 1, "APP", "an app card", False, T0, balloon_bundle_id="com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.example.App")
         add(self.con, 1, "C", "a card", False, T0, balloon_bundle_id="com.apple.messages.URLBalloonProvider")
         add(self.con, 1, "E", "", False, T0)
-        add(self.con, 1, "L", "look https://example.com/x", False, T0)
-        add(self.con, 1, "W", "see www.example.com", False, T0)
         row = tapback(self.con, 1, "E", 2000)
         self.assertIn("attachments", self.refused("A"))
-        self.assertIn("cards", self.refused("C"))
+        self.assertIn("app cards", self.refused("APP"))
+        self.assertIn("link card", self.refused("C"))
         self.assertIn("no text", self.refused("E"))
-        self.assertIn("link", self.refused("L"))
-        self.assertIn("link", self.refused("W"))
         self.assertIn("not a message bubble", self.refused(row))
         self.assertIn("no message", self.refused("NOPE"))
+
+    def test_resolves_link_messages_and_rich_link_cards(self):
+        import plistlib
+        payload = plistlib.dumps({
+            "$objects": ["$null", {"URL": plistlib.UID(2), "title": plistlib.UID(3)}, "https://soundcloud.com/track", "Track Title"],
+            "$top": {"root": plistlib.UID(1)},
+        }, fmt=plistlib.FMT_BINARY)
+        add(self.con, 1, "L1", "look https://www.example.com/a", False, T0)
+        add(self.con, 1, "L2", "see www.example.com/b", False, T0 + 1_000_000_000)
+        add(self.con, 1, "CARD", "https://on.soundcloud.com/abc", False, T0 + 2_000_000_000,
+            balloon_bundle_id="com.apple.messages.URLBalloonProvider", payload_data=payload, cache_has_attachments=1)
+        t1 = self.resolve("L1")
+        t2 = self.resolve("L2")
+        tc = self.resolve("CARD")
+        self.assertEqual(t1["link"], {"hosts": ["example.com"], "title": ""})
+        self.assertEqual(t1["ordinal"], 1)
+        self.assertEqual(t2["link"], {"hosts": ["example.com"], "title": ""})
+        self.assertEqual(t2["ordinal"], 0)
+        self.assertEqual(tc["link"], {"hosts": ["soundcloud.com", "on.soundcloud.com"], "title": "Track Title"})
+        self.assertEqual(tc["ordinal"], 0)
 
     def test_group_message_resolves_and_counts_same_side_twins_across_senders(self):
         self.con.execute("INSERT INTO handle VALUES (3, '+15550000003')")
@@ -1044,6 +1062,18 @@ class NativeEmojiPickerTests(unittest.TestCase):
         labels[1]["AXDescription"] = "Message, different test"
         self.assertEqual(self.run_picker(ax, q)["error"], "picker-elsewhere")
         self.assertFalse(ax.pressed)
+
+    def test_link_picker_accepts_attached_app_sibling_only_for_link_targets(self):
+        ax, q, cell, picker, labels, *_ = self.scene(recent=True)
+        labels[0]["AXDescription"] = "Attached app"
+        labels[1]["AXDescription"] = "Attached app"
+        # Plain text target must still refuse Attached app
+        self.assertEqual(self.run_picker(ax, q)["error"], "picker-elsewhere")
+        self.assertFalse(ax.pressed)
+        # Link target accepts Attached app sibling
+        q["link"] = {"hosts": ["example.com"], "title": ""}
+        self.assertEqual(self.run_picker(ax, q), {"ok": True})
+        self.assertEqual(ax.pressed, [cell])
 
     def test_target_or_foreground_change_during_search_refuses(self):
         for change in ("target", "focus", "same-text-other-window"):

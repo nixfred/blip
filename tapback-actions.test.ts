@@ -73,15 +73,23 @@ test("custom pending state replaces yours and waits for the exact emoji", () => 
   expect(tapbackSettled({ ...text, tapbacks:[{emoji:"👍",from_me:true}] }, customLike)).toBe(false);
 });
 
-test("offered only where imsg-react acts: a delivered text bubble in a 1:1 or group", () => {
+test("offered where imsg-react acts: delivered text, link, or rich-link card in a 1:1 or group", () => {
   expect(canTapback(text, false)).toBe(true);
   expect(canTapback(text, true)).toBe(true);
+  for (const ok of [
+    { link: { url: "https://example.com" }, text: "" },
+    { link: { url: "https://example.com" }, text: "https://example.com" },
+    { text: "look at https://example.com" },
+    { text: "www.example.com" },
+  ]) {
+    expect(canTapback({ ...text, ...ok }, false)).toBe(true);
+    expect(canTapback({ ...text, ...ok }, true)).toBe(true);
+  }
   expect(canTapback(null, false)).toBe(false);
   expect(canTapback(null, true)).toBe(false);
   for (const over of [
-    { guid: "" }, { text: "  " }, { attachments: [{ name: "a.png" }] }, { link: { url: "https://example.com" } },
-    { text: "look at https://example.com" }, { text: "www.example.com" }, { retracted: true }, { audio: true },
-    { pending: true }, { failed: true }, { scheduled: true },
+    { guid: "" }, { text: "  " }, { attachments: [{ name: "a.png" }] },
+    { retracted: true }, { audio: true }, { pending: true }, { failed: true }, { scheduled: true },
   ]) {
     expect(canTapback({ ...text, ...over }, false)).toBe(false);
     expect(canTapback({ ...text, ...over }, true)).toBe(false);

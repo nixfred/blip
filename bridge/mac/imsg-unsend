@@ -136,7 +136,7 @@ def prepare(con, imsg, guid: str, self_handles: list, now: float) -> dict:
         raise Stop("too-old", rx.EX_UNSUPPORTED, "that message is past the two-minute window; nothing was done")
     if row["style"] == 43:
         raise Stop("unsupported", rx.EX_UNSUPPORTED, "groups are not supported yet")
-    target = rx.resolve(con, imsg, guid, self_handles)
+    target = rx.resolve(con, imsg, guid, self_handles, allow_links=False)
     return {"would": "unsend", "sent_guid": sent["guid"], "target": target,
             "floor": sent["date"] - NEIGHBOUR_NS, "remaining": remaining}
 

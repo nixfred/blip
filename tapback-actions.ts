@@ -131,10 +131,6 @@ export function confOn(conf: string, key: string): boolean {
   return v === "on" || v === "yes" || v === "true" || v === "1";
 }
 
-/** Same rule as imsg-react's LINK: a link turns the bubble into a preview
- *  card, which the tool refuses. */
-const LINK = /:\/\/|\bwww\./i;
-
 export interface TapbackTarget {
   guid?: string;
   text?: string;
@@ -170,16 +166,18 @@ export function myTapback(message: TapbackTarget | null): string {
   return "";
 }
 
-/** True when imsg-react would act on the bubble: a delivered text message in
- *  a 1:1 or group conversation, with no attachment, link or card. Everything
- *  else it refuses on the Mac, so the menu does not offer it. */
+/** True when imsg-react would act on the bubble: a delivered text, link, or
+ *  rich-link card message in a 1:1 or group conversation, with no non-link
+ *  attachment. Everything else it refuses on the Mac, so the menu does not
+ *  offer it. */
 export function canTapback(message: TapbackTarget | null, _group = false): boolean {
   if (!message) return false;
   if (!String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled) return false;
-  if ((message.attachments ?? []).length > 0 || message.link) return false;
+  if ((message.attachments ?? []).length > 0) return false;
+  if (message.link) return true;
   const text = String(message.text || "").trim();
-  return text !== "" && !LINK.test(text);
+  return text !== "";
 }
 
 /** The arguments after the tool name. Choosing the tapback you already have

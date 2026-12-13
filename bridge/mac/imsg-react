@@ -105,6 +105,7 @@ import sys
 import threading
 import time
 import unicodedata
+import urllib.parse
 
 APPLE_EPOCH = 978307200
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -186,9 +187,72 @@ def strip_assoc(guid: str) -> str:
 MSG_COLS = """m.ROWID, m.guid, m.text, m.attributedBody, m.is_from_me, m.date, m.item_type,
               m.associated_message_type, m.balloon_bundle_id, m.payload_data, m.cache_has_attachments"""
 
-# A link turns the bubble into a preview card whose label is the page's
-# title, not the text, even with no balloon_bundle_id on the row.
+# A link turns the bubble into a preview card whose label is "<title>, <host>"
+# (with optional ", N image") or "<host>", even with no balloon_bundle_id.
 LINK = re.compile(r"://|\bwww\.", re.I)
+URL_RE = re.compile(r"(?:https?://[^\s<>()]+|\bwww\.[^\s<>()]+)", re.I)
+URL_BALLOON = "URLBalloonProvider"
+
+
+def _is_url_balloon(row) -> bool:
+    return str(row["balloon_bundle_id"] or "").endswith(URL_BALLOON)
+
+
+def _url_hosts(urls: list[str]) -> list[str]:
+    hosts: list[str] = []
+    for raw in urls:
+        u = str(raw or "").strip().rstrip(".,;:!?)")
+        if not u:
+            continue
+        if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", u):
+            u = "https://" + u
+        try:
+            host = (urllib.parse.urlparse(u).hostname or "").lower()
+        except ValueError:
+            continue
+        if host.startswith("www."):
+            host = host[4:]
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def _extract_urls(text: str) -> list[str]:
+    return [m.group(0).rstrip(".,;:!?)") for m in URL_RE.finditer(text or "")]
+
+
+def _link_info(row, imsg, text: str) -> dict | None:
+    """Link/card matching metadata for URLBalloonProvider or URL-containing rows."""
+    if _is_url_balloon(row):
+        parse = getattr(imsg, "_parse_rich_link", None)
+        rich = parse(row["payload_data"]) if callable(parse) and row["payload_data"] else None
+        urls = ([rich["url"]] if isinstance(rich, dict) and rich.get("url") else []) + _extract_urls(text)
+        hosts = _url_hosts(urls)
+        title = norm(rich.get("title", "")) if isinstance(rich, dict) else ""
+        if not hosts and not title:
+            return None
+        return {"hosts": hosts, "title": title}
+    if LINK.search(text):
+        hosts = _url_hosts(_extract_urls(text))
+        if hosts:
+            return {"hosts": hosts, "title": ""}
+    return None
+
+
+def _same_link_bubble(row, imsg, target_text: str, target_link: dict) -> bool:
+    """True when another bubble on the same side/minute could match the same link target."""
+    other_text = norm(imsg.message_text(row))
+    if target_text and other_text == target_text:
+        return True
+    other_link = _link_info(row, imsg, other_text)
+    if not other_link:
+        return False
+    if target_link.get("hosts") and other_link.get("hosts"):
+        if set(target_link["hosts"]) & set(other_link["hosts"]):
+            return True
+    if target_link.get("title") and other_link.get("title") and target_link["title"] == other_link["title"]:
+        return True
+    return False
 # What a reacted bubble's label adds after its text, measured on 27.2 ("2 reactions,
 # You laughed at this", "Ann loved this", "Ann reacted with 🪿", plus ChatKit's
 # multi-reaction group forms: "3 reactions, Latest: Ann loved this" and tallies
@@ -222,7 +286,7 @@ def bubbles(con, chats: list, where: str, order: str, params=()):
              ORDER BY {order}""", (*chats, *params))
 
 
-def resolve(con, imsg, guid: str, self_handles: list) -> dict:
+def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) -> dict:
     """Everything the run needs to know about the target, from chat.db alone.
     Raises Stop for a message this tool does not act on."""
     row = con.execute(
@@ -235,15 +299,21 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
         raise Stop("no-such-message", EX_UNSUPPORTED, "no message with that GUID")
     if row["item_type"] != 0 or (row["associated_message_type"] or 0) in range(2000, 4000):
         raise Stop("unsupported", EX_UNSUPPORTED, "that row is not a message bubble")
-    if row["cache_has_attachments"] or row["balloon_bundle_id"]:
-        raise Stop("unsupported", EX_UNSUPPORTED, "attachments and link or app cards are not supported yet")
+    is_url_card = _is_url_balloon(row)
+    if row["balloon_bundle_id"] and not (allow_links and is_url_card):
+        raise Stop("unsupported", EX_UNSUPPORTED, "app cards are not supported yet")
+    if row["cache_has_attachments"] and not (allow_links and is_url_card):
+        raise Stop("unsupported", EX_UNSUPPORTED, "attachments are not supported yet")
     text = norm(imsg.message_text(row))
-    if not text:
-        raise Stop("unsupported", EX_UNSUPPORTED, "the message has no text")
-    if any(REACTED.fullmatch(text[i + 2:]) for i in range(len(text)) if text[i:i+2] == ", "):
-        raise Stop("ambiguous-text", EX_UNSUPPORTED, "message text resembles a reaction annotation; nothing was sent")
-    if LINK.search(text):
+    if not allow_links and LINK.search(text):
         raise Stop("unsupported", EX_UNSUPPORTED, "messages with a link are not supported yet")
+    link = _link_info(row, imsg, text) if allow_links else None
+    if is_url_card and not link:
+        raise Stop("unsupported", EX_UNSUPPORTED, "link card has no URL or title")
+    if not text and not link:
+        raise Stop("unsupported", EX_UNSUPPORTED, "the message has no text")
+    if not link and any(REACTED.fullmatch(text[i + 2:]) for i in range(len(text)) if text[i:i+2] == ", "):
+        raise Stop("ambiguous-text", EX_UNSUPPORTED, "message text resembles a reaction annotation; nothing was sent")
 
     cluster_map = getattr(imsg, "_group_cluster_map", None)
     clusters = cluster_map(con) if callable(cluster_map) else {}
@@ -262,7 +332,8 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     self_thread = row["style"] != 43 and (row["chat_identifier"] in self_handles or canon in self_handles)
     if self_thread:
         twins = [t for t in bubbles(con, chats, "ABS(m.date - ?) < ?", "m.is_from_me DESC, m.date, m.ROWID",
-                                    (date, SELF_TWIN_NS)) if norm(imsg.message_text(t)) == text]
+                                    (date, SELF_TWIN_NS))
+                 if (norm(imsg.message_text(t)) == text if not link else _same_link_bubble(t, imsg, text, link))]
         guids = list(dict.fromkeys([row["guid"]] + [t["guid"] for t in twins]))
         sent = next((t for t in twins if t["is_from_me"]), None)
         if sent:
@@ -282,7 +353,12 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     for r in bubbles(con, chats, "m.is_from_me = ? AND (m.date > ? OR (m.date = ? AND m.ROWID > ?))",
                      f"m.date, m.ROWID LIMIT {LATER_SCAN}", (int(from_me), date, date, rowid)):
         scanned += 1
-        if hhmm(r["date"]) == minute and r["guid"] not in guids and (norm(imsg.message_text(r)) == text or (norm(imsg.message_text(r)).startswith(text + ", ") and REACTED.fullmatch(norm(imsg.message_text(r))[len(text) + 2:]))):
+        if hhmm(r["date"]) != minute or r["guid"] in guids:
+            continue
+        if link:
+            if _same_link_bubble(r, imsg, text, link):
+                ordinal += 1
+        elif (norm(imsg.message_text(r)) == text or (norm(imsg.message_text(r)).startswith(text + ", ") and REACTED.fullmatch(norm(imsg.message_text(r))[len(text) + 2:]))):
             ordinal += 1
     # A twin past the scan window would go uncounted and the count would land
     # on a neighbour. Refuse rather than guess.
@@ -301,7 +377,7 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
             break
     newest = newest or dict(row, date=date, is_from_me=from_me)
     return {
-        "guids": guids, "chats": chats, "text": text, "from_me": from_me, "hhmm": minute, "ordinal": ordinal,
+        "guids": guids, "chats": chats, "text": text, "link": link, "from_me": from_me, "hhmm": minute, "ordinal": ordinal,
         "chat": canon, "self_thread": self_thread,
         "newest": {"text": norm(imsg.message_text(newest)) or text, "from_me": bool(newest["is_from_me"]),
                    "hhmm": hhmm(newest["date"])},
@@ -464,6 +540,24 @@ function bodyIs(body, want) {
   return /^(?:\d+ reactions?(?:, (?:\d+ (?:reactions?|hearts?|thumbs? up|thumbs? down|laughs?|exclamation marks?|question marks?|stickers?)|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)))*|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)(?:, (?:\d+ reactions?|(?:Latest: (?!I )[^,]+|(?!Latest: )(?!I )[^,]+) (?:(?:loved|liked|disliked|laughed at|emphasized|questioned) this|reacted with [^,]+)))*)$/
     .test(body.slice(want.length + 2));
 }
+function stripReactionSuffix(body) {
+  for (let i = body.indexOf(", "); i >= 0; i = body.indexOf(", ", i + 2)) {
+    if (bodyIs(body, body.slice(0, i))) return body.slice(0, i);
+  }
+  return body;
+}
+function linkBodyIs(body, q) {
+  if (q.text && bodyIs(body, q.text)) return true;
+  const clean = stripReactionSuffix(body).replace(/, \d+ (?:images?|videos?|icons?|attachments?)$/i, "").trim();
+  const lower = clean.toLowerCase();
+  const title = q.link && q.link.title ? norm(q.link.title) : "";
+  const hosts = (q.link && q.link.hosts) || [];
+  if (title && (clean === title || hosts.some(h => lower === (title + ", " + h).toLowerCase()))) return true;
+  return hosts.some(h => lower === h || lower.endsWith(", " + h));
+}
+function matchesTarget(body, q) {
+  return q.link ? linkBodyIs(body, q) : bodyIs(body, q.text);
+}
 // The transcript is one group whose child groups are the message rows, each
 // labelled like its bubble; their labels come in bulk reads, since one AX
 // read per element costs ~70 ms. A row holds the live bubble somewhere below
@@ -488,6 +582,8 @@ function collect(q) {
   const parents = Object.keys(kids).filter(p => p in at).sort((a, b) => kids[b].length - kids[a].length);
   for (const parent of parents) {
     if (kids[parent].length <= rows.length) break;
+    const pid = String(safe(() => all[at[parent]].attributes.byName("AXIdentifier").value(), "") || "");
+    if (pid === "ConversationList") continue;
     const labels = safe(() => all[at[parent]].groups.description(), []) || [];
     const found = [];
     for (const i of kids[parent]) {
@@ -496,6 +592,7 @@ function collect(q) {
       if (L) found.push({ el: all[i], path: paths[i], L });
     }
     if (found.length > rows.length) rows = found;
+    if (pid === "TranscriptCollectionView" && found.length > 0) break;
   }
   // copies(row): the elements under the row (and the row) carrying its label.
   const copies = row => {
@@ -528,7 +625,7 @@ function scan(q) {
   let first = true;
   for (let k = rows.length - 1; k >= 0; k--) {   // newest first: the common target is near the bottom
     const row = rows[k];
-    const target = row.L.time === q.hhmm && bodyIs(row.L.body, q.text);
+    const target = row.L.time === q.hhmm && matchesTarget(row.L.body, q);
     const newest = first && row.L.time === q.newest.hhmm && bodyIs(row.L.body, q.newest.text);
     if (!first && !target) continue;
     const all = copies(row), alive = liveCopies(all, q);
@@ -607,7 +704,7 @@ function run() {
   const P = safe(() => c.el.properties(), null) || {};
   const L = parseLabel(String(P.description || ""));
   const at = P.position && P.size ? [P.position[0], P.position[1], P.size[0], P.size[1]].join(",") : "";
-  if (!L || L.time !== q.hhmm || !bodyIs(L.body, q.text) || at !== g.key) {
+  if (!L || L.time !== q.hhmm || !matchesTarget(L.body, q) || at !== g.key) {
     out.error = "moved"; return JSON.stringify(out);
   }
   try { c.el.actions.at(i).perform(); out.ok = true; } catch (e) { out.error = "perform-failed"; out.detail = String(e).slice(0, 200); }
@@ -922,6 +1019,7 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                     or ax.attr(picker, "AXIdentifier") != "TapbackPickerCollectionView"):
                 return False
             labels = []
+            has_attached_app = False
             for sibling in ax.children(container):
                 if ax.attr(sibling, "AXRole") != "AXGroup" or ax.attr(sibling, "AXIdentifier") == "TapbackPickerCollectionView":
                     continue
@@ -931,6 +1029,10 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                     if text.startswith("Reply…, "):
                         text = text[8:]
                     labels.append(text)
+                elif label == "Attached app":
+                    has_attached_app = True
+            if q.get("link") and has_attached_app and not labels:
+                return True
             return bool(labels) and all(label == q["text"] or
                 (label.startswith(q["text"] + ", ") and REACTED.fullmatch(label[len(q["text"]) + 2:]))
                 for label in labels)
@@ -1055,7 +1157,7 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
     finds it brings it into view ("unsettled"); the press waits for a pass
     that finds it where the last one did. Paging and settling are the only
     things repeated, and they stop at `deadline` (time.monotonic())."""
-    request = {"text": target["text"], "from_me": target["from_me"], "hhmm": target["hhmm"],
+    request = {"text": target["text"], "link": target.get("link"), "from_me": target["from_me"], "hhmm": target["hhmm"],
                "ordinal": target["ordinal"], "newest": target["newest"], "actions": ACTIONS + [action],
                "action": action, "frame": "", "mode": "perform", "picture": bool(target.get("picture"))}
     down = up = settles = empty_waits = 0
@@ -1344,7 +1446,7 @@ def picker_route(target: dict, action: str, run, emoji="", name="", remove=False
     if not opened.get("ok"):
         # Nothing was chosen, even if the press landed: only the picker sends.
         return {"ok": False, "error": "no-picker"} if opened.get("error") in MAYBE_PERFORMED else opened
-    request = {"mode": "picker", "text": target["text"], "action": action}
+    request = {"mode": "picker", "text": target["text"], "link": target.get("link"), "action": action}
     if emoji:
         request.update(emoji=emoji, name=name, remove=remove)
     if run is jxa:

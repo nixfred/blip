@@ -287,7 +287,7 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     if row["cache_has_attachments"]:
         target = resolve_picture(con, imsg, row, self_handles)
     else:
-        target = rx.resolve(con, imsg, guid, self_handles)
+        target = rx.resolve(con, imsg, guid, self_handles, allow_links=False)
     # The reply transcript cannot verify which identical label was selected.
     if target["ordinal"] > 0:
         raise Stop("ambiguous", EX_TEMPFAIL, "another message has the same text and time label; nothing was sent")

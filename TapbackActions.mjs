@@ -4049,7 +4049,6 @@ function confOn(conf, key) {
   const v = confValue(conf, key).toLowerCase();
   return v === "on" || v === "yes" || v === "true" || v === "1";
 }
-var LINK = /:\/\/|\bwww\./i;
 function tapbackKind(emoji) {
   const bare = (s) => String(s || "").replace(/️/g, "");
   const hit = TAPBACKS.find((t) => bare(t.emoji) === bare(emoji));
@@ -4075,10 +4074,12 @@ function canTapback(message, _group = false) {
     return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled)
     return false;
-  if ((message.attachments ?? []).length > 0 || message.link)
+  if ((message.attachments ?? []).length > 0)
     return false;
+  if (message.link)
+    return true;
   const text = String(message.text || "").trim();
-  return text !== "" && !LINK.test(text);
+  return text !== "";
 }
 function tapbackArgs(guid, kind, current) {
   if (!TAPBACKS.some((t) => t.kind === kind))

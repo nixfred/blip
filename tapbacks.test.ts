@@ -102,10 +102,16 @@ describe("imsg-react: bubble label matching", () => {
     return src.slice(start, src.indexOf("\n}\n", start) + 2);
   };
   const norm = src.slice(src.indexOf("function norm("), src.indexOf("\n", src.indexOf("function norm(")));
-  const { parseLabel, bodyIs } = new Function(`${norm}\n${fn("parseLabel")}\n${fn("bodyIs")}\nreturn { parseLabel, bodyIs };`)();
+  const { parseLabel, bodyIs, linkBodyIs } = new Function(
+    `${norm}\n${fn("parseLabel")}\n${fn("bodyIs")}\n${fn("stripReactionSuffix")}\n${fn("linkBodyIs")}\nreturn { parseLabel, bodyIs, linkBodyIs };`,
+  )();
   const matches = (label: string, text: string) => {
     const L = parseLabel(label);
     return !!L && bodyIs(L.body, text);
+  };
+  const matchesLink = (label: string, q: { text: string; link: { hosts: string[]; title: string } }) => {
+    const L = parseLabel(label);
+    return !!L && linkBodyIs(L.body, q);
   };
 
   test("the text alone, or followed by its tapback annotation", () => {
@@ -130,6 +136,24 @@ describe("imsg-react: bubble label matching", () => {
   test("12-hour clocks read as 24-hour", () => {
     expect(parseLabel("Ann, ok, 6:03 PM").time).toBe("18:03");
     expect(parseLabel("Ann, ok, 12:05 AM").time).toBe("00:05");
+  });
+
+  test("link bubbles and rich-link cards match host, title+host, image count, and reactions", () => {
+    const bare = { text: "https://www.example.com/x", link: { hosts: ["example.com"], title: "" } };
+    expect(matchesLink("Your iMessage, example.com, 10:26 AM", bare)).toBe(true);
+    expect(matchesLink("Your iMessage, example.com, You loved this, 10:26 AM", bare)).toBe(true);
+    expect(matchesLink("Ann, Example Domain, example.com, 1 image, 10:26 AM", bare)).toBe(true);
+    expect(matchesLink("Ann, https://www.example.com/x, 10:26 AM", bare)).toBe(true);
+    expect(matchesLink("Ann, other.com, 10:26 AM", bare)).toBe(false);
+
+    const card = {
+      text: "https://on.soundcloud.com/abc",
+      link: { hosts: ["soundcloud.com", "on.soundcloud.com"], title: "Track Title" },
+    };
+    expect(matchesLink("Ann, Track Title, soundcloud.com, 1 image, 9:46 AM", card)).toBe(true);
+    expect(matchesLink("Ann, Track Title, soundcloud.com, 1 image, 1 reaction, You liked this, 9:46 AM", card)).toBe(true);
+    expect(matchesLink("Ann, soundcloud.com, 9:46 AM", card)).toBe(true);
+    expect(matchesLink("Ann, Track Title, other.com, 9:46 AM", card)).toBe(false);
   });
 });
 
