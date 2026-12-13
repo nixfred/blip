@@ -506,6 +506,7 @@ FocusScope {
   property string bubbleCursorGuid: ""
   onBubbleCursorChanged: bubbleCursorGuid = bubbleCursor >= 0 && bubbleCursor < bubbles.length ? String(bubbles[bubbleCursor].guid || "") : ""
   onBubblesChanged: {
+    selectingBubble = null
     var keep = bubbleCursorGuid
     clearBubbleCursor()
     // an open menu follows its message into the new rows (a landed tapback
@@ -1015,6 +1016,20 @@ FocusScope {
   function glideConversation(dy) {
     var max = Math.max(0, flick.contentHeight - flick.height)
     flick.stick = convGlide.by(dy) >= max - 4
+  }
+  /** Currently drag-selected bubble TextEdit (if left mouse button is held). */
+  property var selectingBubble: null
+  /** Extend the active bubble's text selection to the current pointer position
+   *  after the conversation scrolls underneath it (edge auto-scroll or wheel). */
+  function extendBubbleSelection() {
+    var te = selectingBubble
+    if (!te || !te.selectPoint || !te.selectPoint.active) return
+    var sp = te.selectPoint.point.scenePosition
+    var local = te.mapFromItem(null, sp.x, sp.y)
+    var x = Math.max(0, Math.min(te.width, local.x))
+    var y = Math.max(0, Math.min(te.height, local.y))
+    var pos = te.positionAt(x, y)
+    if (pos >= 0) te.moveCursorSelection(pos, TextEdit.SelectCharacters)
   }
 
   /** Smooth mouse-wheel scrolling for one Flickable. by(dy) animates contentY
@@ -4555,6 +4570,29 @@ FocusScope {
           // path (the decaying one) was doing the scrolling. Omarchy's own
           // panels use MouseArea.onWheel; it works. NoButton + z:-1 so it
           // never steals clicks/hover from the rows above it.
+          Timer {
+            id: selectAutoScroll
+            interval: 20
+            repeat: true
+            running: root.selectingBubble !== null && root.selectingBubble.selectPoint && root.selectingBubble.selectPoint.active
+            onTriggered: {
+              var te = root.selectingBubble
+              if (!te || !te.selectPoint || !te.selectPoint.active) return
+              var sp = te.selectPoint.point.scenePosition
+              var p = flick.mapFromItem(null, sp.x, sp.y)
+              var edge = Style.space(36)
+              var step = 0
+              if (p.y > flick.height - edge) {
+                step = Math.min(28, Math.max(4, Math.round((p.y - (flick.height - edge)) * 0.45)))
+              } else if (p.y < edge) {
+                step = -Math.min(28, Math.max(4, Math.round((edge - p.y) * 0.45)))
+              }
+              if (step !== 0) {
+                root.scrollConversation(step)
+                root.extendBubbleSelection()
+              }
+            }
+          }
           MouseArea {
             anchors.fill: parent
             z: -1
@@ -4565,6 +4603,9 @@ FocusScope {
               // maintains the bottom-stick too
               if (wheel.pixelDelta.y === 0 && root.smoothWheel) root.glideConversation(-d)
               else root.scrollConversation(-d)
+              if (root.selectingBubble !== null && root.selectingBubble.selectPoint && root.selectingBubble.selectPoint.active) {
+                root.extendBubbleSelection()
+              }
               wheel.accepted = true
             }
           }
@@ -5173,7 +5214,18 @@ FocusScope {
                       selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
                       font.family: root.fontFamily
                       font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody
+                      property alias selectPoint: bubbleSelectPoint
                       onActiveFocusChanged: root.bubbleFocused = activeFocus
+                      Component.onDestruction: if (root.selectingBubble === bubbleText) root.selectingBubble = null
+                      PointHandler {
+                        id: bubbleSelectPoint
+                        acceptedButtons: Qt.LeftButton
+                        grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                        onActiveChanged: {
+                          if (active) root.selectingBubble = bubbleText
+                          else if (root.selectingBubble === bubbleText) root.selectingBubble = null
+                        }
+                      }
                       Keys.onEscapePressed: { deselect(); root.keysHome() }
                       // Ctrl+C through wl-copy: Qt's own clipboard does not reliably
                       // reach Wayland from a layer-shell popout.
