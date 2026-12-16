@@ -310,6 +310,18 @@ what it is handed. Keep it that way.
   into `u` and `Shift+U`: the letters are matched in both cases so that Caps Lock changes nothing.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
+- **A menu row that is shown but cannot be used says so itself: `opacity: enabled ? 1 : 0.4`.** Blip's
+  menus set `palette.text`, `windowText` and `buttonText` to the theme's foreground, and a colour set on
+  a palette is the disabled rows' colour too (measured: a disabled row's text read the same `#d8dee9` as
+  a live one), so the style's own grey is gone; the icons are SVGs with their own fill, which no palette
+  reaches at all. Qt never puts the highlight on a disabled row and a click on one does nothing. So on a
+  group, where Pin, Mark as Unread and Hide Alerts are off (they address one person), the highlight sat
+  on Review contact while the pointer was over three rows that looked live: "this menu seems to freeze
+  the mouse" (Jon, 2026-12-16; the rows had been drawn that way since 2026-09-26). Opacity dims text
+  and icon together, under any style. A row that is `enabled: visible` needs nothing: it is hidden when
+  it is off. `ui.test.ts` holds every other `enabled:` line in the conversation menu and the message
+  menu to it, `scripts/test-conversation-menu-ui.py` opens the shipping conversation menu and compares
+  what is drawn, and `scripts/test-reaction-ui.py` has the message menu's rows.
 - **A bubble can lose the keyboard without saying so.** `bubbleFocused` is set
   from the bubble text's `onActiveFocusChanged`, and a reload that changes the
   list destroys every bubble: one destroyed while it has the keyboard never runs

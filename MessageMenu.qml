@@ -142,11 +142,13 @@ Menu {
     enabled: visible
     onTriggered: menu.replyRequested()
   }
+  // (a row shown but not offered is dimmed, icon and all: the palette's text colour is the disabled rows' too)
   MenuItem {
     text: "Quote and reply"
     visible: menu.textRowsShown || menu.canQuote
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canQuote
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.quoteRequested()
   }
   MenuItem {
@@ -154,6 +156,7 @@ Menu {
     visible: menu.textRowsShown || menu.canCopy
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canCopy
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.copyRequested()
   }
   MenuItem {
@@ -161,6 +164,7 @@ Menu {
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
     enabled: visible && !menu.unsendBusy
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.unsendRequested()
   }
   MenuItem {

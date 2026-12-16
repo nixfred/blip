@@ -6127,6 +6127,11 @@ FocusScope {
       border.color: Qt.alpha(contactMenu.palette.windowText, 0.25)
       radius: 7
     }
+    // A row that is not offered is drawn so: dimmed, icon and all. The palette
+    // above gives every row the theme's text colour, the disabled ones too, so
+    // the style's own grey is gone, and a group's Pin, Mark as Unread and Hide
+    // Alerts looked live while the highlight stayed off them and a click did
+    // nothing ("this menu seems to freeze the mouse", Jon, 2026-12-16).
     MenuItem {
       text: "Review contact"
       onTriggered: if (root.contactContext) contactReview.review(root.contactContext)
@@ -6135,6 +6140,7 @@ FocusScope {
       text: root.contactContext && root.contactContext.pinned ? "Unpin" : "Pin"
       icon.source: root.menuIcon("pin")
       enabled: root.isDmChat(root.contactContext)
+      opacity: enabled ? 1 : 0.4
       onTriggered: {
         var t = root.contactContext
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.pinned ? "unpin" : "pin", t.chat)
@@ -6147,6 +6153,7 @@ FocusScope {
       text: "Mark as Unread"
       icon.source: root.menuIcon("unread")
       enabled: root.isDmChat(root.contactContext)
+      opacity: enabled ? 1 : 0.4
       onTriggered: if (root.contactContext) root.markUnread(root.contactContext)
     }
     MenuItem {
@@ -6160,6 +6167,7 @@ FocusScope {
       text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"
       icon.source: root.menuIcon("moon")
       enabled: root.isDmChat(root.contactContext)
+      opacity: enabled ? 1 : 0.4
       onTriggered: {
         var t = root.contactContext
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.muted ? "unmute" : "mute", t.chat)
@@ -6174,6 +6182,7 @@ FocusScope {
       visible: root.isDmChat(root.contactContext)
       height: visible ? implicitHeight : 0
       enabled: visible && root.toastAllowlistReady
+      opacity: enabled ? 1 : 0.4
       text: !root.toastAllowlistLoaded
         ? (root.toastAllowlistBusy ? "Loading Blip Notifications…" : "Blip Notifications Unavailable")
         : (root.blipNotificationsAllowed(root.contactContext) ? "Stop Blip Notifications" : "Allow Blip Notifications")
@@ -6194,6 +6203,7 @@ FocusScope {
       visible: root.isDmChat(root.contactContext)
       height: visible ? implicitHeight : 0
       enabled: visible && !root.blocklistBusy
+      opacity: enabled ? 1 : 0.4
       text: "Block…"
       icon.source: root.menuIcon("block")
       onTriggered: {
