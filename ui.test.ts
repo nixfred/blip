@@ -366,7 +366,7 @@ describe("QML safety invariants", () => {
     // Popups, menus, every field (the draft included, so a caption for a queued file too), a
     // selected bubble and the share sheet are never hijacked: editorActive is the popout's own gate.
     const editor = panel.slice(panel.indexOf("readonly property bool editorActive:"), panel.indexOf("property var focusedAudio"));
-    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "composeField.activeFocus",
+    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "composerMenu.visible", "composeField.activeFocus",
                         "searchField.activeFocus", "newField.activeFocus", "bubbleFocused"])
       expect(editor).toContain(held);
     expect(catcher).toContain("editorActive");
@@ -635,6 +635,35 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('saveProc.command = ["bun", root.saveAttachmentScript, String(d.path || ""), root.fetchJobName]');
     const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
     expect(menu).toContain("readonly property bool textRowsShown: menu.linkUrl === \"\" && !menu.attachmentShown");
+  });
+
+  test("the draft has Blip's menu, not Qt's, and a misspelled word leads it", () => {
+    const field = readFileSync(new URL("./ComposerInput.qml", import.meta.url), "utf8");
+    const menu = readFileSync(new URL("./ComposerMenu.qml", import.meta.url), "utf8");
+    // Qt's own menu (6.9 on) is asked for and then taken away: null over a menu
+    // the style has not made yet does nothing, and the white one opens after all.
+    expect(field).toContain("if (own && own.menu) own.menu = null");
+    expect(field).not.toContain("ContextMenu.menu:");   // a binding would not load on a Qt without the type
+    // the word goes to the helper on stdin; argv carries the mode and nothing of the draft
+    expect(field).toContain('suggester.command = ["bun", spellingHelper, "--suggest"]');
+    expect(field).toContain("suggester.write(word.word)");
+    // in the window and in the theme's colours, like the other two menus
+    expect(menu).toContain("popupType: Popup.Item");
+    expect(menu).toContain("onAboutToShow: if (menu.contentItem) menu.contentItem.forceLayout()");
+    // a row that comes and goes is sized by what it asked for: `visible` is false for every row of a closed menu,
+    // and the view places the menu by a height it needs before the menu opens
+    expect(menu).not.toContain("visible ? implicitHeight");
+    expect(menu.match(/height: wanted \? implicitHeight : 0/g)!.length).toBe(7);
+    expect(panel).toContain("composerMenu.popup(root, under.x, under.y + tall <= root.height || over < 0 ? under.y : over)");
+    const wired = panel.slice(panel.indexOf("  ComposerMenu {"), panel.indexOf("  property var contactContext: null"));
+    for (const line of ["editor: composeField", "palette.window: Commons.Color.background", "palette.windowText: root.foreground",
+                        "palette.highlight: root.accent", "onPasteRequested: root.startPaste()",
+                        "onCopyRequested: function(text) { root.copyText(text) }"])
+      expect(wired).toContain(line);
+    // Cut and Copy never use Qt's clipboard, which does not reliably reach Wayland from the popout
+    expect(menu).not.toContain(".cut()");
+    expect(menu).not.toContain(".copy()");
+    expect(menu).not.toContain(".paste()");
   });
 
   test("bubble actions reuse the click handlers and never steal a real send", () => {

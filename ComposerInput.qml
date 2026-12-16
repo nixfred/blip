@@ -37,6 +37,89 @@ TextArea {
     checker.write(text)
     checker.stdinEnabled = false
   }
+  // ---- the draft's own menu. Qt 6.9 gave every TextArea one (Cut, Copy, Paste) in the
+  // style's colours, white on every theme. The view shows Blip's in its place
+  // (ComposerMenu.qml), and on a misspelled word that menu leads with what hunspell
+  // would write instead. This says which word and asks for the suggestions; the
+  // view owns the menu, as it owns the other two.
+  /** The misspelled word the menu is about, {start, end, word}; null when it is about none. */
+  property var menuWord: null
+  /** What hunspell would write for it, best first. Empty when it has nothing. */
+  property var menuSuggestions: []
+  /** Show the menu at x, clear of the stretch from top to bottom: the line that was clicked,
+   *  so the word the menu is about stays in view, or the pointer itself beside the text
+   *  (top equals bottom). menuWord and menuSuggestions are set. */
+  signal menuRequested(real x, real top, real bottom)
+  property rect menuAt: Qt.rect(0, 0, 0, 0)
+  /** Suggestions were asked for and the menu waits for them (at most menuWait). */
+  property bool menuPending: false
+  function misspelledAt(pos) {
+    for (var i = 0; i < misspelled.length; i++) {
+      var r = misspelled[i]
+      if (pos >= r.start && pos <= r.end) return {start: r.start, end: r.end, word: text.slice(r.start, r.end)}
+    }
+    return null
+  }
+  /** A right-click at (x, y), or the Menu key at the caret. The click gives the draft
+   *  the keyboard and moves the caret as a left click would, unless it lands in the
+   *  selection, which Cut and Copy are then about. On a misspelled word it selects the
+   *  word and the menu waits for the suggestions, so its rows are all there when it
+   *  opens and nothing in it moves. */
+  function requestMenu(x, y) {
+    forceActiveFocus()
+    var pos = positionAt(x, y)
+    // positionAt answers for empty space too (the nearest place a caret can be):
+    // only a click ON the text is about the word there
+    var at = positionToRectangle(pos)
+    var onText = y >= at.y - 1 && y <= at.y + at.height + 1 && Math.abs(x - at.x) <= font.pixelSize
+    var word = onText && !readOnly ? misspelledAt(pos) : null
+    var selected = selectionStart < selectionEnd && pos >= selectionStart && pos <= selectionEnd
+    if (word && selected && (selectionStart !== word.start || selectionEnd !== word.end)) word = null
+    else if (word) select(word.start, word.end)
+    else if (!selected) cursorPosition = pos
+    menuAt = onText ? Qt.rect(x, at.y, 0, at.height) : Qt.rect(x, y, 0, 0)
+    menuSuggestions = []
+    // one helper at a time: a second click while it runs gets the menu without the word
+    if (word && suggester.running) word = null
+    menuWord = word
+    if (!word) { menuPending = false; menuWait.stop(); menuRequested(menuAt.x, menuAt.y, menuAt.y + menuAt.height); return }
+    menuPending = true
+    menuWait.restart()
+    suggester.asked = word.word
+    suggester.command = ["bun", spellingHelper, "--suggest"]
+    suggester.stdinEnabled = true
+    suggester.running = true
+    suggester.write(word.word)
+    suggester.stdinEnabled = false
+  }
+  /** The helper's answer for `word`: a JSON list. Anything else is no suggestions. */
+  function suggested(word, output) {
+    if (!menuPending || !menuWord || menuWord.word !== word) return
+    var list = []
+    try {
+      var parsed = JSON.parse(output)
+      if (Array.isArray(parsed)) list = parsed.filter(function(s) {
+        return typeof s === "string" && s.length > 0 && s.length <= 64
+      }).slice(0, 5)
+    } catch (e) { }
+    menuSuggestions = list
+    showMenu()
+  }
+  function showMenu() {
+    if (!menuPending) return
+    menuPending = false
+    menuWait.stop()
+    menuRequested(menuAt.x, menuAt.y, menuAt.y + menuAt.height)
+  }
+  /** Put `replacement` where the menu's word is. False when the draft has changed under it. */
+  function replaceMenuWord(replacement) {
+    var w = menuWord
+    if (!w || readOnly || !replacement || text.slice(w.start, w.end) !== w.word) return false
+    remove(w.start, w.end)
+    insert(w.start, replacement)
+    cursorPosition = w.start + replacement.length
+    return true
+  }
   // ---- `:name:` emoji, as Slack types them. emoji-shortcodes.ts decides what
   // is a name and what it matches; this only applies the answer to the draft.
   /** {start, end, query, choices} while a `:name` with matches ends at the
@@ -171,7 +254,15 @@ TextArea {
   }
   onFontChanged: syncEmojiFont()
   onEmojiPixelSizeChanged: syncEmojiFont()
-  Component.onCompleted: syncEmojiFont()
+  Component.onCompleted: {
+    syncEmojiFont()
+    // Qt's own menu (6.9 on) would open over Blip's. The style only makes it
+    // when it is first asked for, and until then there is nothing to take away
+    // (setting null over null does nothing, and the menu is made afterwards all
+    // the same): so ask, then take it away. Before 6.9 there is no ContextMenu.
+    var own = input.ContextMenu
+    if (own && own.menu) own.menu = null
+  }
   // Each size set is a step in Qt's history that changes no text, so a bare
   // undo() would spend Ctrl+Z on shrinking an emoji. These walk until the TEXT
   // changes and take the sizes along: an undone edit loses the sizes set after
@@ -217,6 +308,11 @@ TextArea {
     // (this costs what was left to redo, once, after a change of font mid-draft)
     if (restyled) applySizes(EmojiText.sizeAll(sizedText, emojiSized))
     noteSelection()
+  }
+  Keys.onMenuPressed: function(event) {
+    var caret = cursorRectangle
+    requestMenu(caret.x, caret.y + caret.height / 2)
+    event.accepted = true
   }
   Keys.onPressed: function(event) {
     if (!sizesEmoji || readOnly) return
@@ -265,6 +361,17 @@ TextArea {
   }
   onWidthChanged: underlines.requestPaint()
   onContentHeightChanged: underlines.requestPaint()
+  TapHandler {
+    acceptedButtons: Qt.RightButton
+    onTapped: function(eventPoint) { input.requestMenu(eventPoint.position.x, eventPoint.position.y) }
+  }
+  // a helper that never answers (no bun, no hunspell) must not cost the menu
+  Timer {
+    id: menuWait
+    interval: 400
+    // without an answer the menu is not about a word: "No suggestions" would be a guess
+    onTriggered: { input.menuWord = null; input.showMenu() }
+  }
   Timer { id: debounce; interval: 350; onTriggered: input.checkSpelling() }
   Process {
     id: checker
@@ -283,6 +390,13 @@ TextArea {
       }
     }
     onExited: if (input.checkedRevision !== input.spellingRevision) debounce.restart()
+  }
+  Process {
+    id: suggester
+    property string asked: ""
+    stdout: StdioCollector {
+      onStreamFinished: input.suggested(suggester.asked, text)
+    }
   }
   Canvas {
     id: underlines

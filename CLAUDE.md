@@ -45,6 +45,8 @@ emoji-recents.ts                    the emoji used lately: the 21 most recent, m
                                     keeps them in ~/.local/state/blip/emoji-recents.json and starts them from the Mac's own
                                     messages (`history`: one read-only `recent`); EmojiRecents.qml holds them on BarWidget.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
+ComposerMenu.qml                    the draft's right-click menu, in Blip's colours: hunspell's suggestions for the misspelled word
+                                    under the pointer (`spellcheck.ts --suggest`, one word on stdin), then Cut, Copy, Paste, Select All.
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
                                     RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
@@ -1099,6 +1101,33 @@ The composer keeps arrow/Home/End keys for native text editing; PageUp/PageDown
 select history bubbles. `ComposerInput.qml` exposes the editable accessibility
 field and draws spelling ranges supplied by `spellcheck.ts`. Draft text stays
 on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
+
+The draft's right-click menu is Blip's own (Jon, 2026-12-16: the one that came up was white, and offered
+nothing for a misspelled word). `ComposerMenu.qml` is a third menu beside `messageMenu` and `contactMenu`,
+given the same palette in BlipView, and `ComposerInput.requestMenu` says what it is about: a right-click
+(a `TapHandler`) or the Menu key at the caret. Seven things to keep. The white menu was Qt's: from 6.9 the
+style gives every TextArea a `ContextMenu.menu`, but only makes it when it is first asked for, so setting
+null before that does nothing and the menu is made afterwards all the same. `Component.onCompleted` reads
+it, then takes it away, through `input.ContextMenu` in script so the file still loads on a Qt without the
+type. On a misspelled word (one of `misspelled`, and only when the click is ON the text: `positionAt`
+answers for empty space too) the word is selected and `spellcheck.ts --suggest` is asked about it BEFORE
+the menu opens, 40 ms here, so every row is there from the first frame; with no answer in 400 ms the menu
+opens without the word rather than saying "No suggestions" as a guess. The word must be exactly one token
+of `words()`, rides stdin behind hunspell's `^`, and never argv. A click inside the selection keeps the
+selection, because Cut and Copy are about it. Copy and Cut go through `copyText` (wl-copy) and Paste
+through `startPaste`, the paths the keys take: Qt's clipboard does not reliably reach Wayland from the
+popout, and a pasted picture is a draft file. The menu calls `forceLayout()` in `onAboutToShow`: a ListView
+lays out once a frame, so without it the menu took its place at the height it had last time and then grew
+by the new rows, off the bottom of the panel the draft sits at the bottom of. The menu opens clear of
+the line that was clicked, under it when there is room and over it otherwise, which for a draft at the
+bottom of the panel is nearly always: left to Qt it is slid up until it fits, onto the word it is about.
+The view needs the menu's height for that before it opens, and `settledHeight()` adds it up from the rows,
+because a closed menu's list cannot say (it lays out the rows in view and guesses at the rest). That is
+also why a row that comes and goes takes its height from its own `wanted`, never from `visible`: every row
+of a closed menu reads `visible` false, so a height bound to it is 0 until the menu is on screen. And
+`composerMenu.visible` is part of `editorActive`, so the key catcher leaves the menu its arrows and Esc; a
+harness that cuts `editorActive` needs a stand-in for it. `scripts/test-composer-menu-ui.py` right-clicks
+the shipping field and reads the shipping menu, down to where it opens and the colour of a pixel.
 
 `:name:` emoji in the draft (docs/emoji-picker.md): `emoji-shortcodes.ts` is the whole policy
 (what is a name, its matches, what the closing colon replaces) and is bundled into

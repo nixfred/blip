@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { words, misspellings, check, dictionaries, dictionaryArg, MAX_BYTES } from './spellcheck';
+import { words, misspellings, check, suggest, suggestions, dictionaries, dictionaryArg, MAX_BYTES, MAX_WORD_BYTES } from './spellcheck';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,4 +55,41 @@ test('spell= in bridge.conf picks the dictionaries, off turns the checker off', 
  let args:any;
  check('teh', ((_:any,a:any)=>{args=a;return {status:0,stdout:''}}) as any, ['en_US','nb_NO']);
  expect(args.slice(0,2)).toEqual(['-l','-d']); expect(args[2].startsWith('en_US,')).toBe(true);
+});
+test("suggestions come from hunspell's pipe mode, for the one word asked about", () => {
+ const out = '@(#) International Ispell Version 3.2.06 (but really Hunspell 1.7.6)\n& teh 10 1: the, eh, tech, tee, tea, ten, tel, ted, meh, t eh\n\n';
+ expect(suggestions(out, 'teh')).toEqual(['the','eh','tech','tee','tea']);            // best first, at most five
+ expect(suggestions(out, 'teh', 10)).toContain('t eh');                               // two words are one suggestion
+ expect(suggestions(out, 'the')).toEqual([]);                                         // another word's line is not read
+ expect(suggestions('@(#) x\n# xqzvkjw 1\n\n', 'xqzvkjw')).toEqual([]);               // hunspell has nothing
+ expect(suggestions('@(#) x\n*\n\n', 'the')).toEqual([]);                             // spelled right
+ expect(suggestions("& dont 3 1: don't, dont, don​t\n", 'dont')).toEqual(["don't"]); // not itself, no format characters
+ expect(suggestions('& teh 2 1: the, the\n', 'teh')).toEqual(['the']);
+ expect(suggestions('& teh 1 1: ' + 'x'.repeat(MAX_BYTES), 'teh')).toEqual([]);
+});
+test('a suggestion is asked for one word, on stdin, behind a caret', () => {
+ let args:any, options:any, runs = 0;
+ const runner = ((_:any,a:any,o:any)=>{ runs++; args=a; options=o; return {status:0,stdout:'& teh 2 1: the, tea\n'}; }) as any;
+ expect(suggest('teh', runner, ['en_US'])).toEqual(['the','tea']);
+ expect(args.slice(0,2)).toEqual(['-a','-d']);
+ expect(args.join(' ')).not.toContain('teh');
+ expect(options.input).toBe('^teh\n');
+ // only what words() calls one word gets that far: not a phrase, a command line, a link or a letter
+ runs = 0;
+ for (const not of ['two words', 'teh\n!', '*teh', '-d', 'https://example.com', 'x', '', 'a'.repeat(49)])
+  expect(suggest(not, runner, ['en_US'])).toEqual([]);
+ expect(runs).toBe(0);
+ expect(suggest('teh', runner, [])).toEqual([]);                                       // spell=off
+ expect(runs).toBe(0);
+ expect(suggest('teh', (()=>({status:1,stdout:'& teh 1 1: the\n'})) as any, ['en_US'])).toEqual([]);
+});
+test('--suggest answers [] to more than a word without waiting for EOF', async () => {
+ const child = Bun.spawn(['bun', 'spellcheck.ts', '--suggest'], {stdin:'pipe',stdout:'pipe',stderr:'pipe'});
+ child.stdin.write('x'.repeat(MAX_WORD_BYTES+1));
+ child.stdin.flush();
+ const timer=setTimeout(()=>child.kill(),2000);
+ try {
+  expect(await child.exited).toBe(0);
+  expect(await new Response(child.stdout).text()).toBe('[]\n');
+ } finally { clearTimeout(timer); child.kill(); }
 });

@@ -53,15 +53,53 @@ export function check(text:string, runner = spawnSync, dicts = dictionaries()) {
   });
   return result.status === 0 ? misspellings(text, result.stdout) : [];
 }
+/** The most rows the draft's menu gives to suggestions. */
+export const MAX_SUGGESTIONS = 5;
+/** A word is at most 48 letters (`words`), four bytes each. */
+export const MAX_WORD_BYTES = 256;
+/** What hunspell's pipe mode (`-a`) said about one word, best first. It answers
+ *  `& word N offset: a, b, c` when it has suggestions, `# word offset` when it has none, and
+ *  `*` (or `+ root`, `-`) when the word is spelled right. Only the `&` line for THIS word is
+ *  read. A suggestion is put in the draft as it is, so one holding a control or format
+ *  character is dropped; "t eh" and "don't" are ordinary suggestions and stay. */
+export function suggestions(output: string, word: string, limit = MAX_SUGGESTIONS): string[] {
+  if (Buffer.byteLength(output) > MAX_BYTES) return [];
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^& (\S+) \d+ \d+: (.+)$/.exec(line);
+    if (!m || m[1] !== word) continue;
+    return [...new Set(m[2]!.split(", "))]
+      .filter(s => s.length > 0 && s.length <= 64 && s !== word && !/[\p{Cc}\p{Cf}]/u.test(s))
+      .slice(0, limit);
+  }
+  return [];
+}
+/** One misspelled word of the draft → what hunspell would write instead. The word has to be
+ *  exactly one token of `words()`, the rule that underlined it, so nothing else of the draft
+ *  can be sent here. It goes to hunspell on stdin, never argv, behind a `^`: in pipe mode a
+ *  line may start with a command character, and `^` says the rest is text. */
+export function suggest(word: string, runner = spawnSync, dicts = dictionaries()): string[] {
+  if (!dicts.length) return [];
+  const tokens = words(word);
+  if (tokens.length !== 1 || tokens[0]!.word !== word) return [];
+  const result = runner('/usr/bin/hunspell',['-a','-d',dictionaryArg(dicts)], {
+    input: '^'+word+'\n', encoding:'utf8', timeout:1500, maxBuffer:MAX_BYTES,
+  });
+  return result.status === 0 ? suggestions(result.stdout, word) : [];
+}
 if (import.meta.main) {
   (async () => {
+    // `--suggest`: stdin is one word, the answer its suggestions. Otherwise stdin is the draft
+    // and the answer the misspelled ranges. Either way too much input is answered `[]` at once.
+    const suggesting = process.argv.includes('--suggest');
+    const most = suggesting ? MAX_WORD_BYTES : MAX_BYTES;
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     for await (const chunk of Bun.stdin.stream()) {
       bytes += chunk.byteLength;
-      if (bytes > MAX_BYTES) { console.log('[]'); process.exit(0); }
+      if (bytes > most) { console.log('[]'); process.exit(0); }
       chunks.push(chunk);
     }
-    console.log(JSON.stringify(check(Buffer.concat(chunks).toString('utf8'))));
+    const text = Buffer.concat(chunks).toString('utf8');
+    console.log(JSON.stringify(suggesting ? suggest(text) : check(text)));
   })();
 }
