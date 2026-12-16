@@ -10,6 +10,10 @@
   - Ordered `facetime-launch.ts` to anchor the Mac host (`imsg-facetime host`, wait for `joined`) before sending the FaceTime link or opening the browser, preventing dead links on host failure and eliminating the join-approval race; tracked `sendProc` in `stopAll()` and surfaced non-zero browser exits instead of returning 0.
   - Dismissed open FaceTime sheets/popovers directly via AX in `create_link()` (even when FaceTime is backgrounded), bounded CF/AX refs inside polling loops, and waited for `leaveButton` to clear before quitting FaceTime on hangup.
   - Fixed the `BarWidget.qml` `facetimeProc` stderr race (`facetimeFailTimer`) and labeled active FaceTime banners in `BlipView.qml` when viewing another chat.
+- **Draft right-click context menu with Hunspell spelling suggestions (#194, Jon Kinney, @jondkinney).**
+  Adds `ComposerMenu.qml` (Cut, Copy, Paste, Select All, plus up to five Hunspell suggestions on underlined words via `spellcheck.ts --suggest` on stdin) in place of Qt's unstyled `TextArea` menu.
+- **Bubble-focus UI test harness fix (#193, Jon Kinney, @jondkinney).**
+  Adds `selectingBubble` and `selectPoint` to `scripts/test-bubble-focus-ui.py` so the `onBubblesChanged` drag-selection clear runs cleanly in CI.
 
 ## 2.9.0 - 2026-12-10 - FaceTime Web Links, typing indicators, Undo Send, Block, emoji overhaul, and full hardening
 
