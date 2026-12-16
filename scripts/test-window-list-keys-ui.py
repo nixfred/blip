@@ -8,6 +8,12 @@ Shift-Command-U: Mark as Read on a row with unread, Mark as Unread otherwise. Th
 PanelKeyCatcher; the window has none, so its own two handlers must give the
 same answers, and must leave every letter to a field that has the keyboard.
 
+The pinned conversations are a grid of tiles above the rows, and the arrows walk
+them as one: Left and Right (h and l) are the tile beside, Up and Down (k and j)
+the tile over and under, Down from the last row of tiles is the first row of the
+list and Up from there is the tile it left. Where there is no tile to the right,
+Right is what it was in the window: into the draft.
+
 The right pane shows the cursor row's conversation: moving peeks it, Enter puts
 the keyboard in its draft, Esc from the draft leaves it beside the list as a
 peek again (not being read), and Esc on a peek closes the window. Leaving
@@ -17,7 +23,11 @@ What runs here is cut out of the real files: BlipWindow.qml's two key handlers
 (the FocusScope and the navCatcher inside it) and its navText, and from
 BlipView.qml catchNavText, catchNavKey, handleTextKey, the peek and its commit,
 openThread, markUnread, back and keepAsPeek, unwind, search and New Message in
-and out, and the properties that gate all of it (editorActive, listShowing). The draft is a real TextArea carrying the shipping
+and out, and the properties that gate all of it (editorActive, listShowing). The pinned
+grid is the shipping GridLayout and the head of its tile (what makes a tile the
+cursor row, its place in the layout, its taps), so a key is checked against
+where the tiles are drawn, and the cursor's own handler keeps the column Up and
+Down aim for. The draft is a real TextArea carrying the shipping
 field's own focus, text, readOnly and Esc lines, because the questions that
 matter are what a real text field does with a key and what it lets through. Its
 Enter is a stand-in that records what would be sent; the rest of the view is
@@ -42,7 +52,8 @@ FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefau
              "toggleRead", "markContextRead", "isDmChat",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
              "startSearch", "exitSearch", "startNew", "exitNew")
-PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId")
+PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId", "cursorChat", "cursorRow",
+              "pinnedThreads", "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
 FIELD_LINES = ("onActiveFocusChanged", "onTextChanged", "readOnly", "Keys.onEscapePressed")
 
 
@@ -88,6 +99,21 @@ def harness(source, window):
     timer = re.search(r"^  Timer \{ id: peekTimer; .*$", source, re.M)
     if not timer:
         sys.exit("BlipView.qml no longer declares peekTimer on one line")
+    # The cursor's own handler: it keeps the column Up and Down aim for.
+    start = source.index("  onCursorChanged: {")
+    cursor_changed = source[start:source.index("\n  }", start) + len("\n  }")]
+    # The pinned grid, from its GridLayout down to the head of a tile: what
+    # makes a tile the cursor row, its place in the layout and its taps. What
+    # a tile draws (the avatar, the name) is a box of a fixed height here.
+    start = source.index("            GridLayout {\n              id: pinnedGrid")
+    grid = source[start:source.index("                  ColumnLayout {\n                    id: pinnedColumn", start)]
+    for line in ("columns: root.pinColumns", "onHasCursorChanged: if (hasCursor) root.cursorRow = pinnedTile",
+                 "TapHandler { onTapped: root.openThread(modelData) }"):
+        if line not in grid:
+            sys.exit(f"the pinned grid no longer says: {line}")
+    grid = (grid.replace("Style.", "tokens.")
+            + "                  Item { id: pinnedColumn; implicitHeight: 60 }\n"
+            + "                }\n              }\n            }")
 
     view = '''      Item {
         id: root
@@ -158,6 +184,18 @@ def harness(source, window):
           function refresh(deep, read) { root.refreshes++ }
         }
         Item { id: threadFlick; property real contentY: 0 }
+        // what the pinned grid asks of the view around it
+        QtObject { id: tokens; function space(n) { return n } property real cornerRadius: 4 }
+        property color hoverFill: "#222222"
+        property color selectedFill: "#333333"
+        property bool searchShowing: false
+        property bool landMoving: false
+        property var menus: []
+        function openContactMenu(t) { menus = menus.concat([String(t.chat)]) }
+        ColumnLayout {
+          x: 0; y: 100; width: 320
+@GRID@
+        }
         TextInput { id: searchField; width: 100; height: 20 }
         TextInput { id: newField; width: 100; height: 20 }
         TextArea {
@@ -183,7 +221,7 @@ def harness(source, window):
     }
   }
 '''
-    code = "\n".join(function(source, name) for name in FUNCTIONS)
+    code = "\n".join([cursor_changed] + [function(source, name) for name in FUNCTIONS])
     known = set(re.findall(r"^\s+(?:readonly )?property \w+ (\w+)", view, re.M)) | set(PROPERTIES)
     local = set(re.findall(r"\bvar (\w+)", code))
     # anything the cut code assigns that nothing here declares gets a stand-in
@@ -199,7 +237,8 @@ def harness(source, window):
     language = {"function", "if", "for", "while", "switch", "return", "typeof", "catch",
                 "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent", "decodeURIComponent", "qsTr"}
     noops = "\n        ".join(f"function {name}() {{}}" for name in sorted(called - defined - language - local))
-    view = (view.replace("@FIELD@", "\n          ".join(field_lines))
+    view = (view.replace("@GRID@", grid)
+            .replace("@FIELD@", "\n          ".join(field_lines))
             .replace("@TIMER@", timer.group(0).strip())
             .replace("@PROPERTIES@", "\n".join(declared(name) for name in PROPERTIES))
             .replace("@STANDINS@", standins)
@@ -213,6 +252,7 @@ def harness(source, window):
 
     template = '''import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtTest
 @IMPORTS@
 Item {
@@ -237,6 +277,21 @@ Item {
       return [{chat: a, name: "A", last_ts: "2026-12-08T12:10:00Z"},
               {chat: b, name: "B", last_ts: "2026-12-08T12:05:00Z"},
               {chat: c, name: "C", last_ts: "2026-12-08T09:00:00Z"}]
+    }
+    /** `n` pinned conversations lead the list, as the collector sorts them, then the three rows. */
+    function pinned(n) {
+      var out = []
+      for (var i = 0; i < n; i++)
+        out.push({chat: "+1555020000" + i, name: "P" + i, pinned: true, last_ts: "2026-12-07T10:00:00Z"})
+      root.threads = out.concat(rows())
+      waitForRendering(top)
+      compare(pinnedRepeater.count, n)
+    }
+    function tile(i) { return pinnedRepeater.itemAt(i) }
+    /** The cursor is on tile `i`, and that tile is the row it would scroll to and draw marked. */
+    function onTile(i) {
+      compare(root.cursor, i)
+      compare(root.cursorRow, tile(i))
     }
     function init() {
       win.visible = true
@@ -431,7 +486,7 @@ Item {
       verify(!peekTimer.running)
     }
     function test_other_letters_do_nothing_in_the_list_data() {
-      return [{tag: "h", key: "h"}, {tag: "x", key: "x"}, {tag: "question", key: "?"}]
+      return [{tag: "z", key: "z"}, {tag: "x", key: "x"}, {tag: "question", key: "?"}]
     }
     function test_other_letters_do_nothing_in_the_list(data) {
       peekAt(0)
@@ -441,6 +496,172 @@ Item {
       verify(!composeField.activeFocus)
       compare(root.peeking, true)
       compare(root.reads.length, 0)
+    }
+
+    // ---- the pinned tiles are a grid to the keys
+    function test_the_tiles_are_drawn_where_the_keys_take_them_to_be() {
+      pinned(6)
+      compare(pinnedGrid.columns, root.pinColumns)
+      compare(root.pinCount, 6)
+      for (var i = 0; i < 6; i++) {
+        // tile i is in row i / columns, column i % columns: beside what Right reaches, under what Up reaches
+        if (i % 3 > 0) { verify(tile(i).x > tile(i - 1).x); compare(tile(i).y, tile(i - 1).y) }
+        if (i >= 3) { compare(tile(i).x, tile(i - 3).x); verify(tile(i).y > tile(i - 3).y) }
+      }
+    }
+    function test_the_arrows_go_to_the_tile_that_way() {
+      pinned(6)
+      peekAt(0)
+      keyClick(Qt.Key_Right); onTile(1)
+      verify(peekTimer.running)              // looked at once the cursor rests, as any move
+      keyClick(Qt.Key_Down); onTile(4)
+      keyClick(Qt.Key_Left); onTile(3)
+      keyClick(Qt.Key_Up); onTile(0)
+      keyClick(Qt.Key_Right); keyClick(Qt.Key_Right); onTile(2)
+      keyClick(Qt.Key_Down); onTile(5)
+      // moving is looking, not reading, and the keyboard never left the list
+      verify(navCatcher.activeFocus)
+      verify(!composeField.activeFocus)
+      compare(root.reads.length, 0)
+      compare(root.searching, false)
+    }
+    function test_h_j_k_and_l_are_the_arrows() {
+      pinned(6)
+      peekAt(0)
+      keyClick("l"); onTile(1)
+      keyClick("j"); onTile(4)
+      keyClick("h"); onTile(3)
+      keyClick("k"); onTile(0)
+      compare(composeField.text, "")
+      verify(navCatcher.activeFocus)
+    }
+    function test_a_tile_moved_to_is_shown_beside_the_list_unread() {
+      pinned(6)
+      peekAt(0)
+      keyClick(Qt.Key_Right)
+      peekTimer.stop(); root.peekCursor()
+      compare(String(root.active.chat), String(root.threads[1].chat))
+      compare(root.peeking, true)
+      compare(root.reads.length, 0)
+    }
+    function test_left_at_the_start_of_a_row_of_tiles_stays_data() {
+      return [{tag: "Left", key: Qt.Key_Left}, {tag: "h", key: "h"}]
+    }
+    function test_left_at_the_start_of_a_row_of_tiles_stays(data) {
+      pinned(6)
+      peekAt(3)                              // not back onto the end of the row above
+      keyClick(data.key); onTile(3)
+      verify(navCatcher.activeFocus)
+      verify(!peekTimer.running)
+    }
+    function test_right_past_the_last_tile_of_a_row_is_the_draft() {
+      pinned(6)
+      peekAt(2)
+      keyClick(Qt.Key_Right)                 // no tile there: Right is the window's, into the pane
+      tryVerify(function() { return composeField.activeFocus })
+      compare(root.cursor, 2)
+      compare(root.peeking, false)
+    }
+    function test_l_past_the_last_tile_of_a_row_does_nothing() {
+      pinned(6)
+      peekAt(2)
+      keyClick("l"); onTile(2)               // the letter is the tile beside, and nothing more
+      verify(navCatcher.activeFocus)
+      verify(!composeField.activeFocus)
+      compare(root.peeking, true)
+    }
+    function test_down_from_the_tiles_is_the_first_row_and_up_is_the_tile_it_left_data() {
+      return [{tag: "first column", from: 3}, {tag: "second", from: 4}, {tag: "third", from: 5}]
+    }
+    function test_down_from_the_tiles_is_the_first_row_and_up_is_the_tile_it_left(data) {
+      pinned(6)
+      peekAt(data.from)
+      keyClick(Qt.Key_Down)
+      compare(root.cursor, 6)
+      compare(root.cursorChat, a)
+      keyClick(Qt.Key_Down)
+      compare(root.cursor, 7)
+      keyClick(Qt.Key_Up); keyClick(Qt.Key_Up)
+      onTile(data.from)
+    }
+    function test_up_from_the_first_row_with_no_column_chosen_is_the_first_tile_of_the_last_row() {
+      pinned(6)
+      peekAt(6)                              // put on the row: an open that landed there, a click
+      keyClick(Qt.Key_Up); onTile(3)
+    }
+    function test_a_short_last_row_of_tiles() {
+      pinned(5)                              // 0 1 2 over 3 4
+      peekAt(2)
+      keyClick(Qt.Key_Down); onTile(4)       // none under the third: the last tile
+      keyClick(Qt.Key_Up); onTile(2)         // and back to the one it left, not the one over the last
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
+      compare(root.cursor, 5)                // the first row
+      keyClick(Qt.Key_Up); onTile(4)
+      keyClick(Qt.Key_Left); onTile(3)       // a column chosen with Left is the one Up keeps
+      keyClick(Qt.Key_Up); onTile(0)
+    }
+    function test_up_from_the_top_row_of_tiles_is_the_search_field_data() {
+      return [{tag: "first tile", from: 0, key: Qt.Key_Up}, {tag: "second", from: 1, key: Qt.Key_Up},
+              {tag: "third, k", from: 2, key: "k"}]
+    }
+    function test_up_from_the_top_row_of_tiles_is_the_search_field(data) {
+      pinned(6)
+      peekAt(data.from)
+      keyClick(data.key)
+      compare(root.searching, true)
+      tryVerify(function() { return searchField.activeFocus })
+      compare(root.cursor, data.from)        // Esc comes back to the tile it left
+    }
+    function test_a_row_has_no_tile_beside_it_data() {
+      return [{tag: "Left", key: Qt.Key_Left}, {tag: "h", key: "h"}, {tag: "l", key: "l"}]
+    }
+    function test_a_row_has_no_tile_beside_it(data) {
+      pinned(6)
+      peekAt(7)
+      keyClick(data.key)
+      compare(root.cursor, 7)
+      verify(navCatcher.activeFocus)
+      verify(!composeField.activeFocus)
+      compare(composeField.text, "")
+      compare(root.peeking, true)
+    }
+    function test_right_on_a_row_is_still_the_draft() {
+      pinned(6)
+      peekAt(7)
+      keyClick(Qt.Key_Right)
+      tryVerify(function() { return composeField.activeFocus })
+      compare(root.cursor, 7)
+    }
+    function test_a_list_without_tiles_is_the_list_it_was() {
+      peekAt(1)                              // three rows, nothing pinned
+      keyClick(Qt.Key_Left); compare(root.cursor, 1)
+      keyClick("h"); compare(root.cursor, 1)
+      keyClick("l"); compare(root.cursor, 1)
+      verify(navCatcher.activeFocus)
+      keyClick(Qt.Key_Down); compare(root.cursor, 2)
+      keyClick(Qt.Key_Down); compare(root.cursor, 2)   // the end: it stops
+      keyClick(Qt.Key_Up); keyClick(Qt.Key_Up); compare(root.cursor, 0)
+    }
+    function test_the_popouts_catcher_asks_the_same_function() {
+      // Panel.qml's onMoveRequested hands the catcher's (dx, dy) over as moveCursor(dy, dx)
+      pinned(6)
+      peekAt(0)
+      compare(root.moveCursor(0, 1), true); onTile(1)
+      compare(root.moveCursor(1, 0), true); onTile(4)
+      compare(root.moveCursor(0, -1), true); onTile(3)
+      compare(root.moveCursor(0, -1), false); onTile(3)   // no tile that way
+      compare(root.moveCursor(-1, 0), true); onTile(0)
+      compare(root.moveCursor(1), true); onTile(3)        // a caller that only ever stepped down
+    }
+    function test_a_click_on_a_tile_is_where_up_and_down_start() {
+      pinned(6)
+      peekAt(6)
+      mouseClick(tile(2))                    // opens it, as before, and puts the cursor there
+      compare(root.cursor, 2)
+      tryVerify(function() { return composeField.activeFocus })
+      keyClick(Qt.Key_Escape)                // back to the list, the conversation beside it
+      tryVerify(function() { return navCatcher.activeFocus })
+      keyClick(Qt.Key_Down); onTile(5)       // the third column, the one clicked
     }
 
     // ---- Enter to the draft, Esc back to the list

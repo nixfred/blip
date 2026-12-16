@@ -30,7 +30,9 @@ FUNCTIONS = ("land", "endLanding", "settleLanding", "resume", "resetToList", "pu
              "moveCursor", "cursorMoved", "activateCursor", "indexOfChat", "isShowing", "openThread",
              "peekCursor", "endPeek", "startSearch", "startNew")
 HANDLERS = ("onCursorChanged", "onThreadsChanged", "onSurfaceOpenChanged")
-PROPERTIES = ("landWanted", "landChat", "landMoving", "landScrolls", "resumable")
+PROPERTIES = ("landWanted", "landChat", "landMoving", "landScrolls", "resumable",
+              # what the arrows ask of the pinned tiles (moveCursor and the cursor's handler read them)
+              "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
 
 
 def harness(source, panel):
@@ -54,6 +56,7 @@ def harness(source, panel):
     template = '''import QtQuick
 import QtTest
 import "ListLanding.mjs" as ListLanding
+import "ListKeys.mjs" as ListKeys
 Item {
     id: root
     width: 400; height: 600
@@ -184,6 +187,33 @@ Item {
             hostOpen()
             compare(root.cursor, 2)
             compare(root.threads[root.cursor].chat, "B")
+        }
+        // Six pinned conversations lead the list as tiles, three to a row, then
+        // two rows. The newest received is the third tile.
+        function tiles() {
+            var list = []
+            for (var i = 0; i < 6; i++) {
+                var tile = row("P" + i, "2026-11-0" + (i + 1) + "T08:00:00Z", true)
+                tile.pinned = true
+                list.push(tile)
+            }
+            list[2] = row("P2", "2026-12-08T13:00:00Z", false, "2026-12-08T13:00:00Z")
+            list[2].pinned = true
+            return list.concat([row("A", "2026-12-08T12:10:00Z", true),
+                                row("C", "2026-12-08T09:00:00Z", false, "2026-12-08T09:00:00Z")])
+        }
+        function test_landed_on_a_tile_as_the_list_arrives_down_is_the_tile_under_it() {
+            hostOpen()                                // nothing to land on yet
+            compare(root.cursor, -1)
+            root.threads = tiles()                    // the list arrives, and the landing puts the cursor
+            compare(root.cursor, 2)                   // the third tile of the top row
+            root.moveCursor(1)
+            compare(root.cursor, 5)                   // the third of the next row, not the first
+            root.moveCursor(1)
+            compare(root.threads[root.cursor].chat, "A")
+            root.moveCursor(-1)
+            compare(root.cursor, 5)                   // and back to the tile it left
+            compare(root.landChat, "")                // the reader moved: the landing is over
         }
         function test_enter_opens_it() {
             root.threads = rows()
@@ -518,7 +548,8 @@ def main():
         sys.exit("Qt 6 qmltestrunner not found; set QMLTESTRUNNER to its path")
     with tempfile.TemporaryDirectory(prefix="blip-landing-ui-") as directory:
         dest = Path(directory)
-        shutil.copyfile(repo / "ListLanding.mjs", dest / "ListLanding.mjs")
+        for module in ("ListLanding.mjs", "ListKeys.mjs"):
+            shutil.copyfile(repo / module, dest / module)
         (dest / "tst_landing.qml").write_text(harness(source.read_text(), panel.read_text()))
         result = subprocess.run(
             [runner, "-input", directory, "-platform", "offscreen"],

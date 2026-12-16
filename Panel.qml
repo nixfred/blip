@@ -117,7 +117,8 @@ Panel {
       blocked: view.editorActive
       onCloseRequested: if (!view.unwind()) root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onMoveRequested: function(dx, dy) { view.moveCursor(dy) }
+      // (the catcher sends one or the other: dx for Left, Right, h and l)
+      onMoveRequested: function(dx, dy) { view.moveCursor(dy, dx) }
       onActivateRequested: view.activateCursor()
       onReturnRequested:   view.activateCursor()
       onTextKey: function(text) { view.handleTextKey(text) }

@@ -4,6 +4,7 @@ import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
+import "ListKeys.mjs" as ListKeys
 import "SourceId.mjs" as SourceId
 import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
@@ -442,6 +443,25 @@ FocusScope {
   // return to it), but a row must not LOOK selected while typing happens
   // elsewhere — Up from the top and a click in the field both got here.
   readonly property bool cursorShown: !searchField.activeFocus
+  // ---- the pinned tiles are a grid to the keys, as they are to the eye (Jon,
+  // 2026-12-16). The cursor is one index over tiles and rows, pins first, and
+  // a key used to be "one index on": Down walked the tiles left to right, row
+  // after row. ListKeys.stepList says where each arrow goes instead.
+  /** How many tiles the grid holds in a row. */
+  readonly property int pinColumns: 3
+  /** The tiles: the pinned conversations that lead the list, which the cursor's first indexes address. */
+  readonly property int pinCount: ListKeys.leadingPins(threads)
+  /** Where the cursor was last PUT: by Left or Right, a click, the landing,
+   *  anything but Up and Down, whose own steps leave this alone. */
+  property int cursorPut: -1
+  /** The column Up and Down aim for among the tiles: the one the cursor was put
+   *  in. So Down onto a short row, or off the tiles, and Up again is the tile it
+   *  left. Worked out from the index when a key asks, not when the cursor is put:
+   *  the landing puts it while the list is still arriving, before the tiles are
+   *  counted. */
+  readonly property int pinGoal: ListKeys.columnOf(cursorPut, pinCount, pinColumns)
+  /** Up or Down is moving the cursor: where it was put stays. */
+  property bool pinStepping: false
 
   // ---- how many conversation rows actually exist ----------------------
   //
@@ -494,6 +514,8 @@ FocusScope {
   onCursorChanged: {
     // the reader moved it: the landing below has nothing more to say
     if (!landMoving) endLanding()
+    // wherever it was put, that is the column Up and Down aim for
+    if (!pinStepping) cursorPut = cursor
     if (ensureRows(cursor + 2)) cursorCatchUp.restart()
   }
   // The bubble the arrows have selected in a conversation (-1 = none) and the
@@ -3042,13 +3064,23 @@ FocusScope {
   // The cursor stops at the ends rather than wrapping: with 300 threads a
   // press past the last row landing at the top reads as a jump, not a loop
   // (Omarchy's Dropdown clamps the same way).
-  function moveCursor(dy) {
-    if (contactReview.opened || !listShowing || threads.length === 0 || dy === 0) return
-    // Up from the first row hands focus to the search field above the list,
+  // `dx` is a step along a row of pinned tiles (the popout's catcher hands it
+  // over for Left, Right, h and l; the window asks through catchNavKey and
+  // handleTextKey). It answers whether the key was the list's: false means
+  // there is no tile that way, and in the window Right then means the pane.
+  function moveCursor(dy, dx) {
+    var across = dx ? (dx > 0 ? 1 : -1) : 0, down = across !== 0 || !dy ? 0 : (dy > 0 ? 1 : -1)
+    if (contactReview.opened || !listShowing || threads.length === 0 || (across === 0 && down === 0)) return false
+    var next = ListKeys.stepList(cursor, across, down, threads.length, pinCount, pinColumns, pinGoal)
+    // Up from the top row hands focus to the search field above the list,
     // and Down in an empty field hands it back (Omarchy's SearchableDropdown).
-    if (dy < 0 && cursor <= 0) { startSearch(); return }
-    cursor = Math.max(0, Math.min(threads.length - 1, cursor + dy))
+    if (next === ListKeys.LIST_ABOVE) { startSearch(); return true }
+    if (next === cursor && across !== 0) return false
+    pinStepping = down !== 0
+    cursor = next
+    pinStepping = false
     cursorMoved()
+    return true
   }
   /** Every way the thread cursor moves ends here: keep the row in view and,
    *  in split view, arm the preview — arrows, paging and Home/End alike. */
@@ -3156,6 +3188,8 @@ FocusScope {
    *  catchNavText. A letter for the list goes here and nowhere else. */
   function handleTextKey(text) {
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
+    // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
+    if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
     if (text === "/") { startSearch(); return true }
     if (text === "n" || text === "N") { startNew(); return true }
     if (text >= "1" && text <= "9") {
@@ -3197,8 +3231,11 @@ FocusScope {
     if (key === Qt.Key_Down) { moveCursor(1); return true }
     if (key === Qt.Key_Up) { moveCursor(-1); return true }
     if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { activateCursor(); return true }
-    // Right = into the right pane: focus the compose field of the thread on
-    // screen (which commits a peek). Left in an EMPTY compose field comes back.
+    // Left and Right are the pinned tile beside this one. Where there is none
+    // (a row, or the end of a row of tiles), Right = into the right pane:
+    // focus the compose field of the thread on screen (which commits a peek).
+    // Left in an EMPTY compose field comes back.
+    if ((key === Qt.Key_Left || key === Qt.Key_Right) && moveCursor(0, key === Qt.Key_Right ? 1 : -1)) return true
     if (key === Qt.Key_Right && inThread) { composeField.forceActiveFocus(); return true }
     return listShowing && catchPagingKey(key)
   }
@@ -3775,7 +3812,7 @@ FocusScope {
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.searchShowing && !root.newMode
                        && root.pinnedThreads.length > 0
-              columns: 3
+              columns: root.pinColumns
               columnSpacing: Style.space(8)
               rowSpacing: Style.space(10)
               Layout.topMargin: Style.space(8)
