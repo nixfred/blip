@@ -42,6 +42,8 @@ Menu {
     radius: 14
   }
   property string linkUrl: ""
+  /** A street address: the only `geo:` links a bubble holds are the ones address-links.ts makes. */
+  readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)
   /** The right-clicked attachment's rows ({open, copy, save, saveLabel}); null = none. */
   property var attachmentRows: null
   readonly property bool attachmentShown: !!menu.attachmentRows && menu.attachmentRows.open === true
@@ -164,14 +166,14 @@ Menu {
     onTriggered: menu.unsendRequested()
   }
   MenuItem {
-    text: "Open in browser"
+    text: menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.openRequested(menu.linkUrl)
   }
   MenuItem {
-    text: "Copy link"
+    text: menu.mapLink ? "Copy address" : "Copy link"
     visible: menu.linkUrl !== ""
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -179,7 +181,8 @@ Menu {
   }
   MenuItem {
     text: "Share link…"
-    visible: menu.linkUrl !== ""
+    // the share sheet is for a page: a QR code and LocalSend take an http(s) link
+    visible: menu.linkUrl !== "" && !menu.mapLink
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.shareRequested(menu.linkUrl)

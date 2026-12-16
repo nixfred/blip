@@ -26,6 +26,10 @@ contact-review.ts                   bounded read-only contact broker, view model
 ContactReview.qml                   compact review and scan, opened from conversations.
 collector.ts                        poll → {threads, unread, toast}. Pure functions + one spawn.
 thread.ts                           one conversation → decorated bubbles. Pure + one spawn.
+address-find.ts                     where a street address is in a message: three North American shapes, guessed narrowly. Bun only
+                                    (its patterns use \p{L}, which QML's engine refuses). linkify() anchors each one as a link.
+address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
+                                    opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
@@ -356,6 +360,7 @@ what it is handed. Keep it that way.
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
+  A street address is such a link: clicked, it is on `xdg-open`'s argv as a `geo:` link.
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
@@ -525,6 +530,36 @@ what it is handed. Keep it that way.
   is invisible; `openLink()` finds the default handler's window by class and
   `hl.dsp.focus`es it. Verified 2.1.4 with journald breadcrumbs: taps and
   xdg-open were working the whole time — the tab was on workspace 3.
+- **A street address is a link, and the map it opens is the desktop's** (Jon, 2026-12-16: "Can we make
+  addresses clickable? Is there a default map app?"). Messages underlines an address and a click opens Maps.
+  `findAddresses` (address-find.ts) says where one is, `linkify` anchors it as `geo:0,0?q=<address>`
+  (address-links.ts), and a click runs `openMap`: `xdg-open` on that link when `xdg-mime query default
+  x-scheme-handler/geo` names a handler, OpenStreetMap's search in the browser when it names none. Blip has
+  no map setting: the desktop already has one (`xdg-mime default <handler>.desktop x-scheme-handler/geo`).
+  Eight things to keep. The finder guesses narrowly, because a miss leaves plain text, as before, and a
+  wrong hit underlines words that are not a place: a number, words, a state and a ZIP in any case; without
+  the ZIP only as an address is written, in capitals, with a comma or line before the city or a street
+  word, and a state that is also a word ("OK", "HI", "IN") needs the street word ("We need 12 Eggs, Milk,
+  OK?"); a street alone only by a short list of street words after a name ("4 Wheel Drive", "1 TB Hard
+  Drive" and "Visit 3 Old St Louis sites" are in the tests for a reason). Put a new case in
+  `address-links.test.ts` before changing a rule. The finder runs under bun only: a Unicode property escape
+  (`\p{L}`) is an invalid pattern to QML's engine and a `catch` with no binding is a syntax error there
+  (both measured, Qt 6.12), and one of either stops the module and the view that imports it from loading.
+  So `AddressLinks.mjs` is the link alone, and a test reads the built file for both. The view opens only a
+  link that file made: `mapQuery` answers for exactly the form `mapHref` writes, so a `geo:` link from
+  anywhere else (coordinates, a second parameter, a card's URL) is refused, and `openMap` builds the link
+  again from its address before it leaves. A comma, a slash and an apostrophe go unencoded: KDE's handlers,
+  which every desktop with kguiaddons has, decode the query part of the way and encode it again, so `%2C`
+  reached Google Maps as `%252C` (measured with the real handlers and a stand-in `xdg-open`). The
+  apostrophe is then the one character the markup escapes, and `mapLinks` puts it back. The fallback is
+  decided BEFORE `xdg-open` runs, never from its exit status: with no handler it hands the `geo:` link to
+  the browser as if it were a page and exits 0 (measured). The window to bring forward is the browser's
+  when the handler is named `*-geo-handler` (KDE's four, which pass the address to a web map) or when
+  there is none, and otherwise the handler's own name, as a map application's window is called. In the
+  message menu an address is *Open in Maps* and *Copy address* (the address, not the link), with no share
+  sheet, which is a QR code and LocalSend for a page. And Enter on a selected bubble opens the map only
+  when the message has no page: a page still gets the sheet. `scripts/test-address-link-ui.py` clicks the
+  shipping bubble, then runs the recorded commands on three stand-in desktops.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
