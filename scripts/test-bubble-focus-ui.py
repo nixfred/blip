@@ -47,6 +47,8 @@ Item {
   property var bubbles: []
   property int bubbleCursor: -1
   property string bubbleCursorGuid: ""
+  /** The bubble a selection is being dragged in; a rebuild clears it first (3.0.0). */
+  property var selectingBubble: null
   function clearBubbleCursor() { bubbleCursor = -1 }
   function restoreBubbleCursor(guid) { }
   property var messageContext: null
@@ -110,6 +112,9 @@ Item {
             // the keyboard here: without them the stand-in never takes it.
             HoverHandler { @HOVER@ }
             TapHandler { @TAP@ }
+            // and the one that follows a drag-selection (3.0.0), with the alias the view reads it by
+            property alias selectPoint: bubbleSelectPoint
+            PointHandler { @SELECT_POINT@ }
           }
           TapHandler {
             acceptedButtons: Qt.RightButton
@@ -270,6 +275,7 @@ qml = qml.replace('@BUBBLE_ESC@', lines('Keys.onEscapePressed: { deselect()'))
 text_at = '                    TextEdit {\n                      id: bubbleText'
 qml = qml.replace('@HOVER@', block('HoverHandler {', text_at))
 qml = qml.replace('@TAP@', block('TapHandler {', text_at))
+qml = qml.replace('@SELECT_POINT@', block('PointHandler {', text_at))
 qml = qml.replace('@CLOSED@', block('    onClosed:', '  MessageMenu {\n    id: messageMenu'))
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-bubble-focus-') as folder:
