@@ -378,12 +378,17 @@ BarWidget {
       } else {
         facetimeProc.exitCode = code
         facetimeProc.pendingFail = true
-        Qt.callLater(function() {
-          if (!facetimeProc.pendingFail) return
-          facetimeProc.pendingFail = false
-          root.facetimeFailed(c, FaceTimeActions.facetimeFailure(code, facetimeProc.lastErr))
-        })
+        facetimeFailTimer.restart()
       }
+    }
+  }
+  Timer {
+    id: facetimeFailTimer
+    interval: 100
+    onTriggered: {
+      if (!facetimeProc.pendingFail) return
+      facetimeProc.pendingFail = false
+      root.facetimeFailed(root.facetimeChat, FaceTimeActions.facetimeFailure(facetimeProc.exitCode, facetimeProc.lastErr))
     }
   }
 

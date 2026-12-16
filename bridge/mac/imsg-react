@@ -286,7 +286,29 @@ def bubbles(con, chats: list, where: str, order: str, params=()):
              ORDER BY {order}""", (*chats, *params))
 
 
-def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) -> dict:
+def _attachments_for_row(con, rowid: int) -> list:
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "message_attachment_join" not in tables or "attachment" not in tables:
+        return []
+    cols = {r[1] for r in con.execute("PRAGMA table_info(attachment)")}
+    want = [c for c in ("mime_type", "transfer_name", "filename") if c in cols]
+    if not want:
+        return [{} for _ in con.execute("SELECT 1 FROM message_attachment_join WHERE message_id = ?", (rowid,))]
+    return [dict(r) for r in con.execute(
+        f"""SELECT {', '.join('a.' + c for c in want)}
+              FROM message_attachment_join j JOIN attachment a ON a.ROWID = j.attachment_id
+             WHERE j.message_id = ? ORDER BY j.attachment_id""", (rowid,))]
+
+
+def _is_audio_row(con, rowid: int) -> bool:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(message)")}
+    if "is_audio_message" not in cols:
+        return False
+    r = con.execute("SELECT is_audio_message FROM message WHERE ROWID = ?", (rowid,)).fetchone()
+    return bool(r and r[0])
+
+
+def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True, allow_attachments: bool = True) -> dict:
     """Everything the run needs to know about the target, from chat.db alone.
     Raises Stop for a message this tool does not act on."""
     row = con.execute(
@@ -300,9 +322,10 @@ def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) 
     if row["item_type"] != 0 or (row["associated_message_type"] or 0) in range(2000, 4000):
         raise Stop("unsupported", EX_UNSUPPORTED, "that row is not a message bubble")
     is_url_card = _is_url_balloon(row)
-    if row["balloon_bundle_id"] and not (allow_links and is_url_card):
+    app_card = bool(row["balloon_bundle_id"] and not is_url_card)
+    if app_card and not allow_attachments:
         raise Stop("unsupported", EX_UNSUPPORTED, "app cards are not supported yet")
-    if row["cache_has_attachments"] and not (allow_links and is_url_card):
+    if row["cache_has_attachments"] and not (allow_links and is_url_card) and not allow_attachments:
         raise Stop("unsupported", EX_UNSUPPORTED, "attachments are not supported yet")
     text = norm(imsg.message_text(row))
     if not allow_links and LINK.search(text):
@@ -310,9 +333,20 @@ def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) 
     link = _link_info(row, imsg, text) if allow_links else None
     if is_url_card and not link:
         raise Stop("unsupported", EX_UNSUPPORTED, "link card has no URL or title")
-    if not text and not link:
+    attachment = None
+    if row["cache_has_attachments"] and not is_url_card:
+        files = _attachments_for_row(con, row["ROWID"])
+        names = [os.path.basename(str(f.get("transfer_name") or f.get("filename") or "")) for f in files if f.get("transfer_name") or f.get("filename")]
+        is_pic = len(files) == 1 and str(files[0].get("mime_type") or "").lower().startswith("image/")
+        attachment = {
+            "names": [n for n in names if n],
+            "count": len(files),
+            "picture": is_pic,
+            "audio": _is_audio_row(con, row["ROWID"]),
+        }
+    if not text and not link and not attachment and not app_card:
         raise Stop("unsupported", EX_UNSUPPORTED, "the message has no text")
-    if not link and any(REACTED.fullmatch(text[i + 2:]) for i in range(len(text)) if text[i:i+2] == ", "):
+    if text and not link and any(REACTED.fullmatch(text[i + 2:]) for i in range(len(text)) if text[i:i+2] == ", "):
         raise Stop("ambiguous-text", EX_UNSUPPORTED, "message text resembles a reaction annotation; nothing was sent")
 
     cluster_map = getattr(imsg, "_group_cluster_map", None)
@@ -358,6 +392,12 @@ def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) 
         if link:
             if _same_link_bubble(r, imsg, text, link):
                 ordinal += 1
+        elif attachment and not text:
+            if r["cache_has_attachments"] and not _is_url_balloon(r) and not norm(imsg.message_text(r)):
+                ordinal += 1
+        elif app_card and not text:
+            if r["balloon_bundle_id"] and not _is_url_balloon(r) and not norm(imsg.message_text(r)):
+                ordinal += 1
         elif (norm(imsg.message_text(r)) == text or (norm(imsg.message_text(r)).startswith(text + ", ") and REACTED.fullmatch(norm(imsg.message_text(r))[len(text) + 2:]))):
             ordinal += 1
     # A twin past the scan window would go uncounted and the count would land
@@ -376,12 +416,19 @@ def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True) 
             newest = r
             break
     newest = newest or dict(row, date=date, is_from_me=from_me)
-    return {
+    out = {
         "guids": guids, "chats": chats, "text": text, "link": link, "from_me": from_me, "hhmm": minute, "ordinal": ordinal,
         "chat": canon, "self_thread": self_thread,
         "newest": {"text": norm(imsg.message_text(newest)) or text, "from_me": bool(newest["is_from_me"]),
                    "hhmm": hhmm(newest["date"])},
     }
+    if attachment is not None:
+        out["attachment"] = attachment
+        if attachment.get("picture") and not text:
+            out["picture"] = True
+    if app_card:
+        out["app_card"] = True
+    return out
 
 
 def my_rows(con, guids: list, self_handles: list, since: int = 0) -> list:
@@ -555,8 +602,22 @@ function linkBodyIs(body, q) {
   if (title && (clean === title || hosts.some(h => lower === (title + ", " + h).toLowerCase()))) return true;
   return hosts.some(h => lower === h || lower.endsWith(", " + h));
 }
+function attachmentBodyIs(body, q) {
+  const clean = stripReactionSuffix(body)
+    .replace(/^Includes (?:picture|image|video|audio), /i, "")
+    .replace(/, (?:Includes (?:picture|image|video|audio)|\d+ (?:images?|videos?|files?|icons?|attachments?))$/i, "")
+    .trim();
+  if (q.text) return bodyIs(body, q.text) || bodyIs(clean, q.text);
+  const lower = clean.toLowerCase();
+  if (/^(?:includes (?:picture|image|video|audio)|audio message|voice message|sticker|\d+ (?:images?|videos?|files?|icons?|attachments?))$/i.test(clean)) return true;
+  const names = (q.attachment && q.attachment.names) || [];
+  return names.some(n => lower === String(n).toLowerCase() || lower.indexOf(String(n).toLowerCase()) >= 0);
+}
 function matchesTarget(body, q) {
-  return q.link ? linkBodyIs(body, q) : bodyIs(body, q.text);
+  if (q.link) return linkBodyIs(body, q);
+  if (q.attachment) return attachmentBodyIs(body, q);
+  if (q.app_card) return q.text ? bodyIs(body, q.text) : body !== "";
+  return bodyIs(body, q.text);
 }
 // The transcript is one group whose child groups are the message rows, each
 // labelled like its bubble; their labels come in bulk reads, since one AX
@@ -565,8 +626,8 @@ function matchesTarget(body, q) {
 // and the menu (see LIVE).
 function collect(q) {
   const all = win().entireContents();
-  // A picture's live bubble is a button below its row (imsg-reply, 27.2).
-  const kinds = q && q.picture ? /\.(groups|uiElements|buttons)\.at\(\d+\)$/ : /\.(groups|uiElements)\.at\(\d+\)$/;
+  // Pictures, attachments, and app cards can have live bubbles as buttons below the row.
+  const kinds = q && (q.picture || q.attachment || q.app_card) ? /\.(groups|uiElements|buttons)\.at\(\d+\)$/ : /\.(groups|uiElements)\.at\(\d+\)$/;
   const paths = all.map(el => Automation.getDisplayString(el));
   const at = {}, kids = {}, fields = [];
   paths.forEach((s, i) => {

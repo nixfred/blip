@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0 - 2026-12-16 - Universal tapbacks & message actions, FaceTime reliability overhaul
+
+- **Tapbacks and message actions on every delivered message (`tapback-actions.ts`, `TapbackActions.mjs`, `message-actions.ts`, `MessageActions.mjs`, `MessageMenu.qml`, `bridge/mac/imsg-react`, `bridge/mac/imsg-reply`, `bridge/mac/imsg-unsend`):**
+  - Removed the attachment, audio, and empty-text gates in `canTapback()` so every delivered message with a GUID (text, links, rich-link cards, attachments, attachment+caption combos, audio messages, and app cards) offers the tapback strip.
+  - Enabled native inline `Reply` on attachments with captions in `canReply()` and `bridge/mac/imsg-reply`, and kept `Quote and reply` / `Copy message` visible when right-clicking an attachment that carries text.
+  - Extended `bridge/mac/imsg-react` (`resolve()`, `attachmentBodyIs()`, and `collect()`) to resolve attachments, attachment+caption messages, audio messages, and non-URL app cards in Messages.app AX, while keeping `imsg-unsend` on its strict `allow_attachments=False` contract.
+- **FaceTime Web Links reliability fixes (`bridge/mac/imsg-facetime`, `facetime-launch.ts`, `BarWidget.qml`, `BlipView.qml`):**
+  - Ordered `facetime-launch.ts` to anchor the Mac host (`imsg-facetime host`, wait for `joined`) before sending the FaceTime link or opening the browser, preventing dead links on host failure and eliminating the join-approval race; tracked `sendProc` in `stopAll()` and surfaced non-zero browser exits instead of returning 0.
+  - Dismissed open FaceTime sheets/popovers directly via AX in `create_link()` (even when FaceTime is backgrounded), bounded CF/AX refs inside polling loops, and waited for `leaveButton` to clear before quitting FaceTime on hangup.
+  - Fixed the `BarWidget.qml` `facetimeProc` stderr race (`facetimeFailTimer`) and labeled active FaceTime banners in `BlipView.qml` when viewing another chat.
+
 ## 2.9.0 - 2026-12-10 - FaceTime Web Links, typing indicators, Undo Send, Block, emoji overhaul, and full hardening
 
 Sixty-three commits since 2.8.1, including fifteen merged pull requests from four outside contributors (#176 Gerald LaMontagne, #177 Ian Swope, #178 through #185 and #187 through #192 Jon Kinney, #186 SoMaCoSF), new native features (opt-in FaceTime Web Links, opt-in incoming typing indicators, native Block + Apple-blocked contact hiding, group tapbacks), and a full 5-agent top-to-bottom security, bridge, state-machine, and QML lifecycle audit. The entries below are newest first.

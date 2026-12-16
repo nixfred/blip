@@ -199,6 +199,7 @@ async function runStart(): Promise<number> {
 
   let ending = false;
   let createProc: ReturnType<typeof Bun.spawn> | null = null;
+  let sendProc: ReturnType<typeof Bun.spawn> | null = null;
   let browserProc: ReturnType<typeof Bun.spawn> | null = null;
   let hostProc: ReturnType<typeof Bun.spawn> | null = null;
   let killTimer: ReturnType<typeof setTimeout> | null = null;
@@ -209,6 +210,9 @@ async function runStart(): Promise<number> {
     emit({ event: "ending" });
     if (createProc) {
       try { createProc.kill(); } catch {}
+    }
+    if (sendProc) {
+      try { sendProc.kill(); } catch {}
     }
     if (hostProc) {
       try {
@@ -288,41 +292,9 @@ async function runStart(): Promise<number> {
     return 0;
   }
 
-  // 2. Send the FaceTime link into the active conversation via imsg-send (--text-stdin).
-  emit({ event: "sending" });
-  const sendCmd = bridgeArgv(chat, "imsg-send", binDir)
-    .concat(targetArgs)
-    .concat(["--yes", "--text-stdin", "--keep-dashes"]);
-  const sendProc = Bun.spawn(sendCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
-  sendProc.stdin.write(url);
-  sendProc.stdin.end();
-  const [, sendErr, sendCode] = await Promise.all([
-    new Response(sendProc.stdout).text(),
-    new Response(sendProc.stderr).text(),
-    sendProc.exited,
-  ]);
-  if (sendCode !== 0) {
-    if (sendErr.trim()) process.stderr.write(sendErr);
-    else process.stderr.write(`imsg-send: could not send FaceTime link (exit ${sendCode})\n`);
-    return sendCode;
-  }
-  if (ending) {
-    emit({ event: "ended" });
-    return 0;
-  }
-
-  // 3. Open the standalone Chromium/Brave --app window on Linux.
-  emit({ event: "opening" });
-  const browser = pickBrowser();
-  const prof = profileDir();
-  if (browser !== "xdg-open") mkdirSync(prof, { recursive: true, mode: 0o700 });
-  const bArgs = browserArgs(browser, url, prof);
-  const browserStartedAt = Date.now();
-  browserProc = Bun.spawn([browser, ...bArgs], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
-  void focusFaceTimeWindow();
-
-  // 4. Start the silent Mac host (cam off, mic muted, auto-approve Linux guest,
-  //    anchor the room until this Linux call window closes or Blip asks to end).
+  // 2. Start the silent Mac host BEFORE sending the link so the room is anchored
+  //    and ready to approve the moment anyone clicks Join (and a failed host never
+  //    sends a dead link to the recipient).
   emit({ event: "hosting" });
   const hostCmd = bridgeArgv(chat, "imsg-facetime", binDir).concat(["host", "--url-stdin", "--yes"]);
   hostProc = Bun.spawn(hostCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
@@ -330,6 +302,8 @@ async function runStart(): Promise<number> {
   hostProc.stdin.flush();
 
   let hostErrText = "";
+  let resolveJoined: (() => void) | null = null;
+  const hostJoined = new Promise<void>((res) => { resolveJoined = res; });
 
   const hostStdoutTask = (async () => {
     const decoder = new TextDecoder();
@@ -343,7 +317,13 @@ async function runStart(): Promise<number> {
         if (line) {
           try {
             const ev = JSON.parse(line);
-            if (ev && typeof ev.event === "string") emit({ event: ev.event });
+            if (ev && typeof ev.event === "string") {
+              if (ev.event === "joined" && resolveJoined) {
+                resolveJoined();
+                resolveJoined = null;
+              }
+              emit({ event: ev.event });
+            }
           } catch {
             // ignore non-JSON noise
           }
@@ -362,7 +342,61 @@ async function runStart(): Promise<number> {
       hostProc.stdin.write(JSON.stringify({ cmd: "leave" }) + "\n");
       hostProc.stdin.end();
     } catch {}
+    emit({ event: "ended" });
+    return 0;
   }
+
+  const joinOrExit = await Promise.race([
+    hostJoined.then(() => ({ kind: "joined" as const })),
+    hostProc.exited.then((code) => ({ kind: "exited" as const, code })),
+  ]);
+  if (joinOrExit.kind === "exited") {
+    await Promise.allSettled([hostStdoutTask, hostStderrTask]);
+    if (ending) {
+      emit({ event: "ended" });
+      return 0;
+    }
+    if (hostErrText.trim()) process.stderr.write(hostErrText);
+    return joinOrExit.code || 75;
+  }
+
+  // 3. Send the FaceTime link into the active conversation via imsg-send (--text-stdin).
+  emit({ event: "sending" });
+  const sendCmd = bridgeArgv(chat, "imsg-send", binDir)
+    .concat(targetArgs)
+    .concat(["--yes", "--text-stdin", "--keep-dashes"]);
+  sendProc = Bun.spawn(sendCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
+  sendProc.stdin.write(url);
+  sendProc.stdin.end();
+  const [, sendErr, sendCode] = await Promise.all([
+    new Response(sendProc.stdout).text(),
+    new Response(sendProc.stderr).text(),
+    sendProc.exited,
+  ]);
+  sendProc = null;
+  if (ending) {
+    await stopAll(false);
+    await Promise.race([hostProc.exited, Bun.sleep(5000)]);
+    emit({ event: "ended" });
+    return 0;
+  }
+  if (sendCode !== 0) {
+    await stopAll(false);
+    await Promise.race([hostProc.exited, Bun.sleep(5000)]);
+    if (sendErr.trim()) process.stderr.write(sendErr);
+    else process.stderr.write(`imsg-send: could not send FaceTime link (exit ${sendCode})\n`);
+    return sendCode;
+  }
+
+  // 4. Open the standalone Chromium/Brave --app window on Linux.
+  emit({ event: "opening" });
+  const browser = pickBrowser();
+  const prof = profileDir();
+  if (browser !== "xdg-open") mkdirSync(prof, { recursive: true, mode: 0o700 });
+  const bArgs = browserArgs(browser, url, prof);
+  const browserStartedAt = Date.now();
+  browserProc = Bun.spawn([browser, ...bArgs], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  void focusFaceTimeWindow();
 
   // Wait for EITHER the dedicated Linux call window to close OR the Mac host to exit.
   // If Chromium hands off to an already-running browser instance it exits 0 in <2 s;
@@ -373,7 +407,7 @@ async function runStart(): Promise<number> {
         if (code === 0 && Date.now() - browserStartedAt < 2000) {
           return new Promise<never>(() => {}); // fast hand-off to existing Chromium profile
         }
-        return "browser" as const;
+        return { who: "browser" as const, code };
       })
     : new Promise<never>(() => {});
 
@@ -382,7 +416,7 @@ async function runStart(): Promise<number> {
     hostProc.exited.then((code) => ({ who: "host" as const, code })),
   ]);
 
-  if (firstDone === "browser") {
+  if (firstDone.who === "browser") {
     await stopAll(false);
     // Give the Mac up to 10 s to press leaveButton cleanly.
     const hostDone = await Promise.race([
@@ -396,6 +430,10 @@ async function runStart(): Promise<number> {
     }
     if (killTimer) clearTimeout(killTimer);
     await Promise.allSettled([hostStdoutTask, hostStderrTask]);
+    if (firstDone.code !== 0 && !ending) {
+      process.stderr.write(`facetime: browser exited with code ${firstDone.code}\n`);
+      return firstDone.code;
+    }
     emit({ event: "ended" });
     return 0;
   }

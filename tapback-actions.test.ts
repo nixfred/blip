@@ -73,7 +73,7 @@ test("custom pending state replaces yours and waits for the exact emoji", () => 
   expect(tapbackSettled({ ...text, tapbacks:[{emoji:"👍",from_me:true}] }, customLike)).toBe(false);
 });
 
-test("offered where imsg-react acts: delivered text, link, or rich-link card in a 1:1 or group", () => {
+test("offered on every delivered message with a GUID (text, link, card, attachment, audio, app card)", () => {
   expect(canTapback(text, false)).toBe(true);
   expect(canTapback(text, true)).toBe(true);
   for (const ok of [
@@ -81,6 +81,10 @@ test("offered where imsg-react acts: delivered text, link, or rich-link card in 
     { link: { url: "https://example.com" }, text: "https://example.com" },
     { text: "look at https://example.com" },
     { text: "www.example.com" },
+    { text: "  " },
+    { attachments: [{ name: "a.png" }] },
+    { text: "caption", attachments: [{ name: "a.png" }] },
+    { audio: true, text: "" },
   ]) {
     expect(canTapback({ ...text, ...ok }, false)).toBe(true);
     expect(canTapback({ ...text, ...ok }, true)).toBe(true);
@@ -88,8 +92,7 @@ test("offered where imsg-react acts: delivered text, link, or rich-link card in 
   expect(canTapback(null, false)).toBe(false);
   expect(canTapback(null, true)).toBe(false);
   for (const over of [
-    { guid: "" }, { text: "  " }, { attachments: [{ name: "a.png" }] },
-    { retracted: true }, { audio: true }, { pending: true }, { failed: true }, { scheduled: true },
+    { guid: "" }, { retracted: true }, { pending: true }, { failed: true }, { scheduled: true },
   ]) {
     expect(canTapback({ ...text, ...over }, false)).toBe(false);
     expect(canTapback({ ...text, ...over }, true)).toBe(false);

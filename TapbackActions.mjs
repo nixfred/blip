@@ -4072,14 +4072,9 @@ function canTapback(message, _group = false) {
     return false;
   if (!String(message.guid || ""))
     return false;
-  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled)
+  if (message.retracted || message.pending || message.failed || message.scheduled)
     return false;
-  if ((message.attachments ?? []).length > 0)
-    return false;
-  if (message.link)
-    return true;
-  const text = String(message.text || "").trim();
-  return text !== "";
+  return true;
 }
 function tapbackArgs(guid, kind, current) {
   if (!TAPBACKS.some((t) => t.kind === kind))

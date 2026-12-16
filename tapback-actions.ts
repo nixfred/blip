@@ -166,18 +166,15 @@ export function myTapback(message: TapbackTarget | null): string {
   return "";
 }
 
-/** True when imsg-react would act on the bubble: a delivered text, link, or
- *  rich-link card message in a 1:1 or group conversation, with no non-link
- *  attachment. Everything else it refuses on the Mac, so the menu does not
- *  offer it. */
+/** True when imsg-react would act on the bubble: any delivered message
+ *  with a GUID (text, link, rich-link card, attachment, attachment+caption,
+ *  audio, or app card) in a 1:1 or group conversation. Only unsent
+ *  (retracted), pending, failed, or scheduled bubbles have no live target. */
 export function canTapback(message: TapbackTarget | null, _group = false): boolean {
   if (!message) return false;
   if (!String(message.guid || "")) return false;
-  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled) return false;
-  if ((message.attachments ?? []).length > 0) return false;
-  if (message.link) return true;
-  const text = String(message.text || "").trim();
-  return text !== "";
+  if (message.retracted || message.pending || message.failed || message.scheduled) return false;
+  return true;
 }
 
 /** The arguments after the tool name. Choosing the tapback you already have

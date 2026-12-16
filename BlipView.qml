@@ -4466,7 +4466,13 @@ FocusScope {
             }
             Text {
               Layout.fillWidth: true
-              text: FaceTimeActions.facetimeStatusLabel(root.facetimePhase)
+              text: {
+                var lbl = FaceTimeActions.facetimeStatusLabel(root.facetimePhase)
+                if (hostWidget && String(hostWidget.facetimeChat || "") !== "" && root.active && String(hostWidget.facetimeChat) !== String(root.active.chat || "")) {
+                  return lbl + " (other chat)"
+                }
+                return lbl
+              }
               textFormat: Text.PlainText
               color: root.foreground
               font.family: root.fontFamily

@@ -74,7 +74,7 @@ test("replies are offered only where imsg-react's sibling tool has been proven",
   expect(canReply({ ...text, link: { url: "https://example.com" } }, false)).toBe(false);
   for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
     expect(canReply({ ...text, [flag]: true }, false)).toBe(false);
-  expect(canReply({ ...picture, text: "caption" }, false)).toBe(false);
+  expect(canReply({ ...picture, text: "caption" }, false)).toBe(true);
   expect(canReply({ guid: "G", attachments: [{ mime: "image/png" }, { mime: "image/png" }] }, false)).toBe(false);
   expect(canReply({ guid: "G", attachments: [{ mime: "video/mp4" }] }, false)).toBe(false);
   expect(canReply({ guid: "G", attachments: [{ mime: "image/png", sticker: {} }] }, false)).toBe(false);

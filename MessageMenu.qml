@@ -144,14 +144,14 @@ Menu {
   }
   MenuItem {
     text: "Quote and reply"
-    visible: menu.textRowsShown
+    visible: menu.textRowsShown || menu.canQuote
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canQuote
     onTriggered: menu.quoteRequested()
   }
   MenuItem {
     text: "Copy message"
-    visible: menu.textRowsShown
+    visible: menu.textRowsShown || menu.canCopy
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canCopy
     onTriggered: menu.copyRequested()

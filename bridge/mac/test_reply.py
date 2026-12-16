@@ -81,7 +81,9 @@ class Targets(unittest.TestCase):
         db.msg("S", "", files=[("image/png", "s.png", 1)], date=BASE + 3 * MINUTE)
         db.msg("L", "see https://example.com", date=BASE + 4 * MINUTE)
         db.msg("A", "card", balloon_bundle_id="x.URLBalloonProvider", date=BASE + 5 * MINUTE)
-        for guid in "GCMVSLA":
+        cap = tool.resolve(db.con, imsg, "C", [])
+        self.assertEqual((cap["text"], cap["picture"]), ("caption", True))
+        for guid in "GMVSLA":
             self.refused(db, guid, "unsupported")
         self.refused(db, "nope", "no-such-message")
 

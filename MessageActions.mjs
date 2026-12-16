@@ -21,10 +21,10 @@ function canReply(message, group) {
     return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
-  if (files.length === 0)
-    return text !== "" && !/:\/\/|\bwww\./i.test(text);
+  if (text !== "")
+    return !/:\/\/|\bwww\./i.test(text);
   const only = files[0];
-  return files.length === 1 && text === "" && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
+  return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
 var LINK = /:\/\/|\bwww\./i;
 function canUnsend(message, group, now) {

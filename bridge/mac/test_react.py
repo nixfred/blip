@@ -144,14 +144,21 @@ class Resolve(unittest.TestCase):
         self.assertEqual(stop.exception.exit_code, react.EX_UNSUPPORTED)
         return stop.exception.why
 
-    def test_refuses_what_it_cannot_find_on_screen(self):
+    def test_resolves_attachments_and_app_cards_and_refuses_empty_text(self):
         add(self.con, 1, "A", "a picture", False, T0, cache_has_attachments=1)
+        add(self.con, 1, "A2", "", False, T0, cache_has_attachments=1)
         add(self.con, 1, "APP", "an app card", False, T0, balloon_bundle_id="com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.example.App")
         add(self.con, 1, "C", "a card", False, T0, balloon_bundle_id="com.apple.messages.URLBalloonProvider")
         add(self.con, 1, "E", "", False, T0)
         row = tapback(self.con, 1, "E", 2000)
-        self.assertIn("attachments", self.refused("A"))
-        self.assertIn("app cards", self.refused("APP"))
+        ta = self.resolve("A")
+        self.assertEqual(ta["text"], "a picture")
+        self.assertIn("attachment", ta)
+        ta2 = self.resolve("A2")
+        self.assertEqual(ta2["text"], "")
+        self.assertIn("attachment", ta2)
+        tapp = self.resolve("APP")
+        self.assertTrue(tapp.get("app_card"))
         self.assertIn("link card", self.refused("C"))
         self.assertIn("no text", self.refused("E"))
         self.assertIn("not a message bubble", self.refused(row))

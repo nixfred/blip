@@ -39,17 +39,16 @@ export interface ReplyableMessage extends QuotableMessage {
   ts?: string;
 }
 
-/** True when the Mac's imsg-reply would act on the bubble: plain text, or exactly
- *  one picture with no caption, in a 1:1. What is refused has not been proven;
- *  docs/replies.md says what would have to be measured first. */
+/** True when the Mac's imsg-reply would act on the bubble: plain text,
+ *  attachment with caption, or one picture with no caption, in a 1:1. */
 export function canReply(message: ReplyableMessage | null | undefined, group: boolean): boolean {
   if (!message || group || !String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link) return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
-  if (files.length === 0) return text !== "" && !/:\/\/|\bwww\./i.test(text);
-  const only = files[0]!;
-  return files.length === 1 && text === "" && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
+  if (text !== "") return !/:\/\/|\bwww\./i.test(text);
+  const only = files[0];
+  return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
 
 const LINK = /:\/\/|\bwww\./i;

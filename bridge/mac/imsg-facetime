@@ -512,9 +512,14 @@ def create_link(ui, rx, ax_factory=FaceTimeAX, pause=time.sleep,
                 raise Stop("ui-failed", EX_TEMPFAIL, "could not press FaceTime 'New Call' button")
             while time.monotonic() < deadline:
                 pause(0.25)
-                create_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "CreateLinkButton")
-                if create_btn:
-                    break
+                mark = ax.mark() if hasattr(ax, "mark") else None
+                try:
+                    create_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "CreateLinkButton")
+                    if create_btn:
+                        break
+                finally:
+                    if mark is not None and hasattr(ax, "release_since") and not create_btn:
+                        ax.release_since(mark)
         if not create_btn:
             raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Create Link' button did not appear")
 
@@ -525,14 +530,19 @@ def create_link(ui, rx, ax_factory=FaceTimeAX, pause=time.sleep,
         copy_btn = None
         while time.monotonic() < deadline:
             pause(0.3)
-            pop = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "ShareSheet.Popover")
-            if pop:
-                for el in ax.walk(pop, limit=120):
-                    if ax.attr(el, "AXRole") == "AXButton" and ax.attr(el, "AXDescription") == "Copy Link":
-                        copy_btn = el
-                        break
-            if copy_btn:
-                break
+            mark = ax.mark() if hasattr(ax, "mark") else None
+            try:
+                pop = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "ShareSheet.Popover")
+                if pop:
+                    for el in ax.walk(pop, limit=120):
+                        if ax.attr(el, "AXRole") == "AXButton" and ax.attr(el, "AXDescription") == "Copy Link":
+                            copy_btn = el
+                            break
+                if copy_btn:
+                    break
+            finally:
+                if mark is not None and hasattr(ax, "release_since") and not copy_btn:
+                    ax.release_since(mark)
         if not copy_btn:
             raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Copy Link' button did not appear")
 
@@ -560,6 +570,12 @@ def create_link(ui, rx, ax_factory=FaceTimeAX, pause=time.sleep,
     finally:
         if clipboard_dirty:
             write_clip(orig_clip)
+        try:
+            cancel_btn = ax.find(lambda e: ax.attr(e, "AXRole") == "AXButton" and ax.attr(e, "AXDescription") in ("Cancel", "Close"))
+            if cancel_btn:
+                ax.press(cancel_btn)
+        except Exception:
+            pass
         dismiss()
         ax.close()
         _restore_front(ui, prev)
@@ -696,9 +712,14 @@ def host_link(req: dict, ui, rx, emit_event=None, stdin_stream=None,
         ax = ax_factory(pid)
         join_btn = None
         while time.monotonic() < join_deadline:
-            join_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "joinButton")
-            if join_btn:
-                break
+            mark = ax.mark() if hasattr(ax, "mark") else None
+            try:
+                join_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "joinButton")
+                if join_btn:
+                    break
+            finally:
+                if mark is not None and hasattr(ax, "release_since") and not join_btn:
+                    ax.release_since(mark)
             pause(0.3)
         if not join_btn:
             raise Stop("ui-changed", EX_TEMPFAIL, "FaceTime 'Join' button did not appear")
@@ -716,11 +737,16 @@ def host_link(req: dict, ui, rx, emit_event=None, stdin_stream=None,
         ok_deadline = time.monotonic() + 2.5
         while time.monotonic() < ok_deadline:
             pause(0.25)
-            ok_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "action-button--999")
-            if ok_btn:
-                ax.press(ok_btn)
-                pause(0.4)
-                break
+            mark = ax.mark() if hasattr(ax, "mark") else None
+            try:
+                ok_btn = ax.find(lambda e: ax.attr(e, "AXIdentifier") == "action-button--999")
+                if ok_btn:
+                    ax.press(ok_btn)
+                    pause(0.4)
+                    break
+            finally:
+                if mark is not None and hasattr(ax, "release_since"):
+                    ax.release_since(mark)
 
         _restore_front(ui, prev)
         emit_fn({"ok": True, "event": "joined"})
@@ -769,7 +795,11 @@ def host_link(req: dict, ui, rx, emit_event=None, stdin_stream=None,
         try:
             if ax is not None and joined and get_pid() is not None:
                 _press_leave(ax, activate=activate, pause=pause)
-                pause(0.5)
+                leave_deadline = time.monotonic() + 2.0
+                while time.monotonic() < leave_deadline and get_pid() is not None:
+                    pause(0.25)
+                    if not ax.find(lambda e: ax.attr(e, "AXIdentifier") == "leaveButton"):
+                        break
             if not was_running and get_pid() is not None:
                 quit_app()
         finally:
