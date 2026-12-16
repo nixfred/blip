@@ -935,6 +935,13 @@ Spelling checks debounce for 350 ms, inspect at most 256 words in drafts up to
 leave the draft usable without underlines. Draft text travels only over stdin;
 only character ranges return to the UI, and nothing is saved or sent remotely.
 
+Right-click the draft (or press the Menu key) for its menu, in Blip's colours
+like the message and conversation menus: Cut, Copy, Paste and Select All. On an
+underlined word the menu leads with up to five Hunspell suggestions, and picking
+one replaces the word. It opens beside the line, not over the word. That one word
+travels to the local helper over stdin when you right-click it, and only the
+suggestions come back.
+
 IPC, for scripts and other plugins:
 
 ```sh

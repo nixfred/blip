@@ -90,7 +90,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    emojiPopup.visible || messageMenu.visible || contactMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -5677,6 +5677,16 @@ FocusScope {
                 emojiPixelSize: root.fontEmoji
                 emojiFirst: root.emojiFirst
                 onEmojiTyped: function(emoji) { root.noteEmojiUse(emoji) }
+                // its own menu, drawn here like the other two (see ComposerMenu.qml)
+                // Under the line when there is room, else over it. The draft is the last thing in
+                // the panel, so there is seldom room, and a menu Qt slides up to fit lands on
+                // the word it is about.
+                onMenuRequested: function(x, top, bottom) {
+                  var under = composeField.mapToItem(root, x, bottom)
+                  var tall = composerMenu.settledHeight()
+                  var over = composeField.mapToItem(root, x, top).y - tall
+                  composerMenu.popup(root, under.x, under.y + tall <= root.height || over < 0 ? under.y : over)
+                }
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
@@ -6056,6 +6066,23 @@ FocusScope {
       root.attachmentContext = null
       if (keyHints) composeField.forceActiveFocus()
     }
+  }
+
+  ComposerMenu {
+    id: composerMenu
+    objectName: "blipComposerMenu"
+    editor: composeField
+    font.family: root.fontFamily
+    font.pixelSize: root.fontBodySmall
+    palette.window: Commons.Color.background
+    palette.base: Commons.Color.background
+    palette.text: root.foreground
+    palette.windowText: root.foreground
+    palette.buttonText: root.foreground
+    palette.highlight: root.accent
+    palette.highlightedText: "#ffffff"
+    onPasteRequested: root.startPaste()
+    onCopyRequested: function(text) { root.copyText(text) }
   }
 
   property var contactContext: null

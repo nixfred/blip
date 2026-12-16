@@ -62,6 +62,7 @@ Item {
   QtObject { id: contactReview; property bool opened: false }
   QtObject { id: emojiPopup; property bool visible: false }
   QtObject { id: contactMenu; property bool visible: false }
+  QtObject { id: composerMenu; property bool visible: false }
   property var blockConfirmTarget: null
   property bool blockedDrawerOpen: false
 @FLAG@

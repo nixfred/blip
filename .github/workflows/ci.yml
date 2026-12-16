@@ -32,6 +32,10 @@ jobs:
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
           python3 scripts/test-composer-emoji-ui.py
+      - name: The draft's menu and its spelling suggestions (synthetic QtTest, the shipping field and menu)
+        run: |
+          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
+          python3 scripts/test-composer-menu-ui.py
       - name: Emoji sizes in a bubble (synthetic QtTest, the shipping bubble)
         run: |
           sudo apt-get install -y -q qml6-module-qtquick-layouts
