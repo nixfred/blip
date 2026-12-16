@@ -1988,6 +1988,31 @@ def dnd_list() -> set[str] | None:
     return out
 
 
+def dnd_chat_ids(con, keys) -> set[str]:
+    """Chat identifiers the DND list's keys stand for.
+
+    A direct message is listed under its own identifier. A GROUP is listed
+    under its `group_id`, never its chat_identifier: one Hide Alerts on a group
+    (macOS 27.2.1, measured 2026-12-16 on an iMessage group and an RCS group)
+    added the row's group_id, a UUID for the first and a 72-character id for
+    the second, beside two more ids that no chat row holds. So a key that is
+    some row's group_id or original_group_id also stands for that row. Read
+    that way the list shows a group's mute; read by chat_identifier alone,
+    every muted group looked unmuted and a mute that worked looked failed."""
+    keys = {k for k in (keys or ()) if isinstance(k, str) and k}
+    out = set(keys)
+    if not keys:
+        return out
+    cols = {row[1] for row in con.execute("PRAGMA table_info(chat)")}
+    fields = [c for c in ("group_id", "original_group_id") if c in cols]
+    if not fields:
+        return out
+    for row in con.execute(f"SELECT chat_identifier, {', '.join(fields)} FROM chat"):
+        if row[0] and any(v in keys for v in row[1:] if isinstance(v, str) and v):
+            out.add(row[0])
+    return out
+
+
 def muted_conversations(con, clusters: dict) -> set[str]:
     """Canonical chat ids whose conversation has Hide Alerts on ANY of its rows.
 
@@ -1997,8 +2022,9 @@ def muted_conversations(con, clusters: dict) -> set[str]:
     write agree on what "muted" means. Every row is read, not the sidebar
     LIMIT, so a quiet alias still counts. Before macOS 27 the flag is in
     chat.properties; from 27 it is the DND list, keyed by the identifier
-    itself (dnd_ids). Both are read, so either Mac reports its mutes."""
-    out = {clusters.get(cid, cid) for cid in (dnd_list() or ())}
+    itself, or for a group by its group id (dnd_ids, dnd_chat_ids). Both are
+    read, so either Mac reports its mutes."""
+    out = {clusters.get(cid, cid) for cid in dnd_chat_ids(con, dnd_list())}
     if "properties" not in {row[1] for row in con.execute("PRAGMA table_info(chat)")}:
         return out
     for cid, blob in con.execute("SELECT chat_identifier, properties FROM chat"):

@@ -938,7 +938,7 @@ FocusScope {
   function markContextRead(t) {
     if (!t) return
     if (isShowing(t)) peeking = false
-    if (hostWidget) hostWidget.markThreadRead(String(t.chat), String(t.last_ts || ""), isDmChat(t) ? "read" : "")
+    if (hostWidget) hostWidget.markThreadRead(String(t.chat), String(t.last_ts || ""), macAddressable(t) ? "read" : "")
   }
   function showThread(t) {
     messageMenu.close()
@@ -1245,7 +1245,7 @@ FocusScope {
     else markUnread(t)
   }
   function markUnread(t) {
-    if (!t || !root.hostWidget || !isDmChat(t)) return
+    if (!t || !root.hostWidget || !macAddressable(t)) return
     if (isShowing(t) || (inThread && String(active.chat) === String(t.chat))) back()
     root.hostWidget.markThreadUnread(String(t.chat))
   }
@@ -6076,6 +6076,16 @@ FocusScope {
     var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
     return /^\+?[0-9]{3,15}$/.test(c) || c.indexOf("@") > 0
   }
+  /** A conversation the Mac can select by its own id: a direct message, or a group under the id
+   *  the group has (either shape), never under a member's handle. Pin, Mark as Unread and Hide
+   *  Alerts are Messages' own actions on the SELECTED conversation, so they are offered for
+   *  exactly these. They were off for a group until 2026-12-16, when each was run on an iMessage
+   *  group and an RCS group and read back from Messages' own records. A sender that is a name has
+   *  no link that selects it and stays off. The collector's canPushChat is this rule. */
+  function macAddressable(t) {
+    var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
+    return isDmChat(t) || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(c)
+  }
   function blipNotificationsAllowed(t) {
     return t !== null && (root.toastAllowlist.indexOf(String(t.chat || "")) >= 0
       || root.toastAllowlist.indexOf(String(t.handle || "")) >= 0)
@@ -6130,8 +6140,10 @@ FocusScope {
     // A row that is not offered is drawn so: dimmed, icon and all. The palette
     // above gives every row the theme's text colour, the disabled ones too, so
     // the style's own grey is gone, and a group's Pin, Mark as Unread and Hide
-    // Alerts looked live while the highlight stayed off them and a click did
-    // nothing ("this menu seems to freeze the mouse", Jon, 2026-12-16).
+    // Alerts, off at the time, looked live while the highlight stayed off them
+    // and a click did nothing ("this menu seems to freeze the mouse", Jon,
+    // 2026-12-16). A group has those three now (macAddressable); a sender that
+    // is a name does not, and is what still draws them so.
     MenuItem {
       text: "Review contact"
       onTriggered: if (root.contactContext) contactReview.review(root.contactContext)
@@ -6139,7 +6151,7 @@ FocusScope {
     MenuItem {
       text: root.contactContext && root.contactContext.pinned ? "Unpin" : "Pin"
       icon.source: root.menuIcon("pin")
-      enabled: root.isDmChat(root.contactContext)
+      enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: {
         var t = root.contactContext
@@ -6152,7 +6164,7 @@ FocusScope {
       height: visible ? implicitHeight : 0
       text: "Mark as Unread"
       icon.source: root.menuIcon("unread")
-      enabled: root.isDmChat(root.contactContext)
+      enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: if (root.contactContext) root.markUnread(root.contactContext)
     }
@@ -6166,7 +6178,7 @@ FocusScope {
     MenuItem {
       text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"
       icon.source: root.menuIcon("moon")
-      enabled: root.isDmChat(root.contactContext)
+      enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: {
         var t = root.contactContext

@@ -15,9 +15,9 @@ Going through Messages means the change syncs the way any read does.
 
     imsg-read --all              mark every conversation read
     imsg-read --chat <id>        mark ONE conversation read (DM or group)
-    imsg-read --unread <handle>  mark ONE conversation unread (DMs only)
-    imsg-read --pin <handle>     pin a DM
-    imsg-read --unpin <handle>   unpin a DM
+    imsg-read --unread <handle>  mark ONE conversation unread (DM or group)
+    imsg-read --pin <handle>     pin a conversation (DM or group)
+    imsg-read --unpin <handle>   unpin it
     imsg-read --mute <handle>    Hide Alerts
     imsg-read --unmute <handle>  Show Alerts
     imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
@@ -410,6 +410,16 @@ def chat_muted(handle: str) -> Optional[bool]:
         return None
     flags = [mod.alerts_flag(row["properties"]) for row in rows]
     dnd = dnd_list_now(mod)
+    if dnd is not None:
+        # a group is listed under its group id, not its chat identifier
+        try:
+            con = open_db()
+            try:
+                dnd = mod.dnd_chat_ids(con, dnd)
+            finally:
+                con.close()
+        except Exception:
+            dnd = None
     if True in flags or (dnd is not None and dnd & set(ids)):
         return True
     return None if None in flags or dnd is None else False
@@ -785,8 +795,15 @@ def pin_refusal() -> str:
 
 
 def conversation_action(flag: str, handle: str) -> None:
-    """Select a DM, click one Conversation-menu item, verify it in Messages'
-    own records, and hand focus back to whatever the user had in front.
+    """Select a conversation, click one Conversation-menu item, verify it in
+    Messages' own records, and hand focus back to whatever the user had in front.
+
+    A group takes these as a DM does. They were refused for groups until
+    2026-12-16 ("these menu items address a handle"), but every one of them
+    acts on the SELECTED conversation, and select_chat selects a group by its
+    own id, never by a member. Measured that day on macOS 27.2.1, on an
+    iMessage group and an RCS group: Pin and Unpin (the sidebar action), Hide
+    Alerts both ways, each read back from Messages' own records.
 
     The front app is captured BEFORE the conversation is opened: `open
     imessage:` alone can bring Messages forward, and capturing after it
@@ -795,9 +812,6 @@ def conversation_action(flag: str, handle: str) -> None:
     not success for the "on" actions or the "off" ones."""
     item, probe_name, want, word = ACTIONS[flag]
     probe = globals()[probe_name]
-    if GROUP_ID.fullmatch(handle):
-        sys.stderr.write(f"imsg-read: {flag} is for direct messages; this is a group\n")
-        sys.exit(64)
     if flag in CHECK_FIRST:
         now = probe(handle)
         if now is want:

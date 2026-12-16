@@ -568,13 +568,17 @@ class ConversationActions(unittest.TestCase):
             self.assertIsNone(read.settle_flag(lambda: None, False, tries=3))
             self.assertIs(read.settle_flag(lambda: True, False, tries=3), True)
 
-    def test_groups_are_refused_before_anything_opens(self):
-        for group in ("chat12345", "a" * 32):
-            with self.subTest(group=group):
-                code, _, err, calls = self.run_action("--pin", handle=group)
-                self.assertEqual(code, 64)
-                self.assertIn("group", err)
-                self.assertFalse([c for c in calls if c.startswith(("select:", "click:", "frontmost"))])
+    def test_a_group_takes_every_action_under_its_own_id(self):
+        """Refused until 2026-12-16. The items act on the SELECTED conversation,
+        and a group is selected by its own id (chat_url), never by a member."""
+        for flag in self.FLAGS:
+            for group in ("chat12345", "a" * 32):
+                with self.subTest(flag=flag, group=group):
+                    code, out, err, calls = self.run_action(flag, handle=group)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual(out.strip(), self.FLAGS[flag][3])
+                    self.assertIn(f"select:{group}", calls)
+                    self.assertFalse([c for c in calls if c.startswith("select:") and c != f"select:{group}"])
 
     def test_pin_or_mute_puts_back_an_unread_that_opening_it_read(self):
         """Selecting shows the DM and Messages reads what it shows. A pin is
@@ -1159,6 +1163,58 @@ class ActionProbes(unittest.TestCase):
         self.assertIs(read.chat_muted("+15550100002"), False)
         self.dnd = mod.dnd_ids(self.macos27_list({}))             # Show Alerts removed it
         self.assertIs(read.chat_muted("+15550100001"), False)
+
+    GROUP = "chat900000000000000001"
+    GROUP_ID = "1B4E28BA-2FA1-11D2-883F-0016D3CCA427"
+
+    def add_group(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO chat (ROWID, chat_identifier, guid, display_name, style, group_id, original_group_id) "
+                    "VALUES (4, ?, 'any;+;' || ?, 'Trail Crew', 43, ?, ?)",
+                    (self.GROUP, self.GROUP, self.GROUP_ID, self.GROUP_ID))
+        con.commit()
+        con.close()
+        read.imsg_module()._COLS = None
+
+    def test_a_groups_mute_is_listed_under_its_group_id(self):
+        """macOS 27.2.1, 2026-12-16: one Hide Alerts on a group added the row's
+        group_id to the list, beside two ids no chat row holds, and never the
+        chat_identifier. Read by chat_identifier alone, the mute had worked and
+        the verifier said it had not."""
+        self.add_group()
+        mod = read.imsg_module()
+        self.dnd = mod.dnd_ids(self.macos27_list({}))
+        self.assertIs(read.chat_muted(self.GROUP), False)
+        listed = {self.GROUP_ID: self.DISTANT_FUTURE, "0" * 40: self.DISTANT_FUTURE,
+                  "9F1C2D3E-0000-4000-8000-000000000000": self.DISTANT_FUTURE}
+        self.dnd = mod.dnd_ids(self.macos27_list(listed))
+        self.assertIs(read.chat_muted(self.GROUP), True)
+        self.assertIs(read.chat_muted("+15550100002"), False)     # those ids mute nobody else
+        self.dnd = mod.dnd_ids(self.macos27_list({self.GROUP_ID: 1.0}))   # an expiry in the past
+        self.assertIs(read.chat_muted(self.GROUP), False)
+
+    def test_the_chat_list_shows_a_muted_group(self):
+        """`imsg chats` reads the same list the same way, from the file."""
+        self.add_group()
+        mod = read.imsg_module()
+        with open(self.dnd_file, "wb") as fh:
+            plistlib.dump(self.macos27_list({self.GROUP_ID: self.DISTANT_FUTURE, "0" * 40: self.DISTANT_FUTURE}), fh)
+        con = read.open_db()
+        try:
+            clusters = mod._group_cluster_map(con)
+            muted = mod.muted_conversations(con, clusters)
+        finally:
+            con.close()
+        self.assertIn(clusters.get(self.GROUP, self.GROUP), muted)
+        self.assertNotIn("+15550100001", muted)
+        self.assertNotIn("+15550100002", muted)
+
+    def test_a_dm_listed_under_its_own_identifier_still_reads_as_before(self):
+        self.add_group()
+        mod = read.imsg_module()
+        self.dnd = mod.dnd_ids(self.macos27_list({"+15550100002": self.DISTANT_FUTURE}))
+        self.assertIs(read.chat_muted("+15550100002"), True)
+        self.assertIs(read.chat_muted(self.GROUP), False)
 
     def test_an_unreadable_dnd_list_is_unknown_unless_the_flag_says_muted(self):
         self.dnd = None
