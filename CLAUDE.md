@@ -360,7 +360,7 @@ what it is handed. Keep it that way.
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
-  A street address is such a link: clicked, it is on `xdg-open`'s argv as a `geo:` link.
+  A street address is such a link: clicked, it is on the opener's argv (`gio open`, or `xdg-open`) as a `geo:` link.
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
@@ -533,10 +533,18 @@ what it is handed. Keep it that way.
 - **A street address is a link, and the map it opens is the desktop's** (Jon, 2026-12-16: "Can we make
   addresses clickable? Is there a default map app?"). Messages underlines an address and a click opens Maps.
   `findAddresses` (address-find.ts) says where one is, `linkify` anchors it as `geo:0,0?q=<address>`
-  (address-links.ts), and a click runs `openMap`: `xdg-open` on that link when `xdg-mime query default
+  (address-links.ts), and a click runs `openMap`: `gio open` on that link when `xdg-mime query default
   x-scheme-handler/geo` names a handler, OpenStreetMap's search in the browser when it names none. Blip has
   no map setting: the desktop already has one (`xdg-mime default <handler>.desktop x-scheme-handler/geo`).
-  Eight things to keep. The finder guesses narrowly, because a miss leaves plain text, as before, and a
+  Nine things to keep. The handler is started by `gio`, and by `xdg-open` only where there is no gio or gio
+  refuses. On a desktop `xdg-open` has no helper for, which Hyprland is, it starts the handler itself and
+  passes a quoted argument WITH its quote marks (xdg-utils 1.2.1, measured). KDE's handlers are given their
+  map's web address in exactly such an argument, so the page they made began with a quote mark and nothing
+  opened, with every exit status 0: "clicking on the address doesn't DO anything" (Jon, the day it was
+  written). The first version was tested with the real handlers and with the real `xdg-open`, never with
+  the two together. Qt's `openUrl` in those handlers also goes two ways: through the desktop portal when
+  the session has one, and through the `xdg-open` on its PATH when it has none, so a stand-in `xdg-open`
+  sees the page only in a session without a portal. The finder guesses narrowly, because a miss leaves plain text, as before, and a
   wrong hit underlines words that are not a place: a number, words, a state and a ZIP in any case; without
   the ZIP only as an address is written, in capitals, with a comma or line before the city or a street
   word, and a state that is also a word ("OK", "HI", "IN") needs the street word ("We need 12 Eggs, Milk,
@@ -559,7 +567,8 @@ what it is handed. Keep it that way.
   message menu an address is *Open in Maps* and *Copy address* (the address, not the link), with no share
   sheet, which is a QR code and LocalSend for a page. And Enter on a selected bubble opens the map only
   when the message has no page: a page still gets the sheet. `scripts/test-address-link-ui.py` clicks the
-  shipping bubble, then runs the recorded commands on three stand-in desktops.
+  shipping bubble, runs the recorded commands on stand-in desktops, and then runs the map's command with
+  the real `xdg-mime` and `gio` against a handler written as KDE's are, and reads what it was started with.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My

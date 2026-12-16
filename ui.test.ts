@@ -1221,14 +1221,16 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeGreaterThan(0);
   expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeLessThan(open.indexOf("if (!/^https?:"));
   const map = qmlFunction("openMap");
-  // rebuilt from its address before it leaves: xdg-open is handed one query, whatever the link held
+  // rebuilt from its address before it leaves: the opener is handed one query, whatever the link held
   expect(map).toContain("var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)");
   expect(map).toContain('if (geo === "" || web === "") return');
   // with no handler xdg-open gives a geo: link to the browser as if it were a page
   expect(map).toContain('h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null');
-  expect(map).toContain('if [ -n "$h" ]; then xdg-open "$1"; else xdg-open "$3"; fi');
+  // and with one, gio starts it where there is a gio: xdg-open's own launcher, the one Hyprland gets,
+  // passes a quoted argument with its quote marks, which is how KDE's handlers are given their map
+  expect(map).toContain('if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi');
   expect(map).toContain('"blip", geo, windowOfClass, web])');
-  // the address is on xdg-open's argv, where a clicked link has always been, and nowhere in the script
+  // the address is on the opener's argv, where a clicked link has always been, and nowhere in the script
   expect(map).not.toMatch(/sh", "-c",[^\]]*\+ (geo|web|u)\b/);
   // Enter: a page still gets the sheet first; an address, with nowhere else to lead, opens
   const enter = qmlFunction("openBubble");

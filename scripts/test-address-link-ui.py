@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Click a street address in the shipping message bubble, and run what the click runs.
 
-Two halves. The first is QtTest: the bubble Rectangle with its TextEdit and pointer handlers,
+Three parts. The first is QtTest: the bubble Rectangle with its TextEdit and pointer handlers,
 richMessageHtml, openLink, openMap, openBubble, openShare and allUrls are the real source cut out of
 BlipView.qml, AddressLinks.mjs and FaceTimeActions.mjs are the real files, and each message's markup is
 made by the real linkify (thread.ts, through bun). It checks that an address is one link on both of its
@@ -9,11 +9,19 @@ lines, that a click, a right-click and Enter reach it, and that a web link still
 Only theme tokens and the host's other actions are stand-ins; the one thing replaced in the cut source
 is Quickshell.execDetached, by a recorder.
 
-The second half takes the commands the first recorded and runs them, with real sh, sed, tr and jq and
-with stand-ins for xdg-mime, xdg-open, xdg-settings and hyprctl, on three desktops: one whose map is a
-web map, one with no map at all, and one with a map application. Nothing is opened.
+The second takes the commands the first recorded and runs them, with real sh, sed, tr and jq and with
+stand-ins for xdg-mime, xdg-open, gio, xdg-settings and hyprctl, on desktops whose map is a web map
+(with gio, without it, and with a gio that refuses), with no map at all, and with a map application.
 
-Requires Qt 6's qmltestrunner with the QtQuick, QtQuick.Layouts and QtTest QML modules, bun and jq.
+The third runs the map's command with the REAL xdg-mime and the real gio, on a desktop whose map
+handler is written the way KDE's are: its map's web address in a quoted argument. It reads what the
+handler was started with. xdg-open's own launcher, the one a desktop without a helper gets (Hyprland
+is one), passed that argument with its quote marks (xdg-utils 1.2.1, measured 2026-12-16), the handler
+made a page that began with a quote mark, and a click opened nothing. Stand-ins there are the handler
+itself, xdg-open, xdg-settings and hyprctl. Nothing is opened in any part.
+
+Requires Qt 6's qmltestrunner with the QtQuick, QtQuick.Layouts and QtTest QML modules, bun, jq, gio
+(glib) and xdg-mime (xdg-utils).
 Every address here is invented.
 """
 from pathlib import Path
@@ -24,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 repo = Path(__file__).resolve().parents[1]
 source = (repo / 'BlipView.qml').read_text()
@@ -203,7 +212,8 @@ Item {
       var argv = root.runs[0]
       compare(argv.slice(0, 2), ["sh", "-c"])
       verify(argv[2].indexOf("xdg-mime query default x-scheme-handler/geo") >= 0)
-      // the address rides only where a clicked link rides: an argument xdg-open is handed
+      verify(argv[2].indexOf('gio open "$1" || xdg-open "$1"') >= 0)
+      // the address rides only where a clicked link rides: an argument the opener is handed
       verify(argv[2].indexOf("Juniper") < 0)
       compare(argv[4], geo)
       compare(argv[6], web)
@@ -291,6 +301,7 @@ Item {
 FAKES = {
     'xdg-mime': '#!/bin/sh\n[ "$1 $2 $3" = "query default x-scheme-handler/geo" ] && [ -n "$FAKE_GEO" ] && echo "$FAKE_GEO"\nexit 0\n',
     'xdg-open': '#!/bin/sh\nprintf "open %s\\n" "$*" >> "$FAKE_LOG"\n',
+    'gio': '#!/bin/sh\nprintf "gio %s\\n" "$*" >> "$FAKE_LOG"\n[ -z "$FAKE_GIO_REFUSES" ]\n',
     'xdg-settings': '#!/bin/sh\n[ "$1 $2" = "get default-web-browser" ] && echo "Brave-Browser.desktop"\nexit 0\n',
     'hyprctl': ('#!/bin/sh\n'
                 'if [ "$1" = clients ]; then\n'
@@ -301,17 +312,61 @@ FAKES = {
 }
 
 
-def run_recorded(argv, handler, folder):
+REAL = ('sh', 'sed', 'tr', 'jq', 'sleep')
+
+
+def desktop(folder, name, gio):
+    """A PATH of its own: the real tools the command uses and the stand-ins, with or without a gio.
+    /usr/bin is not on it, or the machine's own gio and xdg-open would answer."""
+    bin = Path(folder, name)
+    bin.mkdir()
+    for tool in REAL:
+        (bin / tool).symlink_to(shutil.which(tool))
+    for tool, body in FAKES.items():
+        if tool == 'gio' and not gio: continue
+        (bin / tool).write_text(body)
+        (bin / tool).chmod(0o755)
+    return str(bin)
+
+
+def run_recorded(argv, handler, bin, folder, extra):
     """What the recorded command does on a desktop whose geo: handler is `handler`."""
     log = Path(folder, 'ran.log')
     log.write_text('')
-    env = {'PATH': f"{folder}/bin:/usr/bin:/bin", 'FAKE_GEO': handler, 'FAKE_LOG': str(log), 'HOME': folder}
+    env = {'PATH': bin, 'FAKE_GEO': handler, 'FAKE_LOG': str(log), 'HOME': folder, **extra}
     subprocess.run(argv, env=env, check=True, timeout=20)
     return log.read_text().splitlines()
 
 
+def started_with(argv, folder):
+    """The map's command with the real xdg-mime and the real gio, on a desktop whose handler's entry
+    quotes an argument. Returns what the handler was started with, and what else ran."""
+    home = Path(folder, 'real')
+    for d in ('bin', 'config', 'data/applications', 'none'): (home / d).mkdir(parents=True)
+    (home / 'data/applications/test-geo-handler.desktop').write_text(
+        '[Desktop Entry]\nType=Application\nName=Test Map\n'
+        'Exec=map-stand-in --query-template "https://maps.example/search/<Q>" --fallback "https://maps.example/" %u\n'
+        'MimeType=x-scheme-handler/geo;\nNoDisplay=true\n')
+    (home / 'config/mimeapps.list').write_text('[Default Applications]\nx-scheme-handler/geo=test-geo-handler.desktop\n')
+    got, log = home / 'handler.args', home / 'ran.log'
+    log.write_text('')
+    stand_ins = {name: FAKES[name] for name in ('xdg-open', 'xdg-settings', 'hyprctl')}
+    stand_ins['map-stand-in'] = f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "{got}.part" && mv "{got}.part" "{got}"\n'
+    for name, body in stand_ins.items():
+        (home / 'bin' / name).write_text(body)
+        (home / 'bin' / name).chmod(0o755)
+    env = {'PATH': f'{home}/bin:/usr/bin:/bin', 'HOME': str(home), 'FAKE_LOG': str(log),
+           'XDG_CONFIG_HOME': f'{home}/config', 'XDG_DATA_HOME': f'{home}/data',
+           'XDG_CONFIG_DIRS': f'{home}/none', 'XDG_DATA_DIRS': f'{home}/none'}
+    subprocess.run(argv, env=env, check=True, timeout=30)
+    for _ in range(50):            # gio starts the handler and returns; the handler writes a moment later
+        if got.exists(): break
+        time.sleep(0.1)
+    return (got.read_text().splitlines() if got.exists() else None), log.read_text().splitlines()
+
+
 def main():
-    for tool in ('bun', 'jq'):
+    for tool in ('bun', 'jq', 'gio', 'xdg-mime', *REAL):
         if not shutil.which(tool): sys.exit(f'{tool} not found: this test needs it')
     runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
     qml = (QML.replace('@TAPBACKROW@', block('function tapbackRow(')).replace('@RICH@', block('function richMessageHtml('))
@@ -334,26 +389,33 @@ def main():
 
         recorded = {kind: json.loads(argv) for kind, argv in re.findall(r'BLIP_RAN (map|page) (\[.*\])', result.stdout + result.stderr)}
         if set(recorded) != {'map', 'page'}: sys.exit('the clicks did not record what they ran')
-        Path(folder, 'bin').mkdir()
-        for name, body in FAKES.items():
-            Path(folder, 'bin', name).write_text(body)
-            Path(folder, 'bin', name).chmod(0o755)
+        with_gio, no_gio = desktop(folder, 'bin', True), desktop(folder, 'bin-no-gio', False)
         browser, maps = 'hyprctl dispatch hl.dsp.focus({ window = "address:0xb0" })', 'hyprctl dispatch hl.dsp.focus({ window = "address:0xa1" })'
+        kde, refuses = 'cartes-geo-handler.desktop', {'FAKE_GIO_REFUSES': '1'}
         cases = [
-            ('a web map (one of KDE\'s handlers): the geo link, then the browser\'s window', 'map', 'cartes-geo-handler.desktop', [f'open {GEO}', browser]),
-            ('no map at all: OpenStreetMap in the browser, never the geo link', 'map', '', [f'open {WEB}', browser]),
-            ('a map application: the geo link, then its own window', 'map', 'org.gnome.Maps.desktop', [f'open {GEO}', maps]),
-            ('a web link: the browser, whatever the map is', 'page', 'org.gnome.Maps.desktop', ['open https://example.com', browser]),
+            ('a web map (one of KDE\'s handlers): gio starts it with the geo link, then the browser\'s window', 'map', kde, with_gio, {}, [f'gio open {GEO}', browser]),
+            ('the same where there is no gio: xdg-open, then the browser\'s window', 'map', kde, no_gio, {}, [f'open {GEO}', browser]),
+            ('a gio that refuses the link: xdg-open has its turn', 'map', kde, with_gio, refuses, [f'gio open {GEO}', f'open {GEO}', browser]),
+            ('no map at all: OpenStreetMap in the browser, never the geo link and never gio', 'map', '', with_gio, {}, [f'open {WEB}', browser]),
+            ('a map application: the geo link, then its own window', 'map', 'org.gnome.Maps.desktop', with_gio, {}, [f'gio open {GEO}', maps]),
+            ('a web link: the browser, whatever the map is', 'page', 'org.gnome.Maps.desktop', with_gio, {}, ['open https://example.com', browser]),
         ]
         failed = 0
-        for name, kind, handler, want in cases:
-            got = run_recorded(recorded[kind], handler, folder)
+        for name, kind, handler, bin, extra, want in cases:
+            got = run_recorded(recorded[kind], handler, bin, folder, extra)
             ok = got == want
             failed += not ok
             print(('PASS   : ' if ok else 'FAIL!  : ') + name + ('' if ok else f'\n   got  {got}\n   want {want}'))
         print(f'Ran the recorded commands on {len(cases)} desktops: {len(cases) - failed} passed, {failed} failed')
-        return 1 if failed else 0
 
+        name = 'a handler whose entry quotes an argument is started with the argument, not its quote marks'
+        want = (['--query-template', 'https://maps.example/search/<Q>', '--fallback', 'https://maps.example/', GEO], [browser])
+        got = started_with(recorded['map'], folder)
+        ok = got == want
+        failed += not ok
+        print(('PASS   : ' if ok else 'FAIL!  : ') + name + ('' if ok else f'\n   got  {got}\n   want {want}'))
+        print(f'Ran the map\'s command with the real xdg-mime and gio: {"passed" if ok else "failed"}')
+        return 1 if failed else 0
 
 if __name__ == '__main__':
     sys.exit(main())

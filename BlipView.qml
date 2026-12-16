@@ -1339,7 +1339,12 @@ FocusScope {
   /** An address opens in the map the desktop is set up to use: whatever answers `geo:` links
    *  (`xdg-mime query default x-scheme-handler/geo`). With none, xdg-open would hand the `geo:`
    *  link to the browser as if it were a page, so the address goes to OpenStreetMap there instead.
-   *  The link is rebuilt from its address before it leaves: what reaches xdg-open is one query.
+   *  The link is rebuilt from its address before it leaves: what reaches the opener is one query.
+   *  The opener is `gio open` where there is one. On a desktop xdg-open has no helper for, which
+   *  Hyprland is, it starts the handler itself and passes a quoted argument WITH its quote marks.
+   *  KDE's handlers are given their map's web address that way, so the page they made began with
+   *  a quote mark and nothing opened ("clicking on the address doesn't DO anything", Jon,
+   *  2026-12-16). gio reads the handler's entry as the entry is written.
    *  Then the window, as for any link. A handler called `*-geo-handler` is one of KDE's, which
    *  pass the address on to a web map, so that is the browser's window; any other is a map
    *  application, whose window carries the handler's own name. */
@@ -1348,7 +1353,7 @@ FocusScope {
     if (geo === "" || web === "") return
     Quickshell.execDetached(["sh", "-c",
       'h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null | sed "s/[.]desktop$//"); ' +
-      'if [ -n "$h" ]; then xdg-open "$1"; else xdg-open "$3"; fi >/dev/null 2>&1; ' +
+      'if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi >/dev/null 2>&1; ' +
       'case "$h" in ""|*-geo-handler) b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//");; *) b=$h;; esac; ' +
       'b=$(printf %s "$b" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
       focusWindowOf, "blip", geo, windowOfClass, web])
