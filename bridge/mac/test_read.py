@@ -132,6 +132,76 @@ class ReadTests(unittest.TestCase):
             self.assertIn("no accessible window", read.select_chat("chat12345"))
         self.assertEqual(osa.call_count, 1)
 
+    # ---- the selection is confirmed before anything is clicked
+    def opens(self, run):
+        return [c for c in run.call_args_list if c[0][0][:1] == ["open"]]
+
+    def test_messages_record_of_the_selection_is_read_by_identifier(self):
+        cases = ((b"list-any;+;chat12345\n", "chat12345"),          # a row
+                 (b"pinned-any;-;+15550100001\n", "+15550100001"),  # a pinned tile
+                 (b"list-iMessage;-;pat@example.com\n", "pat@example.com"),
+                 (b"\n", None))
+        for stdout, want in cases:
+            with self.subTest(stdout=stdout), \
+                 patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0, stdout=stdout)) as run:
+                self.assertEqual(read.selected_identifier(), want)
+                self.assertEqual(run.call_args[0][0][:2], ["defaults", "read"])
+        # a Messages that never wrote the key, or a `defaults` that cannot run: unknown
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 1, stdout=b"")):
+            self.assertIsNone(read.selected_identifier())
+        with patch.object(read.subprocess, "run", side_effect=OSError("no defaults")):
+            self.assertIsNone(read.selected_identifier())
+
+    def test_a_link_messages_ignored_is_opened_again_until_it_is_the_selection(self):
+        """27.2.1, 2026-12-16: the first open of a group Messages had not loaded
+        selected nothing, the second selected it. Pin had gone ahead after the
+        first and pinned the conversation that was open before."""
+        looks = iter(["chat999"] * read.SELECT_LOOKS + ["chat12345", "chat12345"])
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), "")
+        self.assertEqual(len(self.opens(run)), 2)
+
+    def test_a_conversation_messages_never_opens_is_refused_before_any_window_is_touched(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value="chat999"), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa") as osa:
+            why = read.select_chat("chat12345")
+        self.assertEqual(why, read.NOT_SELECTED)
+        self.assertIn("nothing was clicked", why)
+        self.assertEqual(len(self.opens(run)), read.SELECT_OPENS)
+        osa.assert_not_called()
+
+    def test_a_selection_that_cannot_be_read_goes_on_as_before(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value=None), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), "")
+        self.assertEqual(len(self.opens(run)), 1)
+
+    def test_the_other_handle_of_a_merged_conversation_is_the_selection_too(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value="Pat@Example.com"), \
+             patch.object(read, "selection_ids", return_value={"+15550100001", "pat@example.com"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("+15550100001"), "")
+        self.assertEqual(len(self.opens(run)), 1)
+
+    def test_a_selection_that_moved_away_before_the_click_is_refused(self):
+        looks = iter(["chat12345", "chat999"])     # selected, then somebody clicked elsewhere
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
+             patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), read.NOT_SELECTED)
+
+    def test_the_identifiers_of_a_conversation_survive_an_unreadable_database(self):
+        with patch.object(read, "open_db", side_effect=sqlite3.OperationalError("no chat.db")):
+            self.assertEqual(read.selection_ids("Chat12345"), {"chat12345"})
+
     def test_windowless_messages_names_a_locked_screen(self):
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
              patch.object(read, "osa", return_value=(0, "0")), \

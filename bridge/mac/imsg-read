@@ -58,6 +58,10 @@ from read_state import read_state
 
 MENU = 'menu 1 of menu bar item "Conversation" of menu bar 1'
 WINDOW_TRIES = 13  # 1.5 s + 12 x 0.5 s: how long select_chat waits for Messages to rebuild its window
+SELECT_OPENS = 4   # how many times select_chat opens the link before it gives up
+SELECT_LOOKS = 20  # looks at Messages' selection after each open, 0.1 s apart
+NOT_SELECTED = ("Messages did not open that conversation, so nothing was clicked; "
+                "open it in Messages on the Mac once and try again")
 TIMEOUT = 150  # the first System Events call can be a consent prompt; give it the ~2 minutes macOS gives it (Astra C#8)
 
 
@@ -1108,20 +1112,87 @@ def chat_url(handle: str) -> str:
     return "imessage:open?" + urlencode({key: handle})
 
 
+def selected_identifier() -> Optional[str]:
+    """The chat identifier of the conversation Messages has selected, or None
+    when that cannot be told.
+
+    Messages keeps it in its preferences as `CKLastSelectedItemIdentifier`:
+    `list-<chat guid>` for a row and `pinned-<chat guid>` for a pinned tile, and
+    a chat guid ends in `;<chat identifier>` (macOS 27.2.1, 2026-12-16). Asked
+    of cfprefsd, which had the new value 0.1 to 0.3 s after a link selected a
+    conversation. A Messages that does not write the key is unknown, never
+    "some other conversation": the callers go on as they did before it was
+    read."""
+    try:
+        r = subprocess.run(["defaults", "read", "com.apple.MobileSMS", "CKLastSelectedItemIdentifier"],
+                           capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0 or not isinstance(r.stdout, (bytes, bytearray)):
+        return None
+    value = r.stdout.decode("utf-8", "replace").strip()
+    return value.rsplit(";", 1)[-1] if value else None
+
+
+def selection_ids(handle: str) -> set:
+    """Every identifier that is this conversation, lower case: Messages may
+    name a merged 1:1 by its other handle, or a re-keyed group by another row."""
+    ids = [handle]
+    try:
+        con = open_db()
+        try:
+            ids = cluster_ids(con, handle)
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return {str(i).lower() for i in ids if i} | {handle.lower()}
+
+
+def selection_is(ids: set) -> Optional[bool]:
+    """Whether Messages has one of `ids` selected; None when it cannot be told."""
+    chosen = selected_identifier()
+    return None if chosen is None else chosen.lower() in ids
+
+
 def select_chat(handle: str) -> str:
-    """Select the exact DM or group through Messages' address/groupid URL."""
+    """Select the exact DM or group through Messages' address/groupid URL, and
+    do not come back saying so until Messages says it is the one selected.
+
+    `open` exits 0 whether or not Messages acted on the link. For a group it
+    has not loaded since it started, the FIRST open of `groupid=` selects
+    nothing (measured 2026-12-16 on 27.2.1: not in 12 s, and not later either)
+    and the second selects it in 0.3 s. The selection that stayed was whatever
+    had been open before, so Pin pinned THAT conversation: a different group
+    from the one named, with the tool reporting only that the named one was not
+    pinned. Every item this tool clicks acts on the selected conversation (Mark
+    as Read, Mark as Unread, Pin, Hide Alerts, Block Person), so nothing is
+    clicked until Messages' own record names the conversation asked for."""
     try:
         url = chat_url(handle)
     except ValueError as exc:
         return str(exc)
-    try:
-        r = subprocess.run(["open", url], capture_output=True, timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return "opening the conversation timed out"
-    if r.returncode != 0:
-        # Selection did not move: clicking now would mark whatever Messages
-        # had selected, some OTHER conversation (Astra C#4).
-        return f"could not open the conversation (open exited {r.returncode})"
+    ids = selection_ids(handle)
+    chosen = None
+    for _ in range(SELECT_OPENS):
+        try:
+            r = subprocess.run(["open", url], capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return "opening the conversation timed out"
+        if r.returncode != 0:
+            # Selection did not move: clicking now would mark whatever Messages
+            # had selected, some OTHER conversation (Astra C#4).
+            return f"could not open the conversation (open exited {r.returncode})"
+        for look in range(SELECT_LOOKS):
+            chosen = selection_is(ids)
+            if chosen is not False:
+                break
+            if look + 1 < SELECT_LOOKS:
+                subprocess.run(["sleep", "0.1"], capture_output=True)
+        if chosen is not False:
+            break
+    if chosen is False:
+        return NOT_SELECTED
     # Opening a conversation makes Messages tear its window down and build a
     # new one, and System Events counts ZERO windows in between. On the 27.0.1
     # mini (2026-11-24) the gap ran from ~0.5 s to ~1.5 s after `open`, and longer
@@ -1142,6 +1213,9 @@ def select_chat(handle: str) -> str:
         if screen_locked():
             return SCREEN_LOCKED
         return "Messages has no accessible window; log in and open Messages on the Mac"
+    # Once more now that the window is rebuilt: the click is the next thing.
+    if selection_is(ids) is False:
+        return NOT_SELECTED
     return ""
 
 

@@ -711,6 +711,26 @@ what it is handed. Keep it that way.
   action still returns success. After a pin that did not land, `pin_refusal()`
   reads that sheet and reports its words; it presses OK only on a ONE-button
   sheet about pinning, and any other alert is read out and left open.
+- **Nothing is clicked on the Mac until Messages says the conversation asked for is the one selected.**
+  Every item `imsg-read` clicks acts on the SELECTED conversation (Mark as Read, Mark as Unread, Pin,
+  Hide Alerts, Block Person), and `open` exits 0 whether or not Messages acted on the link. For a group
+  Messages has not loaded since it started, the FIRST `imessage:open?groupid=` selects nothing (27.2.1,
+  2026-12-16: not in 12 s, and not later either) and the second selects it in 0.3 s. `select_chat` went
+  on after the first, so Pin pinned the conversation that had been open before, a different group, and
+  the tool said only that the one named was not pinned. The referee is Messages' own record:
+  `CKLastSelectedItemIdentifier` in `com.apple.MobileSMS`, `list-<chat guid>` for a row and
+  `pinned-<chat guid>` for a pinned tile, where a guid ends in `;<chat identifier>`. `defaults read`
+  asks cfprefsd, which had the new value 0.1 to 0.3 s after a link took effect. `select_chat` opens the
+  link up to `SELECT_OPENS` times, two seconds apart, until that record names the conversation or
+  another identifier of the same cluster (`selection_ids`: Messages may name a merged 1:1 by its other
+  handle), looks once more after the window is rebuilt, and otherwise returns `NOT_SELECTED` with
+  nothing clicked and no window touched. A record that cannot be read is UNKNOWN, and the tool goes on
+  as it did before the record was read: a Messages that does not write the key must not lose its read
+  pushes, so do not turn unknown into a refusal without measuring that macOS first. The sidebar helper
+  still acts on the one row Messages reports `AXSelected`; a stale one is exactly what it pressed.
+  A live test of a Mac action therefore uses a conversation that has NOT been opened since Messages
+  started, and reads the whole pin and mute lists back, not only the conversation asked for: the
+  first group tests all passed on two groups that happened to be loaded.
 - **`chat:null` exists.** Use `chatKey()`; never `String(m.chat)`. A row with
   neither chat nor handle is a leftover of a deleted conversation (iCloud keeps
   the row, the chat and the join are gone); `fetchMessages` drops it
