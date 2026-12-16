@@ -1159,7 +1159,9 @@ because a closed menu's list cannot say (it lays out the rows in view and guesse
 also why a row that comes and goes takes its height from its own `wanted`, never from `visible`: every row
 of a closed menu reads `visible` false, so a height bound to it is 0 until the menu is on screen. And
 `composerMenu.visible` is part of `editorActive`, so the key catcher leaves the menu its arrows and Esc; a
-harness that cuts `editorActive` needs a stand-in for it. `scripts/test-composer-menu-ui.py` right-clicks
+harness that cuts `editorActive` needs a stand-in for it. A row that is shown but not offered (Cut and Copy with
+nothing selected, "No suggestions") is dimmed by its own `opacity: enabled ? 1 : 0.4`: the palette's text colour
+is the disabled rows' too, so the style does not grey them. `scripts/test-composer-menu-ui.py` right-clicks
 the shipping field and reads the shipping menu, down to where it opens and the colour of a pixel.
 
 `:name:` emoji in the draft (docs/emoji-picker.md): `emoji-shortcodes.ts` is the whole policy

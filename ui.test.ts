@@ -692,6 +692,17 @@ describe("QML safety invariants", () => {
     // and the view places the menu by a height it needs before the menu opens
     expect(menu).not.toContain("visible ? implicitHeight");
     expect(menu.match(/height: wanted \? implicitHeight : 0/g)!.length).toBe(7);
+    // A row that is shown but not offered is dimmed: the palette's text colour is the disabled rows' too,
+    // so the style no longer greys them. `enabled: wanted` is a row that is hidden when it is off.
+    const rows = menu.split("\n");
+    let gated = 0;
+    rows.forEach((line, i) => {
+      const gate = line.match(/^(\s*)enabled: (.+)$/);
+      if (!gate || gate[2] === "wanted") return;
+      expect(`${gate[2]} -> ${rows[i + 1]}`).toBe(`${gate[2]} -> ${gate[1]}opacity: enabled ? 1 : 0.4`);
+      gated++;
+    });
+    expect(gated).toBe(5);
     expect(panel).toContain("composerMenu.popup(root, under.x, under.y + tall <= root.height || over < 0 ? under.y : over)");
     const wired = panel.slice(panel.indexOf("  ComposerMenu {"), panel.indexOf("  property var contactContext: null"));
     for (const line of ["editor: composeField", "palette.window: Commons.Color.background", "palette.windowText: root.foreground",
