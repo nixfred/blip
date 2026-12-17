@@ -96,3 +96,50 @@ export function paceGain(level: number, top: number): number {
   const share = Math.max(0, Math.min(1, (level - PACE_SLOW) / (PACE_FAST - PACE_SLOW)));
   return 1 + (top - 1) * share;
 }
+
+/**
+ * The coast after a finger lifts, for `touchpad_momentum=on` (Jon, 2026-12-16:
+ * "momentum scroll / flick a trackpad").
+ *
+ * A finger moves a list as far as it moves, and stops it dead when it lifts:
+ * a flick goes no further than the finger did. The compositor sends no
+ * momentum of its own (libinput leaves it to the application), so with the
+ * key on Blip coasts: when the gesture ends (`Qt.ScrollEnd`) the list goes on
+ * from the speed the finger had, slowing to a stop.
+ *
+ * The speed is kept as the finger's pixels lately, each event fading (37%
+ * left after SPEED_FADE_MS), which is a speed without a window of events and
+ * forgets a finger that rested before it lifted. Under COAST_MIN a lift is a
+ * stop: a finger placing the list must be able to leave it there. The coast
+ * is `speed * COAST_FADE_MS` long and takes COAST_MS; eased out as a cubic
+ * over three times the fade, it starts at exactly the speed the finger had,
+ * so the list does not jump or stall where the finger lets go.
+ *
+ * NOT measured on a real touchpad: the numbers are the usual ones for a list
+ * that coasts, and the events are a virtual pointer's.
+ */
+export const SPEED_FADE_MS = 60;
+export const COAST_FADE_MS = 325;
+export const COAST_MS = 3 * COAST_FADE_MS;
+/** px a second: under this a lift is a stop, over the other it is that. */
+export const COAST_MIN = 300;
+export const COAST_MAX = 8000;
+
+/** What is kept through a finger's gesture: when its last event came and the
+ *  pixels it has moved lately, faded. */
+export interface FingerSpeed { at: number; sum: number }
+
+/** The speed after one more event of `pixels` at `now` (ms). */
+export function speedAfter(speed: FingerSpeed | null | undefined, pixels: number, now: number): FingerSpeed {
+  const kept = speed ? speed.sum * Math.exp(-Math.max(0, now - speed.at) / SPEED_FADE_MS) : 0;
+  return { at: now, sum: kept + pixels };
+}
+
+/** How far a list coasts when the finger lifts at `now`, in pixels with the
+ *  finger's sign; 0 when it was slow, had rested, or never moved. */
+export function coastFrom(speed: FingerSpeed | null | undefined, now: number): number {
+  if (!speed) return 0;
+  const perSecond = speed.sum * Math.exp(-Math.max(0, now - speed.at) / SPEED_FADE_MS) / SPEED_FADE_MS * 1000;
+  if (!(Math.abs(perSecond) >= COAST_MIN)) return 0;
+  return Math.max(-COAST_MAX, Math.min(COAST_MAX, perSecond)) * COAST_FADE_MS / 1000;
+}

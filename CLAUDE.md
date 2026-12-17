@@ -803,6 +803,24 @@ what it is handed. Keep it that way.
   constant there first. Measured as the notch itself was, the shipping handler in a private compositor with the
   virtual pointer sending notches at a set rate: 30 px each at up to five a second, 1825 px for 21 notches in
   0.26 s, 4177 px for 40 in 0.43 s, and a finger's 4 px still 4.
+  **`touchpad_momentum=on` is the one animation a finger gets, and only after it lifts** (Jon, the same evening:
+  "momentum scroll / flick a trackpad"; OPT-IN, default off). A finger's pixels are applied 1:1 and at once, so a
+  list stopped dead where the finger left it: the compositor sends no momentum (libinput leaves that to the
+  application). With the key on, the end of a gesture (`Qt.ScrollEnd`) starts a coast: `fingerCoast` keeps the
+  finger's speed through the gesture (`speedAfter`: its pixels lately, each event fading, 37% left after 60 ms)
+  and `coastFrom` gives the distance, the speed times 325 ms, or nothing under 300 px a second. The coast is the
+  existing `WheelGlide`, told how long to take (`by(dy, ms)`, 975 ms): an OutCubic over three times 325 ms starts
+  at exactly the speed the finger had, so nothing jumps or stalls at the lift. Five things to keep. Qt delivers a
+  gesture's begin and its end TWICE each (measured): the speed is spent by the first end, so the second starts
+  nothing. An event that moves nothing no longer calls `scrollConversation`: the second end would set the
+  bottom-stick from where the list IS while the coast is taking it to where it is HEADING, and the stick gates the
+  deferred push reload. A gesture's begin stops a running coast, and in the conversation sets the stick from
+  where it stopped. Any other writer of `contentY` (a key, a wheel notch, the finger's own next pixels) cancels
+  the coast as it cancels every glide. And a wheel is not part of this: `fingerCoast` returns 0 for `fromWheel`.
+  NOT measured on a real touchpad. The events were a virtual pointer's, in the private compositor with the
+  shipping handler: 25 events of 16 px every 8 ms (2000 px a second) moved 400 px under the finger and 585 px
+  after it, the first coasting frames at the finger's own speed; 40 events of 1 px left the list where it was.
+  The numbers are the usual ones for a coasting list and are a first guess until a hand says otherwise.
 - **The app window is RECREATED on show, never re-mapped.** Quickshell does
   not re-map a `FloatingWindow` after `visible` has been false once: the
   property flips true, no client appears (SUPER+M "did nothing", 1.8.3).

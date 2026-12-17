@@ -332,6 +332,20 @@ alone moves 1,200. Each notch still lands at once: this is a distance that
 depends on how fast the wheel is turning, not an animation. A touchpad is not
 affected. `status` reports it as `scroll_accel=`.
 
+**A touchpad that coasts (opt-in).** By default a list stops where the finger
+leaves it.
+
+```ini
+touchpad_momentum=on
+```
+
+With this a list goes on when the finger lifts at speed, from the speed it
+had, and slows to a stop over about a second. A slow finger, or one that
+rests before it lifts, leaves the list where it is, and a finger back on the
+touchpad ends the coast. The finger's own movement is still applied at once;
+only what comes after the lift is animated. `status` reports it as
+`touchpad_momentum=on`.
+
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything

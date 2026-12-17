@@ -24,13 +24,37 @@ function paceGain(level, top) {
   const share = Math.max(0, Math.min(1, (level - PACE_SLOW) / (PACE_FAST - PACE_SLOW)));
   return 1 + (top - 1) * share;
 }
+var SPEED_FADE_MS = 60;
+var COAST_FADE_MS = 325;
+var COAST_MS = 3 * COAST_FADE_MS;
+var COAST_MIN = 300;
+var COAST_MAX = 8000;
+function speedAfter(speed, pixels, now) {
+  const kept = speed ? speed.sum * Math.exp(-Math.max(0, now - speed.at) / SPEED_FADE_MS) : 0;
+  return { at: now, sum: kept + pixels };
+}
+function coastFrom(speed, now) {
+  if (!speed)
+    return 0;
+  const perSecond = speed.sum * Math.exp(-Math.max(0, now - speed.at) / SPEED_FADE_MS) / SPEED_FADE_MS * 1000;
+  if (!(Math.abs(perSecond) >= COAST_MIN))
+    return 0;
+  return Math.max(-COAST_MAX, Math.min(COAST_MAX, perSecond)) * COAST_FADE_MS / 1000;
+}
 export {
   wheelTravel,
+  speedAfter,
   paceGain,
   paceAfter,
   fromWheel,
+  coastFrom,
+  SPEED_FADE_MS,
   PACE_SLOW,
   PACE_FAST,
   PACE_FADE_MS,
-  NO_SCROLL_PHASE
+  NO_SCROLL_PHASE,
+  COAST_MS,
+  COAST_MIN,
+  COAST_MAX,
+  COAST_FADE_MS
 };
