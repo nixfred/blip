@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { shimPath } from "./shim-path";
-import { cityIdentity, cityReason, parseSharedCity, visibleCity, type CityRecord } from "./city-policy";
+import { cityIdentity, cityReason, parseSharedCity, parseSharedPlace, visibleCity, type CityRecord } from "./city-policy";
 
 export const MAX_CITY_BYTES = 16 * 1024;
 export const MAX_CITY_REQUEST_BYTES = 2048;
@@ -17,6 +17,21 @@ export function validCity(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 120
     && value === value.trim() && /^[\p{L}\p{M} .,'’ʼ\-]+$/u.test(value)
     && /\p{L}/u.test(value);
+}
+
+/** A place that is no city, as Find My writes it: a name, a label or a street.
+ * Letters, digits, spaces and the few marks those have. Never markup. */
+export function validPlace(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 2 && value.length <= 80
+    && value === value.trim() && /^[\p{L}\p{M}\p{N} .,'’ʼ&/()#\-]+$/u.test(value)
+    && /\p{L}/u.test(value);
+}
+
+/** The Mac tool's own refusal of a request: it ran, exited 1 and said only
+ * {"ok": false}. Not a transport failure, and not a timeout. */
+function refused(response: any): boolean {
+  if (!response || response.error || response.status !== 1) return false;
+  try { return JSON.parse(String(response.stdout || "")).ok === false; } catch { return false; }
 }
 
 /** No data from the bridge is returned unless identity and lifetime agree. */
@@ -34,16 +49,32 @@ export function loadCity(request: unknown, runner = spawnSync, options: CityOpti
   if (!parseSharedCity(conf)) return empty;
   const failed: CityRecord = { ok: false, chat, city: null, reason: "bridge-failed" };
   try {
-    const response = runner(shimPath("contacts", home), ["--json", "shared-city"], {
-      encoding: "utf8", input: JSON.stringify({ handle: chat }), timeout: 25000, maxBuffer: MAX_CITY_BYTES,
+    // shared_place=on asks for a place that is no city too. Off, the request says
+    // nothing about places and a place the Mac sent anyway is dropped below.
+    const places = parseSharedPlace(conf);
+    const ask = (place: boolean) => runner(shimPath("contacts", home), ["--json", "shared-city"], {
+      encoding: "utf8", input: JSON.stringify(place ? { handle: chat, place: true } : { handle: chat }),
+      timeout: 25000, maxBuffer: MAX_CITY_BYTES,
     });
+    let response = ask(places);
+    // A Mac tool from before places refuses a request it does not know. Ask it
+    // the way it knows, once, so turning the key on cannot take the city away.
+    if (places && refused(response)) response = ask(false);
     if (response.error || response.status !== 0) return failed;
     const output = String(response.stdout || "");
     if (Buffer.byteLength(output) > MAX_CITY_BYTES) return failed;
     const body = JSON.parse(output);
     if (!body || typeof body !== "object" || Array.isArray(body) || body.ok !== true
       || cityIdentity(body.handle) !== cityIdentity(chat)) return failed;
-    if (body.city === null) return { ...empty, reason: cityReason(body.reason) || "location-unavailable" };
+    if (body.city === null) {
+      if (places && validPlace(body.place)) {
+        const place: CityRecord = { ok: true, chat, city: null, place: body.place, observedAt: body.observedAt, expiresAt: body.expiresAt };
+        return visibleCity(place, chat, options.now ?? Date.now()) ? place : failed;
+      }
+      // "available" with nothing to show is a place that was not asked for or is not plain.
+      const reason = cityReason(body.reason) || "location-unavailable";
+      return { ...empty, reason: reason === "available" ? "unsupported-location" : reason };
+    }
     if (!validCity(body.city)) return failed;
     const record: CityRecord = { ok: true, chat, city: body.city, observedAt: body.observedAt, expiresAt: body.expiresAt };
     return visibleCity(record, chat, options.now ?? Date.now()) ? record : failed;

@@ -669,6 +669,20 @@ what it is handed. Keep it that way.
   their phone off would pull Find My forward once a minute for as long as the chat stayed open (found in
   review of #152; the author added the limit). Do not add another focus-changing path to `findmy_city.py`
   without the same cooldown, and keep `CityRecord` free of coordinates, names and raw AX descriptions.
+  **A place that is no city is its own opt-in, `shared_place=on`** (Jon, 2026-12-16: the row he
+  wanted to read was a named place in a town, so Blip showed nothing). Find My writes a town as `City, ST` and
+  anything else as it finds it: a named place in a town, a label such as Home, a street.
+  `parse_row` gives none of those and still does not. With the key on, `city.ts` adds `"place": true` to the
+  request, `parse_place` gives the place as written when it is plain (letters, digits, spaces and a few marks,
+  80 characters, behind the same identity, distance and age checks as a city), and the record carries it as
+  `place` beside a null `city`. Five things to keep. The Mac answers a place only to a request that asks for
+  one, and `city.ts` drops one that arrives unasked, so with the key off nothing but a city crosses the bridge.
+  The key does nothing without `shared_city=on`. A place never brings Find My forward (`needs_refresh` reads
+  cities only): an old place is shown with its age. A Mac tool from before places refuses the new request
+  with exit 1 and `{"ok": false}`; `city.ts` asks again the old way, once, and only for that refusal, never
+  for a bridge that is down or a timeout. And the place is checked as text three times (`parse_place`,
+  `validPlace`, `plainPlace` in `City.mjs`) and drawn as plain text; the record still holds no coordinates, no
+  person's name and no raw AX description.
 - **Blip's type ramp is body-led, like Omarchy's own panels.** Blip follows
   `omarchy display text size` through `Style.font.*`, yet it read ~20% smaller
   than the desktop around it. The cause was TOKEN CHOICE, not scaling: the

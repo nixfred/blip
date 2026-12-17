@@ -22,6 +22,10 @@ and last-attempt timestamps. Hashes are identifiers, not anonymization; no
 names, cities, or location history are stored. Expired entries are pruned on
 the next allowed attempt.
 Older observations are labeled with their age and hidden after 24 hours.
+With `shared_place=on` as well (off by default), a place that is not a city is
+shown as Find My writes it: a named place, a label such as Home, or a street
+address. It is asked for only with that setting on, checked as plain text on
+both machines, kept in memory like a city, and never stored.
 See [shared city setup and limits](SHARED-CITY.md).
 
 | Path | Contains | Never contains |

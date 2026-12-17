@@ -719,9 +719,12 @@ def cmd_shared_city(args):
         if len(raw) > 1024:
             raise ValueError("invalid request")
         request = json.loads(raw.decode("utf-8"))
-        if not isinstance(request, dict) or set(request) != {"handle"}:
+        # "place": true is the reader's shared_place=on: a place that is no city may be answered.
+        if (not isinstance(request, dict) or "handle" not in request
+                or not set(request) <= {"handle", "place"} or request.get("place", True) is not True):
             raise ValueError("invalid request")
-        emit_resolve(shared_city(request["handle"], sys.modules[__name__], enabled=True), 1024)
+        asked = {"places": True} if "place" in request else {}
+        emit_resolve(shared_city(request["handle"], sys.modules[__name__], enabled=True, **asked), 1024)
     except Exception:
         # Paths, Contacts names and AX strings must never escape an error.
         emit_resolve({"ok": False, "error": "Shared city unavailable"}, 1024)

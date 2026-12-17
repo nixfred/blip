@@ -80,6 +80,37 @@ cooldown, Blip uses the current passive snapshot with the usual identity and
 Disable the feature with `shared_city=off`. Changes take effect on the next
 lookup (within a minute while a conversation is open).
 
+## Named places (`shared_place=on`)
+
+Find My writes a town as `City, ST` and anything else as it finds it: a named
+place in a town (`Harbor Hall, Exampleville`), a label such as `Home`, a street.
+By default Blip shows none of those, and the subtitle stays the phone or email.
+With `shared_place=on` beside `shared_city=on`, a place that is no city is shown
+as Find My writes it, with its age like a city. The setting defaults to off, and
+does nothing without `shared_city=on`.
+
+This shows more than a town: a venue, a label, or a street address, to whoever
+can see the screen. That is why it is a setting of its own.
+
+What changes, and what does not:
+
+- The request to the Mac says that a place is wanted, and only then does the
+  Mac answer one. With the setting off the Mac is never asked, and a place that
+  arrived anyway would be dropped: only a city crosses the bridge.
+- The same person is matched in the same way, the same distance and age checks
+  apply, and a place older than 24 hours is hidden.
+- The place is kept only when it is plain text: letters, digits, spaces and the
+  few marks a name or an address has (`. , ' & / ( ) # -`), at most 80
+  characters. Anything else, and words that only say there is no place
+  ("Address unavailable"), show nothing, as before.
+- An old place is shown with its age. It never brings Find My forward: only a
+  stale city does that.
+- It lives in memory like a city. Nothing is written to disk on either machine.
+
+The Mac needs the `contacts` tool and `findmy_city.py` from this version
+(`blip-setup`). An older Mac tool refuses a request that asks for a place; Blip
+then asks it the old way, once, so a city still shows.
+
 ## Verification
 
 `bun test city.test.ts` exercises identity, malformed input, transport errors,
@@ -91,7 +122,8 @@ fake helper with Quickshell, checking conversation changes and stale replies.
 contacts, including a shared city. No real conversation is used.
 
 `python3 scripts/test-city-view.py` exercises the full shipping conversation
-header offscreen with synthetic panel, app, and unavailable-location cases.
+header offscreen with synthetic panel, app, unavailable-location and
+named-place cases.
 
 For a running instance, `qs -p /usr/share/omarchy/shell ipc call nixfred.blip citystatus`
 returns safe per-surface flags and a bounded lookup reason. It includes no chat

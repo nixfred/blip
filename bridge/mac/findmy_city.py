@@ -27,6 +27,7 @@ import unicodedata
 
 MAX_ROWS = 512
 MAX_DESCRIPTION = 512
+MAX_PLACE = 80
 MAX_CONTACTS = 20000
 MAX_NODES = 4096
 MAX_DEPTH = 24
@@ -109,6 +110,20 @@ def age_seconds(age: str) -> int | None:
     return int(match[1]) * unit + (1 if unit == 1 else unit - 1)
 
 
+def _lifetime(age: str, now: datetime) -> dict | None:
+    """When a row with this age was observed and how long its snapshot may be shown."""
+    seconds = age_seconds(age)
+    if seconds is None or seconds >= MAX_LOCATION_AGE_SECONDS:
+        return None
+    observed = now - timedelta(seconds=seconds)
+    # The observation keeps its real age. A five-minute snapshot lease makes
+    # the next lookup verify sharing again without claiming a new observation.
+    expires = min(now + timedelta(seconds=MAX_AGE_SECONDS),
+                  observed + timedelta(seconds=MAX_LOCATION_AGE_SECONDS))
+    stamp = lambda value: value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return {"observedAt": stamp(observed), "expiresAt": stamp(expires)}
+
+
 def parse_row(description: object, now: datetime) -> dict | None:
     """Only the verified English city/state list format, with a known age.
 
@@ -135,16 +150,40 @@ def parse_row(description: object, now: datetime) -> dict | None:
                                 "lane", "boulevard", "drive", "apartment", "suite"}
                         for word in words):
         return None
-    seconds = age_seconds(parts[3])
-    if seconds is None or seconds >= MAX_LOCATION_AGE_SECONDS:
+    times = _lifetime(parts[3], now)
+    return {"city": city, **times} if times else None
+
+
+_NOT_A_PLACE = re.compile(r"\b(?:unavailable|no location|not found)\b")
+
+
+def parse_place(description: object, now: datetime) -> dict | None:
+    """The place of a row whose place is not a city, for a reader who asked for places.
+
+    Find My writes a town as "City, ST" and everything else as it finds it: a
+    named place in a town, a label such as Home, a street. parse_row gives none
+    of those, on purpose. This is the same row with the same checks (an identity,
+    a distance, an age that is known and under a day), giving the place as it is
+    written, and only when it is plain: letters, digits, spaces and the few marks
+    a name or an address has, at most MAX_PLACE characters. Words that stand in
+    the place's position to say there is none ("Address unavailable") are no
+    place. Nothing here is offered unless shared_place=on asked for it.
+    """
+    if not row_identity(description):
         return None
-    observed = now - timedelta(seconds=seconds)
-    # The observation keeps its real age. A five-minute snapshot lease makes
-    # the next lookup verify sharing again without claiming a new observation.
-    expires = min(now + timedelta(seconds=MAX_AGE_SECONDS),
-                  observed + timedelta(seconds=MAX_LOCATION_AGE_SECONDS))
-    stamp = lambda value: value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    return {"city": city, "observedAt": stamp(observed), "expiresAt": stamp(expires)}
+    parts = [part.strip() for part in description.split("·")]
+    if len(parts) != 4 or not _DISTANCE.fullmatch(parts[1]):
+        return None
+    place = " ".join(unicodedata.normalize("NFC", parts[2]).split())
+    if not 2 <= len(place) <= MAX_PLACE or not any(c.isalpha() for c in place):
+        return None
+    if not all(c.isalnum() or unicodedata.category(c).startswith("M") or c in " .,'’ʼ&/()#-"
+               for c in place):
+        return None
+    if _NOT_A_PLACE.search(place.casefold()):
+        return None
+    times = _lifetime(parts[3], now)
+    return {"city": None, "place": place, **times} if times else None
 
 
 def region_parser():
@@ -659,13 +698,13 @@ def _findmy_running() -> bool:
 
 def shared_city(handle: object, contacts, *, enabled: bool, row_reader=read_rows,
                 card_loader=load_cards, refresher=foreground_rows, now=None,
-                phone_parser=region_parser) -> dict:
+                phone_parser=region_parser, places: bool = False) -> dict:
     """NixNet 2026-11-16: quit Find My afterwards if this call launched it."""
     was_running = _findmy_running() if enabled else True
     try:
         return _shared_city_impl(handle, contacts, enabled=enabled, row_reader=row_reader,
                                  card_loader=card_loader, refresher=refresher, now=now,
-                                 phone_parser=phone_parser)
+                                 phone_parser=phone_parser, places=places)
     finally:
         if not was_running:
             pid = _findmy_pid()
@@ -678,7 +717,7 @@ def shared_city(handle: object, contacts, *, enabled: bool, row_reader=read_rows
 
 def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=read_rows,
                       card_loader=load_cards, refresher=foreground_rows, now=None,
-                      phone_parser=region_parser) -> dict:
+                      phone_parser=region_parser, places: bool = False) -> dict:
     canonical = normalize_handle(handle)
     result = {"ok": True, "handle": canonical, "city": None,
               "reason": "source-unavailable" if enabled else "disabled"}
@@ -710,8 +749,15 @@ def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=rea
             result.update(city)
             result["reason"] = "available"
         else:
-            result["reason"] = unavailable_reason(matching_row(canonical, rows, cards, parse_phone),
-                                                  now or datetime.now(timezone.utc))
+            moment = now or datetime.now(timezone.utc)
+            target = matching_row(canonical, rows, cards, parse_phone)
+            # A place that is no city leaves the Mac only for a reader who asked for places.
+            place = parse_place(target, moment) if places is True else None
+            if place:
+                result.update(place)
+                result["reason"] = "available"
+            else:
+                result["reason"] = unavailable_reason(target, moment)
     except Exception:
         # Never return an exception containing a path, contact or AX payload.
         pass
