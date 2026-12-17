@@ -559,8 +559,103 @@ console.log('PASS');
         runner = mock.Mock(side_effect=[SimpleNamespace(returncode=1, stdout=b""),
                                        SimpleNamespace(returncode=0),
                                        SimpleNamespace(returncode=0, stdout=b"123\n")])
-        self.assertEqual(city.read_rows(enabled=True, reader_factory=lambda: reader, runner=runner), [row()])
+        self.assertEqual(city.read_rows(enabled=True, reader_factory=lambda: reader, runner=runner,
+                                        sleeper=lambda seconds: None, locked=lambda: False), [row()])
         self.assertEqual(runner.call_args_list[1].args[0], ["/usr/bin/open", "-g", "-a", "FindMy"])
+
+    def _launch(self, snapshots, locked=False):
+        """read_rows with Find My not running: each look at the list takes the next of `snapshots`
+        (the last one again after that), and the clock moves only when the reader sleeps."""
+        looks, slept, now = [], [], [0.0]
+
+        def snapshot(pid):
+            looks.append(pid)
+            value = snapshots[min(len(looks), len(snapshots)) - 1]
+            if value is None:
+                raise city.Unavailable()
+            return value
+
+        def factory():
+            return SimpleNamespace(ax=SimpleNamespace(AXIsProcessTrusted=lambda: True), snapshot=snapshot)
+
+        def sleeper(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+
+        def runner(command, **kwargs):
+            commands.append(command[0])
+            if command[0] == "/usr/bin/pgrep":
+                return SimpleNamespace(returncode=0 if "/usr/bin/open" in commands else 1,
+                                       stdout=b"123\n" if "/usr/bin/open" in commands else b"")
+            return SimpleNamespace(returncode=0, stdout=b"")
+
+        commands = []
+        try:
+            rows = city.read_rows(enabled=True, reader_factory=factory, runner=runner, sleeper=sleeper,
+                                  clock=lambda: now[0], locked=lambda: locked)
+        except city.Unavailable:
+            rows = "unavailable"
+        return rows, looks, slept, commands
+
+    def test_a_find_my_it_started_is_given_time_to_load(self):
+        # Measured: no list at once, then every row without a location, then the locations a row at a time.
+        loading = ["Ada Example · No location found", "Grace Example · No location found"]
+        partly = [row(), "Grace Example · No location found"]
+        loaded = [row(), row("Grace Example")]
+        rows, looks, slept, commands = self._launch([None, None, loading, partly, loaded])
+        self.assertEqual(rows, loaded)
+        self.assertEqual(looks, [123] * 5)
+        self.assertEqual(slept, [city.LAUNCH_POLL_SECONDS] * 3 + [city.LAUNCH_SETTLE_SECONDS])
+        self.assertEqual(commands, ["/usr/bin/pgrep", "/usr/bin/open", "/usr/bin/pgrep"])
+
+    def test_a_list_that_goes_away_after_loading_leaves_what_was_read(self):
+        rows, _looks, slept, _commands = self._launch([[row()], None])
+        self.assertEqual(rows, [row()])
+        self.assertEqual(slept, [city.LAUNCH_SETTLE_SECONDS])
+
+    def test_a_find_my_that_never_shows_its_list_is_unavailable_at_the_deadline(self):
+        rows, looks, slept, _commands = self._launch([None])
+        self.assertEqual(rows, "unavailable")
+        self.assertEqual(set(slept), {city.LAUNCH_POLL_SECONDS})
+        self.assertGreaterEqual(sum(slept), city.LAUNCH_WAIT_SECONDS)
+        self.assertLess(sum(slept), city.LAUNCH_WAIT_SECONDS + 2 * city.LAUNCH_POLL_SECONDS)
+        self.assertEqual(len(looks), len(slept) + 1)
+
+    def test_a_list_with_no_location_at_the_deadline_is_the_answer_as_it_stands(self):
+        nobody = ["Ada Example · No location found"]
+        rows, _looks, slept, _commands = self._launch([nobody])
+        self.assertEqual(rows, nobody)
+        self.assertNotIn(city.LAUNCH_SETTLE_SECONDS, slept)
+        self.assertEqual(city.unavailable_reason(nobody[0], NOW), "location-unavailable")
+
+    def test_find_my_is_not_started_behind_a_locked_screen(self):
+        rows, looks, slept, commands = self._launch([[row()]], locked=True)
+        self.assertEqual((rows, looks, slept), ([], [], []))
+        self.assertEqual(commands, ["/usr/bin/pgrep"])
+
+    def test_a_running_find_my_is_read_once_and_the_lock_is_not_asked(self):
+        reader = FakeAX()
+        runner = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=b"123\n"))
+        sleeper, locked = mock.Mock(), mock.Mock()
+        self.assertEqual(city.read_rows(enabled=True, reader_factory=lambda: reader, runner=runner,
+                                        sleeper=sleeper, locked=locked), [row()])
+        sleeper.assert_not_called()
+        locked.assert_not_called()
+
+    def test_the_lock_is_read_from_the_console_session_and_unknown_is_not_locked(self):
+        def answer(users, returncode=0):
+            return lambda command, **kwargs: SimpleNamespace(
+                returncode=returncode, stdout=city.plistlib.dumps({"IOConsoleUsers": users}))
+        self.assertTrue(city.screen_locked(answer([{"CGSSessionScreenIsLocked": True}])))
+        self.assertTrue(city.screen_locked(answer([{"kCGSSessionOnConsoleKey": True}, {"CGSSessionScreenIsLocked": True}])))
+        self.assertFalse(city.screen_locked(answer([{"kCGSSessionOnConsoleKey": True}])))
+        self.assertFalse(city.screen_locked(answer([])))
+        self.assertFalse(city.screen_locked(answer([{"CGSSessionScreenIsLocked": True}], returncode=1)))
+        self.assertFalse(city.screen_locked(lambda command, **kwargs: SimpleNamespace(returncode=0, stdout=b"junk")))
+        self.assertFalse(city.screen_locked(mock.Mock(side_effect=OSError())))
+        command = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout=b""))
+        city.screen_locked(command)
+        self.assertEqual(command.call_args.args[0], ["/usr/sbin/ioreg", "-n", "Root", "-d1", "-a"])
 
     def test_no_private_error_or_identity_fields_cross_boundary(self):
         output = city.shared_city(HANDLE, None, enabled=True, row_reader=lambda **kw: [row()],
