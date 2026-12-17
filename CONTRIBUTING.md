@@ -7,8 +7,8 @@ break and expensive to rediscover.
 ## Ground rules
 
 - **Pull requests are the front door.** Fork, branch, PR against `main`. CI
-  runs `bun test`, byte-compiles the Mac tools, and shellchecks the shims;
-  it must be green.
+  runs Bun and Python tests, parses every shipped QML file, exercises the
+  interface under QtTest and checks the shell scripts. It must be green.
 - **Your first PR's checks wait for a maintainer.** This repo requires approval
   before workflows run on a fork PR from a first-time contributor, so your run
   sits at *action required* with zero jobs until someone clicks Approve. If
@@ -30,17 +30,45 @@ break and expensive to rediscover.
   different design — open an issue first.
 - **No hostnames or personal paths in code.** The Mac host comes from
   `~/.config/blip/bridge.conf`; `$HOME` comes from the environment.
-- **Message text stays off argv.** Bodies travel on stdin (`--text-stdin`,
-  `--text-stdin-bytes`). Keep it that way on both machines.
+- **Message text stays off argv.** Text and native replies use
+  `--text-stdin --text-stdin-bytes N`. The file helper accepts a caption
+  only through `--caption-stdin`. Use UTF-8 byte counts on the wire.
+  Notification arguments and saved history must contain no previews or codes.
 
-## Running it
+## Testing without a Mac
+
+Start with Bun, Python 3, jq and the media tools. Install `jpegtran` to run
+the orientation check. The [CI workflow](.github/workflows/ci.yml) lists
+the Qt 6 dependencies. Set `QMLTESTRUNNER` if the executable is outside PATH.
+
+```bash
+set -e
+bun test
+for suite in test_otp_desktop.py bridge/{mac,linux}/*test*.py; do
+  python3 "$suite"
+done
+for suite in scripts/test-*-ui.py scripts/test-audio-loader.py; do
+  if [[ "$suite" == scripts/test-city-ui.py ]]; then continue; fi
+  python3 "$suite"
+done
+for file in *.qml; do qmlformat "$file" >/dev/null; done
+```
+
+For the city component, run `python3 scripts/test-city-ui.py` with Quickshell.
+The full conversation test also needs the Omarchy shell modules. Run
+`python3 scripts/test-city-view.py` with the installed modules, or set
+`BLIP_TEST_SHELL` to the `shell` directory of a trusted local Omarchy
+checkout. Both tests use a fake bridge. Use synthetic data for screenshots.
+
+## Updating a local installation
+
+Re-run the setup wizard for bridge changes. A plugin copy alone leaves
+the shims, persistent channel and Mac helpers at their previous versions.
 
 ```sh
-bun test                                   # unit tests, ~70 ms
-bun collector.ts --deep | jq .unread       # live poll through your bridge
-bun thread.ts <chat-id> 40 | jq .bubbles   # one conversation
 cp -r *.qml *.ts *.mjs otp-desktop.py manifest.json icons ~/.config/omarchy/plugins/nixfred.blip/
 omarchy-restart-shell                      # QML changes need a restart, not a hot-reload (see CLAUDE.md)
+qs -p /usr/share/omarchy/shell ipc call nixfred.blip status
 ```
 
 UI changes: screenshot them (`grim`) and look. Every layout bug so far was

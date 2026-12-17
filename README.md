@@ -15,7 +15,7 @@
   <img alt="Omarchy" src="https://img.shields.io/badge/Omarchy-plugin-5fd7ff?style=flat-square">
   <img alt="QuickShell" src="https://img.shields.io/badge/QuickShell-QML-0a84ff?style=flat-square">
   <img alt="bun" src="https://img.shields.io/badge/bun-TypeScript-f9f1e1?style=flat-square">
-  <img alt="tests" src="https://img.shields.io/badge/tests-1212%20passing-2ea043?style=flat-square">
+  <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
@@ -83,12 +83,11 @@ people who showed up with pull requests. What is in it now:
   and short-code senders (banks, utilities, 2FA) open like any other thread.
 - **Search** conversations by name, then messages; **new conversation** with one
   or more contacts; **reply from a toast**; failed-delivery flags.
-- **One source.** The Mac-side tools ship in this repo; `blip-setup` installs
-  everything including a dedicated ssh key the Mac confines to the six
-  bridge tools.
+- **One source.** The Mac tools ship in this repo. `blip-setup` installs
+  them and a dedicated SSH key that can run only the allowed bridge tools.
 - **Audited.** A full security + privacy audit, every finding fixed or
   documented — [docs/SECURITY.md](docs/SECURITY.md), [docs/PRIVACY.md](docs/PRIVACY.md).
-  Message text never touches argv or disk on either machine.
+  Blip keeps message bodies in memory on Linux and sends them over stdin.
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
 
@@ -211,16 +210,17 @@ Linux side. If the Mac is asleep, the widget dims and says so.
 
 ## Privacy
 
-No server, no telemetry, no accounts. **Everything between the two machines
-travels inside ssh** — message text, attachment bytes, the push ping — on a
-dedicated key the Mac confines to Blip's bridge tools — and, over Tailscale,
-to this machine's address; nothing is ever sent in the clear. The full
-inventory of what touches disk on both machines is in
-[docs/PRIVACY.md](docs/PRIVACY.md) — short
-version: message text never lands on disk; only attachments in conversations
-you open are cached (inline images ≤ 5 MB and link previews fetch when the
-thread does). The threat model and the findings of the 2026-08-31 security audit
-are in [docs/SECURITY.md](docs/SECURITY.md).
+Blip requires no separate account and collects no telemetry. **Messages,
+attachments and update signals travel over SSH** between Linux and your Mac.
+Messages keeps the conversation history on the Mac. The Linux app shows
+previews in memory. Its desktop notifications identify the sender and say
+**New message** so the preview stays out of process arguments and notification
+history.
+
+Linux caches metadata, avatars, attachments and link previews. Fetching a
+preview can contact the linked site. Set `link_previews=off` to disable that
+lookup. See the [storage inventory](docs/PRIVACY.md) and
+[security notes](docs/SECURITY.md).
 
 ## How it works
 
@@ -356,13 +356,14 @@ and names `ffmpeg` and `mpv` as optional: voice messages need them)
 It writes `~/.config/blip/bridge.conf`, adds an ssh ControlMaster block
 (polling costs ~50 ms instead of a handshake), installs the bridge shim as
 `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`,
+`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
 `~/bin/contacts`, `~/bin/contact-save` (set `bin_dir=~/.local/bin`
 in `bridge.conf`, or `BLIP_BIN_DIR`, before running it to install them
 somewhere else — Blip reads the same key to find them), copies the Mac tools to
 `~/.blip/bin` on the Mac and runs `install.sh` there, generates a
 **dedicated ssh key** (`~/.ssh/blip_ed25519`) that the Mac confines to the
-bridge tools and nothing else, then smoke-tests the bridge without printing
-any message content. Over Tailscale the key is also pinned to this machine's
+bridge tools and nothing else, then verifies a metadata-only `imsg read-state`
+response. The check never requests a message. Over Tailscale the key is also pinned to this machine's
 addresses (`from=`), so a copy of the key file is useless from anywhere else;
 over a LAN, where an address can change, it is not pinned —
 [docs/SECURITY.md](docs/SECURITY.md) shows the one-line manual pin. Re-run
@@ -897,7 +898,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
 | list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
-| list | `n` · *＋ new* link | start a conversation with anyone — search contacts by name, or type a number/email directly |
+| list | `n` · `+` button | Start a conversation by searching contacts or entering a number or email address. |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
 | thread | `:name:` | emoji as Slack types them: `:tada:` becomes 🎉 on the closing colon. The colon alone opens the emoji popup above the draft, the ones you use first, and each letter narrows it: arrows move, `Tab` or `Enter` inserts the selected one, `Esc` leaves the text as typed. The same emoji lead the tapback picker ([details](docs/emoji-picker.md)) |
@@ -1059,9 +1060,10 @@ up too. With `push_read=off` it follows Blip's count alone. When Blip cannot
 ask (no snapshot, or `hide_spam` / `hide_unknown` keep senders out of it) the
 link stays. Its line keeps its place either way, so nothing moves when it goes.
 
-Mark-all is attempted once. If it fails or is interrupted, its click timestamp
-is retained and the next complete read-state snapshot turns it into bounded
-per-conversation retries. Messages newer than the click remain unread. Service
+Mark-all records when you clicked. If an attempt fails, Blip waits for a
+complete snapshot. In `thread` mode it retries individual conversations up to
+that time. In `all` mode it retries the bulk action only if there are no newer
+unreads. A snapshot taken during an action cannot confirm a later gesture. Service
 conversations whose identifiers cannot be opened individually keep a local
 read marker; they require a later successful mark-all in Messages to sync.
 A locked Mac refuses UI read actions promptly; unlocking is still required
@@ -1079,12 +1081,17 @@ nixfred.blip status` reports the live value as `read_push=`. Every push records
 its outcome in `~/.local/state/blip/push-read.log` (no message content), so
 "did that reach the Mac?" has an answer.
 
-**Groups send by GUID.** Message rows carry a group as a bare
-`chat_identifier` (32 hex, or `chat<digits>`); AppleScript's `chat id` wants
-the full `any;+;<id>`. A group's `handle` field is whichever member spoke last
-— send to *that* and you DM one person while the panel shows the group.
-`imsg groups` supplies the real GUID; a group whose GUID isn't cached yet is
-read-only rather than guessed.
+**Groups send by GUID.** A group's `handle` is the last person who spoke.
+Blip uses the full group GUID supplied by `imsg groups` and checks it against
+the conversation or a confirmed alias. Text, retries, files and FaceTime
+links share this check. If a file batch encounters a changed group identifier,
+it stops so you can reopen the conversation and verify the destination.
+
+**When delivery is uncertain**, check Messages on your Mac before you send
+again. A lost connection can happen after Messages accepted a send. Blip
+offers **Try again** only for a definite failure of a plain text message.
+Files and captions get separate acknowledgments. If only one succeeded,
+check the remaining draft before retrying it.
 
 **Start a new group with `+`.** Search for a person, select their address, then
 search again to add more people. Remove a recipient with the × on their chip.
@@ -1140,15 +1147,16 @@ The 273,000-message history stays on the Mac where it lives.
 ## Development
 
 ```sh
-bun test                                     # 1193 tests across 51 files
-bun collector.ts --deep | jq '.unread, (.threads|length)'
-bun thread.ts +15551234567 40 | jq '.bubbles[-1]'
+bun test                                     # isolated home and synthetic bridge tests
+python3 scripts/test-send-service-ui.py       # Qt 6, no desktop required
+python3 scripts/test-receipt-line-ui.py
 scripts/demo/blip-shots                      # regenerate docs/img/*.png
 ```
 
 Logic lives in TypeScript where it can be tested; QML only renders. Every
 layout bug so far was found with `grim` and eyeballs, not by reading code —
-screenshot your changes. See [CLAUDE.md](CLAUDE.md) for the invariants.
+screenshot your changes. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+full checks and [CLAUDE.md](CLAUDE.md) for the invariants.
 
 **Screenshots without anyone's messages.** A messaging client's real screen is
 a private conversation, and blurring is not privacy. `scripts/demo/blip-shots`

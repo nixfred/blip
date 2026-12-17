@@ -6,6 +6,11 @@ reply: the same thing Messages sends, recorded in `chat.db` with
 existing Accessibility and Automation grants. `Quote and reply` is still there, and
 `Ctrl+R` falls back to it on anything a native reply refuses.
 
+Update the Mac bridge alongside the plugin. The reply process now sends
+`--text-stdin-bytes N` with `--text-stdin` so a cut connection cannot turn
+a partial reply into a complete one. An older helper can reject the new
+flag before sending. Run `blip-setup` again to update it.
+
 Everything below was measured on macOS 27.2 in a self-thread (2026-11-07). If you
 are about to investigate replies, read this first: these paths have been walked.
 

@@ -217,10 +217,10 @@ panel (3 lenses × finding, against current main) confirmed 11 closed and
 - [x] `country_code=` in bridge.conf for non-NANP numbers (2.2.0).
 - [ ] `searching` sticks on after a click into the field; link colour inside the
   accent bubble. (`bubbleFocused` sticking after reload was fixed in #181.)
-- [ ] Send-target resolution exists twice (QML text path, TS file path) —
-  unify on TS.
-- [ ] `--read` clears a chat's ledger count but only marks through
-  `--seen`; make them agree.
+- [x] Text, retries, file batches and FaceTime links share
+  `resolveSendTarget` in TypeScript. Group sends require a matching GUID.
+- [x] A read through `--seen` keeps a newer arrival unread. A snapshot
+  taken during a read action cannot erase a later gesture.
 
 ## Futures — requested, not scheduled
 

@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+[Reliability milestone](https://github.com/nixfred/blip/tree/milestone/blip-reliability-2026-12-17)
+
+**Update both sides.** Re-run `blip-setup` from the updated checkout and
+restart the Omarchy shell after installing the plugin. Native replies now
+declare the exact UTF-8 byte count. For direct CLI use, pass bodies with
+`--text-stdin` and file captions with `--caption-stdin` to `send-file.ts`.
+Positional message bodies and captions are rejected.
+
+- Desktop alerts show the sender and **New message**. Previews stay in Blip.
+  The Mac sender removes AppleScript output that can echo the message.
+- Text, retries, attachments and FaceTime links share a recipient check.
+  A group needs its own verified identifier. A batch stops if that changes.
+- Offline Enter keeps the draft. Lost acknowledgments show **Delivery
+  unconfirmed**. Confirmed file parts leave the draft individually. An
+  earlier identical message cannot acknowledge a retry of itself.
+- The Mac checks for a new outgoing attachment in the intended conversation
+  before sending its caption. If the record never appears, the batch stops
+  and a possible upload keeps its staged file.
+- Both New Message buttons use a standard plus sign, support keyboard focus
+  and announce their action to screen readers.
+- A failed refresh can recover even when the next snapshot is identical.
+  Read actions preserve newer arrivals and later gestures across reconnects.
+- Fixed shared-city contact lookups and database cleanup. The Linux
+  bridge rejects malformed, oversized and truncated responses.
+- Setup transfers just the required files, preserves repeated settings,
+  stages key-file changes and checks metadata without reading a message.
+- CI exercises JPEG orientation, checks every shell script individually
+  and parses all shipped QML. The tests use isolated home directories.
+
 ## 3.0.0 - 2026-12-16 - Universal tapbacks & message actions, FaceTime reliability overhaul
 
 - **Tapbacks and message actions on every delivered message (`tapback-actions.ts`, `TapbackActions.mjs`, `message-actions.ts`, `MessageActions.mjs`, `MessageMenu.qml`, `bridge/mac/imsg-react`, `bridge/mac/imsg-reply`, `bridge/mac/imsg-unsend`):**

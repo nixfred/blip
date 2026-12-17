@@ -12,10 +12,10 @@ treating a Mac as the gateway. Read this before touching anything.
               blip-dispatch         forced-command gate for ~/.ssh/blip_ed25519: only the tools in its TOOLS set run.
                                     imsg: sqlite read of chat.db, `--rich` (tapbacks/read_at/reply_to/
                                     attachments/error), `watch`, `attachment`, `chats`; Recently Deleted hidden.
-(Linux side)  bridge/linux/blip-shim installed as ~/bin/{imsg,imsg-send,imsg-read,imsg-react,imsg-unsend,contacts,contact-save} by scripts/blip-setup
+(Linux side)  bridge/linux/blip-shim installed under each command name by scripts/blip-setup
                                     (bin_dir= in bridge.conf moves them; bin-dir.ts parses it);
                                     reads ~/.config/blip/bridge.conf (host=, remote_bin='$HOME/.blip/bin'
-                                    — single-quoted, expands on the MAC). `ssh -n` preflight; exit 69 offline.
+                                    single-quoted, expands on the Mac). No preflight. Exit 69 means offline.
                                     Blip only ever calls the shims via shimPath() (TS) or hostWidget.binDir
                                     (QML) — never a literal ~/bin path. No hostnames in code, ever.
                                     A spawn about ONE conversation (thread, catch-up rows, read push,
@@ -32,9 +32,9 @@ fetch.ts                            attachment id → ~/.cache/blip/att (0700/06
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
                                     ever replaced ("name (2).ext"). Offered only for openableMime types.
+send-state.ts                       shared recipient validation, UTF-8 sizes and retry policy → SendState.mjs
 send-file.ts                        local file + caption → imsg-send --file-stdin --text-stdin-bytes N
-                                    (caption ahead of the bytes; NO message text in argv anywhere). Resolves
-                                    group guid from state; REFUSES unknown groups.
+                                    checks the captured group GUID again against the latest local cache.
 avatar.ts                           handle → ~/.cache/blip/avatars (imsg avatar; JPEG/PNG magic
                                     checked; .none negative marker; 7-day TTL). `--batch`: handles on
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
@@ -65,7 +65,8 @@ what it is handed. Keep it that way.
 ## Invariants — do not break
 
 - **Never send to a handle for a group.** A group thread's `handle` is whichever
-  member spoke last. `isSendable()` tests the *chat* id; groups send
+  member spoke last. `resolveSendTarget()` in `send-state.ts` checks the
+  chat and confirmed aliases for text, retry, file and FaceTime sends. Groups send
   `--chat-id <full guid>` (`any;+;<32hex>`, or `<Service>;+;chat<digits>` on
   Macs that keep one chat row per service — `imsg groups` returns ONE row per
   identifier, the newest, so an empty shell never wins; #8), DMs send `--to <chat>`.
@@ -141,10 +142,19 @@ what it is handed. Keep it that way.
   flashed. Same-chat read refreshes coalesce in the queue.
 - **Sends are optimistic.** `send()` draws the bubble (`pending: true`,
   "Sending…") and clears the field BEFORE imsg-send runs; text sends queue.
-  `pendingSends` (BarWidget memory, never disk) rides every thread reload on
+  `pendingSends` (view memory, plus host-owned replies) rides every thread reload on
   stdin (`--pending-stdin`) and `withPendingSends()` in thread.ts keeps each
   bubble until a real from-me row with the same text lands, resolving one
-  send per row. The read watermark (`--seen`) skips pending bubbles: their ts
+  send per row. `afterGuid` excludes rows already visible at Enter, even if
+  their text matches within the allowed clock skew. `retryOf` keeps the
+  original failed row from resolving its own retry. An outstanding retry
+  owns that row until reconciled. Only an explicit refusal restores a draft.
+  A crash, timeout or connection failure can follow a successful dispatch.
+  Keep the warning, with no retry action, until delivery can be checked.
+  Invalidate `bubblesJson` whenever the displayed model changes. Cache the
+  snapshot only after installing the new list, so an identical snapshot
+  following a failed refresh can redraw a cleared conversation.
+  The read watermark (`--seen`) skips pending bubbles: their ts
   is THIS machine's clock. A failed send retains its bubble with a failure reason in memory. Never go back to "wait 1.5 s, then reload".
 - **A receipt is words on the line under a bubble, never a line of its own** (Jon, 2026-12-09: "Delivered"
   and "Read" popping in shifted the whole conversation). The newest sent message shows `9:42 AM · Delivered`,
@@ -317,11 +327,18 @@ what it is handed. Keep it that way.
   was clicked. `scripts/test-bubble-focus-ui.py` runs these handlers; its
   stand-in bubble carries the shipped pointer handlers, because without them a
   right press never reaches it and every case passes on broken code.
-- **Message text never rides argv, on either machine.** Text: `--text-stdin`.
-  Caption + file: `--text-stdin-bytes N` ahead of the bytes, and BlipView
-  hands send-file.ts the caption via `--caption-stdin`. `--file-bytes N`
-  makes the Mac refuse a short stream. `--keep-dashes` always (imsg-send's
-  dash scrubbing is a claude-on-mac house rule, not Blip's).
+- **Message text never rides argv, on either machine.** Text and replies use
+  `--text-stdin --text-stdin-bytes N`. Count UTF-8 bytes with
+  `SendState.messageBytes`. BlipView hands `send-file.ts` a caption via
+  `--caption-stdin`. The Mac reads that prefix using `--text-stdin-bytes N`
+  and checks the remaining size against `--file-bytes N`. Always pass
+  `--keep-dashes` to imsg-send. Files and captions are separate AppleEvents.
+  Require a receipt for each part, stop a batch on failure and keep any
+  unconfirmed part. A queued part owns the Process through its deferred exit.
+  On the Mac, capture the latest attachment row ID before dispatch. Only
+  a newer outgoing row for the intended chat with a copy or the exact staged
+  path can confirm the file. A missing baseline aborts before dispatch.
+  A missing receipt keeps the stage for the next sweep and holds the caption.
 - **`tcc-check` is not reachable through the confined key** (it drives four
   other apps' Automation prompts); `blip-check` is what the wizard runs.
   **Never cut a consent-triggering probe short.** macOS gives the Automation
@@ -335,9 +352,10 @@ what it is handed. Keep it that way.
   alone), then re-run and click Allow in time.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
-- **Pass `--` before message text** to `notify-send`. Two documented argv
-  exceptions: a toast's preview (the daemon's API) and a link the user CLICKS
-  (`xdg-open` and the browser take it as an argument; nothing else opens one).
+- **Desktop notifications use fixed labels.** `notify-send` exposes arguments
+  and Omarchy can retain displayed notifications. Never use a preview, code
+  or extracted domain in the command. Pass `--` before the sender name.
+  Following a link explicitly hands the chosen URL to the browser.
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
@@ -403,10 +421,13 @@ what it is handed. Keep it that way.
   Known and accepted: an intent queued behind a slow action starts on the next
   poll, not the moment the action ends.
   A failed action survives restarts and retries with backoff (2–60 seconds).
-  `--all` is attempted once; a failure or interruption keeps its click timestamp
-  and becomes per-chat `--through` retries from the next complete snapshot.
-  Later arrivals and explicit gestures are preserved; without a snapshot the
-  bulk intent waits without repeating `--all`. Business/service ids that cannot
+  Ignore snapshots taken while a read worker is outstanding for purposes
+  of confirming gestures. A subsequent snapshot may confirm an opposite
+  gesture only after the earlier worker settles. Mark-all keeps its click
+  timestamp. In thread mode a failed or stale bulk action becomes per-chat
+  `--through` retries. In all mode a retry requires a complete snapshot with
+  no newer unread. Without a snapshot the bulk intent waits before any retry.
+  Business/service ids that cannot
   be opened individually retain the bounded bulk marker until a snapshot
   confirms they are read; the marker never blocks later per-chat gestures.
   Attempts are persisted before touching Messages. A per-chat intent is NEVER
