@@ -292,7 +292,9 @@ class Actions(unittest.TestCase):
         mocks = {}
         for name, result in [('ensure_messages', ''), ('accessibility', ''), ('unread_on_mac', before),
                              ('frontmost', 'Previous'), ('select_chat', ''), ('wake_messages', 'Previous'),
-                             ('click', (False, '')), ('settle', after), ('settle_unread', after), ('restore_front', None)]:
+                             ('click', (False, '')), ('selection_ids', {'+15551234567'}),
+                             ('selected_identifier', '+15551234567'), ('settle', after),
+                             ('settle_unread', after), ('restore_front', None)]:
             mocks[name] = stack.enter_context(patch.object(self.tool, name, return_value=result))
         stack.enter_context(patch.object(sys, 'argv', ['imsg-read', flag, '+15551234567']))
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))

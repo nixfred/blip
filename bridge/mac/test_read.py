@@ -113,6 +113,7 @@ class ReadTests(unittest.TestCase):
         # Messages drops to zero windows for a moment while it opens the chat.
         counts = iter([(0, "0"), (0, "0"), (0, "1")])
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
+             patch.object(read, "selected_identifier", return_value="chat12345"), \
              patch.object(read, "osa", side_effect=lambda _s: next(counts)) as osa:
             self.assertEqual(read.select_chat("chat12345"), "")
         self.assertEqual(osa.call_count, 3)
@@ -140,6 +141,9 @@ class ReadTests(unittest.TestCase):
         cases = ((b"list-any;+;chat12345\n", "chat12345"),          # a row
                  (b"pinned-any;-;+15550100001\n", "+15550100001"),  # a pinned tile
                  (b"list-iMessage;-;pat@example.com\n", "pat@example.com"),
+                 (b"chat12345\n", None),
+                 (b"unknown-any;+;chat12345\n", None),
+                 (b"list-any;+;other;chat12345\n", None),
                  (b"\n", None))
         for stdout, want in cases:
             with self.subTest(stdout=stdout), \
@@ -175,12 +179,22 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(len(self.opens(run)), read.SELECT_OPENS)
         osa.assert_not_called()
 
-    def test_a_selection_that_cannot_be_read_goes_on_as_before(self):
+    def test_an_unknown_selection_is_not_permission_to_click(self):
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
              patch.object(read, "selected_identifier", return_value=None), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
              patch.object(read, "osa", return_value=(0, "1")):
-            self.assertEqual(read.select_chat("chat12345"), "")
+            self.assertEqual(read.select_chat("chat12345"), read.NOT_SELECTED)
         self.assertEqual(len(self.opens(run)), 1)
+
+    def test_rebuilt_window_must_still_have_a_confirmed_selection(self):
+        for looks, result in (([None, "chat12345"], ""), (["chat12345", None], read.NOT_SELECTED)):
+            with self.subTest(looks=looks), \
+                 patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
+                 patch.object(read, "selected_identifier", side_effect=looks), \
+                 patch.object(read, "selection_ids", return_value={"chat12345"}), \
+                 patch.object(read, "osa", return_value=(0, "1")):
+                self.assertEqual(read.select_chat("chat12345"), result)
 
     def test_the_other_handle_of_a_merged_conversation_is_the_selection_too(self):
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
@@ -449,7 +463,7 @@ class ConversationActions(unittest.TestCase):
 
     def run_action(self, flag, probe=WANT, unread=(0,), select_error="", clicks=((True, ""),),
                    front=("Previous app", "Messages"), handle=DM, start=OPPOSITE,
-                   sidebar=(True, ""), refusal=""):
+                   sidebar=(True, ""), refusal="", selections=None):
         """Run main() for one action. Returns (exit code, stdout, stderr, calls).
         `start` is what Hide/Show Alerts' pre-check reads (read.CHECK_FIRST)."""
         item, probe_name, want, _ = self.FLAGS[flag]
@@ -502,6 +516,8 @@ class ConversationActions(unittest.TestCase):
              patch.object(read, "frontmost", side_effect=frontmost), \
              patch.object(read, "osa", return_value=(0, "")), \
              patch.object(read, "select_chat", side_effect=select), \
+             patch.object(read, "selection_ids", return_value={handle.lower()}), \
+             patch.object(read, "selected_identifier", return_value=handle, side_effect=selections), \
              patch.object(read, "click", side_effect=click), \
              patch.object(read, "sidebar_action", side_effect=side), \
              patch.object(read, "unread_on_mac", side_effect=count), \
@@ -515,6 +531,19 @@ class ConversationActions(unittest.TestCase):
             except SystemExit as exc:
                 code = exc.code
         return code, out.getvalue(), err.getvalue(), calls
+
+    def test_sidebar_fallback_never_pins_a_different_selection(self):
+        code, _, err, calls = self.run_action("--pin", handle="chat12345",
+            clicks=[(False, "")] * 3, selections=["chat12345", "chat999"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("nothing was clicked", err)
+        self.assertFalse(any(call.startswith("sidebar:") for call in calls))
+
+    def test_late_unread_restore_does_not_touch_another_conversation(self):
+        code, _, err, calls = self.run_action("--pin", unread=(1, 0), selections=[None])
+        self.assertEqual(code, 0)
+        self.assertIn("unread state", err)
+        self.assertNotIn("click:Mark as Unread", calls)
 
     def test_front_app_is_captured_before_the_conversation_opens(self):
         """`open imessage:` can foreground Messages by itself; capturing after

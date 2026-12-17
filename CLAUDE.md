@@ -802,9 +802,9 @@ what it is handed. Keep it that way.
   link up to `SELECT_OPENS` times, two seconds apart, until that record names the conversation or
   another identifier of the same cluster (`selection_ids`: Messages may name a merged 1:1 by its other
   handle), looks once more after the window is rebuilt, and otherwise returns `NOT_SELECTED` with
-  nothing clicked and no window touched. A record that cannot be read is UNKNOWN, and the tool goes on
-  as it did before the record was read: a Messages that does not write the key must not lose its read
-  pushes, so do not turn unknown into a refusal without measuring that macOS first. The sidebar helper
+  nothing clicked. An unreadable record can recover during the window rebuild. If it is still
+  missing or malformed at the final check, stop. Recheck before retries, sidebar fallback
+  and unread restoration because another conversation may have been selected. The sidebar helper
   still acts on the one row Messages reports `AXSelected`; a stale one is exactly what it pressed.
   A live test of a Mac action therefore uses a conversation that has NOT been opened since Messages
   started, and reads the whole pin and mute lists back, not only the conversation asked for: the

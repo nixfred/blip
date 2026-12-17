@@ -1829,11 +1829,11 @@ describe("pushing read state back to the Mac", () => {
 
   test("mark-unread waits for the Mac and surfaces a failure", () => {
     const ok = () => ({ status: 0, stdout: "marked\n", stderr: "" }) as never;
-    expect(markUnreadOnMac("+15550100011", "/home/u", ok)).toEqual({ ok: true, error: "" });
+    expect(markUnreadOnMac("+15550100011", "$HOME", ok)).toEqual({ ok: true, error: "" });
     const no = () => ({ status: 77, stdout: "", stderr: "imsg-read: Accessibility is not granted.\n" }) as never;
-    expect(markUnreadOnMac("+15550100011", "/home/u", no).ok).toBe(false);
-    expect(markUnreadOnMac("ce5a593a78af408282d61461ade89135", "/home/u", ok)).toEqual({ ok: true, error: "" });
-    expect(markUnreadOnMac("TRAILBANK", "/home/u", ok).error).toContain("cannot be marked unread");
+    expect(markUnreadOnMac("+15550100011", "$HOME", no).ok).toBe(false);
+    expect(markUnreadOnMac("ce5a593a78af408282d61461ade89135", "$HOME", ok)).toEqual({ ok: true, error: "" });
+    expect(markUnreadOnMac("TRAILBANK", "$HOME", ok).error).toContain("cannot be marked unread");
   });
 
   test("conversationAct maps pin/mute onto imsg-read, for a group under its own id", () => {
@@ -1842,20 +1842,20 @@ describe("pushing read state back to the Mac", () => {
       calls.push(args);
       return { status: 0, stdout: "ok\n", stderr: "" } as never;
     };
-    expect(conversationAct("pin", "+15550100011", "/home/u", runner).ok).toBe(true);
+    expect(conversationAct("pin", "+15550100011", "$HOME", runner).ok).toBe(true);
     expect(calls[0]).toEqual(["--pin", "+15550100011"]);
     for (const [act, flag] of [["pin", "--pin"], ["unpin", "--unpin"], ["mute", "--mute"], ["unmute", "--unmute"]]) {
       for (const group of ["ce5a593a78af408282d61461ade89135", "chat900000000000000001"]) {
         calls.length = 0;
-        expect(conversationAct(act!, group, "/home/u", runner)).toEqual({ ok: true, error: "" });
+        expect(conversationAct(act!, group, "$HOME", runner)).toEqual({ ok: true, error: "" });
         expect(calls).toEqual([[flag!, group]]);
       }
     }
     // never a sender the Mac cannot select, and a group is never blocked: Block is a person's
     calls.length = 0;
-    expect(conversationAct("mute", "TRAILBANK", "/home/u", runner).ok).toBe(false);
-    expect(conversationAct("block", "chat900000000000000001", "/home/u", runner).ok).toBe(false);
-    expect(conversationAct("block", "ce5a593a78af408282d61461ade89135", "/home/u", runner).ok).toBe(false);
+    expect(conversationAct("mute", "TRAILBANK", "$HOME", runner).ok).toBe(false);
+    expect(conversationAct("block", "chat900000000000000001", "$HOME", runner).ok).toBe(false);
+    expect(conversationAct("block", "ce5a593a78af408282d61461ade89135", "$HOME", runner).ok).toBe(false);
     expect(calls).toEqual([]);
   });
 });

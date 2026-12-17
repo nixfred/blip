@@ -53,7 +53,7 @@ jobs:
           python3 scripts/test-audio-loader.py
       - name: Searchable reaction picker (synthetic QtTest)
         run: python3 scripts/test-reaction-ui.py
-      - name: The conversation menu draws a row that is not offered as one (synthetic QtTest, the shipping menu)
+      - name: Conversation menu actions and disabled rows (synthetic QtTest)
         run: python3 scripts/test-conversation-menu-ui.py
       - name: The window's list keys (real key handlers, real text field)
         run: python3 scripts/test-window-list-keys-ui.py
