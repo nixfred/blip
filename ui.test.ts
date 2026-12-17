@@ -539,8 +539,10 @@ describe("QML safety invariants", () => {
     // own scroll factor; both scroll bodies use the view's gains, default 1.0.
     expect(panel).toContain("property real wheelMultiplier: (hostWidget && hostWidget.scrollGain > 0) ? hostWidget.scrollGain : 1.0");
     expect(panel).toContain("property real touchpadMultiplier: (hostWidget && hostWidget.touchpadScrollGain > 0) ? hostWidget.touchpadScrollGain : 1.0");
-    const d = "var d = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * root.touchpadMultiplier : wheel.angleDelta.y * root.wheelMultiplier";
-    expect(panel.split(d).length - 1).toBe(2);
+    // Which of the two an event is belongs to wheel-travel.ts (its phase, never
+    // whether it has a pixel distance: from Qt 6.12 a wheel's notch has one too).
+    expect(qmlFunction("wheelTravel")).toContain("return WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)");
+    expect(panel.split("var d = root.wheelTravel(wheel)").length - 1).toBe(2);
     expect(panel).not.toContain("wheel.angleDelta.y * 4.5");
     expect(panel).not.toContain("wheel.pixelDelta.y * 3.0");
   });
@@ -791,9 +793,10 @@ describe("QML safety invariants", () => {
     expect(glide).toContain("easing.type: Easing.OutCubic");
     // any foreign contentY write (keys, jumps, the stick, a touchpad) cancels it
     expect(glide).toContain("if (!glide.writing && Math.abs(glide.flick.contentY - glide.last) > 1) anim.stop()");
-    // pixelDelta (touchpad) never animates, in either list
-    expect(panel).toContain("if (wheel.pixelDelta.y === 0 && root.smoothWheel) threadGlide.by(-d)");
-    expect(panel).toContain("if (wheel.pixelDelta.y === 0 && root.smoothWheel) root.glideConversation(-d)");
+    // a finger on a touchpad never animates, in either list
+    expect(panel).toContain("function fromWheel(wheel) { return WheelTravel.fromWheel(wheel.pixelDelta.y, wheel.phase) }");
+    expect(panel).toContain("if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)");
+    expect(panel).toContain("if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)");
     // the stick follows where the glide is heading
     expect(qmlFunction("glideConversation")).toContain("flick.stick = convGlide.by(dy) >= max - 4");
     // image growth above the viewport carries a running glide along

@@ -23,6 +23,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["stickers.ts", "Stickers.mjs"],
   ["tapback-actions.ts", "TapbackActions.mjs"],
   ["typing-state.ts", "TypingState.mjs"],
+  ["wheel-travel.ts", "WheelTravel.mjs"],
 ];
 
 describe("QML .mjs mirror parity", () => {
