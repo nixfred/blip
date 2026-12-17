@@ -244,6 +244,85 @@ class SavedNumberTests(unittest.TestCase):
         self.assertEqual((direct["city"], asked), ("Boston, MA", []))
 
 
+VENUE = "Harbor Hall, Exampleville"
+
+
+class PlaceTests(unittest.TestCase):
+    """shared_place=on: a place that is no city, as Find My writes it."""
+
+    def lookup(self, rows, places=None, refresher=None, cards=None):
+        asked = {} if places is None else {"places": places}
+        return city.shared_city(HANDLE, None, enabled=True, row_reader=lambda **kw: rows, now=NOW,
+                                card_loader=lambda contacts: cards if cards is not None else [card()],
+                                refresher=refresher or (lambda **kw: self.fail("Find My was brought forward")),
+                                **asked)
+
+    def test_a_place_is_given_as_written_with_a_citys_lifetime(self):
+        for place in (VENUE, "Home", "Pier 39", "Barnes & Noble", "12 Example Road, Exampleville, MA",
+                      "Caf\u00e9 \u00c9toile (East)", "Hall #4", "Old Mill/Annex"):
+            with self.subTest(place=place):
+                self.assertEqual(city.parse_place(row(place=place), NOW), {
+                    "city": None, "place": place, "observedAt": "2026-11-06T12:00:00Z",
+                    "expiresAt": "2026-11-06T12:05:00Z"})
+        self.assertEqual(city.parse_place(row(place=VENUE, age="7 min. ago"), NOW)["observedAt"],
+                         "2026-11-06T11:52:01Z")
+        self.assertEqual(city.parse_place(row(place="Harbor   Hall,\u00a0Exampleville", age="Live"), NOW)["place"], VENUE)
+        # The comma layout of 27.2 keeps the place's own comma.
+        self.assertEqual(city.parse_place(city.legacy_row(comma_row(place=VENUE)), NOW)["place"], VENUE)
+        # Somebody close by has "Nearby" where the distance would be: a place all the same.
+        self.assertEqual(city.parse_place(row(place=VENUE).replace("1 mi", "Nearby"), NOW)["place"], VENUE)
+        self.assertEqual(city.parse_place(city.legacy_row(comma_row(place=VENUE, distance="Nearby")), NOW)["place"], VENUE)
+
+    def test_what_is_not_a_plain_place_is_refused(self):
+        for place in ("Address unavailable", "No location found", "Location Not Found", "", "x", "12345",
+                      "-74.5, 40.6", "<b>Hall</b>", "Hall: other", "Hall; other", 'Hall "x"', "a@b.test",
+                      "Hall\u202e Other", "Hall\u0000", "x" * (city.MAX_PLACE + 1)):
+            with self.subTest(place=place):
+                self.assertIsNone(city.parse_place(row(place=place), NOW))
+        for age in ("Paused", "24 hr. ago", "Yesterday", "5 min ago"):
+            self.assertIsNone(city.parse_place(row(place=VENUE, age=age), NOW))
+        # The row is a People row with a distance, or it is nothing.
+        for value in ("Alex Rivera \u00b7 No location found", f"Alex Rivera \u00b7 near \u00b7 {VENUE} \u00b7 Now",
+                      f" \u00b7 1 mi \u00b7 {VENUE} \u00b7 Now", None, 7):
+            self.assertIsNone(city.parse_place(value, NOW))
+
+    def test_a_place_leaves_the_mac_only_when_asked_for(self):
+        rows = [row(place=VENUE)]
+        for places in (None, False, "yes", 1):
+            with self.subTest(places=places):
+                answer = self.lookup(rows, places)
+                self.assertEqual((answer["city"], answer["reason"]), (None, "unsupported-location"))
+                self.assertNotIn("place", answer)
+                self.assertNotIn("Harbor", json.dumps(answer))
+        answer = self.lookup(rows, True)
+        self.assertEqual(answer, {"ok": True, "handle": HANDLE, "city": None, "place": VENUE, "reason": "available",
+                                  "observedAt": "2026-11-06T12:00:00Z", "expiresAt": "2026-11-06T12:05:00Z"})
+
+    def test_a_city_stays_a_city_and_a_stranger_gets_nothing(self):
+        answer = self.lookup([row()], True)
+        self.assertEqual((answer["city"], answer["reason"]), ("Boston, MA", "available"))
+        self.assertNotIn("place", answer)
+        # Identity is decided exactly as for a city: nobody else's place is answered.
+        for rows, cards in (([row("Taylor Chen", place=VENUE)], None),
+                            ([row(place=VENUE)], [card(phone=OTHER)]),
+                            ([row(place=VENUE), row(place=VENUE)], None)):
+            answer = self.lookup(rows, True, cards=cards)
+            self.assertEqual((answer["city"], answer["reason"]), (None, "no-match"))
+            self.assertNotIn("place", answer)
+
+    def test_a_refused_place_keeps_its_reason(self):
+        for place, age, reason in (("Address unavailable", "Now", "unsupported-location"),
+                                   (VENUE, "Paused", "unsupported-location"),
+                                   (VENUE, "25 hr. ago", "unsupported-location")):
+            answer = self.lookup([row(place=place, age=age)], True)
+            self.assertEqual((answer["reason"], "place" in answer), (reason, False))
+
+    def test_an_old_place_is_shown_with_its_age_and_never_brings_find_my_forward(self):
+        self.assertFalse(city.needs_refresh(row(place=VENUE, age="7 min. ago"), NOW))
+        answer = self.lookup([row(place=VENUE, age="7 min. ago")], True)   # the refresher fails the test if called
+        self.assertEqual((answer["place"], answer["observedAt"]), (VENUE, "2026-11-06T11:52:01Z"))
+
+
 def node(role="AXGroup", ident="", desc="", children=(), selected=False):
     return {"AXRole": role, "AXIdentifier": ident, "AXDescription": desc,
             "children": list(children), "selected": selected}
@@ -736,7 +815,10 @@ console.log('PASS');
         with mock.patch.dict(sys.modules, {loader.name: contacts}):
             loader.exec_module(contacts)
             for payload in (b"{invalid", b"[]", b"x" * 1025,
-                            b'{"handle":"group-id"}', b'{"handle":"+15550100001","extra":true}'):
+                            b'{"handle":"group-id"}', b'{"handle":"+15550100001","extra":true}',
+                            b'{"place":true}', b'{"handle":"+15550100001","place":false}',
+                            b'{"handle":"+15550100001","place":"yes"}', b'{"handle":"+15550100001","place":1}',
+                            b'{"handle":"+15550100001","place":true,"extra":true}'):
                 output = io.StringIO()
                 with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(payload))), redirect_stdout(output):
                     with self.assertRaises(SystemExit):
@@ -749,6 +831,14 @@ console.log('PASS');
                 contacts.cmd_shared_city(None)
             self.assertEqual(json.loads(output.getvalue()), response)
             shared.assert_called_once_with(HANDLE, contacts, enabled=True)
+            # "place": true, and only that, asks for a place that is no city.
+            output = io.StringIO()
+            asked = json.dumps({"handle": HANDLE, "place": True}).encode()
+            with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(asked))), \
+                    mock.patch.object(city, "shared_city", return_value=response) as shared, redirect_stdout(output):
+                contacts.cmd_shared_city(None)
+            self.assertEqual(json.loads(output.getvalue()), response)
+            shared.assert_called_once_with(HANDLE, contacts, enabled=True, places=True)
 
 
 

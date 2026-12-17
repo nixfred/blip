@@ -128,7 +128,9 @@ to open that conversation with the draft focused.
 
 **Shared city.** If someone already shares their location with you through
 Find My, `shared_city=on` can show their city beneath their name. Older
-observations include their age. [See the Mac requirements](docs/SHARED-CITY.md).
+observations include their age. `shared_place=on` also shows a named place, a
+label or a street as Find My writes it.
+[See the Mac requirements](docs/SHARED-CITY.md).
 
 ## How it works
 

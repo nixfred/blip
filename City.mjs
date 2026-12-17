@@ -27,21 +27,35 @@ function cityIdentity(value) {
   const digits = value.replace(/[^0-9]/g, "");
   return /^[1-9][0-9]{6,14}$/.test(digits) ? "phone:" + digits : "";
 }
-function parseSharedCity(conf) {
+function confSwitch(conf, key) {
   let enabled = false;
   for (const raw of String(conf || "").split(`
 `)) {
     const line = raw.split("#", 1)[0];
-    const match = /^\s*shared_city\s*=\s*(.*?)\s*$/.exec(line);
-    if (!match)
+    const match = /^\s*([a-z_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!match || match[1] !== key)
       continue;
-    const value = match[1].replace(/^(['"])(.*)\1$/, "$2").toLowerCase();
+    const value = match[2].replace(/^(['"])(.*)\1$/, "$2").toLowerCase();
     enabled = /^(on|yes|true|1)$/.test(value);
   }
   return enabled;
 }
+function parseSharedCity(conf) {
+  return confSwitch(conf, "shared_city");
+}
+function parseSharedPlace(conf) {
+  return confSwitch(conf, "shared_place");
+}
 function plainCity(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 120 && value === value.trim() && !/[\x00-\x1f\x21-\x26\x28-\x2b\x2f-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value) && /[^ .,'’ʼ\-]/.test(value);
+}
+function plainPlace(value) {
+  return typeof value === "string" && value.length >= 2 && value.length <= 80 && value === value.trim() && !/[\x00-\x1f\x21\x22\x24\x25\x2a\x2b\x3a-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value) && /[^ .,'’ʼ\-0-9&\/()#]/.test(value);
+}
+function shownText(data) {
+  if (plainCity(data.city))
+    return data.city;
+  return (data.city === null || data.city === undefined) && plainPlace(data.place) ? data.place : "";
 }
 function utcMillis(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value))
@@ -54,12 +68,13 @@ function visibleCity(record, chat, now = Date.now()) {
     return "";
   const data = record;
   const identity = cityIdentity(chat);
-  if (!identity || data.ok !== true || cityIdentity(data.chat) !== identity || !plainCity(data.city))
+  const text = shownText(data);
+  if (!identity || data.ok !== true || cityIdentity(data.chat) !== identity || !text)
     return "";
   const observed = utcMillis(data.observedAt), expires = utcMillis(data.expiresAt);
   if (!Number.isFinite(observed) || !Number.isFinite(expires) || observed > now + CITY_CLOCK_SKEW_MS || now - observed >= CITY_MAX_LOCATION_AGE_MS || expires <= now || expires <= observed || expires > now + CITY_TTL_MS + CITY_CLOCK_SKEW_MS || expires > observed + CITY_MAX_LOCATION_AGE_MS)
     return "";
-  return data.city;
+  return text;
 }
 function citySubtitle(record, chat, now = Date.now()) {
   const city = visibleCity(record, chat, now);
@@ -83,7 +98,7 @@ function cityDiagnostics(record, chat, now = Date.now()) {
       reason = "available";
     else if (!data.ok)
       reason = cityReason(data.reason) || "bridge-failed";
-    else if (!data.city)
+    else if (!data.city && !data.place)
       reason = cityReason(data.reason) || "location-unavailable";
     else if (utcMillis(data.expiresAt) <= now)
       reason = "expired";
@@ -95,23 +110,25 @@ function cityDiagnostics(record, chat, now = Date.now()) {
     hasRecord: !!data,
     responseOk: data?.ok === true,
     hasCity: typeof data?.city === "string" && data.city.length > 0,
+    hasPlace: typeof data?.place === "string" && data.place.length > 0,
     visible,
     reason
   };
 }
 function cityStateLabel(record, chat, now = Date.now()) {
   const status = cityDiagnostics(record, chat, now);
-  return status.eligible && status.responseOk && !status.hasCity && status.reason === "location-unavailable" ? "Location unavailable" : "";
+  return status.eligible && status.responseOk && !status.hasCity && !status.hasPlace && status.reason === "location-unavailable" ? "Location unavailable" : "";
 }
 export {
-  CITY_CLOCK_SKEW_MS,
-  CITY_MAX_LOCATION_AGE_MS,
-  CITY_TTL_MS,
-  cityDiagnostics,
-  cityIdentity,
-  cityReason,
-  cityStateLabel,
-  citySubtitle,
+  visibleCity,
+  parseSharedPlace,
   parseSharedCity,
-  visibleCity
+  citySubtitle,
+  cityStateLabel,
+  cityReason,
+  cityIdentity,
+  cityDiagnostics,
+  CITY_TTL_MS,
+  CITY_MAX_LOCATION_AGE_MS,
+  CITY_CLOCK_SKEW_MS
 };

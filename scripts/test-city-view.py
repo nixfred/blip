@@ -19,11 +19,14 @@ CONTACTS = '''#!/usr/bin/env bun
 if (process.argv.slice(2).join(" ") !== "--json shared-city") process.exit(64);
 const request = JSON.parse(await Bun.stdin.text());
 const unavailable = process.env.BLIP_CITY_VIEW_UNAVAILABLE === "1";
-const city = !unavailable && request.handle === "+15550100011" ? "Portland, OR" : null;
+// A named place, which the Mac answers only to a request that asks for places.
+const named = process.env.BLIP_CITY_VIEW_PLACE === "1" && request.handle === "+15550100011";
+const place = named && request.place === true ? "Harbor Hall, Exampleville" : null;
+const city = !named && !unavailable && request.handle === "+15550100011" ? "Portland, OR" : null;
 const age = Number(process.env.BLIP_CITY_VIEW_AGE_MINUTES || 0);
-console.log(JSON.stringify({ok:true,handle:request.handle,city,
-  reason:city ? "available" : "location-unavailable",
-  ...(city ? {observedAt:new Date(Date.now()-age*60000).toISOString(),
+console.log(JSON.stringify({ok:true,handle:request.handle,city,...(place ? {place} : {}),
+  reason:city || place ? "available" : named ? "unsupported-location" : "location-unavailable",
+  ...(city || place ? {observedAt:new Date(Date.now()-age*60000).toISOString(),
     expiresAt:new Date(Date.now()+300000).toISOString()} : {})}));
 '''
 
@@ -102,15 +105,17 @@ ShellRoot {
     onTriggered: {
       var status = view.cityStatus()
       var unavailable = Quickshell.env("BLIP_CITY_VIEW_UNAVAILABLE") === "1"
+      var place = Quickshell.env("BLIP_CITY_VIEW_PLACE") === "1"
       if (unavailable ? !status.headerShowsLocationState : !status.headerUsesCity) return
       if (!status.surfaceOpen || !status.inThread || status.group
           || !status.lookup.active || !status.lookup.ready
           || status.lookup.policy.reason !== (unavailable ? "location-unavailable" : "available")
-          || status.lookup.policy.visible === unavailable || host.readActions !== 0) {
+          || status.lookup.policy.visible === unavailable || host.readActions !== 0
+          || status.lookup.policy.hasPlace !== place || status.lookup.policy.hasCity !== (!place && !unavailable)) {
         test.fail("invalid header state", status)
         return
       }
-      console.log("CITY_VIEW_PASS " + (unavailable ? "unavailable" : view.splitView ? "app" : "panel"))
+      console.log("CITY_VIEW_PASS " + (unavailable ? "unavailable" : place ? "place" : view.splitView ? "app" : "panel"))
       Qt.quit()
     }
   }
@@ -144,8 +149,7 @@ def main():
         for relative in ("bin", ".config/blip", ".cache", ".local/share", ".local/state"):
             (home / relative).mkdir(parents=True, exist_ok=True)
         runtime.mkdir(mode=0o700)
-        (home / ".config/blip/bridge.conf").write_text(
-            "shared_city=on\nlink_previews=off\npush_read=off\n")
+        conf = home / ".config/blip/bridge.conf"
         (home / "bin/contacts").write_text(CONTACTS)
         (home / "bin/imsg").write_text(
             '#!/usr/bin/env bash\nexec bun "$BLIP_CITY_FAKE_IMSG" "$@"\n')
@@ -164,9 +168,13 @@ def main():
         for key in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
                     "BLIP_BRIDGE_CONF", "BLIP_MAC_HOST"):
             env.pop(key, None)
-        for mode, age in (("panel", "0"), ("app", "67"), ("unavailable", "0")):
+        for mode, age in (("panel", "0"), ("app", "67"), ("unavailable", "0"), ("place", "7")):
+            # shared_place=on is what makes the view ask for a named place and show it.
+            conf.write_text("shared_city=on\nlink_previews=off\npush_read=off\n"
+                            + ("shared_place=on\n" if mode == "place" else ""))
             current = dict(env, BLIP_CITY_VIEW_MODE=mode, BLIP_CITY_VIEW_AGE_MINUTES=age,
-                           BLIP_CITY_VIEW_UNAVAILABLE="1" if mode == "unavailable" else "0")
+                           BLIP_CITY_VIEW_UNAVAILABLE="1" if mode == "unavailable" else "0",
+                           BLIP_CITY_VIEW_PLACE="1" if mode == "place" else "0")
             result = subprocess.run(["quickshell", "-n", "-p", str(shell)], env=current,
                                     capture_output=True, text=True, timeout=20)
             output = result.stdout + result.stderr
