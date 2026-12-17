@@ -14,7 +14,7 @@
 #                                    BLIP_BIN_DIR, installs them elsewhere
 #   4. Mac install                   copies bridge/mac to the Mac and runs
 #                                    install.sh there (needs ssh access already)
-#   5. smoke test                    imsg recent 1 through the shim
+#   5. smoke test                    metadata only, through the shim
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -107,18 +107,27 @@ fi
 conf_dir="$HOME/.config/blip"
 conf="$conf_dir/bridge.conf"
 
-# bridge.conf is DATA (audit #7): read the two keys we care about, never source it.
-prev_automation=""; prev_country=""; prev_bin_dir=""
-if [[ -r "$conf" ]]; then
-  # tr has no \xHH hex escapes: `tr -d '"\x27 '` deletes the literal characters
-  # ", \, x, 2, 7 and space, which turned host=chadhs@192.168.110.106 into
-  # chadhs@19.168.110.106 and rewrote the mangled value back into bridge.conf.
-  # \047 is the apostrophe in tr's octal form; the set here is ", ', and space.
-  [[ -z "$host" ]] && host="$(sed -n 's/^host=//p' "$conf" | head -1 | tr -d '"\047 ')"
-  prev_automation="$(sed -n 's/^automation=//p' "$conf" | head -1 | tr -d '"\047 ')"
-  prev_country="$(sed -n 's/^country_code=//p' "$conf" | head -1 | tr -d '"\047 ')"
-  prev_bin_dir="$(sed -n 's/^[[:space:]]*bin_dir[[:space:]]*=//p' "$conf" | head -1 | tr -d '"\047 ')"
-fi
+# Treat the file as data. Match the shim's handling of comments, quotes,
+# whitespace and repeated settings. A rerun must not revive an old value.
+blip_previous_config() {
+  local line k v
+  prev_host=""; prev_automation=""; prev_country=""; prev_bin_dir=""
+  [[ -r "$conf" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"; line="${line//[[:space:]]/}"
+    [[ "$line" == *=* ]] || continue
+    k="${line%%=*}"; v="${line#*=}"
+    v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"
+    case "$k" in
+      host) prev_host="$v" ;;
+      automation) prev_automation="$v" ;;
+      country_code) prev_country="$v" ;;
+      bin_dir) prev_bin_dir="$v" ;;
+    esac
+  done < "$conf"
+}
+blip_previous_config
+host="${host:-$prev_host}"
 # Where the shims go. Same rules as bin-dir.ts, so Blip looks where we install:
 # ~ and $HOME expand here; anything but a plain absolute path means ~/bin.
 bin_dir="${BLIP_BIN_DIR:-${prev_bin_dir:-}}"
@@ -282,13 +291,26 @@ blip_key_from() {
   printf 'from="%s",' "$v"
 }
 
-# 4. Mac install (needs ssh to already work — key-based)
+# Only ship the files the installer uses, all in one transfer. A checkout
+# may also contain private notes, tests, bytecode or staged upstream copies.
+blip_upload_bridge() {
+  local peer="$1" address="${1##*@}" manifest name
+  local -a files=()
+  if [[ "$address" == *:* ]]; then
+    peer="${peer%"$address"}[$address]"
+  fi
+  manifest="$(bash "$here/bridge/mac/install.sh" --list)" || return 1
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+    files+=("$here/bridge/mac/$name")
+  done <<< "$manifest"
+  scp -q -- "${files[@]}" "$peer:~/.blip/src/" </dev/null
+}
+
+# 4. Mac install (needs ssh to already work with key authentication)
 if ssh -n -o ConnectTimeout=6 -o BatchMode=yes -- "$host" true 2>/dev/null; then
-  ssh -n -- "$host" 'mkdir -p ~/.blip/src'
-  # Regular files only: `bridge/mac/*` also matches __pycache__ once anyone has
-  # run the Mac tests, and scp without -r exits 1 on a directory — under set -e
-  # that aborted setup here, before install.sh ran, leaving the old tools.
-  find "$here/bridge/mac" -maxdepth 1 -type f -print0 | xargs -0 -I{} scp -q {} "$host:~/.blip/src/"
+  ssh -n -- "$host" 'umask 077; mkdir -p ~/.blip/src'
+  blip_upload_bridge "$host"
   ssh -n -- "$host" 'bash ~/.blip/src/install.sh --no-check'   # the check runs below, after the "be at the Mac" pause
 
   # python3 on a fresh Mac is a Command Line Tools STUB that exits 1 (and may
@@ -313,10 +335,7 @@ if ssh -n -o ConnectTimeout=6 -o BatchMode=yes -- "$host" true 2>/dev/null; then
   seen="$(ssh -n -- "$host" 'printf %s "$SSH_CONNECTION"')"
   seen="${seen%% *}"
   from_opt="$(blip_key_from "$seen")"
-  ssh -n "$host" "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; \
-    grep -vF -- '$pub' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.blip.tmp || true; \
-    printf '%s\n' '${from_opt}restrict,command=\"\$HOME/.blip/bin/blip-dispatch\" $pub' >> ~/.ssh/authorized_keys.blip.tmp; \
-    mv ~/.ssh/authorized_keys.blip.tmp ~/.ssh/authorized_keys"
+  ssh -n -- "$host" "bash ~/.blip/src/install.sh --enroll-key '$pub' '$from_opt'"
   # IdentityAgent=none is load-bearing: ssh offers agent-held keys BEFORE on-disk
   # ones regardless of list order, and IdentitiesOnly only limits which keys may
   # be offered, not the order they are tried in. So if the user's ssh_config pins
@@ -368,27 +387,26 @@ if ssh -n -o ConnectTimeout=6 -o BatchMode=yes -- "$host" true 2>/dev/null; then
   fi
 else
   echo "✗ cannot ssh to $host non-interactively yet. Set up key auth (ssh-copy-id $host), then re-run blip-setup." >&2
-  echo "  On the Mac, you can also run the installer by hand:" >&2
-  echo "    scp -r $here/bridge/mac $host:~/.blip/src && ssh $host bash ~/.blip/src/install.sh" >&2
+  echo "  Once ssh works, rerun blip-setup to upload the required tools." >&2
   exit 69
 fi
 
-# 5. smoke test (through the shim, i.e. the dedicated key)
+# 5. Exercise the confined key and the Messages database without fetching
+# any text. Neither diagnostic output nor identifiers belong on the terminal.
+# Keep stdin available for the wizard and reject a truncated JSON stream.
+blip_smoke_check() {
+  "$1" --json read-state </dev/null 2>/dev/null |
+    jq -es 'length == 1 and (.[0] | .version == 1 and (.chats | type == "array"))' >/dev/null 2>&1
+}
 echo
-# Content-free on purpose: a message body echoed raw into a terminal is an
-# escape-sequence injection vector (audit / war room #53) and a shoulder-surf.
-# stdin closed: the shim's ssh keeps stdin open for sends, and here it swallowed
-# the answers still queued for the prompts below (a piped or agent-run install
-# then hit EOF at the font question and exited 1 after everything worked).
-if out="$("$bin_dir/imsg" --json recent 1 2>&1 </dev/null)"; then
-  n="$(printf '%s' "$out" | jq -r 'length' 2>/dev/null || echo "?")"
-  echo "✓ bridge is up — $n message(s) readable through the shim"
+if blip_smoke_check "$bin_dir/imsg"; then
+  echo "✓ bridge is up and Messages read-state metadata is available"
   echo
   # 6. the UI font. Blip renders in SF Pro when the machine has it, else Inter,
   # else the Omarchy theme font. We install Inter (OFL, in Arch's `extra`) and
   # only POINT AT Apple for SF Pro: its licence forbids redistribution, so the
   # font is never carried in this repo and never fetched by us.
-  if fc-list : family 2>/dev/null | grep -qiE '(^|,)[[:space:]]*(SF Pro Text|SF Pro Display|Inter)[[:space:]]*($|,)'; then
+  if fc-list : family 2>/dev/null | grep -iE '(^|,)[[:space:]]*(SF Pro Text|SF Pro Display|Inter)[[:space:]]*($|,)' >/dev/null; then
     echo "✓ UI font present — Blip will render like Messages rather than in the theme's monospace"
   else
     echo "Blip looks most like Messages in a UI sans. Omarchy's font is monospace."
@@ -410,7 +428,7 @@ if out="$("$bin_dir/imsg" --json recent 1 2>&1 </dev/null)"; then
   echo "Next: restart the Omarchy shell (omarchy-restart-shell). Toasts are allowlist-only:"
   echo "  ~/.config/blip/allowlist.json  →  { \"allow\": [\"+15551234567\"] }"
 else
-  echo "✗ imsg failed through the bridge:"; echo "  $out"
-  echo "  Usually a missing Full Disk Access grant on the Mac — see install.sh's notes, then re-run."
+  echo "✗ Could not verify Messages metadata through the bridge." >&2
+  echo "  Check the Mac connection and Full Disk Access, then rerun setup." >&2
   exit 1
 fi

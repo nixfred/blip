@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -2512,7 +2512,7 @@ describe("blip-setup: the key's from= pin", () => {
   });
   test("a re-run replaces the key's line; the tool count is gone from the prose", () => {
     const src = readFileSync(setup, "utf8");
-    expect(src).toContain("grep -vF -- '$pub' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.blip.tmp");
+    expect(src).toContain("install.sh --enroll-key '$pub' '$from_opt'");
     expect(src).not.toContain("five bridge tools");
     expect(src).not.toContain("key_from=");   // no config knob: the pin follows the transport
   });
@@ -2553,14 +2553,111 @@ describe("blip-setup: ssh never eats the script's stdin", () => {
   });
 });
 
-// `scp bridge/mac/*` also matched __pycache__ once anyone had run the Mac
-// tests; scp without -r exits 1 on a directory, and under set -e setup died
-// before install.sh ran, leaving the Mac on the OLD tools with no hint why.
-test("blip-setup copies only regular files to the Mac", () => {
-  const src = readFileSync(new URL("./scripts/blip-setup", import.meta.url), "utf8");
-  const runnable = src.split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*echo\s/.test(l)).join("\n");
-  expect(runnable).not.toMatch(/scp\s+-q\s+"\$here"\/bridge\/mac\/\*/);
-  expect(runnable).toContain('find "$here/bridge/mac" -maxdepth 1 -type f -print0');
+describe("blip-setup with a synthetic home and no network", () => {
+  const wizard = join(import.meta.dir, "scripts", "blip-setup");
+  const macInstall = join(import.meta.dir, "bridge/mac/install.sh");
+  const publicPart = "ssh-ed25519 " + Buffer.from("synthetic public key").toString("base64");
+  const enroll = (home: string, pin: string) =>
+    spawnSync("bash", [macInstall, "--enroll-key", publicPart, pin],
+      {encoding:"utf8", env:{HOME:home, PATH:"/usr/bin:/bin"}, timeout:5000});
+
+  test("a changed source pin replaces only the bridge entry and preserves other keys", () => {
+    const home = mkdtempSync(join(tmpdir(), "blip-key-"));
+    mkdirSync(join(home,".ssh"));
+    const path = join(home, ".ssh/authorized_keys");
+    const other = "# keep this comment\nssh-ed25519 RklYVFVSRQ== comment mentions " + publicPart;
+    writeFileSync(path, other + '\ncommand="echo hello" ' + publicPart + ' old'); // no trailing newline
+    expect(enroll(home, "").status).toBe(0);
+    const pin = 'from="192.0.2.1,2001:db8::1",';
+    expect(enroll(home, pin).status).toBe(0);
+    expect(enroll(home, pin).status).toBe(0);
+    const expected = other + "\n" + pin + 'restrict,command="$HOME/.blip/bin/blip-dispatch" ' + publicPart + "\n";
+    expect(readFileSync(path, "utf8")).toBe(expected);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(enroll(home, 'invalid pin').status).not.toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(expected);
+  });
+
+  test("a failed key read aborts before replacing the original file", () => {
+    const home = mkdtempSync(join(tmpdir(), "blip-key-"));
+    mkdirSync(join(home, ".ssh"));
+    const path = join(home, ".ssh/authorized_keys");
+    const other = "ssh-ed25519 RklYVFVSRQ== test\n";
+    writeFileSync(path, other);
+    const result = spawnSync("bash", ["-c", 'awk() { return 74; }; source "$@"',
+      "_", macInstall, "--enroll-key", publicPart, ""],
+      {encoding:"utf8", env:{HOME:home, PATH:"/usr/bin:/bin"}, timeout:5000});
+    expect(result.status).toBe(74);
+    expect(readFileSync(path, "utf8")).toBe(other);
+  });
+
+  test("setup refuses a redirected key file and leaves its target alone", () => {
+    const home = mkdtempSync(join(tmpdir(), "blip-key-"));
+    mkdirSync(join(home,".ssh"));
+    const target = join(home, "existing");
+    writeFileSync(target, "unchanged");
+    symlinkSync(target, join(home, ".ssh/authorized_keys"));
+    expect(enroll(home, "").status).not.toBe(0);
+    expect(readFileSync(target,"utf8")).toBe("unchanged");
+  });
+  function probe(name: string, check: string, input = "") {
+    const home = mkdtempSync(join(tmpdir(), "blip-wizard-"));
+    const script = [
+      "set -euo pipefail", 'here="$1"', 'conf="$HOME/bridge.conf"',
+      'cat > "$conf"', 'source <(sed -n "/^' + name + '()/,/^}/p" "$2")',
+      'type -t ' + name + ' >/dev/null', check,
+    ].join("\n");
+    const result = spawnSync("bash", ["-c", script, "_", import.meta.dir, wizard],
+      {encoding:"utf8", env:{HOME:home, PATH:"/usr/bin:/bin"}, input, timeout:5000});
+    return {...result, home};
+  }
+
+  test("one upload uses only the installer manifest, including helper modules", () => {
+    for (const [host, target] of [["you@your-mac","you@your-mac"], ["you@2001:db8::1", "you@[2001:db8::1]"]]) {
+      const r = probe("blip_upload_bridge", `
+        scp() { printf '%s\\n' "UPLOAD" "$@"; }
+        blip_upload_bridge "${host}"
+      `);
+      expect(r.status).toBe(0);
+      const args = r.stdout.trim().split("\n");
+      expect(args.filter(x => x === "UPLOAD")).toHaveLength(1);
+      expect(args.at(-1)).toBe(target + ":~/.blip/src/");
+      const files = args.slice(1,-1).filter(x => !x.startsWith("-"));
+      for (const f of files) {
+        expect(f.startsWith(join(import.meta.dir, "bridge/mac/") )).toBe(true);
+        expect(statSync(f).isFile()).toBe(true);
+        expect(f).not.toMatch(/(?:__pycache__|_test\.py|\/test_|\.upstream|\.md$)/);
+      }
+      for (const f of ["install.sh","imsg","imsg-send","blip-dispatch","contact-save.js","group_compose.py","read_state.py","findmy_city.py"])
+        expect(files).toContain(join(import.meta.dir, "bridge/mac", f));
+      expect(existsSync(join(r.home, ".blip"))).toBe(false);
+    }
+  });
+  test("the smoke check validates one metadata object and never prints bridge output", () => {
+    for (const [sample, ok] of [[JSON.stringify({version:1,chats:[]}),true], ["{}",false],
+      ["bad metadata",false], ["",false], ['{"version":1,"chats":[]}\n{}',false]] as const) {
+      const r = probe("blip_smoke_check", `
+        fake_imsg() { [[ "$*" == "--json read-state" ]] || return 64; cat "$conf"; }
+        blip_smoke_check fake_imsg
+      `, sample);
+      expect(r.status === 0).toBe(ok);
+      expect(r.stdout + r.stderr).toBe("");
+    }
+    const lost = probe("blip_smoke_check", `
+      fake_imsg() { echo '{"version":1,"chats":[]}'; echo diagnostic >&2; return 69; }
+      blip_smoke_check fake_imsg
+    `);
+    expect(lost.status).not.toBe(0);
+    expect(lost.stdout + lost.stderr).toBe("");
+  });
+  test("a rerun honors comments, whitespace and the last value like the shims", () => {
+    const r = probe("blip_previous_config", `
+      blip_previous_config
+      printf '%s\\n' "$prev_host" "$prev_automation" "$prev_country" "$prev_bin_dir"
+    `, "host=old.invalid\n host = 'you@your-mac' # comment\nautomation=on\n automation = off\n country_code= 27 # note\nbin_dir=/old\nbin_dir='$HOME/tools/' # end");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("you@your-mac\noff\n27\n$HOME/tools/\n");
+  });
 });
 
 test("group labels prefer short names while participant details retain full names", () => {

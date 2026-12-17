@@ -15,21 +15,76 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dest="$HOME/.blip/bin"
+
+# Invoked by the wizard over the original login, never by blip-dispatch.
+# A failed read or write must not replace unrelated authorized keys with
+# just Blip's key. Keep the old file until the entire update succeeds.
+if [[ "${1:-}" == --enroll-key ]]; then
+  pub="${2:-}"
+  pin="${3:-}"
+  key_pattern='^ssh-ed25519 [A-Za-z0-9+/=]+$'
+  pin_pattern='^from="[0-9A-Fa-f.:,]+",$'
+  if [[ $# != 3 || ! "$pub" =~ $key_pattern || ( -n "$pin" && ! "$pin" =~ $pin_pattern ) ]]; then
+    echo "install.sh: invalid bridge key or address pin" >&2
+    exit 64
+  fi
+  umask 077
+  mkdir -p "$HOME/.ssh"
+  keys="$HOME/.ssh/authorized_keys"
+  if [[ -L "$keys" || ( -e "$keys" && ! -f "$keys" ) ]]; then
+    echo "install.sh: expected a regular authorized_keys file" >&2
+    exit 1
+  fi
+  next="$(mktemp "$HOME/.ssh/.blip-keys.XXXXXXXX")"
+  trap 'rm -f -- "$next"' EXIT
+  if [[ -f "$keys" ]]; then
+    # awk handles an empty file and an unterminated last line. Unlike
+    # grep -v ... || true, read and write failures stop the update.
+    # Compare key fields, never a substring in someone else's comment.
+    # An optional first field may contain quoted spaces and escapes.
+    awk -v key="$pub" '
+      BEGIN { split(key, id) }
+      /^[[:space:]]*#/ { print; next }
+      {
+        entry = $0
+        sub(/^[[:space:]]+/, "", entry)
+        if ($1 != id[1])
+          sub(/^([^[:space:]"]|"([^"\\]|\\.)*")+[[:space:]]+/, "", entry)
+        split(entry, fields)
+        if (fields[1] != id[1] || fields[2] != id[2]) print
+      }
+    ' "$keys" > "$next"
+  fi
+  printf '%srestrict,command="$HOME/.blip/bin/blip-dispatch" %s\n' "$pin" "$pub" >> "$next"
+  mv -f "$next" "$keys"
+  trap - EXIT
+  exit 0
+fi
+
 # --no-check: blip-setup passes this and runs blip-check itself, AFTER telling
 # the user to be at the Mac's screen. The check here fires the Automation
 # prompt; fired before that warning it expired unanswered and macOS recorded a
 # denial (#36, Astra #11).
-check=1; for a in "$@"; do [[ $a == --no-check ]] && check=0; done
-(umask 077 && mkdir -p "$HOME/.blip" "$dest")
-chmod 0700 "$HOME/.blip"
-for t in imsg imsg-send imsg-read imsg-react imsg-reply imsg-unsend imsg-facetime imsg-typing contacts contact-repair.js contact-save contact-save.js tcc-check blip-check blip-dispatch calling_codes.py read_state.py findmy_city.py group_compose.py; do
-  if [[ -f "$here/$t" ]]; then
-    install -m 0755 "$here/$t" "$dest/$t"
-  else
-    echo "install.sh: missing $here/$t" >&2; exit 1
-  fi
+check=1
+list=0
+for a in "$@"; do
+  case "$a" in
+    --no-check) check=0 ;;
+    --list) list=1 ;;
+    *) echo "usage: install.sh [--no-check] [--list]" >&2; exit 64 ;;
+  esac
 done
-echo "✓ bridge tools installed to $dest"
+# Keep a single inventory. Validate it before installing anything, and let
+# the Linux setup use the same list without touching this machine.
+tools=()
+for t in imsg imsg-send imsg-read imsg-react imsg-reply imsg-unsend imsg-facetime imsg-typing contacts contact-repair.js contact-save contact-save.js tcc-check blip-check blip-dispatch calling_codes.py read_state.py findmy_city.py group_compose.py; do
+  [[ -f "$here/$t" && ! -L "$here/$t" ]] || { echo "install.sh: missing or unsafe $here/$t" >&2; exit 1; }
+  tools+=("$t")
+done
+if (( list )); then
+  printf '%s\n' install.sh "${tools[@]}"
+  exit 0
+fi
 
 # /usr/bin/python3 ALWAYS exists on macOS — as a Command Line Tools stub that
 # exits 1 until CLT is installed. Test capability, not presence, and fail loudly.
@@ -38,10 +93,21 @@ if ! python3 -c 'import sqlite3, subprocess' >/dev/null 2>&1; then
   exit 1
 fi
 
-if sudo -n true 2>/dev/null; then
-  sudo systemsetup -setremotelogin on >/dev/null 2>&1 && echo "✓ Remote Login (sshd) enabled" || true
-else
-  echo "• Enable Remote Login: System Settings → General → Sharing → Remote Login (or: sudo systemsetup -setremotelogin on)"
+(umask 077 && mkdir -p "$HOME/.blip" "$dest")
+chmod 0700 "$HOME/.blip" "$dest"
+for t in "${tools[@]}"; do
+  install -m 0755 "$here/$t" "$dest/$t"
+done
+echo "✓ bridge tools installed to $dest"
+
+# The wizard is already running over SSH. Only a local installation
+# can need to enable Remote Login.
+if (( check )); then
+  if sudo -n true 2>/dev/null && sudo systemsetup -setremotelogin on >/dev/null 2>&1; then
+    echo "✓ Remote Login (sshd) enabled"
+  else
+    echo "• Enable Remote Login in System Settings → General → Sharing → Remote Login"
+  fi
 fi
 
 cat <<'EOF'
