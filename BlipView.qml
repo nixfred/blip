@@ -10,6 +10,7 @@ import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
+import "WheelTravel.mjs" as WheelTravel
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -56,8 +57,18 @@ FocusScope {
    *  notches; no host, or no key, is 1.0. */
   property real wheelMultiplier: (hostWidget && hostWidget.scrollGain > 0) ? hostWidget.scrollGain : 1.0
   property real touchpadMultiplier: (hostWidget && hostWidget.touchpadScrollGain > 0) ? hostWidget.touchpadScrollGain : 1.0
+  /** How far a scroll event moves the conversation or the thread list, in
+   *  pixels, and whether a mouse wheel sent it. A wheel is told from a finger
+   *  by the event's PHASE (a finger's scroll is a gesture, a notch is not),
+   *  never by whether the event has a pixel distance: from Qt 6.12 a wheel's
+   *  notch has one too, 15 px, and taking that for a touchpad's made a notch
+   *  an eighth of itself. wheel-travel.ts has the measurements. */
+  function wheelTravel(wheel) {
+    return WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)
+  }
+  function fromWheel(wheel) { return WheelTravel.fromWheel(wheel.pixelDelta.y, wheel.phase) }
   /** OPT-IN: with `smooth_scroll=on` in bridge.conf (read by the host),
-   *  mouse-wheel notches (angleDelta, no pixelDelta) glide to their target
+   *  mouse-wheel notches (fromWheel: an event with no scroll phase) glide to their target
    *  over smoothWheelDuration ms (OutCubic) instead of jumping; see
    *  WheelGlide. Off, and without a host, every notch jumps, as always.
    *  Touchpads (pixelDelta) stay 1:1 and immediate either way. */
@@ -3427,9 +3438,9 @@ FocusScope {
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
               root.landScrolls = false   // the reader is scrolling: a refresh must not pull the list back
-              var d = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * root.touchpadMultiplier : wheel.angleDelta.y * root.wheelMultiplier
+              var d = root.wheelTravel(wheel)
               var max = Math.max(0, threadFlick.contentHeight - threadFlick.height)
-              if (wheel.pixelDelta.y === 0 && root.smoothWheel) threadGlide.by(-d)
+              if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)
               else threadFlick.contentY = Math.max(0, Math.min(max, threadFlick.contentY - d))
               wheel.accepted = true
             }
@@ -4618,10 +4629,10 @@ FocusScope {
             z: -1
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
-              var d = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * root.touchpadMultiplier : wheel.angleDelta.y * root.wheelMultiplier
+              var d = root.wheelTravel(wheel)
               // the wheel bypasses Flickable movement signals — the helper
               // maintains the bottom-stick too
-              if (wheel.pixelDelta.y === 0 && root.smoothWheel) root.glideConversation(-d)
+              if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)
               else root.scrollConversation(-d)
               if (root.selectingBubble !== null && root.selectingBubble.selectPoint && root.selectingBubble.selectPoint.active) {
                 root.extendBubbleSelection()
@@ -5630,7 +5641,7 @@ FocusScope {
                 var max = Math.max(0, composeFlick.contentHeight - composeFlick.height)
                 if (max === 0) { wheel.accepted = false; return }
                 var line = Math.ceil(composeField.font.pixelSize * 1.35)
-                var d = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y / 120 * line
+                var d = WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, line / 120, 1)
                 composeFlick.contentY = Math.max(0, Math.min(max, composeFlick.contentY - d))
                 wheel.accepted = true
               }

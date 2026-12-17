@@ -55,6 +55,8 @@ toast-allowlist.ts                  local allowlist load/set helper; bounded JSO
 blocklist.ts                        local blocklist (~/.config/blip/blocklist.json, 0600 atomic) + normalized DM matching;
                                     hides blocked 1:1 senders locally while `imsg` also hides Apple Blocked Contacts
                                     (com.apple.cmfsyncagent.plist) and `imsg-read --block` syncs blocks to Apple Messages.
+wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
+                                    a finger's pixels 1:1 → WheelTravel.mjs.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -853,6 +855,28 @@ what it is handed. Keep it that way.
   is owned by `scrollConversation()` (wheel by default, arrows, paging, Esc,
   touchpad) and its animated twin `glideConversation()` (the wheel with
   `smooth_scroll=on`), which sets it from where the glide is heading.
+  **Which event is a wheel's is decided by its PHASE, never by whether it has a pixel distance** (Jon,
+  2026-12-16: scrolling with the wheel "feels very belabored"). Qt hands a handler `pixelDelta` and `angleDelta`.
+  Blip moves a list by the pixels for a finger and by the angle for a wheel, 120 px a notch, and it told the two
+  apart with `pixelDelta.y !== 0`, which held while Qt's Wayland platform gave a wheel no pixels. From Qt 6.12 it
+  gives every scroll both (qtbase d19bd66, "wayland: Always populate pixelDelta for axis scroll events"), 15 px
+  for a notch, so every notch moved an eighth of what it was built to: a flick of forty notches took a
+  conversation 600 px, not 4800, and `smooth_scroll=on` never glided, because nothing was a wheel any more.
+  `fromWheel` (wheel-travel.ts, built into `WheelTravel.mjs`) asks `wheel.phase`, as Qt's own Flickable does: a
+  finger's scroll is a gesture, with a begin, updates and an end, and a notch has no phase. The three handlers
+  (the conversation, the list, the draft) take their distance from `wheelTravel` and read neither delta
+  themselves; `wheel-travel.test.ts` holds them to that. Four things to keep. Qt's page for the QML `WheelEvent`
+  does not list `phase`; it is there (measured on 6.12.1), and an event without one is asked the old way. A
+  finger moving under a pixel an event is moved by its pixels only: the old rule took an event whose pixels
+  rounded to nothing for a wheel's and moved it by the angle, so eight events of 0.4 px moved a list 28 px. A
+  continuous source (a trackpoint's scroll button) has no phase, so it is a wheel now, moved by an angle of
+  twelve times its pixels where it used to move by the pixels; that is Flickable's reading too, it is NOT
+  measured on a real device, and `scroll_gain` is what slows it. And no harness under qmltestrunner can see any
+  of this: QtTest's `mouseWheel` makes an event with an angle and nothing else. It was measured in a private
+  Hyprland 0.57.2 with a virtual pointer (wlr-virtual-pointer, spoken as raw Wayland) sending a real Qt Wayland
+  client what a mouse sends, a notch as `axis 15` with `axis_value120 120`: the shipping conversation handler,
+  cut out of the file, moved 15 px a notch before and 120 after. Measure it that way again if Qt changes what a
+  wheel event carries.
 - **The app window is RECREATED on show, never re-mapped.** Quickshell does
   not re-map a `FloatingWindow` after `visible` has been false once: the
   property flips true, no client appears (SUPER+M "did nothing", 1.8.3).
