@@ -530,6 +530,11 @@ what it is handed. Keep it that way.
   is invisible; `openLink()` finds the default handler's window by class and
   `hl.dsp.focus`es it. Verified 2.1.4 with journald breadcrumbs: taps and
   xdg-open were working the whole time — the tab was on workspace 3.
+  **A clicked link is not left selected.** Qt marks a link activated by the mouse by selecting its
+  text, and keeps the mark while the window is only inactive, which it is the moment the browser or
+  the map has the keyboard. A sent bubble's selection is white on blue, so a clicked address became
+  a white block (Jon, 2026-12-16). The bubble's `onLinkActivated` clears it and does nothing else:
+  the tap handler opens the link, once. `scripts/test-address-link-ui.py` clicks one.
 - **A street address is a link, and the map it opens is the desktop's** (Jon, 2026-12-16: "Can we make
   addresses clickable? Is there a default map app?"). Messages underlines an address and a click opens Maps.
   `findAddresses` (address-find.ts) says where one is, `linkify` anchors it as `geo:0,0?q=<address>`

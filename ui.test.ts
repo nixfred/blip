@@ -1215,6 +1215,14 @@ test("the share sheet steps through a message's links", () => {
   expect(qmlFunction("showShareUrl")).not.toContain('shareQr = ""');
 });
 
+// Qt leaves an activated link selected, and a sent bubble's selection is white: the clicked address
+// turned into a white block. The bubble clears the mark and opens nothing there (the tap handler does).
+test("a clicked link is not left selected, and is still opened once", () => {
+  expect(panel.match(/onLinkActivated:/g)).toHaveLength(1);
+  expect(panel).toContain("onLinkActivated: bubbleText.deselect()");
+  expect(panel.match(/root\.openLink\(String\(l\)\)/g)).toHaveLength(1);
+});
+
 // A street address is a link too: address-find.ts finds it, linkify anchors it as a geo: link.
 test("an address opens in the desktop's map, and only as a link Blip made", () => {
   const open = qmlFunction("openLink");

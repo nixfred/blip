@@ -220,6 +220,21 @@ Item {
       compare(argv.length, 7)
       console.log("BLIP_RAN map " + JSON.stringify(argv))
     }
+    function test_a_clicked_link_is_not_left_selected() {
+      // Qt marks an activated link by selecting its text, and the selection colours of a sent
+      // bubble are white: the address turned into a white block when it was clicked.
+      click(0, "Juniper")
+      compare(root.runs.length, 1)
+      compare(row(0).textItem.selectedText, "")
+      click(0, "Claire")
+      compare(row(0).textItem.selectedText, "")
+      // a page link is the same link to Qt
+      click(1, "example")
+      compare(row(1).textItem.selectedText, "")
+      // and a selection the reader made is theirs: nothing clears it but a click
+      row(2).textItem.select(0, 3)
+      compare(row(2).textItem.selectedText, "See")
+    }
     function test_a_click_on_its_second_line_opens_it_too() {
       click(0, "Claire")
       compare(root.runs.length, 1)

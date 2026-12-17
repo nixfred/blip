@@ -5218,8 +5218,16 @@ FocusScope {
                           )
                         : String(modelData.text || "")
                       textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
-                      // No onLinkActivated: the TapHandler below opens links (it
-                      // survives selectByMouse); having both opened every link twice.
+                      // The TapHandler below opens links (it survives selectByMouse);
+                      // opening them here as well opened every link twice. What this
+                      // handler does is undo Qt's mark: a link activated by the mouse is
+                      // left SELECTED, as a focus indicator, and stays so while the window
+                      // is merely inactive, which it is the moment a browser or a map
+                      // takes the keyboard. On a sent bubble the selection is white, so
+                      // the clicked address became a white block ("it also seems to color
+                      // the text white when you click it", Jon, 2026-12-16). A selection
+                      // the reader dragged is not touched: Qt activates no link then.
+                      onLinkActivated: bubbleText.deselect()
                       wrapMode: TextEdit.Wrap
                       readOnly: true
                       selectByMouse: true
