@@ -1004,6 +1004,21 @@ what it is handed. Keep it that way.
   in `emoji-text.test.ts` models those rules and is the thing to extend before changing any of them;
   `scripts/test-composer-emoji-ui.py` reads the sizes off the real field.
 
+- **A tapback pill hangs off the corner; it never lies on the words** (Jon, 2026-12-16: "The reaction is too far
+  right. It should sit more in the upper left corner and only overlap a little. It's even blocking some text").
+  The pill was placed from its own far corner, 6 px out and 12 px up, which suited a pill of small text. When its
+  emoji took `fontEmoji` the pill grew and those margins did not, so most of it lay inside the bubble, over the
+  first word. `TapbackPill` is placed from the corner it sits on: it lies over what carries it by `overX` across and
+  `overY` down, which leaves the corner of the words' box outside its round end. Four things to keep. A pill of many
+  tapbacks grows away from the bubble, but no further than `reach`, because a bubble at its full width leaves a
+  fifth of the row beside it; what is left lies along the bubble's top edge, and there `overY` is less than a
+  bubble's top padding, so it stays above the words. The room a row leaves above itself is `root.pillRise`: the most
+  any pill stands over what carries it (`room`), read off a pill nobody sees (`pillMeter`), so the pill's place and
+  the room come from one height, in all three rows that carry a pill (text bubble, link card, first attachment). The
+  numbers live inside the component, because the harnesses cut the component out alone. And
+  `scripts/test-emoji-size-ui.py` measures the shipping pill on the shipping bubble: over it by a corner's worth, the
+  words' corner outside its outline, six tapbacks inside the row and above the first line.
+
 - **Latency is startup, not work — measure before tuning.** Every bridge call
   pays a fixed tax while the SQL underneath is ~1 ms: ssh round trip 16 ms,
   `blip-dispatch` Python start ~25 ms, `imsg` Python start + module parse

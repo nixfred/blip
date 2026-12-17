@@ -302,7 +302,7 @@ describe("message menu: tapbacks", () => {
     // the text bubble's pill and the room left for it both draw through shownTapbacks
     expect(view).toContain("readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)");
     expect(view).toContain("TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }");
-    expect(view).toContain("+ (bubbleRow.shownTapbacks.length > 0 ? Style.space(12) : 0)");
+    expect(view).toContain("+ (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)");
     expect(view).toContain("opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1");
   });
 });

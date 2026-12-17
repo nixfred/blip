@@ -1340,14 +1340,33 @@ FocusScope {
     for (var i = 0; i < (list || []).length; i++) s += list[i].emoji
     return s
   }
-  // The tapback pill, overlapping the top corner opposite the tail. One
+  // The tapback pill, on the top corner opposite the tail. One
   // definition for the text bubble and for the attachments: a picture-only
   // message hides its text bubble, so the pill sits on the picture (or the
   // file chip) itself, or the reaction is never seen.
+  //
+  // It hangs OFF the corner and lies over what carries it by a corner's worth
+  // only, overX across and overY down, which leaves the words' corner outside
+  // its round end. It used to be placed from its own far corner, a fixed 6 px
+  // out and 12 px up, which suited a pill the size of small text; at the
+  // emoji's present size most of it lay inside the bubble, over the first
+  // word (Jon, 2026-12-16).
+  // A pill of many tapbacks grows AWAY from the bubble, but no further out
+  // than `reach`: a bubble at its full width leaves a fifth of the row free
+  // beside it. What is left of such a pill lies along the bubble's top edge,
+  // and less far down than a bubble's top padding, so it stays above the words.
   component TapbackPill: Rectangle {
     id: pill
     property bool mine: false
     property var tapbacks: []
+    readonly property real overX: Style.space(12)
+    readonly property real reach: Style.space(84)
+    // how much of its width lies over what carries it, and how far down
+    readonly property real over: Math.max(overX, width - reach)
+    readonly property real overY: over > overX ? Style.space(6) : Style.space(10)
+    // how far it stands over the top of what carries it, and the most any pill does
+    readonly property real rise: height - overY
+    readonly property real room: height - Style.space(6)
     visible: (tapbacks || []).length > 0
     // a tapback on its way (tapback-actions.ts shownTapbacks) draws dimmed
     opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1
@@ -1359,11 +1378,11 @@ FocusScope {
     border.width: 2
     z: 2
     anchors.top: parent.top
-    anchors.topMargin: -Style.space(12)
-    anchors.right: mine ? undefined : parent.right
-    anchors.rightMargin: mine ? 0 : -Style.space(6)
-    anchors.left: mine ? parent.left : undefined
-    anchors.leftMargin: mine ? -Style.space(6) : 0
+    anchors.topMargin: -rise
+    anchors.right: mine ? parent.left : undefined
+    anchors.rightMargin: mine ? -over : 0
+    anchors.left: mine ? undefined : parent.right
+    anchors.leftMargin: mine ? 0 : -over
     Text {
       id: pillText
       anchors.centerIn: parent
@@ -1372,6 +1391,12 @@ FocusScope {
       font.pixelSize: root.fontEmoji
     }
   }
+  // The room a row leaves above itself for its pill is the most a pill stands
+  // over what carries it, read off one that nobody sees: every pill is one
+  // line of emoji, so they are all as tall. The pill's place and the room come
+  // from the same height, or the pill stands on the message above.
+  TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }
+  readonly property real pillRise: pillMeter.room
 
   // ---------------------------------------------------- attachment fetching
 
@@ -4886,7 +4911,7 @@ FocusScope {
                       chipRow.fileUrl !== undefined && chipRow.fileUrl !== ""
                     Layout.fillWidth: true
                     Layout.topMargin: (index === 0 && bubbleRow.modelData.groupStart ? Style.space(6) : 0)
-                                      + (pillHere ? Style.space(12) : 0)
+                                      + (pillHere ? root.pillRise : 0)
                     spacing: 0
                     Item { Layout.fillWidth: true; visible: bubbleRow.mine }
 
@@ -5114,7 +5139,7 @@ FocusScope {
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
                   Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
-                                    + (linkRow.pillHere ? Style.space(12) : 0)
+                                    + (linkRow.pillHere ? root.pillRise : 0)
                   spacing: 0
                   // same anchoring as the chips: a card image completing ABOVE
                   // the viewport must not shove the reader's position.
@@ -5225,9 +5250,9 @@ FocusScope {
                 RowLayout {
                   id: textBubbleRow
                   Layout.fillWidth: true
-                  // a tapback pill overlaps the top edge — leave room for it
+                  // a tapback pill stands over the top edge — leave it its room
                   Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
-                                    + (bubbleRow.shownTapbacks.length > 0 ? Style.space(12) : 0)
+                                    + (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
                            // a message that is ONLY the URL (with or without https://) shows just the card,
