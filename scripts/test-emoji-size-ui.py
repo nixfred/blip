@@ -37,6 +37,7 @@ import "."
 Item {
   id: root
   width: 560; height: 900
+  Rectangle { anchors.fill: parent; color: "#101418" }
   QtObject { id: style; function space(n) { return n } }
   property color mineFill: "#0a84ff"
   property color theirsFill: "#33ffffff"
@@ -110,6 +111,10 @@ Item {
   }
   // the same words at the bubble's own size, to measure against
   TextEdit { id: plainTwin; text: "😥 face"; textFormat: TextEdit.PlainText; font.family: root.fontFamily; font.pixelSize: root.fontBody; visible: false }
+  // Glyph advances differ across fallback fonts. Compare the actual run at
+  // the intended size, and measure line height using the same glyph as row 4.
+  TextEdit { id: jumboTwin; text: "🥹😂🎉"; textFormat: TextEdit.PlainText; font.family: root.fontFamily; font.pixelSize: root.fontEmojiJumbo; visible: false }
+  TextEdit { id: emojiTwin; text: "😥"; textFormat: TextEdit.PlainText; font.family: root.fontFamily; font.pixelSize: root.fontEmoji; visible: false }
   TestCase {
     name: "EmojiSize"
     when: windowShown
@@ -138,10 +143,12 @@ Item {
       tryVerify(function() { return Math.abs(r.bubbleItem.mapToItem(content, r.bubbleItem.width, 0).x - content.width) < 1 })
     }
     function test_three_emoji_are_large_and_keep_their_tapback() {
-      var one = row(1), three = row(2)
+      var three = row(2)
       verify(three.bubbleItem.jumbo)
       compare(three.bubbleItem.color.a, 0)
-      fuzzyCompare(three.textItem.contentWidth, one.textItem.contentWidth * 3, 2)
+      compare(three.textItem.font.pixelSize, root.fontEmojiJumbo)
+      compare(three.textItem.text, jumboTwin.text)
+      fuzzyCompare(three.textItem.contentWidth, jumboTwin.contentWidth, 1)
       compare(three.bubbleItem.mapToItem(content, 0, 0).x, 0)
       var pill = pillOf(2)
       verify(pill !== null && pill.visible)
@@ -161,9 +168,9 @@ Item {
       compare(r.textItem.textFormat, TextEdit.RichText)
       compare(r.textItem.getText(0, r.textItem.length), "😥 face")
       verify(r.textItem.contentWidth > plainTwin.contentWidth + 2)
-      // ...and the line it is on is no taller than the emoji needs: a pixel more
-      // than a line of words in the theme's monospace font, three in a tight one
-      var grown = Math.max(0, root.fontEmoji - plainTwin.contentHeight) + 1
+      // A font's pixel size excludes its line spacing. Allow only the extra
+      // height required by this glyph at the larger size, plus rounding.
+      var grown = Math.max(0, emojiTwin.contentHeight - plainTwin.contentHeight) + 1
       verify(r.textItem.contentHeight - plainTwin.contentHeight <= grown)
       verify(r.bubbleItem.height - row(0).bubbleItem.height <= grown)
       verify(Qt.colorEqual(r.bubbleItem.color, root.theirsFill))

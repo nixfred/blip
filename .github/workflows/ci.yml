@@ -6,66 +6,59 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Audio probe regression dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y -q ffmpeg
-      - name: unit tests (collector, thread, tier2, ui invariants)
-        run: bun test
-      - name: QML badge regression (synthetic data, no desktop needed)
+      - name: Install test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -q qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript
-          python3 scripts/test-read-ui.py
-      - name: The read-sync notice moves nothing when it appears (synthetic QtTest, real BlipView row)
+          sudo apt-get install -y -q ffmpeg imagemagick jq libjpeg-turbo-progs shellcheck \
+            qt6-declarative-dev-tools qt6-image-formats-plugins qml6-module-qttest \
+            qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
+            qml6-module-qtquick-layouts qml6-module-qtquick-controls \
+            qml6-module-qtquick-templates qml6-module-qtmultimedia
+          command -v jpegtran
+      - name: unit tests (collector, thread, tier2, ui invariants)
+        run: bun test
+      - name: Parse every shipped QML file, including code outside the component tests
         run: |
-          sudo apt-get install -y -q qml6-module-qtquick-layouts
-          python3 scripts/test-read-sync-layout-ui.py
+          for file in *.qml; do
+            /usr/lib/qt6/bin/qmlformat "$file" > /dev/null
+          done
+      - name: QML badge regression (synthetic data, no desktop needed)
+        run: python3 scripts/test-read-ui.py
+      - name: The read-sync notice moves nothing when it appears (synthetic QtTest, real BlipView row)
+        run: python3 scripts/test-read-sync-layout-ui.py
       - name: Send service wiring (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-landing-ui.py
       - name: Composer emoji keyboard regression
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-composer-emoji-ui.py
+        run: python3 scripts/test-composer-emoji-ui.py
       - name: The draft's menu and its spelling suggestions (synthetic QtTest, the shipping field and menu)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-composer-menu-ui.py
+        run: python3 scripts/test-composer-menu-ui.py
       - name: Emoji sizes in a bubble (synthetic QtTest, the shipping bubble)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-layouts
-          python3 scripts/test-emoji-size-ui.py
+        run: python3 scripts/test-emoji-size-ui.py
       - name: A receipt arriving moves nothing (synthetic QtTest, the shipping status line)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-layouts
-          python3 scripts/test-receipt-line-ui.py
+        run: python3 scripts/test-receipt-line-ui.py
       - name: Inline audio playback and captured play intent
         run: |
-          sudo apt-get install -y -q ffmpeg qml6-module-qtmultimedia qml6-module-qtquick-controls qml6-module-qtquick-templates
           python3 scripts/test-audio-ui.py
           python3 scripts/test-audio-session-ui.py
           python3 scripts/test-audio-loader.py
       - name: Searchable reaction picker (synthetic QtTest)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-reaction-ui.py
+        run: python3 scripts/test-reaction-ui.py
       - name: The window's list keys (real key handlers, real text field)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-window-list-keys-ui.py
+        run: python3 scripts/test-window-list-keys-ui.py
       - name: Reply target banner (synthetic QtTest)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts
-          python3 scripts/test-reply-ui.py
+        run: python3 scripts/test-reply-ui.py
       - name: Esc after the bubbles are rebuilt under the keyboard (synthetic QtTest)
-        run: |
-          sudo apt-get install -y -q qml6-module-qtquick-controls qml6-module-qtquick-templates
-          python3 scripts/test-bubble-focus-ui.py
+        run: python3 scripts/test-bubble-focus-ui.py
       - name: OTP desktop adapter (no desktop needed)
         run: |
           python3 -m py_compile otp-desktop.py
@@ -79,7 +72,6 @@ jobs:
           python3 bridge/mac/test_reply_jxa.py
       - name: Sticker metadata and bounded animated rendering
         run: |
-          sudo apt-get install -y -q ffmpeg imagemagick qt6-image-formats-plugins
           python3 bridge/mac/test_stickers.py
           python3 scripts/test-sticker-ui.py
       - name: shared city (synthetic AX and Contacts, no macOS needed)
@@ -144,6 +136,8 @@ jobs:
         run: python3 bridge/mac/test_send_unloaded_chat.py
       - name: shell scripts (bash -n + shellcheck)
         run: |
-          bash -n bridge/linux/blip-shim scripts/blip-setup scripts/sync-bridge.sh scripts/demo/blip-shots bridge/mac/install.sh
-          sudo apt-get install -y -q shellcheck >/dev/null
+          # bash treats additional paths as arguments to the first script.
+          for script in bridge/linux/blip-shim scripts/blip-setup scripts/sync-bridge.sh scripts/demo/blip-shots bridge/mac/install.sh; do
+            bash -n "$script"
+          done
           shellcheck -S warning bridge/linux/blip-shim scripts/blip-setup scripts/sync-bridge.sh bridge/mac/install.sh

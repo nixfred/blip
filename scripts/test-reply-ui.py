@@ -20,6 +20,7 @@ Item {
  property color dim: "#aaaaaa"
  property string fontFamily: "sans-serif"
  property int fontCaption: 12
+ property int fontBodySmall: 12
  function isImageMime(mime) { return mime.indexOf("image/") === 0 }
  QtObject { id: style; function space(n) { return n } }
  TextArea { id: composeField; visible: false }

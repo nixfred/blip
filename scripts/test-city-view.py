@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the shipping conversation header with synthetic bridge data only.
 
-Requires Quickshell, Bun, and the installed Omarchy QML modules. All UI runs
-offscreen with a private HOME/runtime; no desktop or real Mac is accessed.
+Requires Quickshell, Bun, and Omarchy QML modules. BLIP_TEST_SHELL can point
+to the shell directory in a trusted local Omarchy checkout. All UI runs
+offscreen with a private HOME/runtime and a synthetic bridge.
 """
 from pathlib import Path
 import os
@@ -12,7 +13,7 @@ import tempfile
 
 
 REPO = Path(__file__).resolve().parent.parent
-OMARCHY_SHELL = Path("/usr/share/omarchy/shell")
+OMARCHY_SHELL = Path(os.environ.get("BLIP_TEST_SHELL") or "/usr/share/omarchy/shell")
 
 CONTACTS = '''#!/usr/bin/env bun
 if (process.argv.slice(2).join(" ") !== "--json shared-city") process.exit(64);
@@ -80,6 +81,7 @@ ShellRoot {
   }
   FloatingWindow {
     visible: false
+    color: Color.background
     implicitWidth: 1040
     implicitHeight: 720
     BlipView {
@@ -125,8 +127,8 @@ def main():
     for tool in ("quickshell", "bun"):
         if not shutil.which(tool):
             raise SystemExit(f"Required tool not found: {tool}")
-    if not OMARCHY_SHELL.is_dir():
-        raise SystemExit("Installed Omarchy shell modules are required")
+    if not (OMARCHY_SHELL / "Commons/Style.qml").is_file():
+        raise SystemExit("Set BLIP_TEST_SHELL to the Omarchy shell directory")
     with tempfile.TemporaryDirectory(prefix="blip-city-view-") as scratch:
         folder = Path(scratch)
         shell = folder / "shell"

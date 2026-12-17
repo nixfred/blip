@@ -33,6 +33,9 @@ describe("QML .mjs mirror parity", () => {
   });
 
   for (const [tsFile, mjsFile] of PAIRS) {
+    test(`${mjsFile} uses catch bindings supported by Qt`, () => {
+      expect(readFileSync(join(ROOT, mjsFile), "utf8")).not.toMatch(/\bcatch\s*\{/);
+    });
     test(`${mjsFile} matches ${tsFile} exports`, async () => {
       const tsMod = await import(join(ROOT, tsFile));
       const mjsMod = await import(join(ROOT, mjsFile));
