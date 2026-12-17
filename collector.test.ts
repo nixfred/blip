@@ -615,7 +615,9 @@ describe("selectToasts", () => {
       allow,
       [],
     );
-    expect(out.map((t) => t.text)).toEqual(["still unread"]);
+    expect(out.map((t) => t.ts)).toEqual(["2026-08-31T07:00:00Z"]);
+    expect(out[0]?.text).toBe("New message");
+    expect(JSON.stringify(out)).not.toContain("still unread");
   });
 
   // `read` arrives from imsg >= 1.9.0. An older bridge omits it, and undefined

@@ -150,7 +150,9 @@ export interface GroupParticipant { handle: string; name: string }
 export interface Toast {
   chat: string;
   name: string;
+  /** A fixed notification label. Never use the conversation preview here. */
   text: string;
+  failureCode?: number;
   ts: string;
   /** Opaque digest persisted for dedupe; never contains message text. */
   key: string;
@@ -957,7 +959,9 @@ export function selectToasts(
     const key = toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ chat: chatKey(m), name: m.name ?? m.handle, text: m.text, ts: m.ts, key });
+    // Both notify-send's argument list and the notification daemon's
+    // history can outlive the popup. Keep previews inside Blip.
+    out.push({ chat: chatKey(m), name: m.name ?? m.handle, text: "New message", ts: m.ts, key });
   }
   return out;
 }
@@ -1491,8 +1495,9 @@ export function selectFailures(
     const key = "fail:" + toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ chat: chatKey(m), name: m.name ?? m.handle ?? chatKey(m),
-               text: `Not delivered (error ${m.error})`, ts: m.ts, key });
+    const failureCode = Number.isSafeInteger(m.error) ? m.error : undefined;
+    out.push({ chat: chatKey(m), name: m.name ?? m.handle ?? chatKey(m), failureCode,
+               text: failureCode === undefined ? "Not delivered" : `Not delivered (error ${failureCode})`, ts: m.ts, key });
   }
   return out;
 }

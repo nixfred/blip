@@ -65,13 +65,20 @@ redirects, and a host that resolves into your LAN or to a cloud metadata
 address is refused. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
-Message text lives only in memory while the panel or window is open. Desktop
-toasts show a sender name and a preview through your notification daemon,
-gated by the allowlist — and your notification daemon may keep its own
-history. Blip itself keeps one log, `~/.local/state/blip/push-read.log` (timestamps, the `imsg-read` arguments — `--all`, or a handle when `push_read=thread` — exit codes and its status line; never message content), and nothing else; the shell's stderr (journald) sees
-recipients and exit codes, never bodies (`imsg-send` prints a byte count).
-Message bodies do not pass through bridge process arguments; they use stdin.
-The read-state snapshot contains identifiers, counts, timestamps and aliases only.
+Message previews, pending sends and drafts live in memory on Linux. An
+allowlisted desktop notification shows the sender and **New message**.
+Your notification daemon can retain that label, the sender and the
+conversation identifier used to reopen Blip. Failure notices can include
+a numeric Messages error. Code notifications say **Click to copy**. Blip
+keeps previews, verification digits and extracted domains out of notification
+arguments and history. Updating Blip leaves older notification history intact.
+
+The read-action log at `~/.local/state/blip/push-read.log` contains timestamps,
+the action and target, exit codes and status. Setup verifies the bridge using
+read-state metadata only. The snapshot contains identifiers, counts,
+timestamps and aliases. Text, captions and replies use stdin. The sender
+reports lengths during a dry run and strips AppleScript output that could
+quote the message.
 
 Threat model and the audit findings behind these notes: [SECURITY.md](SECURITY.md).
 

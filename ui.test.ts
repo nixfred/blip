@@ -965,6 +965,34 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
   expect(released?.[1]).toBe(manifest);
 });
 
+test("desktop notifications never pass previews, codes or extracted domains to notify-send", () => {
+  // Run the actual queue drain with a stand-in process, including a result
+  // from an older collector that still carries message previews in text.
+  const run = (toast: object) => {
+    const start = widget.indexOf("function drainToasts()");
+    const handler = widget.slice(start, widget.indexOf("\n  }", start) + 4);
+    const proc: any = {running:false};
+    const remembered:string[] = [];
+    new Function("root", "notifyProc", "toastQueue", "toastWatchdog", handler + "\ndrainToasts()")(
+      {rememberToasted:(id:string) => remembered.push(id), shellRoot:"shell", moduleName:"test"},
+      proc, [toast], {restart(){}});
+    expect(proc.running).toBe(true);
+    expect(proc.command.join(" ")).not.toContain("private fixture");
+    expect(proc.command.join(" ")).not.toContain("secret.invalid");
+    return {args:proc.command, remembered};
+  };
+  const inbound = {name:"Example", chat:"+15551234567", text:"private fixture", domain:"secret.invalid"};
+  const normal = run(inbound);
+  expect(normal.args.slice(-3)).toEqual(["--", "Example", "New message"]);
+  expect(normal.remembered).toEqual(["15551234567"]);
+  const code = run({...inbound, chat:"", code:"123456", at:Date.now()});
+  expect(code.args.at(-1)).toBe("Click to copy");
+  expect(code.args.join(" ")).not.toContain("123456");
+  expect(code.remembered).toEqual([]);
+  expect(run({...inbound, failureCode:25}).args.at(-1)).toContain("25");
+  expect(run({...inbound, failureCode:"private fixture"}).args.at(-1)).toBe("New message");
+});
+
 // Omarchy's daemon persists every DISPLAYED toast body to disk; the transient
 // hint only governs DND-silenced ones (Service.qml, its own comment). So the
 // digits never go in a body, and a message that carries a code gets no
@@ -972,7 +1000,7 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
 test("a security code is never put in a notification body", () => {
   const note = widget.slice(widget.indexOf("function noteCode("), widget.indexOf("function noteCode(") + 1400);
   expect(note).not.toContain("pendingCode.code +");
-  expect(note).toContain('"Click to copy');
+  expect(note).not.toContain("pendingCode.domain");
   expect(widget).toContain("codeKeys[String(t.chat)");
 });
 

@@ -1272,9 +1272,7 @@ BarWidget {
             root.unread = root.unreadChatCount(root.threads)
             root.healthy = d.persisted !== false && root.lastError === ""
             root.clearTypingOnInbound(list)
-            // A message that carries a security code gets the code toast only:
-            // its ordinary preview would put the digits into the daemon's
-            // on-disk history like any other body (Astra #1).
+            // A code gets a single notification with the copy action.
             var codeKeys = {}
             if (Array.isArray(d.codes)) d.codes.forEach(function(c) { codeKeys[String(c.chat) + "\u0000" + String(c.ts)] = true })
             if (Array.isArray(d.toast)) root.fireToasts(d.toast.filter(function(t) { return !codeKeys[String(t.chat) + "\u0000" + String(t.ts)] }))
@@ -1289,7 +1287,7 @@ BarWidget {
             // A send of YOURS that died — not allowlist-gated, interrupts once.
             if (Array.isArray(d.failures) && d.failures.length > 0)
               root.fireToasts(d.failures.map(function(f) {
-                return { chat: f.chat, name: "⚠ Not delivered to " + f.name, text: f.text, ts: f.ts, key: f.key }
+                return { chat: f.chat, name: "⚠ Not delivered to " + f.name, failureCode: f.failureCode, ts: f.ts, key: f.key }
               }))
           } else {
             root.healthy = false
@@ -1551,11 +1549,14 @@ BarWidget {
     if (q.length === 0) { toastQueue = q; return }
     var t = q.shift()
     toastQueue = q
-    var body = String(t.text || "")
-    if (body.length > 220) body = body.substring(0, 217) + "…"
     notifyProc.toastChat = String(t.chat || "")
     notifyProc.toastCode = String(t.code || "")
     notifyProc.toastCodeAt = Number(t.at || 0)
+    // Never pass a preview from an older collector to notify-send.
+    // Its argv is public and displayed notifications can be saved to disk.
+    var body = notifyProc.toastCode !== "" ? "Click to copy"
+             : Number.isSafeInteger(t.failureCode) ? "Messages error " + t.failureCode
+             : "New message"
     // Where this toast came from, in a form that outlives it.
     //
     // --action=default lives inside this notify-send process and dies with it
@@ -1592,7 +1593,7 @@ BarWidget {
       "--wait",
       notifyProc.toastCode !== "" ? "--action=default=Copy" : "--action=default=Open",
     ].concat(reopen).concat([
-      "--",                                   // a name or text starting with "-" is data, not a flag
+      "--",                                   // a name starting with "-" is data
       String(t.name || t.chat || "iMessage"),
       body
     ])
@@ -1657,7 +1658,7 @@ BarWidget {
   // five minutes (never state.json — it is message text), toasts it, and on
   // request copies it (click the toast, or `copycode`) or types it into
   // whatever has keyboard focus (`typecode`, bound to a hotkey). The code
-  // reaches wl-copy through an environment variable and stdin, and the
+  // reaches wl-copy through stdin, and the
   // focused window as key events over Hyprland's socket — never argv, where
   // any process could read it from /proc.
   //
@@ -1666,7 +1667,7 @@ BarWidget {
   // are still on Super+Shift became Super+Shift+<digit> — workspace binds.
   // `send_key_state` (what Omarchy's universal paste uses) hands the key
   // straight to the focused window without consulting binds.
-  property var pendingCode: null         // {code, name, domain, ts} or null
+  property var pendingCode: null         // {code, name, ts} or null
   Timer {
     id: codeExpiry
     interval: 300000
@@ -1675,7 +1676,7 @@ BarWidget {
   function noteCode(c) {
     if (root.otpAutofill) { otp.receive(c); return }
     if (!c || !c.code) return
-    pendingCode = { code: String(c.code), name: String(c.name || c.chat || ""), domain: String(c.domain || ""), ts: String(c.ts || "") }
+    pendingCode = { code: String(c.code), name: String(c.name || c.chat || ""), ts: String(c.ts || "") }
     codeExpiry.restart()
     var who = pendingCode.name !== "" ? pendingCode.name : "a message"
     // The digits are NOT in the body. Omarchy's daemon persists every displayed
@@ -1683,9 +1684,7 @@ BarWidget {
     // Service.qml says the transient hint only decides whether a DND-silenced
     // one is recorded — so a body with the code put the code on disk (Astra
     // #1). The toast says a code arrived; click copies it from memory.
-    var body = (pendingCode.domain !== "" ? "For " + pendingCode.domain + " · " : "")
-             + "Click to copy"
-    fireToasts([{ chat: "", name: "Security code from " + who, text: body, ts: pendingCode.ts, key: "", code: pendingCode.code, at: Date.now() }])
+    fireToasts([{ chat: "", name: "Security code from " + who, ts: pendingCode.ts, key: "", code: pendingCode.code, at: Date.now() }])
   }
   // The code goes straight to wl-copy on stdin. An environment variable
   // outlived the copy: wl-copy stays resident to serve the selection, so the
