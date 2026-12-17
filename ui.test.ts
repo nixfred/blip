@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { parseUiFontSize, scaleFontPx } from "./ui-font";
-import { parseScrollGain, parseSmoothScroll, parseTouchpadScrollGain } from "./scroll-gain";
+import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadScrollGain } from "./scroll-gain";
 
 // The renderer moved from Panel.qml into BlipView.qml in 1.8.0 (shared with the app window).
 const panel = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
@@ -593,10 +593,35 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("property real touchpadMultiplier: (hostWidget && hostWidget.touchpadScrollGain > 0) ? hostWidget.touchpadScrollGain : 1.0");
     // Which of the two an event is belongs to wheel-travel.ts (its phase, never
     // whether it has a pixel distance: from Qt 6.12 a wheel's notch has one too).
-    expect(qmlFunction("wheelTravel")).toContain("return WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)");
-    expect(panel.split("var d = root.wheelTravel(wheel)").length - 1).toBe(2);
+    expect(qmlFunction("wheelTravel")).toContain("var d = WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)");
+    expect(panel).toContain('var d = root.wheelTravel(wheel, "list")');
+    expect(panel).toContain('var d = root.wheelTravel(wheel, "conversation")');
     expect(panel).not.toContain("wheel.angleDelta.y * 4.5");
     expect(panel).not.toContain("wheel.pixelDelta.y * 3.0");
+  });
+
+  test("scroll_accel in bridge.conf makes a notch at speed worth more, default none", () => {
+    // The gain is what a SLOW notch moves; with scroll_accel=N a notch that
+    // comes at speed moves up to N times that (wheel-travel.ts). Off, every
+    // notch is its own distance, as before.
+    expect(widget).toContain("property real scrollAccel: 1.0");
+    expect(widget).toContain('root.scrollAccel = Math.max(1, root.parseGain(t, "scroll_accel"))');
+    expect(widget).toContain("root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0;");
+    expect(widget).toContain('+ (root.scrollAccel > 1 ? " scroll_accel=" + root.scrollAccel : "")');
+    expect(panel).toContain("property real wheelAccel: (hostWidget && hostWidget.scrollAccel > 1) ? hostWidget.scrollAccel : 1.0");
+    // a finger is never paced, and with the key off nothing is counted
+    const travel = qmlFunction("wheelTravel");
+    expect(travel).toContain("if (wheelAccel <= 1 || !fromWheel(wheel)) return d");
+    expect(travel).toContain("return d * WheelTravel.paceGain(pace.level, wheelAccel)");
+    // the tested twin of the host's parser
+    expect(parseScrollAccel("")).toBe(1);
+    expect(parseScrollAccel("scroll_accel=4\n")).toBe(4);
+    expect(parseScrollAccel("scroll_accel=2.5 # comment\n")).toBe(2.5);
+    expect(parseScrollAccel("scroll_accel=0.5")).toBe(1);
+    expect(parseScrollAccel("scroll_accel=on")).toBe(1);
+    expect(parseScrollAccel("scroll_accel=99")).toBe(10);
+    expect(parseScrollAccel("scroll_gain=0.25")).toBe(1);
+    expect(parseScrollGain("scroll_accel=4")).toBe(1);
   });
 
   test("scroll_gain / touchpad_scroll_gain in bridge.conf lower the wheel gain, default 1", () => {

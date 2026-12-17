@@ -49,3 +49,50 @@ export function fromWheel(pixelY: number, phase: unknown): boolean {
 export function wheelTravel(pixelY: number, angleY: number, phase: unknown, wheelGain: number, touchpadGain: number): number {
   return fromWheel(pixelY, phase) ? angleY * wheelGain : pixelY * touchpadGain;
 }
+
+/**
+ * The wheel's pace, for `scroll_accel=` (Jon, 2026-12-16: 120 px for one slow
+ * notch was "way too many lines", and a notch small enough to read by made a
+ * spin of the wheel go nowhere: "it needs a velocity curve").
+ *
+ * `scroll_gain` sets what one notch moves. With `scroll_accel=N` that is what
+ * a SLOW notch moves, and a notch that comes at speed moves up to N times as
+ * far. It is still direct: every event moves the list at once, by a distance
+ * that depends on how fast the wheel is turning. Nothing is animated.
+ *
+ * The pace is a count of the notches turned lately in which each one fades
+ * (to 37% after PACE_FADE_MS), so it needs no window of past events and a
+ * burst that the event loop delivers all at once counts the same as one that
+ * arrived spread out. One notch alone is 1. A wheel turning steadily at R
+ * notches a second settles near R * 0.15 + 0.5: clicking through a
+ * conversation at 5 a second is 1.4, a brisk roll at 20 a second 3.5, a
+ * freewheeling spin at 90 a second 14. Up to PACE_SLOW a notch is worth
+ * itself; from PACE_FAST it is worth the whole multiple; between them the
+ * multiple grows evenly, so the first dozen notches of a spin carry the list
+ * up to speed and there is no step.
+ */
+export const PACE_FADE_MS = 150;
+export const PACE_SLOW = 2;
+export const PACE_FAST = 9.5;
+
+/** What is kept between a list's wheel events: when the last one came, the
+ *  pace after it, and which way it turned. */
+export interface WheelPace { at: number; level: number; dir: number }
+
+/** The pace after one more wheel event of `angleY` (120 a notch) at `now`
+ *  (ms). A turn the other way starts from nothing. */
+export function paceAfter(pace: WheelPace | null | undefined, angleY: number, now: number): WheelPace {
+  const dir = Math.sign(angleY);
+  if (dir === 0) return pace ? pace : { at: now, level: 0, dir: 0 };
+  let level = 0;
+  if (pace && pace.dir === dir) level = pace.level * Math.exp(-Math.max(0, now - pace.at) / PACE_FADE_MS);
+  return { at: now, level: level + Math.abs(angleY) / 120, dir };
+}
+
+/** How many times its own distance a notch at this pace moves: 1 for a slow
+ *  one, `top` at speed. A `top` that is not above 1 is no acceleration. */
+export function paceGain(level: number, top: number): number {
+  if (!(top > 1)) return 1;
+  const share = Math.max(0, Math.min(1, (level - PACE_SLOW) / (PACE_FAST - PACE_SLOW)));
+  return 1 + (top - 1) * share;
+}

@@ -877,6 +877,26 @@ what it is handed. Keep it that way.
   client what a mouse sends, a notch as `axis 15` with `axis_value120 120`: the shipping conversation handler,
   cut out of the file, moved 15 px a notch before and 120 after. Measure it that way again if Qt changes what a
   wheel event carries.
+  **`scroll_accel=N` is a gain that follows the wheel's pace, not an animation** (Jon, 2026-12-16, the same
+  evening: with a notch back at 120 px, "each notch moves too far for a slow single notch", "it should be like 1-2
+  lines", "but it needs a velocity curve for when you spin the scroll wheel"). One number cannot do both: a gain
+  small enough to read by (`scroll_gain=0.25`, 30 px) makes a flick of forty notches 1200 px. With `scroll_accel=4`
+  the gain is what a SLOW notch moves and a notch that comes at speed moves up to four times that, so the same
+  flick is about 4150 px and a notch at reading speed is still 30. Default 1, which is no acceleration and every
+  notch its own distance, as before. `paceAfter` and `paceGain` (wheel-travel.ts) are the whole curve. The pace is
+  a count of the notches turned lately in which each fades (37% left after 150 ms), kept per list in
+  `wheelPaces`: one notch alone is 1, a steady R notches a second settles near R * 0.15 + 0.5, the multiple is 1
+  up to a pace of 2 (about ten notches a second) and whole from 9.5 (about sixty), growing evenly between. Four
+  things to keep. It is DIRECT: `wheelTravel` returns a bigger distance and the handler applies it at once, which
+  is why this is allowed by default-off where an animation was not, and why it composes with `smooth_scroll=on`
+  (the glide's target moves further). A faded count, not a window of event times or the time since the last
+  event: the event loop hands over a backlog of events at once, and a rate taken from the gap between two of
+  them is infinite. A turn the other way starts from nothing. And a finger is never paced: a touchpad already
+  moves as far as the finger does. The numbers were set against one wheel's measured turns (rolls of 14 to 19
+  notches a second, flicks of 75 to 120, a free spin of 136); `wheel-travel.test.ts` has them, so change a
+  constant there first. Measured as the notch itself was, the shipping handler in a private compositor with the
+  virtual pointer sending notches at a set rate: 30 px each at up to five a second, 1825 px for 21 notches in
+  0.26 s, 4177 px for 40 in 0.43 s, and a finger's 4 px still 4.
 - **The app window is RECREATED on show, never re-mapped.** Quickshell does
   not re-map a `FloatingWindow` after `visible` has been false once: the
   property flips true, no client appears (SUPER+M "did nothing", 1.8.3).

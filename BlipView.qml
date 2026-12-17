@@ -63,10 +63,23 @@ FocusScope {
    *  never by whether the event has a pixel distance: from Qt 6.12 a wheel's
    *  notch has one too, 15 px, and taking that for a touchpad's made a notch
    *  an eighth of itself. wheel-travel.ts has the measurements. */
-  function wheelTravel(wheel) {
-    return WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)
+  function wheelTravel(wheel, list) {
+    var d = WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, wheelMultiplier, touchpadMultiplier)
+    if (wheelAccel <= 1 || !fromWheel(wheel)) return d
+    var pace = WheelTravel.paceAfter(wheelPaces[list], wheel.angleDelta.y, Date.now())
+    wheelPaces[list] = pace
+    return d * WheelTravel.paceGain(pace.level, wheelAccel)
   }
   function fromWheel(wheel) { return WheelTravel.fromWheel(wheel.pixelDelta.y, wheel.phase) }
+  /** `scroll_accel=N` in bridge.conf (read by the host): the gain above is
+   *  what a SLOW notch moves, and a notch that comes at speed moves up to N
+   *  times as far (WheelTravel.paceGain). 1, and no host, is no acceleration:
+   *  every notch its own distance, as before. Still direct, never animated:
+   *  each event moves the list at once. A finger on a touchpad is not paced. */
+  property real wheelAccel: (hostWidget && hostWidget.scrollAccel > 1) ? hostWidget.scrollAccel : 1.0
+  /** Each list's pace between its wheel events (WheelTravel.paceAfter). Plain
+   *  data, changed in place: nothing binds to it. */
+  readonly property var wheelPaces: ({ conversation: null, list: null })
   /** OPT-IN: with `smooth_scroll=on` in bridge.conf (read by the host),
    *  mouse-wheel notches (fromWheel: an event with no scroll phase) glide to their target
    *  over smoothWheelDuration ms (OutCubic) instead of jumping; see
@@ -3438,7 +3451,7 @@ FocusScope {
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
               root.landScrolls = false   // the reader is scrolling: a refresh must not pull the list back
-              var d = root.wheelTravel(wheel)
+              var d = root.wheelTravel(wheel, "list")
               var max = Math.max(0, threadFlick.contentHeight - threadFlick.height)
               if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)
               else threadFlick.contentY = Math.max(0, Math.min(max, threadFlick.contentY - d))
@@ -4629,7 +4642,7 @@ FocusScope {
             z: -1
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
-              var d = root.wheelTravel(wheel)
+              var d = root.wheelTravel(wheel, "conversation")
               // the wheel bypasses Flickable movement signals — the helper
               // maintains the bottom-stick too
               if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)

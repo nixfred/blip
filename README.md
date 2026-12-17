@@ -314,6 +314,24 @@ Blip reloads these settings on save. Smooth scrolling is optional and applies
 only to the wheel. Each notch glides for 180 ms and fast turns add up.
 Touchpad scrolling stays direct. The `status` command reports live values.
 
+**A wheel that reads slowly and travels fast.** A gain small enough to read
+by, a line or two a notch, makes a spin of the wheel go nowhere.
+`scroll_accel` keeps the slow notch and lets a notch that comes at speed move
+further. It accepts 1 to 10 and defaults to 1, which is no acceleration.
+
+```ini
+scroll_gain=0.25
+scroll_accel=4
+```
+
+With these a slow notch moves 30 px, about two lines, and clicking through a
+conversation a notch at a time is unchanged. From about ten notches a second
+each notch moves further, and a freewheeling spin gets the whole multiple, so
+forty notches flicked in half a second move about 4,150 px where the gain
+alone moves 1,200. Each notch still lands at once: this is a distance that
+depends on how fast the wheel is turning, not an animation. A touchpad is not
+affected. `status` reports it as `scroll_accel=`.
+
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything
