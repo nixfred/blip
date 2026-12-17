@@ -91,13 +91,18 @@ def legacy_row(description: object) -> object:
 
 
 def age_seconds(age: str) -> int | None:
-    """Conservatively preserve the old edge of Find My's rounded ages."""
+    """Conservatively preserve the old edge of Find My's rounded ages.
+
+    Find My words an age two ways in one People list: "2 min. ago" on most
+    rows and "2 minutes ago" on some (macOS 27.2.1, 2026-12-16: six rows the
+    short way and one spelled out, in the same read). Both are the same age.
+    """
     if age in {"Now", "Live"}:
         return 0
-    match = re.fullmatch(r"([0-9]{1,3}) (sec\.|min\.|hr\.) ago", age)
+    match = re.fullmatch(r"([0-9]{1,3}) (sec\.|min\.|hr\.|seconds?|minutes?|hours?) ago", age)
     if not match:
         return None
-    unit = {"sec.": 1, "min.": 60, "hr.": 3600}[match[2]]
+    unit = {"sec": 1, "min": 60, "hr.": 3600, "hou": 3600}[match[2][:3]]
     return int(match[1]) * unit + (1 if unit == 1 else unit - 1)
 
 
