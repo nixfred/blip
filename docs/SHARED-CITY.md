@@ -35,6 +35,16 @@ including failed attempts. **Paused** rows never change focus and show
 `shared_city` opts into this brief focus change. If Find My is opening for the
 first time, let it finish loading; a later lookup can try again after the cooldown.
 
+Leave Find My open on the Mac. When it is not running, a lookup starts it in
+the background, gives it up to six seconds to fill its People list, reads the
+list, and quits what it started. That answers truthfully, but seldom with a
+city: a Find My that has just started knows where people are before it knows
+the address. On macOS 27.2.1 the locations were there within three seconds
+and the addresses about twenty seconds after the start, so a lookup that had
+to start Find My usually finds a row with no place yet. A Find My that was
+already running is read once and left running. Behind a locked screen nothing
+can be read, so Find My is not started there at all.
+
 The accessibility layout was verified on macOS 27.2. This first version
 recognizes English distance/age labels (a distance in numbers, or Find My's
 `Nearby` for somebody too close to give one) and unambiguous `City, ST` places with

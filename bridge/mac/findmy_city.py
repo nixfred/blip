@@ -17,6 +17,7 @@ import importlib.util
 import json
 import math
 import os
+import plistlib
 import re
 import signal
 import stat
@@ -37,6 +38,9 @@ REFRESH_COOLDOWN_SECONDS = 15 * 60
 MAX_REFRESH_HANDLES = 256
 MAX_REFRESH_STATE_BYTES = 32 * 1024
 AX_TIMEOUT_SECONDS = 4
+LAUNCH_WAIT_SECONDS = 6
+LAUNCH_POLL_SECONDS = 0.4
+LAUNCH_SETTLE_SECONDS = 1.5
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -487,10 +491,66 @@ class AccessibilityReader:
         return heading and selected
 
 
-def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subprocess.run) -> list[str]:
+def screen_locked(runner=subprocess.run) -> bool:
+    """A locked screen hides every window from the accessibility API, Find My's too.
+
+    ioreg needs no TCC grant, and the key exists only while the screen is
+    locked; imsg-read asks the same way. Anything that cannot be read is "not
+    locked", so the caller goes on as it did before this was asked.
+    """
+    try:
+        result = runner(["/usr/sbin/ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=2)
+        root = plistlib.loads(result.stdout) if result.returncode == 0 and result.stdout else {}
+    except Exception:
+        return False
+    users = root.get("IOConsoleUsers") if isinstance(root, dict) else None
+    return any(isinstance(user, dict) and bool(user.get("CGSSessionScreenIsLocked")) for user in users or [])
+
+
+def launched_rows(pid: int, reader_factory, sleeper, clock) -> list[str]:
+    """The People list of a Find My that was only just started.
+
+    It has no list at first, then a list in which no row has a location, then
+    the locations, a row at a time. Measured on macOS 27.2.1 (2026-12-16),
+    started in the background on an unlocked Mac: nothing to read at once, the
+    list after 0.8 s with every row "No location found", the first locations
+    at 1.4 s and the last at 2.6 s. Read at once, the answer was always that
+    there is no source, and shared_city() then quit the Find My it had started,
+    so the next lookup started it again and read it too early again.
+
+    Wait for a row that has a location, then look once more a moment later for
+    the rows that were still arriving. At the deadline, a list with no location
+    is the answer as it stands, and no list at all is unavailable.
+    """
+    deadline = clock() + LAUNCH_WAIT_SECONDS
+    while True:
+        try:
+            rows = reader_factory().snapshot(pid)
+        except Unavailable:
+            rows = None
+        located = bool(rows) and any(isinstance(row, str) and row.count("·") == 3 for row in rows)
+        if located or clock() >= deadline:
+            break
+        sleeper(LAUNCH_POLL_SECONDS)
+    if rows is None:
+        raise Unavailable()
+    if not located:
+        return rows
+    sleeper(LAUNCH_SETTLE_SECONDS)
+    try:
+        return reader_factory().snapshot(pid)
+    except Unavailable:
+        return rows
+
+
+def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subprocess.run,
+              sleeper=time.sleep, clock=time.monotonic, locked=screen_locked) -> list[str]:
     """The caller's enabled setting is required even to launch Find My.
 
-    Launch in the background only after the non-prompting AX trust preflight.
+    Launch in the background only after the non-prompting AX trust preflight,
+    and never behind a locked screen: nothing can be read there, so the launch
+    would only be quit again. A Find My this call started is given time to load
+    its list (launched_rows); one that was running is read once, as it is.
     A different selected tab is unavailable: never switch tabs or steal focus.
     """
     if not enabled:
@@ -500,7 +560,10 @@ def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subpr
         return []
     pgrep_cmd = ["/usr/bin/pgrep", "-x", "-U", str(os.getuid()), "FindMy"]
     result = runner(pgrep_cmd, capture_output=True, timeout=1)
-    if result.returncode != 0:
+    launched = result.returncode != 0
+    if launched:
+        if locked():
+            return []
         runner(["/usr/bin/open", "-g", "-a", "FindMy"], stdout=subprocess.DEVNULL,
                stderr=subprocess.DEVNULL, timeout=1)
         result = runner(pgrep_cmd, capture_output=True, timeout=1)
@@ -509,7 +572,8 @@ def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subpr
             or not re.fullmatch(r"[0-9]{1,10}\s*", raw)
             or not 0 < int(raw.strip()) < 2 ** 31):
         return []
-    return reader.snapshot(int(raw.strip()))
+    pid = int(raw.strip())
+    return launched_rows(pid, reader_factory, sleeper, clock) if launched else reader.snapshot(pid)
 
 
 _FOCUS_SCRIPT = r"""
