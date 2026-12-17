@@ -255,6 +255,29 @@ what it is handed. Keep it that way.
   being read, exactly as when the panel was never hidden: `readingSurface()` counts it again from
   the moment it opens, bounded by `--seen`, so only what has RENDERED is marked. The window is not
   part of this. It is destroyed on hide and built again on show, and lands instead.
+- **Every open reads again where the bar icon is** (Jon, 2026-12-16: the icon dragged from the bar's
+  right into its centre, "why ... does it still pop up in the right area?"). The popout hangs under the
+  icon it is anchored to, and Omarchy's `KeyboardPanel` works that place out with `mapToItem`, which is
+  not a binding: it runs again when the panel is given an anchor, and when its `TransformWatcher` sees
+  an item between the bar and the icon change place or size. The end of a drag is neither. The bar keeps
+  a widget's instance through a drag (`WidgetHost.parent` goes from the old slot to the pool to the new
+  one), and the new slot takes room the drag had already opened under the ghost, so nothing changes
+  shape after the last re-parent and the panel keeps what it read last, part-way through the drag.
+  Measured in a private compositor with Omarchy's own shell and bar, the drag run through the bar's own
+  functions: the icon at 1218 dragged to 550, and the panel still believed 1251, the old place plus the
+  icon's width, where its folded slot sat while the room was elsewhere; the card opened there on every
+  open after. Omarchy's own weather popout did the same, so this is not Blip's anchor code, and it
+  lasts until the shell restarts or something else moves the icon. A layout written into `shell.json`
+  by hand does not do it: the sections are laid out again afterwards, which the watcher sees.
+  `Panel.seatAnchor()` names the anchor again (null, then the same item), the one thing that makes the
+  panel read it again, and `open()` calls it first. Two things to keep. Not while the panel's window is
+  mapped (`panel.visible`: open, or fading out): the panel takes its `screen` from its anchor, and a
+  card on show must not lose it for a moment; a drag closes the popout before it starts, so the next
+  open that matters always finds the window gone. And `open()` is the one place the popout is shown
+  from (`controller.show()`), so a toast, `goto`, an `sms:` link and the hotkey all get it; do not add
+  a second. `scripts/test-landing-ui.py` runs the shipping `open()` against a stand-in that reads its
+  anchor once, as the panel does. Drop this when Omarchy's panel follows a dragged icon by itself, and
+  test that with a drag, not with an edited file.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total

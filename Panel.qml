@@ -66,7 +66,24 @@ Panel {
   // Hidden on a conversation (the hotkey again, a click outside, another
   // panel), the panel comes back on it. Left at the list, it opens on the
   // list, the cursor on the newest received message's conversation.
+  // The popout hangs under the bar icon it is anchored to, and Omarchy's panel reads where that icon
+  // is only when it is given an anchor or when something between the bar and the icon changes shape
+  // (its TransformWatcher: a place read through mapToItem is not a binding). Dragging the icon to
+  // another place on the bar is neither (Jon, 2026-12-16: dragged into the bar's centre, "why does it
+  // still pop up in the right area?"). The bar keeps the widget through a drag and sets it down in
+  // room the drag had already opened, so nothing changes shape after the move, and the panel keeps
+  // the place it read last, part-way through the drag: not the old one and not the new one, until
+  // the shell restarts. Omarchy's own popouts do the same. Naming the anchor again is what makes the
+  // panel read it again, so every open starts from where the icon is now. Not while the panel's
+  // window is mapped (open, or fading out): it takes its screen from its anchor.
+  function seatAnchor() {
+    var seat = root.anchorItem
+    if (!seat) return
+    root.anchorItem = null
+    root.anchorItem = seat
+  }
   function open() {
+    if (!panel.visible) root.seatAnchor()
     if (view.resumable) view.resume()
     else { view.resetToList(); view.land() }
     controller.show()
