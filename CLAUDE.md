@@ -31,7 +31,8 @@ address-find.ts                     where a street address is in a message: thre
 address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
                                     opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
-                                    Hyprland rule (floating, centred, a quarter of the display). Bun only; address on stdin.
+                                    Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
+                                    Bun only; address on stdin.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
@@ -652,9 +653,9 @@ what it is handed. Keep it that way.
   half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
   than nine tenths), centred. `map_window=off` in bridge.conf, a map application, a handler entry it cannot
   fill in (cartes.app's takes the whole link), no Hyprland and no browser for an app window all end in
-  `openMapDesktop`, as before there was a window. Seven things to keep. The window is placed by a Hyprland
+  `openMapDesktop`, as before there was a window. Eight things to keep. The window is placed by a Hyprland
   RULE set before the browser starts (`hyprctl eval 'hl.window_rule({ name = "blip-map", match = { class = … },
-  float = true, center = true, size = { w, h } })'`), never moved after it appears: a running browser opens
+  float = true, center = true, size = { w, h } })'`), never floated after it appears: a running browser opens
   the page in a window of its own process, so nothing can be tied to the pid that was started, and a window
   floated after it mapped has first been tiled among the reader's windows. Measured in a private Hyprland
   0.57.2 with Chrome: a rule's `class` is matched against the WHOLE class, so the pattern is `^.*<part>.*$`
@@ -679,15 +680,36 @@ what it is handed. Keep it that way.
   (`mapAsideCatch`, which passes the press on to what was pressed). The keyboard moves on a click and never
   on the pointer passing over: a message half typed must not land in whatever window the pointer came to
   rest on. `yielding` is set from script, behind `canStepAside()`, so the file still loads on an Omarchy
-  whose panel has no such property; there the popout closes instead, so the map can be used at once. And no
+  whose panel has no such property; there the popout closes instead, so the map can be used at once.
+  **The map keeps clear of the popout's card, because nothing can put it over the card** (Jon, the same day:
+  "the map window isn't above the blip window stack level as it should be"). The popout is on the overlay
+  layer, which Hyprland draws over every window, and his card, 500 wide under an icon right of centre, lay
+  over the last 58 px of the centred map. So the popout says where its card is (`AddressLinks.mapAvoidLine`:
+  the display's name and `panel.cardTarget`, a second line on the helper's stdin, and only from a popout
+  that stays on show for the map), and `placeWindow` puts the map centred when the card is out of its way
+  and otherwise beside the card, above it or below it at its own size, whichever is least far from the
+  centre and still on the display; narrower beside it, in the same shape, when it fits nowhere whole; and
+  centred after all when that would be under 480 wide. A card on another display counts for nothing
+  (`avoidFor`), and the window, which the map simply opens over, says nothing. Three measurements, with two
+  outputs: a rule's `move` is counted from the display's own corner; `hl.dsp.window.move({ x, y, window })`
+  is counted from the layout's; and the named rule set again with `center` after one with `move` centres.
+  And a rule's `move` is not enough alone: in about half the sessions of a private Hyprland 0.57.2 (a
+  headless output made after it started) every `move` was ignored for the whole session, for a terminal and
+  a browser alike, with `float` and `size` applied and the window centred, under the card. The cause was
+  not found, and nothing says a real session is free of it. So the helper's line also says where it put the
+  window (`"at": [x, y]`, the layout's pixels), and BarWidget moves the window there when it appears
+  (`mapPlace`, `step.move`): the same place when the rule worked, the right one when it did not. That place
+  is two numbers `mapPlace` made, used once, and only for the window that was waited for. Do not test this
+  with a browser alone in one session and call it measured: six runs agreed before the seventh did not. And no
   test runs the real `omarchy-launch-webapp`: it hands the page to the reader's running browser, or starts
   one through `uwsm-app`, which is the real session whatever the test's environment says. `map-window.test.ts`
   runs the helper with stand-in tools, `scripts/test-address-link-ui.py` takes a click to the helper and
   back to the desktop's way, and `scripts/test-map-window-ui.py` takes the shipping BarWidget and Panel code
-  from the helper's line to a window and back each of the three ways. The whole chain was run once in a
+  from the helper's line to a window and back each of the three ways. The whole chain was run in a
   private compositor, Omarchy's real KeyboardPanel and a browser on a throwaway profile: the window was
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
-  and came back when the map closed.
+  and came back when the map closed; and with the card at the display's left, four runs of four put the
+  map 16 px right of it, 902x634, where before the window was moved on appearing three of three were under it.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My

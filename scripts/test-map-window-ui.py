@@ -45,7 +45,7 @@ def block(source, marker):
 bar = (repo / 'BarWidget.qml').read_text()
 panel = (repo / 'Panel.qml').read_text()
 host = between(bar, '  property bool mapWindow: true\n', '  /** `tapbacks=on` in bridge.conf')
-if host.count('target: Hyprland') != 1 or host.count('Hyprland.dispatch(') != 2 or 'function mapOpening(part)' not in host:
+if host.count('target: Hyprland') != 1 or host.count('Hyprland.dispatch(') != 3 or 'function mapOpening(part, at)' not in host:
     sys.exit('the map window is no longer where this test cuts it from in BarWidget.qml')
 host = host.replace('target: Hyprland', 'target: hyprland').replace('Hyprland.dispatch(', 'hyprland.dispatch(')
 rule = between(panel, '  property bool mapAside: false\n', '  function switchPanel(direction) {')
@@ -100,7 +100,7 @@ Item {
     readonly property string part: "www.google.com__maps_search_"
     readonly property string cls: "chrome-www.google.com__maps_search_418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701-Default"
     function init() {
-      root.mapAwaited = ""; root.mapAddress = ""; mapAwaitTimer.stop(); hyprland.dispatched = []
+      root.mapAwaited = ""; root.mapAddress = ""; root.mapPlace = null; mapAwaitTimer.stop(); hyprland.dispatched = []
       popout.panel = popout.newPanel
       popout.opened = false; popout.closes = 0; popout.presses = 0; popout.mapAside = false
       popout.newPanel.yielding = false
@@ -183,6 +183,32 @@ Item {
       closed("aaaa1111")
       compare(root.mapAddress, "bbbb2222")
       compare(popout.newPanel.yielding, true)
+    }
+    function test_a_map_put_beside_the_card_is_put_there_again_when_it_appears() {
+      // the helper's rule placed it and said where; the rule alone did not always place it
+      root.mapOpening(part, [694, 445])
+      opened("55d0c0a0b0c0")
+      compare(hyprland.dispatched, ['hl.dsp.window.move({ x = 694, y = 445, window = "address:0x55d0c0a0b0c0" })',
+                                    'hl.dsp.focus({ window = "address:0x55d0c0a0b0c0" })'])
+      compare(root.mapPlace, null)
+      // the next map is centred: nothing moves it
+      hyprland.dispatched = []
+      root.mapOpening(part)
+      opened("66e0c0a0b0c0")
+      compare(hyprland.dispatched, ['hl.dsp.window.close({ window = "address:0x55d0c0a0b0c0" })',
+                                    'hl.dsp.focus({ window = "address:0x66e0c0a0b0c0" })'])
+    }
+    function test_a_place_that_is_not_two_numbers_moves_nothing() {
+      root.mapOpening(part, ['1 }) os.exit(', 2])
+      compare(root.mapPlace, null)
+      root.mapOpening(part, "694,445")
+      compare(root.mapPlace, null)
+      opened("55d0c0a0b0c0")
+      compare(hyprland.dispatched, ['hl.dsp.focus({ window = "address:0x55d0c0a0b0c0" })'])
+      // a helper that took its announcement back leaves no place behind
+      root.mapOpening(part, [10, 20])
+      root.mapOpening("")
+      compare(root.mapPlace, null)
     }
     function test_a_map_opened_while_the_popout_is_closed_changes_nothing_for_it() {
       root.mapOpening(part)                           // from the window, say

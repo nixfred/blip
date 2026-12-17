@@ -278,6 +278,17 @@ Item {
       compare(mapWindowProc.written.length, 1)
       compare(root.runs.length, 0)
     }
+    function test_from_the_popout_the_helper_is_also_told_where_the_card_is() {
+      // the popout is a layer over every window: the helper puts the map clear of its card
+      root.hostWidget = windowHost
+      root.mapAvoid = '{"monitor":"DP-5","avoid":{"x":2246,"y":33,"w":500,"h":1382}}'
+      click(0, "Juniper")
+      compare(mapWindowProc.written, [{ text: "418 W Juniper Hl, Eau Claire, WI 54701\n"
+        + '{"monitor":"DP-5","avoid":{"x":2246,"y":33,"w":500,"h":1382}}\n', open: true }])
+      compare(mapWindowProc.stdinEnabled, false)
+      compare(root.runs.length, 0)
+      root.mapAvoid = ""
+    }
     function test_the_helpers_line_tells_the_host_what_the_window_is_called() {
       root.hostWidget = windowHost
       click(0, "Juniper")

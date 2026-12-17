@@ -1,3 +1,4 @@
+import "AddressLinks.mjs" as AddressLinks
 import "PanelSize.mjs" as PanelSize
 import QtQuick
 import QtQuick.Controls
@@ -169,6 +170,10 @@ Panel {
         anchors.fill: parent
         hostWidget: root.hostWidget
         surfaceOpen: root.opened
+        // Where the card is, for the map to open clear of. Only where the popout stays on show for
+        // the map: one that closes for it is in nobody's way, and the map is centred.
+        mapAvoid: root.opened && root.canStepAside()
+          ? AddressLinks.mapAvoidLine(panel.screen ? panel.screen.name : "", panel.cardTarget) : ""
         foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
         urgent: root.bar ? root.bar.urgent : Commons.Color.urgent
         themeFont: root.bar ? root.bar.fontFamily : Style.font.family

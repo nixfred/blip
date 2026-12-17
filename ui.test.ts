@@ -1441,7 +1441,9 @@ test("an address opens the map in a window of its own, and the desktop's way is 
   expect(widget).toContain("root.bridgeConfLoaded = true; root.mapWindow = true }");
   // the address is the helper's stdin, never its argv
   expect(open).toContain('mapWindowProc.command = ["bun", root.mapWindowScript]');
-  expect(open).toContain('mapWindowProc.write(query + "\\n")');
+  // and after it, from the popout, where its card is: one line the popout made in one tested place
+  expect(open).toContain('mapWindowProc.write(query + "\\n" + (root.mapAvoid !== "" ? root.mapAvoid + "\\n" : ""))');
+  expect(panel).toContain('property string mapAvoid: ""');
   expect(open.indexOf("mapWindowProc.stdinEnabled = true")).toBeLessThan(open.indexOf("mapWindowProc.write("));
   expect(open.indexOf("mapWindowProc.write(")).toBeLessThan(open.indexOf("mapWindowProc.stdinEnabled = false"));
   // one click is one map
@@ -1454,14 +1456,26 @@ test("an address opens the map in a window of its own, and the desktop's way is 
   expect(done).toContain("openMapDesktop(link)");
   expect(panel).toContain("if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)");
   // which window is the map is decided in one tested place, and an address in a Lua string is hex only
-  expect(widget).toContain("var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress }, name, String(event.data))");
+  expect(widget).toContain("var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))");
   expect(widget.match(/Hyprland\.dispatch\('hl\.dsp\.(?:window\.close|focus)\(\{ window = "address:0x' \+ step\.(?:close|focus) \+ '" \}\)'\)/g)).toHaveLength(2);
+  // a map put beside the popout's card is put there again when it appears (the rule alone did not always),
+  // with two numbers the tested place made, before it is given the keyboard
+  expect(widget).toContain("root.mapPlace = root.mapAwaited !== \"\" ? AddressLinks.mapPlace(at) : null");
+  const moved = "if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = \"address:0x' + step.focus + '\" })')";
+  expect(widget).toContain(moved);
+  expect(widget.indexOf(moved)).toBeLessThan(widget.indexOf("if (step.focus !== \"\") Hyprland.dispatch("));
+  expect(qmlFunction("mapWindowSaid")).toContain("root.hostWidget.mapOpening(part, at)");
   // the popout steps aside through Omarchy's `yielding`, set from script only: a `yielding:` binding
   // would stop Panel.qml loading on an Omarchy whose panel has no such property
   const popout = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
   expect(popout).toContain('function canStepAside() { return typeof panel.yielding === "boolean" }');
   expect(popout).toContain("onMapAsideChanged: if (canStepAside()) panel.yielding = mapAside");
   expect(popout).not.toMatch(/^\s*yielding\s*:/m);
+  // a layer is drawn over every window, so the popout says where its card is and the map opens clear of
+  // it; only a popout that stays on show for the map says so, and the window says nothing
+  expect(popout).toContain("mapAvoid: root.opened && root.canStepAside()\n"
+    + '          ? AddressLinks.mapAvoidLine(panel.screen ? panel.screen.name : "", panel.cardTarget) : ""');
+  expect(readFileSync(new URL("./BlipWindow.qml", import.meta.url), "utf8")).not.toContain("mapAvoid");
   // the press that brings the keyboard back is passed on, and exists only while stepped aside
   expect(popout).toContain("onPressed: function(mouse) { root.mapAside = false; mouse.accepted = false }");
   expect(popout).toContain("visible: root.mapAside");
