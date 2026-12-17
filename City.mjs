@@ -50,7 +50,7 @@ function plainCity(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 120 && value === value.trim() && !/[\x00-\x1f\x21-\x26\x28-\x2b\x2f-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value) && /[^ .,'’ʼ\-]/.test(value);
 }
 function plainPlace(value) {
-  return typeof value === "string" && value.length >= 2 && value.length <= 80 && value === value.trim() && !/[\x00-\x1f\x21\x22\x24\x25\x2a\x2b\x3a-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value) && /[^ .,'’ʼ\-0-9&\/()#]/.test(value);
+  return typeof value === "string" && value.length >= 2 && value.length <= 80 && value === value.trim() && !/\b(?:unavailable|no location|not found)\b|[0-9]\.[0-9].*[0-9]\.[0-9]/i.test(value) && !/[\x00-\x1f\x21\x22\x24\x25\x2a\x2b\x3a-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value) && /[^ .,'’ʼ\-0-9&\/()#]/.test(value);
 }
 function shownText(data) {
   if (plainCity(data.city))
@@ -120,15 +120,16 @@ function cityStateLabel(record, chat, now = Date.now()) {
   return status.eligible && status.responseOk && !status.hasCity && !status.hasPlace && status.reason === "location-unavailable" ? "Location unavailable" : "";
 }
 export {
-  visibleCity,
-  parseSharedPlace,
-  parseSharedCity,
-  citySubtitle,
-  cityStateLabel,
-  cityReason,
-  cityIdentity,
-  cityDiagnostics,
-  CITY_TTL_MS,
+  CITY_CLOCK_SKEW_MS,
   CITY_MAX_LOCATION_AGE_MS,
-  CITY_CLOCK_SKEW_MS
+  CITY_TTL_MS,
+  cityDiagnostics,
+  cityIdentity,
+  cityReason,
+  cityStateLabel,
+  citySubtitle,
+  parseSharedCity,
+  parseSharedPlace,
+  plainPlace,
+  visibleCity
 };

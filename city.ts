@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { shimPath } from "./shim-path";
-import { cityIdentity, cityReason, parseSharedCity, parseSharedPlace, visibleCity, type CityRecord } from "./city-policy";
+import { cityIdentity, cityReason, parseSharedCity, parseSharedPlace, plainPlace, visibleCity, type CityRecord } from "./city-policy";
 
 export const MAX_CITY_BYTES = 16 * 1024;
 export const MAX_CITY_REQUEST_BYTES = 2048;
@@ -22,8 +22,7 @@ export function validCity(value: unknown): value is string {
 /** A place that is no city, as Find My writes it: a name, a label or a street.
  * Letters, digits, spaces and the few marks those have. Never markup. */
 export function validPlace(value: unknown): value is string {
-  return typeof value === "string" && value.length >= 2 && value.length <= 80
-    && value === value.trim() && /^[\p{L}\p{M}\p{N} .,'’ʼ&/()#\-]+$/u.test(value)
+  return plainPlace(value) && /^[\p{L}\p{M}\p{N} .,'’ʼ&/()#\-]+$/u.test(value)
     && /\p{L}/u.test(value);
 }
 

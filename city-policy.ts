@@ -65,9 +65,10 @@ function plainCity(value: unknown): value is string {
 /** The same guard for a place: it may also hold digits and the marks of a name
  * or an address ("Pier 39", "Barnes & Noble", "12 Example Road"). No markup, no
  * control or direction characters, and something that is not a digit or a mark. */
-function plainPlace(value: unknown): value is string {
+export function plainPlace(value: unknown): value is string {
   return typeof value === "string" && value.length >= 2 && value.length <= 80
     && value === value.trim()
+    && !/\b(?:unavailable|no location|not found)\b|[0-9]\.[0-9].*[0-9]\.[0-9]/i.test(value)
     && !/[\x00-\x1f\x21\x22\x24\x25\x2a\x2b\x3a-\x40\x5b-\x60\x7b-\x9f\u2028-\u202e\u2066-\u2069]/.test(value)
     && /[^ .,'’ʼ\-0-9&\/()#]/.test(value);
 }

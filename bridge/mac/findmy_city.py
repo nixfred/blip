@@ -163,7 +163,7 @@ def parse_row(description: object, now: datetime) -> dict | None:
     return {"city": city, **times} if times else None
 
 
-_NOT_A_PLACE = re.compile(r"\b(?:unavailable|no location|not found)\b")
+_NOT_A_PLACE = re.compile(r"\b(?:unavailable|no location|not found)\b|[0-9]\.[0-9].*[0-9]\.[0-9]")
 
 
 def parse_place(description: object, now: datetime) -> dict | None:
@@ -199,8 +199,8 @@ def region_parser():
     """imsg's rule for a number saved without a country code: it takes the Mac's region.
 
     parse_phone is imsg's supported entry point for exactly this, and contact-save
-    loads it the same way. None when it cannot be loaded: a number then matches by
-    its own digits alone, as it did before.
+    loads it the same way. Without it, only explicit international numbers
+    can identify a card.
     """
     try:
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "imsg")
@@ -234,6 +234,11 @@ def regional_handles(number: object, parse_phone) -> set[str]:
             or not all(isinstance(part, str) and part.isdigit() for part in parsed)):
         return set()
     code, national = parsed
+    if code == "1":
+        if len(national) == 11 and national.startswith("1") and not text.startswith(("+", "00")):
+            national = national[1:]
+        if len(national) != 10:
+            return set()
     forms = {national}
     if not text.startswith(("+", "00")):
         forms.add(national.removeprefix("0"))
@@ -253,10 +258,15 @@ def contact_handles(card: dict, parse_phone=None) -> frozenset[str]:
     for item in card.get("phones", []):
         try:
             number = item.get("number")
-            handles.add(normalize_handle(number))
+            normalized = normalize_handle(number)
         except (ValueError, AttributeError):
             continue
-        handles.update(regional_handles(number, parse_phone))
+        # A local number must not also identify a person in another country
+        # just because prepending "+" makes a syntactically valid handle.
+        if number.strip().startswith("+"):
+            handles.add(normalized)
+        else:
+            handles.update(regional_handles(number, parse_phone))
     for item in card.get("emails", []):
         try:
             handles.add(normalize_handle(item.get("address")))

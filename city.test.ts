@@ -171,6 +171,10 @@ describe("shared place", () => {
     expect(parseSharedCity("shared_place=on")).toBe(false);
   });
   test("a place is plain words and numbers, never markup", () => {
+    for (const place of ["40.6 N, 74.5 W", "Address unavailable", "No location found"]) {
+      expect(validPlace(place)).toBe(false);
+      expect(visibleCity({ ...placeRecord, place }, chat, now)).toBe("");
+    }
     for (const place of [venue, "Home", "Pier 39", "Barnes & Noble", "12 Example Road, Exampleville, MA", "Café Étoile (East)", "Hall #4", "東京タワー"])
       expect(validPlace(place)).toBe(true);
     for (const place of [null, "", " ", "x", "12345", "-74.5, 40.6", "<b>Hall</b>", "Hall\nOther", "Hall\u202eOther", "Hall\u2066Other", "Hall\u0000", "Hall ", "Hall: other", "Hall; other", "Hall \"x\"", "a@b.test", "x".repeat(81)])

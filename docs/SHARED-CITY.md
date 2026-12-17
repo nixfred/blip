@@ -58,7 +58,8 @@ decryption, Screen Recording, or disabled system protections are needed.
 Phone numbers match all digits, including country code. A card's number saved
 without one is read with the Mac's region in front (`(555) 010-0001` on a Mac
 set to the United States is `+15550100001`), never by a shared ending. Emails
-match exactly without case. A Find My row displaying a name must match the exact saved personal
+match exactly without case. If the region is unknown, save the number with an
+explicit plus sign and country code. A Find My row displaying a name must match the exact saved personal
 name in the Mac's Contacts, including a name saved in just one field. Every card
 with that name must contain the exact conversation handle; mirrored cards can
 have different additional fields. Nicknames, organizations, conflicting cards, duplicate

@@ -212,6 +212,14 @@ class SavedNumberTests(unittest.TestCase):
         # A zero in front of a number that already has its country code is a digit of it.
         self.assertIsNone(self.select(parse, "+44 07700 900123", handle="+447700900123"))
 
+    def test_a_local_number_cannot_also_match_a_foreign_handle(self):
+        parse = self.region("1")
+        self.assertIsNone(self.select(parse, "(555) 010-0001", handle="+5550100001"))
+        self.assertIsNone(self.select(parse, "5550101", handle="+5550101"))
+        self.assertIsNone(self.select(self.region(None), "5550100001", handle="+5550100001"))
+        self.assertEqual(self.select(parse, "1 (555) 010-0001")["city"], "Boston, MA")
+        self.assertIsNone(self.select(parse, "1 (555) 010-0001", handle="+115550100001"))
+
     def test_the_region_is_the_macs_and_a_suffix_proves_nothing(self):
         # The same ten digits in another country are another number.
         self.assertIsNone(self.select(self.region("44"), "5550100001"))
@@ -286,7 +294,7 @@ class PlaceTests(unittest.TestCase):
 
     def test_what_is_not_a_plain_place_is_refused(self):
         for place in ("Address unavailable", "No location found", "Location Not Found", "", "x", "12345",
-                      "-74.5, 40.6", "<b>Hall</b>", "Hall: other", "Hall; other", 'Hall "x"', "a@b.test",
+                      "-74.5, 40.6", "40.6 N, 74.5 W", "<b>Hall</b>", "Hall: other", "Hall; other", 'Hall "x"', "a@b.test",
                       "Hall\u202e Other", "Hall\u0000", "x" * (city.MAX_PLACE + 1)):
             with self.subTest(place=place):
                 self.assertIsNone(city.parse_place(row(place=place), NOW))
