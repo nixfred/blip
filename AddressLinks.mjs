@@ -49,6 +49,22 @@ function mapWindowWanted(value) {
 function mapClassPart(part) {
   return typeof part === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(part) ? part : "";
 }
+function mapAvoidLine(monitor, rect) {
+  const r = rect;
+  if (typeof monitor !== "string" || monitor === "" || monitor.length > 100 || !r)
+    return "";
+  const n = [r.x, r.y, r.width, r.height].map(Number);
+  if (!n.every((k) => isFinite(k) && Math.abs(k) < 1e5) || n[2] <= 0 || n[3] <= 0)
+    return "";
+  return JSON.stringify({ monitor, avoid: { x: Math.round(n[0]), y: Math.round(n[1]), w: Math.round(n[2]), h: Math.round(n[3]) } });
+}
+function mapPlace(at) {
+  if (!Array.isArray(at) || at.length !== 2 || typeof at[0] !== "number" || typeof at[1] !== "number")
+    return null;
+  if (!isFinite(at[0]) || !isFinite(at[1]) || Math.abs(at[0]) > 1e5 || Math.abs(at[1]) > 1e5)
+    return null;
+  return { x: Math.round(at[0]), y: Math.round(at[1]) };
+}
 function mapWindowEvent(state, name, data) {
   const fields = (typeof data === "string" ? data : "").split(",");
   const address = (fields[0] || "").trim().toLowerCase().replace(/^0x/, "");
@@ -58,10 +74,17 @@ function mapWindowEvent(state, name, data) {
     const part = mapClassPart(state.awaited);
     if (part === "" || fields.length < 3 || fields[2].indexOf(part) < 0)
       return null;
-    return { awaited: "", address, close: state.address !== address ? state.address : "", focus: address };
+    return {
+      awaited: "",
+      address,
+      place: null,
+      close: state.address !== address ? state.address : "",
+      focus: address,
+      move: mapPlace(state.place ? [state.place.x, state.place.y] : null)
+    };
   }
   if (name === "closewindow" && state.address !== "" && address === state.address)
-    return { awaited: state.awaited, address: "", close: "", focus: "" };
+    return { awaited: state.awaited, address: "", place: state.place || null, close: "", focus: "", move: null };
   return null;
 }
 export {
@@ -69,9 +92,11 @@ export {
   mapWindowEvent,
   mapWebUrl,
   mapQuery,
+  mapPlace,
   mapLinks,
   mapHref,
   mapClassPart,
+  mapAvoidLine,
   isMapLink,
   MAX_QUERY
 };

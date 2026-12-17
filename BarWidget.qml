@@ -77,26 +77,31 @@ BarWidget {
    *  of the screen. `mapWindowEvent` (address-links.ts) is the whole rule; this only carries it out. */
   property string mapAwaited: ""
   property string mapAddress: ""
-  function mapOpening(part) {
+  /** Where the awaited map belongs when the helper put it beside the popout's card, else null. */
+  property var mapPlace: null
+  function mapOpening(part, at) {
     root.mapAwaited = AddressLinks.mapClassPart(part)
+    root.mapPlace = root.mapAwaited !== "" ? AddressLinks.mapPlace(at) : null
     if (root.mapAwaited !== "") mapAwaitTimer.restart()
     else mapAwaitTimer.stop()
   }
   // A browser that never put a window up: stop waiting, so no later window is taken for the map.
-  Timer { id: mapAwaitTimer; interval: 20000; onTriggered: root.mapAwaited = "" }
+  Timer { id: mapAwaitTimer; interval: 20000; onTriggered: { root.mapAwaited = ""; root.mapPlace = null } }
   Connections {
     target: Hyprland
     enabled: root.mapAwaited !== "" || root.mapAddress !== ""
     function onRawEvent(event) {
       var name = String(event.name)
       if (name !== "openwindow" && name !== "closewindow") return
-      var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress }, name, String(event.data))
+      var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))
       if (!step) return
       root.mapAwaited = step.awaited
       root.mapAddress = step.address
+      root.mapPlace = step.place
       if (step.awaited === "") mapAwaitTimer.stop()
       // An address is hex and nothing else (mapWindowEvent), so it is safe inside the Lua string.
       if (step.close !== "") Hyprland.dispatch('hl.dsp.window.close({ window = "address:0x' + step.close + '" })')
+      if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = "address:0x' + step.focus + '" })')
       if (step.focus !== "") Hyprland.dispatch('hl.dsp.focus({ window = "address:0x' + step.focus + '" })')
     }
   }

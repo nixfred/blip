@@ -1369,6 +1369,12 @@ FocusScope {
    *  with `map_window=off`. The address goes to the helper on stdin. One click is one map: a click
    *  while the helper is still starting the browser is the same click again. */
   readonly property string mapWindowScript: fetchScript.replace(/fetch\.ts$/, "map-window.ts")
+  /** What the map keeps clear of, as the popout says it (`AddressLinks.mapAvoidLine`: its card on its
+   *  display). The popout is a layer and is drawn over every window, so a map that reached under the
+   *  card was covered by it, and no window can be raised over a layer ("the map window isn't above
+   *  the blip window", Jon, 2026-12-16). So the helper puts the map beside the card when the centre
+   *  is under it. "" in the window, which the map simply opens over. */
+  property string mapAvoid: ""
   function openMap(u) {
     var query = AddressLinks.mapQuery(u)
     if (query === "") return
@@ -1379,13 +1385,13 @@ FocusScope {
     mapWindowProc.command = ["bun", root.mapWindowScript]
     mapWindowProc.stdinEnabled = true
     mapWindowProc.running = true
-    mapWindowProc.write(query + "\n")
+    mapWindowProc.write(query + "\n" + (root.mapAvoid !== "" ? root.mapAvoid + "\n" : ""))
     mapWindowProc.stdinEnabled = false
   }
   function mapWindowSaid(line) {
-    var part = ""
-    try { part = String(JSON.parse(String(line))["class"] || "") } catch (e) { part = "" }
-    if (root.hostWidget && part !== "") root.hostWidget.mapOpening(part)
+    var part = "", at = null
+    try { var said = JSON.parse(String(line)); part = String(said["class"] || ""); at = said["at"] } catch (e) { part = "" }
+    if (root.hostWidget && part !== "") root.hostWidget.mapOpening(part, at)
   }
   function mapWindowDone(code) {
     var link = mapWindowProc.link
