@@ -1203,13 +1203,20 @@ test("a thread response taken before a local send or failure cannot replace bubb
 // through the one shared TapbackPill bound to shownTapbacks.
 test("tapbacks render on every bubble shape (text, link card, picture, sticker, audio, file chip)", () => {
   expect(panel).toContain("component TapbackPill: Rectangle {");
-  expect(panel.split("TapbackPill {").length - 1).toBe(6);   // text bubble, link card, picture, sticker, audio, file chip
+  // text bubble, link card, picture, sticker, audio, file chip, and the one nobody sees that the room is read off
+  expect(panel.split("TapbackPill {").length - 1).toBe(7);
+  expect(panel).toContain('TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }');
+  expect(panel).toContain("readonly property real pillRise: pillMeter.room");
+  // the pill is placed from the corner it sits on, and the room over a row is that same rise, in all three rows
+  expect(panel).toContain("anchors.topMargin: -rise");
+  expect(panel).not.toMatch(/\(\s*(?:\w+\.)?(?:pillHere|shownTapbacks\.length > 0)\s*\?\s*Style\.space/);
+  expect(panel).toContain("+ (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)");
   expect(panel).not.toContain("tapbacks: bubbleRow.modelData.tapbacks");
   expect(panel).toContain("readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible");
   expect(panel).toContain("readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0");
   expect(panel).toContain("id: linkCardWrap");
-  expect(panel).toContain("+ (pillHere ? Style.space(12) : 0)");
-  expect(panel).toContain("+ (linkRow.pillHere ? Style.space(12) : 0)");
+  expect(panel).toContain("+ (pillHere ? root.pillRise : 0)");
+  expect(panel).toContain("+ (linkRow.pillHere ? root.pillRise : 0)");
   // Live reaction activity reloads the open thread even when last_ts did not advance
   expect(panel).toContain("property string activeActivityTs:");
   expect(panel).toContain("String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs");

@@ -5,7 +5,8 @@ The bubble Rectangle, its TextEdit, the tapback pill and richMessageHtml are the
 BlipView.qml; EmojiText.mjs and Stickers.mjs are the real files. Only theme tokens, the host's actions and
 the sticker layer (no message here carries one) are stubbed. What is checked: a message of one to three emoji is drawn large and without a
 bubble, emoji among words are larger than the words without making the line taller, and a message without
-emoji still takes the plain-text path.
+emoji still takes the plain-text path. And where the tapback pill is: off the corner opposite the tail, over the
+bubble by a corner's worth and clear of the words, and inside the row however many tapbacks it holds.
 """
 from pathlib import Path
 import os
@@ -77,7 +78,13 @@ Item {
       html: 'see 😀 <a href="https://example.com">https://example.com</a>' },
     { text: "<img src=x> & 😀", from_me: true },
     { text: "see https://example.com", from_me: true, html: 'see <a href="https://example.com">https://example.com</a>' },
-    { text: "😥 face", from_me: false, plainTwin: true }
+    { text: "😥 face", from_me: false, plainTwin: true },
+    { text: "sounds good to me", from_me: true, tapbacks: [{ emoji: "👍" }] },
+    { text: "thanks!", from_me: false, tapbacks: [{ emoji: "❤️" }] },
+    { text: "a message long enough to be as wide as a bubble gets, and then to go on to a second line of it", from_me: false,
+      tapbacks: [{ emoji: "❤️" }, { emoji: "👍" }, { emoji: "😂" }, { emoji: "‼️" }, { emoji: "🎉" }, { emoji: "🔥" }] },
+    { text: "a message long enough to be as wide as a bubble gets, and then to go on to a second line of it", from_me: true,
+      tapbacks: [{ emoji: "❤️" }, { emoji: "👍" }, { emoji: "😂" }, { emoji: "‼️" }, { emoji: "🎉" }, { emoji: "🔥" }] }
   ]
   Item {
     id: content
@@ -99,6 +106,7 @@ Item {
           width: content.width
           RowLayout {
             Layout.fillWidth: true
+            Layout.topMargin: bubbleRow.shownTapbacks.length > 0 ? 24 : 0   // room for the pill, in the picture
             spacing: 0
             Item { Layout.fillWidth: true; visible: bubbleRow.mine }
             Rectangle {@BUBBLE@}
@@ -191,6 +199,62 @@ Item {
       var t = row(7).textItem
       compare(t.textFormat, TextEdit.RichText)
       compare(t.getText(0, t.length), "<img src=x> & 😀")
+    }
+    // A pill is a rectangle with round ends: is this point of the bubble outside it?
+    function clearOfPill(pill, bubbleItem, x, y) {
+      var at = pill.mapToItem(bubbleItem, 0, 0), r = pill.height / 2
+      var cx = Math.max(at.x + r, Math.min(x, at.x + pill.width - r))
+      return Math.hypot(x - cx, y - (at.y + r)) >= r
+    }
+    function test_a_tapback_hangs_off_the_corner_and_clear_of_the_words() {
+      var sent = row(10), got = row(11), a = pillOf(10), b = pillOf(11)
+      verify(a !== null && a.visible && b !== null && b.visible)
+      tryVerify(function() { return sent.bubbleItem.width > 0 && got.bubbleItem.width > 0 })
+      // mine: off the left corner, over the bubble by a corner's worth
+      var at = a.mapToItem(sent.bubbleItem, 0, 0)
+      compare(at.x + a.width, a.overX)
+      compare(at.y + a.height, a.overY)
+      // more of the pill is outside the bubble than over it, each way
+      verify(a.overX * 2 < a.width, "across: " + a.overX + " of " + a.width)
+      verify(a.overY * 2 < a.height, "down: " + a.overY + " of " + a.height)
+      // and the words' corner is outside it
+      var words = sent.textItem.mapToItem(sent.bubbleItem, 0, 0)
+      verify(clearOfPill(a, sent.bubbleItem, words.x, words.y), "the words begin outside the pill")
+      // it stands no further over the bubble than the room the rows leave
+      compare(-at.y, a.rise)
+      verify(a.rise <= a.room)
+      // theirs: the same, off the right corner
+      at = b.mapToItem(got.bubbleItem, 0, 0)
+      compare(at.x, got.bubbleItem.width - b.overX)
+      compare(at.y + b.height, b.overY)
+      words = got.textItem.mapToItem(got.bubbleItem, 0, 0)
+      verify(clearOfPill(b, got.bubbleItem, words.x + got.textItem.contentWidth, words.y), "the words end outside the pill")
+      compare(b.rise, a.rise)
+      compare(b.room, a.room)
+    }
+    function test_a_pill_of_many_tapbacks_stays_in_the_row_and_over_the_words() {
+      var got = row(12), sent = row(13), p = pillOf(12), q = pillOf(13)
+      tryVerify(function() { return got.textItem.lineCount > 1 && sent.textItem.lineCount > 1 })
+      verify(p.width > p.reach + p.overX, "wide enough to need the limit: " + p.width)
+      // their bubble at its full width: the pill reaches out beside it by `reach` and no further, inside the row
+      var edge = got.bubbleItem.mapToItem(content, got.bubbleItem.width, 0).x
+      var right = p.mapToItem(content, p.width, 0).x
+      compare(right - edge, p.reach)
+      verify(right <= content.width, "inside the row: " + right + " of " + content.width)
+      // mine: the same on the other side
+      edge = sent.bubbleItem.mapToItem(content, 0, 0).x
+      var left = q.mapToItem(content, 0, 0).x
+      compare(edge - left, q.reach)
+      verify(left >= 0, "inside the row: " + left)
+      // the rest of it lies along the bubble's top, and ends above the first line of words
+      verify(p.over > p.overX && q.over > q.overX)
+      var bottom = p.mapToItem(got.bubbleItem, 0, 0).y + p.height
+      compare(bottom, p.overY)
+      verify(bottom <= got.textItem.mapToItem(got.bubbleItem, 0, 0).y, "above the words: " + bottom)
+      bottom = q.mapToItem(sent.bubbleItem, 0, 0).y + q.height
+      verify(bottom <= sent.textItem.mapToItem(sent.bubbleItem, 0, 0).y, "above the words: " + bottom)
+      // and it stands exactly as far over the bubble as the rows leave room
+      compare(p.rise, p.room)
     }
     function test_zz_picture() {
       var img = grabImage(root)
