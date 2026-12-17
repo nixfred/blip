@@ -1399,7 +1399,8 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   const open = qmlFunction("openLink");
   expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeGreaterThan(0);
   expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeLessThan(open.indexOf("if (!/^https?:"));
-  const map = qmlFunction("openMap");
+  // the desktop's way: what a click runs with `map_window=off`, and whenever the map cannot have a window
+  const map = qmlFunction("openMapDesktop");
   // rebuilt from its address before it leaves: the opener is handed one query, whatever the link held
   expect(map).toContain("var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)");
   expect(map).toContain('if (geo === "" || web === "") return');
@@ -1426,6 +1427,46 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
   expect(thread).toContain('import { findAddresses } from "./address-find";');
   expect(panel).not.toContain("findAddresses");
+});
+
+test("an address opens the map in a window of its own, and the desktop's way is what is left", () => {
+  const open = qmlFunction("openMap");
+  // only a link Blip made, and only for a host that wants the window (the default; `map_window=off` says no)
+  expect(open).toContain('var query = AddressLinks.mapQuery(u)');
+  expect(open).toContain('if (query === "") return');
+  expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
+  expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');
+  expect(widget).toContain("property bool mapWindow: true");
+  // a bridge.conf that cannot be read is the default again (and the line it shares still ends each statement)
+  expect(widget).toContain("root.bridgeConfLoaded = true; root.mapWindow = true }");
+  // the address is the helper's stdin, never its argv
+  expect(open).toContain('mapWindowProc.command = ["bun", root.mapWindowScript]');
+  expect(open).toContain('mapWindowProc.write(query + "\\n")');
+  expect(open.indexOf("mapWindowProc.stdinEnabled = true")).toBeLessThan(open.indexOf("mapWindowProc.write("));
+  expect(open.indexOf("mapWindowProc.write(")).toBeLessThan(open.indexOf("mapWindowProc.stdinEnabled = false"));
+  // one click is one map
+  expect(open.indexOf("if (mapWindowProc.running) return")).toBeLessThan(open.indexOf("mapWindowProc.command ="));
+  // a helper that could not open the window (any exit but 0) takes its announcement back and leaves the
+  // map to the desktop; one that could not even be started is the same
+  const done = qmlFunction("mapWindowDone");
+  expect(done).toContain('if (link === "" || code === 0) return');
+  expect(done).toContain('root.hostWidget.mapOpening("")');
+  expect(done).toContain("openMapDesktop(link)");
+  expect(panel).toContain("if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)");
+  // which window is the map is decided in one tested place, and an address in a Lua string is hex only
+  expect(widget).toContain("var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress }, name, String(event.data))");
+  expect(widget.match(/Hyprland\.dispatch\('hl\.dsp\.(?:window\.close|focus)\(\{ window = "address:0x' \+ step\.(?:close|focus) \+ '" \}\)'\)/g)).toHaveLength(2);
+  // the popout steps aside through Omarchy's `yielding`, set from script only: a `yielding:` binding
+  // would stop Panel.qml loading on an Omarchy whose panel has no such property
+  const popout = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
+  expect(popout).toContain('function canStepAside() { return typeof panel.yielding === "boolean" }');
+  expect(popout).toContain("onMapAsideChanged: if (canStepAside()) panel.yielding = mapAside");
+  expect(popout).not.toMatch(/^\s*yielding\s*:/m);
+  // the press that brings the keyboard back is passed on, and exists only while stepped aside
+  expect(popout).toContain("onPressed: function(mouse) { root.mapAside = false; mouse.accepted = false }");
+  expect(popout).toContain("visible: root.mapAside");
+  // the helper is bun's: its imports are node's, and the view's module must not hold it
+  expect(readFileSync(new URL("./AddressLinks.mjs", import.meta.url), "utf8")).not.toContain("child_process");
 });
 
 test("a thread response taken before a local send or failure cannot replace bubbles", () => {

@@ -43,11 +43,35 @@ function mapLinks(html) {
   }
   return out;
 }
+function mapWindowWanted(value) {
+  return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");
+}
+function mapClassPart(part) {
+  return typeof part === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(part) ? part : "";
+}
+function mapWindowEvent(state, name, data) {
+  const fields = (typeof data === "string" ? data : "").split(",");
+  const address = (fields[0] || "").trim().toLowerCase().replace(/^0x/, "");
+  if (!/^[0-9a-f]{1,16}$/.test(address))
+    return null;
+  if (name === "openwindow") {
+    const part = mapClassPart(state.awaited);
+    if (part === "" || fields.length < 3 || fields[2].indexOf(part) < 0)
+      return null;
+    return { awaited: "", address, close: state.address !== address ? state.address : "", focus: address };
+  }
+  if (name === "closewindow" && state.address !== "" && address === state.address)
+    return { awaited: state.awaited, address: "", close: "", focus: "" };
+  return null;
+}
 export {
+  mapWindowWanted,
+  mapWindowEvent,
   mapWebUrl,
   mapQuery,
   mapLinks,
   mapHref,
+  mapClassPart,
   isMapLink,
   MAX_QUERY
 };

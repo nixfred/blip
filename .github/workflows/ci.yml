@@ -47,6 +47,8 @@ jobs:
         run: python3 scripts/test-emoji-size-ui.py
       - name: A street address is a link to the map (synthetic QtTest, the shipping bubble; then what a click runs)
         run: python3 scripts/test-address-link-ui.py
+      - name: The map's own window, and the popout stepping aside for it (synthetic QtTest, the shipping BarWidget and Panel code)
+        run: python3 scripts/test-map-window-ui.py
       - name: A receipt arriving moves nothing (synthetic QtTest, the shipping status line)
         run: python3 scripts/test-receipt-line-ui.py
       - name: Inline audio playback and captured play intent
