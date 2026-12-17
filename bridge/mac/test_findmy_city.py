@@ -345,6 +345,25 @@ class Layout272Tests(unittest.TestCase):
         self.assertEqual(city.parse_row(city.legacy_row(comma_row(distance="1,200 mi", age="5 min. ago")), NOW)["city"],
                          "Boston, MA")
 
+    def test_a_person_close_by_has_a_word_where_the_distance_would_be(self):
+        # Find My writes "Nearby" for somebody too close to give a distance.
+        near = row().replace("1 mi", "Nearby")
+        self.assertNotEqual(near, row())
+        self.assertEqual(city.parse_row(near, NOW), city.parse_row(row(), NOW))
+        self.assertEqual(city.parse_row(near, NOW)["city"], "Boston, MA")
+        self.assertTrue(city.needs_refresh(near.replace("Now", "7 min. ago"), NOW))
+        self.assertEqual(city.unavailable_reason(near.replace("Now", "Paused"), NOW), "location-unavailable")
+        # the comma layout of 27.2 carries it too
+        self.assertEqual(city.legacy_row(comma_row(distance="Nearby")), near)
+        self.assertEqual(city.parse_row(city.legacy_row(comma_row(name="Rivera, Alex Jr.", distance="Nearby")), NOW)["city"],
+                         "Boston, MA")
+        # no other word is a distance, and what is a city is what it was
+        for distance in ("nearby", "Near", "Nearby 1 mi", "1 mi Nearby", "With You", "Far", "", "mi"):
+            with self.subTest(distance=distance):
+                self.assertIsNone(city.parse_row(row().replace("1 mi", distance), NOW))
+        self.assertIsNone(city.parse_row(near.replace("Boston, MA", "Home"), NOW))
+        self.assertEqual(city.unavailable_reason(near.replace("Boston, MA", "Home"), NOW), "unsupported-location")
+
     def test_a_comma_in_the_name_does_not_move_the_split(self):
         fixed = city.legacy_row(comma_row(name="Rivera, Alex Jr."))
         self.assertEqual(city.row_identity(fixed), "Rivera, Alex Jr.")
