@@ -12,6 +12,8 @@ import ctypes
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -139,13 +141,68 @@ def parse_row(description: object, now: datetime) -> dict | None:
     return {"city": city, "observedAt": stamp(observed), "expiresAt": stamp(expires)}
 
 
-def contact_handles(card: dict) -> frozenset[str]:
+def region_parser():
+    """imsg's rule for a number saved without a country code: it takes the Mac's region.
+
+    parse_phone is imsg's supported entry point for exactly this, and contact-save
+    loads it the same way. None when it cannot be loaded: a number then matches by
+    its own digits alone, as it did before.
+    """
+    try:
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "imsg")
+        loader = importlib.machinery.SourceFileLoader("blip_city_phone_match", source)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        return module.parse_phone
+    except Exception:
+        return None
+
+
+def regional_handles(number: object, parse_phone) -> set[str]:
+    """The handle Messages has for a number that was saved without a country code.
+
+    A card reads "(555) 010-0001" and the conversation is +15550100001. The card's
+    own digits make "+5550100001", which is nobody, so a person saved the way a
+    number is written at home never had a city. The Mac's region goes in front of
+    the WHOLE number as saved, or of the number without its trunk zero ("07700
+    900123" is +44 7700 900123). That is the same number written out in full, not
+    a shared suffix, which is still no proof of identity here. A North American
+    number short of ten digits has no area code and is nobody's handle.
+    """
+    if parse_phone is None or not isinstance(number, str) or len(number) > 64:
+        return set()
+    text = number.strip()
+    try:
+        parsed = parse_phone(text)
+    except Exception:
+        return set()
+    if (not isinstance(parsed, tuple) or len(parsed) != 2
+            or not all(isinstance(part, str) and part.isdigit() for part in parsed)):
+        return set()
+    code, national = parsed
+    forms = {national}
+    if not text.startswith(("+", "00")):
+        forms.add(national.removeprefix("0"))
+    handles = set()
+    for form in forms:
+        if code == "1" and len(form) < 10:
+            continue
+        try:
+            handles.add(normalize_handle("+" + code + form))
+        except ValueError:
+            pass
+    return handles
+
+
+def contact_handles(card: dict, parse_phone=None) -> frozenset[str]:
     handles = set()
     for item in card.get("phones", []):
         try:
-            handles.add(normalize_handle(item.get("number")))
+            number = item.get("number")
+            handles.add(normalize_handle(number))
         except (ValueError, AttributeError):
-            pass
+            continue
+        handles.update(regional_handles(number, parse_phone))
     for item in card.get("emails", []):
         try:
             handles.add(normalize_handle(item.get("address")))
@@ -154,11 +211,13 @@ def contact_handles(card: dict) -> frozenset[str]:
     return frozenset(handles)
 
 
-def matching_row(handle: str, rows: list[str], cards: list[dict]) -> str | None:
+def matching_row(handle: str, rows: list[str], cards: list[dict], parse_phone=None) -> str | None:
     """Match a handle itself, or an unambiguous saved personal contact name.
 
     Even unavailable/stale rows participate in ambiguity checks. Only exact
     phone digits match; a shared national suffix is not proof of identity.
+    A card's number saved without a country code is read with the Mac's region
+    in front (regional_handles), when the caller passes imsg's parse_phone.
     Mirrored cards may differ in extra fields when every same-name card binds
     the exact requested handle. Unexplained homonyms may not collapse.
     """
@@ -178,7 +237,7 @@ def matching_row(handle: str, rows: list[str], cards: list[dict]) -> str | None:
     for card in cards:
         first, last = name_key(card.get("first")), name_key(card.get("last"))
         full = name_key(card.get("name"))
-        handles = contact_handles(card)
+        handles = contact_handles(card, parse_phone)
         if full:
             by_name.setdefault(full, []).append(handles)
         # A personal card can legitimately have just one name field. Match
@@ -197,8 +256,8 @@ def matching_row(handle: str, rows: list[str], cards: list[dict]) -> str | None:
     return matching_rows[0] if len(matching_rows) == 1 else None
 
 
-def select_city(handle: str, rows: list[str], cards: list[dict], now: datetime) -> dict | None:
-    row = matching_row(handle, rows, cards)
+def select_city(handle: str, rows: list[str], cards: list[dict], now: datetime, parse_phone=None) -> dict | None:
+    row = matching_row(handle, rows, cards, parse_phone)
     return parse_row(row, now) if row is not None else None
 
 
@@ -593,12 +652,14 @@ def _findmy_running() -> bool:
 
 
 def shared_city(handle: object, contacts, *, enabled: bool, row_reader=read_rows,
-                card_loader=load_cards, refresher=foreground_rows, now=None) -> dict:
+                card_loader=load_cards, refresher=foreground_rows, now=None,
+                phone_parser=region_parser) -> dict:
     """NixNet 2026-11-16: quit Find My afterwards if this call launched it."""
     was_running = _findmy_running() if enabled else True
     try:
         return _shared_city_impl(handle, contacts, enabled=enabled, row_reader=row_reader,
-                                 card_loader=card_loader, refresher=refresher, now=now)
+                                 card_loader=card_loader, refresher=refresher, now=now,
+                                 phone_parser=phone_parser)
     finally:
         if not was_running:
             pid = _findmy_pid()
@@ -610,7 +671,8 @@ def shared_city(handle: object, contacts, *, enabled: bool, row_reader=read_rows
 
 
 def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=read_rows,
-                      card_loader=load_cards, refresher=foreground_rows, now=None) -> dict:
+                      card_loader=load_cards, refresher=foreground_rows, now=None,
+                      phone_parser=region_parser) -> dict:
     canonical = normalize_handle(handle)
     result = {"ok": True, "handle": canonical, "city": None,
               "reason": "source-unavailable" if enabled else "disabled"}
@@ -623,7 +685,9 @@ def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=rea
         # A handle shown directly by Find My needs no address-book lookup.
         direct = any(_same_handle(row_identity(row), canonical) for row in rows)
         cards = [] if direct or not rows else card_loader(contacts)
-        target = matching_row(canonical, rows, cards)
+        # Only a lookup that goes through the address book reads a saved number.
+        parse_phone = None if direct else phone_parser()
+        target = matching_row(canonical, rows, cards, parse_phone)
         if needs_refresh(target, now or datetime.now(timezone.utc)):
             refreshed = refresher(enabled=True, handle=canonical)
             if refreshed is not None:
@@ -633,12 +697,14 @@ def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=rea
                 direct = any(_same_handle(row_identity(row), canonical) for row in rows)
                 # Sharing, names, and the address book can change during refresh.
                 cards = [] if direct or not rows else card_loader(contacts)
-        city = select_city(canonical, rows, cards, now or datetime.now(timezone.utc))
+                if parse_phone is None and not direct:
+                    parse_phone = phone_parser()
+        city = select_city(canonical, rows, cards, now or datetime.now(timezone.utc), parse_phone)
         if city:
             result.update(city)
             result["reason"] = "available"
         else:
-            result["reason"] = unavailable_reason(matching_row(canonical, rows, cards),
+            result["reason"] = unavailable_reason(matching_row(canonical, rows, cards, parse_phone),
                                                   now or datetime.now(timezone.utc))
     except Exception:
         # Never return an exception containing a path, contact or AX payload.
