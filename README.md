@@ -5,19 +5,19 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#update-blip"><strong>Update</strong></a> ·
-  <a href="#whats-new-in-30">What's new</a> ·
+  <a href="#whats-new-in-302">What's new</a> ·
   <a href="#keyboard">Keyboard</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/nixfred/blip/releases/tag/v3.0.1"><img alt="Blip version 3.0.1" src="https://img.shields.io/badge/version-3.0.1-0a84ff?style=flat-square"></a>
+  <a href="https://github.com/nixfred/blip/releases/tag/v3.0.2"><img alt="Blip version 3.0.2" src="https://img.shields.io/badge/version-3.0.2-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.0 is here
+# Blip 3.0.2
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -30,6 +30,25 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
 
 *The shipping app with fictional contacts and messages. The menu shows two
 [optional Mac features](#mac-actions), tapbacks and native replies.*
+
+## What's new in 3.0.2
+
+**Right-click a group** to pin it, mark it unread or hide alerts. Blip
+checks which conversation Messages selected on the Mac. If it can't confirm
+the target, the action stops. Blocking stays limited to direct chats.
+
+| Try it | What changed |
+| --- | --- |
+| Move through pinned chats with the [arrow keys](#keyboard) | Up and down remember your column, even across a short row. |
+| Drag the bar icon and reopen Blip | The panel follows the icon. Unavailable menu actions look dim, and reactions sit clear of the words. |
+| Turn the wheel on Qt 6.12 | A notch moves 120 pixels at default gain. [Acceleration and touchpad momentum](#scrolling) are optional. |
+| Open a chat with [shared city](docs/SHARED-CITY.md) enabled | Blip handles local phone numbers, “Nearby”, spelled-out ages and a slow Find My launch. |
+
+**Location detail is your choice.** City sharing stays off by default.
+Adding `shared_place=on` alongside `shared_city=on` can show a venue,
+personal label or street address to anyone looking at the window.
+
+[Update both sides](#update-blip) · [3.0.2 release notes](https://github.com/nixfred/blip/releases/tag/v3.0.2)
 
 ## What's new in 3.0
 
@@ -67,8 +86,9 @@ notifications show the sender and **New message**, keeping the preview in Blip.
 
 ## Update Blip
 
-**Update both sides together.** The 3.0.1 reply helper checks the exact byte
-count of your draft. An older Mac helper can reject the new request.
+**Update both sides together.** The 3.0.2 Mac helpers verify the selected
+conversation and support the new group actions and Find My options.
+Older helpers may reject these requests.
 For an existing Omarchy plugin installation, run these on Linux in order.
 
 ```sh

@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.0.2 - 2026-12-17 - Group actions, pinned navigation and scrolling
+
+Update the Linux plugin, rerun `blip-setup` to refresh the Mac helpers, then
+restart the shell. See the [update instructions](README.md#update-blip).
+
+- Pin and unpin groups, mark them unread and toggle Hide Alerts by group ID.
+  Messages must confirm the selected conversation before a click. Blip checks
+  again on retries and before restoring unread state. Block remains DM-only.
+- Navigate pinned conversations as a grid with the arrows or `h j k l`.
+  Moving the bar icon also moves the popout the next time it opens.
+- Disabled menu actions are dimmed. Tapbacks sit clear of the message text.
+- Restore wheel travel on Qt 6.12. Optional `scroll_accel` and
+  `touchpad_momentum` settings leave the default scrolling behavior intact.
+- Shared city understands Nearby, longer English ages, local numbers and a
+  cold Find My launch. Local numbers use the Mac's region to avoid matching
+  a second contact abroad. With shared city enabled, `shared_place=on` can
+  also reveal a venue, personal label or street. Both switches default off.
+
+This release includes 13 pull requests (#195, #197, #198, #199 and #202 through #210).
+
 ## 3.0.1 - 2026-12-17 - Safer sends, private alerts and reconnects
 
 [Reliability milestone](https://github.com/nixfred/blip/tree/milestone/blip-reliability-2026-12-17)
