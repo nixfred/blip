@@ -167,6 +167,83 @@ class IdentityTests(unittest.TestCase):
         self.assertIsNone(self.select(rows=[row("Alex\u202e Rivera")]))
 
 
+class SavedNumberTests(unittest.TestCase):
+    """A card's number saved without a country code is the Mac's region's number."""
+
+    def region(self, code):
+        # imsg's own parser, as the tool loads it, told which region the Mac is in.
+        parse = city.region_parser()
+        self.assertIsNotNone(parse, "imsg's parse_phone no longer loads")
+        patcher = mock.patch.dict(parse.__globals__, {"_home_calling_code": lambda: code})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return parse
+
+    def select(self, parse, saved, handle=HANDLE, cards=None):
+        return city.select_city(handle, [row()], cards if cards is not None else [card(phone=saved)],
+                                NOW, parse)
+
+    def test_the_tool_loads_imsgs_parser(self):
+        self.assertEqual(city.region_parser()("+1 555 010 0001"), ("1", "5550100001"))
+
+    def test_a_number_written_the_way_it_is_at_home_is_that_person(self):
+        parse = self.region("1")
+        for saved in ("(555) 010-0001", "555-010-0001", "555.010.0001", "5550100001"):
+            with self.subTest(saved=saved):
+                # Its own digits alone are nobody, which is what kept the city away.
+                self.assertIsNone(self.select(None, saved))
+                self.assertEqual(self.select(parse, saved)["city"], "Boston, MA")
+                self.assertIsNone(self.select(parse, saved, handle=OTHER))
+
+    def test_a_trunk_zero_is_not_part_of_the_handle(self):
+        parse = self.region("44")
+        self.assertEqual(self.select(parse, "07700 900123", handle="+447700900123")["city"], "Boston, MA")
+        # A zero in front of a number that already has its country code is a digit of it.
+        self.assertIsNone(self.select(parse, "+44 07700 900123", handle="+447700900123"))
+
+    def test_the_region_is_the_macs_and_a_suffix_proves_nothing(self):
+        # The same ten digits in another country are another number.
+        self.assertIsNone(self.select(self.region("44"), "5550100001"))
+        self.assertIsNone(self.select(self.region("1"), "+44 555 010 0001"))
+        # No region known: nothing is guessed.
+        self.assertIsNone(self.select(self.region(None), "(555) 010-0001"))
+
+    def test_a_north_american_number_without_its_area_code_is_nobody(self):
+        parse = self.region("1")
+        self.assertIsNone(self.select(parse, "010-0001"))
+        self.assertIsNone(self.select(parse, "010-0001", handle="+10100001"))
+
+    def test_mirrored_cards_written_two_ways_are_one_person(self):
+        parse = self.region("1")
+        mirrors = [card(phone="(555) 010-0001"), card()]
+        self.assertIsNone(self.select(None, None, cards=mirrors))
+        self.assertEqual(self.select(parse, None, cards=mirrors)["city"], "Boston, MA")
+        # A card of the same name with another number still leaves it unresolved.
+        self.assertIsNone(self.select(parse, None, cards=mirrors + [card(phone="(555) 010-0002")]))
+
+    def test_a_parser_that_answers_anything_else_adds_nothing(self):
+        def raising(number):
+            raise RuntimeError("no")
+        for parse in (lambda number: None, lambda number: ("1",), lambda number: ("1", "555010000x"),
+                      lambda number: ["1", "5550100001"], lambda number: (1, 5550100001), raising):
+            self.assertEqual(city.regional_handles("(555) 010-0001", parse), set())
+        self.assertEqual(city.regional_handles(None, self.region("1")), set())
+        self.assertEqual(city.regional_handles("5" * 65, self.region("1")), set())
+
+    def test_the_lookup_reads_a_saved_number_and_only_when_it_needs_the_address_book(self):
+        parse = self.region("1")
+        answer = lambda rows, parser: city.shared_city(
+            HANDLE, None, enabled=True, row_reader=lambda **kw: rows, now=NOW,
+            card_loader=lambda contacts: [card(phone="(555) 010-0001")], phone_parser=parser)
+        found = answer([row()], lambda: parse)
+        self.assertEqual((found["city"], found["reason"]), ("Boston, MA", "available"))
+        self.assertEqual(answer([row()], lambda: None)["reason"], "no-match")
+        # A row Find My names by the number itself needs no card and no parser.
+        asked = []
+        direct = answer([row(HANDLE)], lambda: asked.append(1))
+        self.assertEqual((direct["city"], asked), ("Boston, MA", []))
+
+
 def node(role="AXGroup", ident="", desc="", children=(), selected=False):
     return {"AXRole": role, "AXIdentifier": ident, "AXDescription": desc,
             "children": list(children), "selected": selected}
