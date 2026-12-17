@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 260" width="1060" height="260" role="img" aria-labelledby="title desc">
+  <title id="title">How Blip connects to Messages</title>
+  <desc id="desc">Blip on an Omarchy laptop exchanges updates and sends with Messages on your Mac over SSH.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#3e4ba3"/><stop offset="1" stop-color="#eca1a2"/>
+    </linearGradient>
+    <linearGradient id="ground">
+      <stop stop-color="#0b1c40"/><stop offset=".5" stop-color="#080f29"/><stop offset="1" stop-color="#191941"/>
+    </linearGradient>
+  </defs>
+  <rect width="1060" height="260" fill="url(#ground)"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#63ddff" stroke-width="5">
+      <rect x="126" y="38" width="188" height="120" rx="11" fill="#090f32"/>
+      <path fill="#63ddff" d="M106 158H334L322 168H118Z"/>
+    </g>
+    <path fill="url(#sky)" d="M136 49h168v98H136z"/>
+    <circle cx="252" cy="102" r="21" fill="#fff3bd"/>
+    <path fill="#382f77" d="M136 111l49-30 38 31 17 6 64-31v60H136z"/>
+    <path fill="#181c48" d="M136 131l28-19 72 22 68-28v41H136z"/>
+    <path fill="#080f29" d="M136 49h168v16H136z"/>
+    <path d="M143 56h10m7 0h5m97 0h13" stroke="#cfdeff" stroke-width="4"/>
+    <circle cx="288" cy="56" r="6" fill="#1188ff"/>
+    <g fill="none" stroke-width="5">
+      <path d="M368 93h108m108 0h108l-12-12m12 12-12 12" stroke="#63ddff"/>
+      <path d="M692 130H584m-108 0H368l12-12m-12 12 12 12" stroke="#ffac97"/>
+      <rect x="503" y="102" width="54" height="43" rx="8" fill="#173660" stroke="#ebfaff"/>
+      <path d="M513 102V87a17 17 0 0 1 34 0v15M530 120v7" stroke="#ebfaff"/>
+    </g>
+    <rect x="738" y="31" width="204" height="119" rx="12" fill="#312b5f" stroke="#ffac97" stroke-width="5"/>
+    <path d="M821 150l-6 18h50l-6-18" fill="#ffac97"/>
+    <path d="M808 168h64" stroke="#ffac97" stroke-width="5"/>
+    <rect x="750" y="44" width="180" height="93" rx="4" fill="#0c1537"/>
+    <rect x="764" y="58" width="76" height="17" rx="8.5" fill="#97a9d4"/>
+    <rect x="798" y="82" width="117" height="17" rx="8.5" fill="#198aff"/>
+    <rect x="764" y="106" width="49" height="17" rx="8.5" fill="#97a9d4"/>
+  </g>
+  <g fill="#fff" font-family="Inter, Helvetica, Arial, sans-serif" font-weight="bold" font-size="32" text-anchor="middle">
+    <text x="220" y="222">Blip on Linux</text>
+    <text x="530" y="222" fill="#63ddff">SSH</text>
+    <text x="840" y="222">Messages on Mac</text>
+  </g>
+</svg>

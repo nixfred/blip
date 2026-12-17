@@ -11,7 +11,11 @@ Update the Mac bridge alongside the plugin. The reply process now sends
 a partial reply into a complete one. An older helper can reject the new
 flag before sending. Run `blip-setup` again to update it.
 
-Everything below was measured on macOS 27.2 in a self-thread (2026-11-07). If you
+Blip 3.0 also accepts a text caption on an attachment in a direct conversation.
+The Mac matches the caption to the target message. It refuses ambiguous
+matches, links and app cards. The measurements below predate caption support.
+
+The original tests used macOS 27.2 in a self-thread (2026-11-07). If you
 are about to investigate replies, read this first: these paths have been walked.
 
 ## What works
@@ -123,16 +127,14 @@ never reaches Linux disk or argv.
 
 ## Not built, and what it would take
 
-Each of these is refused today, in `canReply` (`message-actions.ts`) and in
-`imsg-reply`. Change both together. Test in a self-thread first, except groups, which
-need a real group you own and everyone's consent.
+Keep `canReply` (`message-actions.ts`) and `imsg-reply` in sync. Use synthetic
+fixtures for groups. Use only your own self-thread for live tests.
 
 | Feature | What to measure first |
 |---|---|
 | Groups | Bubble labels with several senders, and how to pick the side. The route should be the same. |
-| Several pictures in a message | The label, whether each picture has its own `Reply…`, and how the part number maps |
-| Picture with a caption | The label, and which part `Reply…` answers |
-| Videos, files, audio | Each label |
+| Several pictures without a caption | The label, whether each picture has its own `Reply…`, and how the part number maps |
+| Uncaptioned videos and files, voice messages | Each label |
 | Link and app cards | The label is the page's title, not the text, so `chat.db` can't predict it |
 | Two pictures in one minute | Whether bubble order can be trusted, and how to check it in the reply view |
 | Replying with an attachment | How to attach in the reply view without the clipboard |

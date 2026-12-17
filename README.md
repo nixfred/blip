@@ -1,212 +1,146 @@
 <p align="center">
-  <img src="docs/blip-hero@2x.png" alt="Blip: iMessage. On Linux. For real." width="920">
-</p>
-
-<h1 align="center">Blip</h1>
-
-<p align="center">
-  <b>iMessage. On Linux. For real.</b><br>
-  Read, send, group chats, blue dots, desktop toasts — from an Omarchy bar widget.<br>
-  Your Mac does the talking. Your Linux box does the living.
+  <img src="docs/blip-3.svg" alt="Blip 3.0. iMessage on Omarchy." width="100%">
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-3.0.0-0a84ff?style=flat-square">
-  <img alt="Omarchy" src="https://img.shields.io/badge/Omarchy-plugin-5fd7ff?style=flat-square">
-  <img alt="QuickShell" src="https://img.shields.io/badge/QuickShell-QML-0a84ff?style=flat-square">
-  <img alt="bun" src="https://img.shields.io/badge/bun-TypeScript-f9f1e1?style=flat-square">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#update-blip"><strong>Update</strong></a> ·
+  <a href="#whats-new-in-30">What's new</a> ·
+  <a href="#keyboard">Keyboard</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/nixfred/blip/releases/tag/v3.0.1"><img alt="Blip version 3.0.1" src="https://img.shields.io/badge/version-3.0.1-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
----
+# Blip 3.0 is here
 
-> ### ⚠️ You need a Mac. That is the whole trick.
-> Blip does **not** reimplement iMessage. Apple's protocol only runs on Apple
-> hardware, so Blip uses a Mac you already own — any Mac signed into your
-> Apple ID, awake and reachable over SSH — as the gateway. The Linux side is a
-> thin client. **No Mac, no Blip.** When the Mac sleeps, Blip dims and waits.
+Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
+Linux. Click the speech bubble for a quick reply. Double-click it to keep your
+inbox beside your work.
 
-<p align="center">
-  <img src="docs/img/app.png" alt="The Blip app window: conversation list on the left, thread with a link card, reply, attachment and read receipt on the right" width="920">
-</p>
+**You need a Mac** signed in to Messages, awake and reachable over SSH.
+Your Mac sends the messages. Blip runs on Linux. SIP stays on.
 
-<p align="center">
-  <img src="docs/img/panel.png" alt="The bar popout: pinned conversations as tiles above the thread list" width="330">
-  &nbsp;
-  <img src="docs/img/panel-conversation.png" alt="A conversation in the bar popout: two photos from one message, both inline, and a read receipt" width="330">
-</p>
+<img src="docs/img/blip-3-actions.png" width="100%" alt="Blip 3.0.1 in the app window. A captioned poster has a menu with tapbacks, Reply, Quote and reply, Copy image and Save image.">
 
-<p align="center">
-  <sub>
-    Every screenshot is the real client rendered against invented people —
-    <code>scripts/demo/blip-shots</code> points the shipping code at a fake bridge, so
-    nothing here is anyone's conversation. Numbers are in the 555-0100 range
-    reserved for fiction. The link card is a real fetch of a real public page.
-  </sub>
-</p>
+*The shipping app with fictional contacts and messages. The menu shows two
+[optional Mac features](#mac-actions), tapbacks and native replies.*
 
-## Blip 2.3
+## What's new in 3.0
 
-Blip went public on 2026-08-31 and has moved fast since, much of it from
-people who showed up with pull requests. What is in it now:
+**Right-click the thing you want to answer.** A friend sends a photo with a
+caption, then the conversation moves on. Choose **Reply** on the photo and
+Blip keeps a thumbnail above your draft so you can check what you're answering.
 
-- **The app.** A Messages-style window — sidebar of every conversation, the
-  open thread, compose — next to the bar popout. `SUPER+M`, the ⇱ button in
-  the panel header, double-click the bar icon, or `qs ipc … app`. Remembers
-  size and whether it was open across shell restarts.
-- **Pinned conversations**, mirrored from Messages on the Mac, in the same
-  order, as avatar tiles above the list. Read-only: Blip never re-pins.
-- **The font Messages uses.** Omarchy renders everything in monospace, and that
-  one thing is most of what makes a screenshot read as *not* Messages. Blip
-  picks the first of **SF Pro** (Apple's own, what Messages ships with),
-  **Inter** (open licence, `pacman -S inter-font`), then your theme font — so
-  nothing changes for anyone who has installed neither. `blip-setup` offers to
-  install Inter; `ui_font=theme` in `bridge.conf` opts out. `ui_font_size=14`
-  (9–24) is bubble text in pixels so Blip can be larger than the rest of the
-  shell.
-  **Blip ships no fonts.** SF Pro is Apple's and its licence forbids
-  redistribution, so it is never carried in this repo — if you want the exact
-  Messages face, get it from [Apple](https://developer.apple.com/fonts/).
-  See [Fonts](#fonts).
-- **Contact photos** from the Mac's Contacts, and **group photos** — a group
-  wears its own picture, never whichever member happened to speak last.
-- **Link cards for every URL.** Messages decorates some links and leaves most
-  bare; for the bare ones Blip fetches the page and builds the card from its
-  Open Graph tags. Right-click any link for a share sheet: open, copy, a QR
-  code your phone can scan, or send it to another device with LocalSend.
-- **Real-time push** — messages land in ~2 s via a watcher on the Mac.
-- **Attachments both ways** — photos inline and upright (EXIF orientation is
-  baked in, so they are not sideways in your viewer either), files as chips,
-  send by Ctrl+V / drag-and-drop / `/attach`, with captions.
-- **SMS and RCS** send on their own service instead of failing as iMessage,
-  and short-code senders (banks, utilities, 2FA) open like any other thread.
-- **Search** conversations by name, then messages; **new conversation** with one
-  or more contacts; **reply from a toast**; failed-delivery flags.
-- **One source.** The Mac tools ship in this repo. `blip-setup` installs
-  them and a dedicated SSH key that can run only the allowed bridge tools.
-- **Audited.** A full security + privacy audit, every finding fixed or
-  documented — [docs/SECURITY.md](docs/SECURITY.md), [docs/PRIVACY.md](docs/PRIVACY.md).
-  Blip keeps message bodies in memory on Linux and sends them over stdin.
+- **[Tapbacks](docs/reactions.md)** now work across delivered messages in direct
+  and group chats, including photos, PDFs, voice messages, links and app cards.
+  Pick a classic reaction, reuse a recent emoji or search for one with **+**.
+- **[Native replies](docs/replies.md)** now include captioned attachments in
+  one-to-one chats. **Quote and reply** and **Copy message** are also available
+  when the attachment has text.
+- **[Spelling suggestions](#spelling)** appear when you right-click an
+  underlined word. Choose from up to five local Hunspell suggestions, or use
+  Cut, Copy, Paste and Select All anywhere in the draft.
+- **[FaceTime Web Links](#facetime-web-links)** wait for your Mac to join the
+  call before Blip sends the invite or opens the Linux browser. If the Mac
+  can't join, nobody gets a dead link.
 
-Full history: [CHANGELOG.md](CHANGELOG.md).
+### What 3.0.1 fixes
 
-## Why this exists
+**Lost the connection after pressing Enter?** If Blip can't confirm delivery,
+it shows **Delivery unconfirmed**. Check the conversation before trying again.
+If you're already offline, Enter leaves your draft in place.
 
-iMessage is macOS-only. Everyone who lives on Linux and owns an iPhone knows the
-dance: pick up the phone, unlock it, type on glass, put it down, lose the
-thread. BlueBubbles wants SIP off. AirMessage wants a server and a prayer.
+File batches track each confirmed upload separately. The Mac checks that the
+attachment reached the intended conversation before sending its caption.
+Read marks survive reconnects without clearing newer arrivals. Desktop
+notifications show the sender and **New message**, keeping the preview in Blip.
 
-Blip does something simpler. **The Mac you already own is the gateway.** It
-holds `chat.db` and it can drive Messages.app with AppleScript. Everything else
-is one multiplexed SSH socket and a bar widget that looks like it belongs.
+[3.0.1 release notes](https://github.com/nixfred/blip/releases/tag/v3.0.1) ·
+[Original 3.0 release](https://github.com/nixfred/blip/releases/tag/v3.0.0) ·
+[All changes](CHANGELOG.md)
 
-No SIP disabled. No daemon on the Mac. No private API. No message cache on the
-Linux side. If the Mac is asleep, the widget dims and says so.
+## Update Blip
+
+**Update both sides together.** The 3.0.1 reply helper checks the exact byte
+count of your draft. An older Mac helper can reject the new request.
+For an existing Omarchy plugin installation, run these on Linux in order.
+
+```sh
+omarchy plugin update nixfred.blip
+"$HOME/.config/omarchy/plugins/nixfred.blip/scripts/blip-setup"
+omarchy-restart-shell
+qs -p /usr/share/omarchy/shell ipc call nixfred.blip status
+```
+
+The plugin manager tracks `main`. The wizard reuses your saved Mac address and
+updates the Linux shims and Mac tools. Restart the shell so keyboard shortcuts
+reach the new plugin instance. For a first install, [start here](#install).
+
+Using the CLI directly? Pass message bodies with `--text-stdin` and
+`send-file.ts` captions with `--caption-stdin`. Positional text is no longer
+accepted. See the [migration notes](CHANGELOG.md).
 
 ## What you get
 
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**In the bar**
-- unread count across every thread
-- dims with a slashed glyph when the Mac is unreachable
-- left-click panel · **double-click opens the app window** · middle-click refresh · right-click mark all read
-
-**Thread list**
-- contact photo (from the Mac's Contacts), a group's own photo from Messages when it has one, or initials · name, preview, time
-- **pinned conversations mirrored from Messages on the Mac**, kept in the same order at the top (read-only)
-- **blue dot** that stays until you open *that* conversation — iMessage semantics, not "I glanced at the list"
-- **mark as unread, or as read** — right-click a row, or `u` in the list: one key for both, like Messages' ⇧⌘U, which does whichever the row's dot leaves to do; DMs also click Messages' own menu on the Mac so the phone can follow
-- groups titled the way Messages.app titles them: the group's name, else its members
-
-</td>
-<td width="50%" valign="top">
-
-**Conversation**
-- **Shared city beneath the friend's name** with `shared_city=on`: reads a
-  city from existing Find My sharing and labels older observations with their age.
-  Works in the panel and app. Requires the Mac's
-  People tab and existing Accessibility permission; no location history.
-  See [setup and supported layouts](docs/SHARED-CITY.md).
-- real bubbles — yours blue on the right, theirs grey on the left
-- grouped into runs with one timestamp per run, day dividers, squared "tail" corner
-- **emoji at the size Messages gives them**: one to three emoji on their own are drawn large and without a bubble, and an emoji among words is drawn larger than the words, in the draft as you type it too
-- sender names above each run in a group
-- **tapbacks** — ❤️👍😂 pills on the bubble corner, custom emoji included
-- **"Delivered"**, then **"Read 4:42 PM"**, beside the time under the last message you sent, without moving the conversation when it arrives. Reading in Blip does not send a receipt; *mark all read* asks the Mac to mark everything read, and then your Messages read-receipt setting applies (`push_read=off` in `bridge.conf` keeps the Mac out of it)
-- **inline replies** quoted above the bubble · **Edited** tags · "unsent a message" tombstones
-- **link cards** — URL messages show the preview image, title, and host, like Messages. Apple only decorates some links; for the rest Blip fetches the page's own Open Graph card itself, so a bare URL still gets its picture. Click opens the link, **right-click opens the share sheet** (open · copy · QR for your phone · send to a device via LocalSend, Omarchy's share). `link_previews=off` in `bridge.conf` disables the fetching
-- **iMessage-app cards read as text** — Ask to Buy, Fitness sharing, Find My: the sentence Messages shows for them, instead of a replacement character
-- **photos render inline** — images ≤5MB auto-fetch over SSH (HEIC converted on the Mac); click opens full-size. PDFs/videos are chips — click fetches and opens them. **Right-click a photo** for Open · Copy image (the picture itself, on the clipboard) · Save image… (a file picker starting in Downloads with the original name; the full original is saved, and an existing file is never replaced — a taken name becomes `name (2).jpg`). Media and PDF chips get Open · Save…
-- **send files** — Ctrl+V an image into the compose box, type `/attach <path>`, or drag-and-drop; a caption rides along
-- select text and Ctrl+C · right-click a bubble to copy it whole · right-click a **link** in a bubble for the share sheet
-- the share sheet **opens itself** for a link you send, and for one that arrives while Blip is open
-- compose box at the bottom, Enter sends — **DMs and groups**
-
-**Toasts**
-- desktop notification only for senders on your allowlist
-- everything else still counts and still shows; it just doesn't interrupt you
-
-**Toast actions**
-- click a toast and the panel opens ON that conversation with the compose
-  box focused (the Omarchy daemon renders no action buttons, so click IS
-  the reply path)
-
-**Hotkey for the panel**
-- `omarchy-shell shell toggle nixfred.blip` opens and closes the panel the way
-  Omarchy's own panels do, so a stock binding in `~/.config/hypr/bindings.lua`
-  is all it takes — `o.bind("SUPER + CTRL + M", "Blip", "omarchy-shell shell toggle nixfred.blip")`.
-  (The bar finds a widget's panel through `open()`, `close()` and an `opened`
-  property; without the last one every panel hotkey silently skips the plugin.)
-  Omarchy's `SUPER+CTRL+<n>` (panel *n* in the bar's right section) reaches
-  it too. On a multi-monitor bar the panel lives on the first screen's copy.
-
-**The app**
-- double-click the bar icon, press `SUPER+M`, or IPC `app` for a
-  Messages-style window (IPC `window` is a plain toggle). For the keybind, add
-  this to `~/.config/hypr/bindings.lua` — it asks **Hyprland** where the
-  window is (front → close, elsewhere → focus, none → create) instead of
-  the plugin, because after an Omarchy plugin update the plugin's IPC can
-  answer from a stale instance until the shell restarts. Match the Quickshell
-  class and exact app title (`Blip` or `Blip (N)`); a browser or editor titled
-  "Blip documentation" must never be focused or closed by this shortcut:
-  ```lua
-  o.bind("SUPER + M", "Blip messages", [[sh -c '
-    blip() { hyprctl clients -j | jq -r ".[] | select(.class == \"org.quickshell\" and (.title | test(\"^Blip( [(][0-9]+[)])?$\"))) | .address" | head -1; }
-    a=$(blip)
-    if [ -z "$a" ]; then
-      omarchy-shell nixfred.blip app >/dev/null
-      for i in 1 2 3 4 5 6 7 8 9 10 11 12; do a=$(blip); [ -n "$a" ] && break; sleep 0.15; done
-      [ -n "$a" ] && hyprctl dispatch "hl.dsp.focus({ window = \"address:$a\" })"
-    elif [ "$(hyprctl activewindow -j | jq -r .address)" = "$a" ]; then
-      hyprctl dispatch "hl.dsp.window.close({ window = \"address:$a\" })"
-    else
-      hyprctl dispatch "hl.dsp.focus({ window = \"address:$a\" })"
-    fi']])
-  ```
-  sidebar of every conversation + the open thread + compose, tiled by
-  Hyprland like any app, sharing the bar widget's live data; the title
-  carries the unread count (`Blip (3)`)
-
-**Real-time**
-- a push watcher on the Mac pings when chat.db changes — messages land in
-  ~2 s, the open conversation refreshes itself, and the poll drops to a
-  60 s safety net (`status` shows `watch=true`)
-
-</td>
-</tr>
-</table>
-
 <p align="center">
-  <img src="docs/img/share-sheet.png" alt="The share sheet on a link: open in browser, copy, a QR code, or send to a device with LocalSend" width="820">
+  <img src="docs/img/blip-3-panel.png" width="48%" alt="The compact bar panel with pinned conversations, three unread dots and search.">
+  <img src="docs/img/blip-3-reply.png" width="48%" alt="A native reply in the panel with the original poster thumbnail and caption above the draft.">
 </p>
 
-<p align="center">
-  <sub>Right-click any link to open its share sheet. Incoming links can also open it automatically; sending a link does not.</sub>
-</p>
+**In the bar**, the badge counts unread messages. Middle-click to refresh or
+right-click to mark everything read. Open the panel and your Mac's pinned
+conversations appear in the same order, above the rest of the inbox.
+
+**In the window**, move through the sidebar with `j` and `k`. Previewing a
+thread leaves its blue dot alone. Press `Enter` to open it, `u` in the list
+to toggle read status, `/` to search or `n` to start a conversation. Blip
+remembers the window size and whether it was open across shell restarts.
+
+### Catch up from 2.3
+
+| Since | What you can do |
+| --- | --- |
+| **2.4** | Navigate messages from the [keyboard](#keyboard), send a message and keep typing while it travels to the Mac. |
+| **2.5** | View photos inline, copy the image itself or save the original. Paste an image, drop a file or type `/attach <path>` and add a caption. |
+| **2.6** | [Save a sender](#save-a-new-contact) to Contacts, opt into [security-code autofill](#security-code-autofill) and tune wheel and touchpad scrolling separately. |
+| **2.7** | React with any emoji, reply inline, see [stickers](docs/STICKERS.md) and seek through [voice messages](docs/AUDIO.md) on a waveform. |
+| **2.8** | Match your [desktop type size](#fonts) or choose your own. Long-running SSH sessions now close when Blip stops. |
+| **2.9** | Type `:tada:` for 🎉, search the [emoji picker](docs/emoji-picker.md), block a sender, or opt into incoming typing indicators, Undo Send and FaceTime links. |
+
+**Links and files.** Right-click a link and choose **Share link…** for a QR code,
+LocalSend, copy or open. An incoming link can open the sheet while Blip is
+visible. Sending a link leaves the sheet closed.
+[See the share sheet](docs/img/share-sheet.png).
+
+**SMS and RCS.** Conversations your iPhone forwards to Messages can appear
+alongside iMessage, including short codes. Blip shows [delivery and read
+receipts](docs/delivery.md) when the service provides them.
+
+**Notifications.** Choose which people can interrupt you. Click an alert
+to open that conversation with the draft focused.
+[Configure notifications and muting](#notifications).
+
+**Shared city.** If someone already shares their location with you through
+Find My, `shared_city=on` can show their city beneath their name. Older
+observations include their age. [See the Mac requirements](docs/SHARED-CITY.md).
+
+## How it works
+
+<img src="docs/bridge-3.svg" width="100%" alt="Blip on Linux communicates with Messages on your Mac over SSH in both directions.">
+
+1. **Linux draws the interface.** The Omarchy widget and app share one view of
+   your inbox. Quickshell renders it and Bun runs the TypeScript helpers.
+2. **SSH connects your machines.** Setup creates a dedicated key restricted
+   to the bridge tools. A watcher signals changes and polling covers gaps.
+3. **The Mac runs Messages.** The bridge reads `chat.db` in read-only mode
+   and asks Messages to send. Message bodies travel over standard input.
+   If the Mac sleeps, the widget dims until it can reconnect.
 
 ## Privacy
 
@@ -222,102 +156,26 @@ preview can contact the linked site. Set `link_previews=off` to disable that
 lookup. See the [storage inventory](docs/PRIVACY.md) and
 [security notes](docs/SECURITY.md).
 
-## How it works
-
-<p align="center">
-  <img src="docs/architecture.svg" alt="architecture" width="920">
-</p>
-
-```
-Linux                                         Mac
-─────                                         ───
-BarWidget.qml  ── push/poll ──▶ collector.ts ──▶ ssh ──▶ imsg --json recent 150+
-                                                          (sqlite, read-only)
-BlipView.qml   ── open thread ─▶ thread.ts   ──▶ ssh ──▶ imsg --json thread <id> 80
-BlipView.qml   ── Enter ─────(body on stdin)──▶ ssh ──▶ imsg-send --to <id> --yes --text-stdin
-                                                          imsg-send --chat-id "any;+;<guid>" …
-                                                          (AppleScript → Messages.app)
-```
-
-The trick that makes it possible: **`sshd` on macOS inherits both Full Disk
-Access and Automation consent.** `cron` gets neither. So a plain SSH session can
-read `chat.db` and tell Messages.app to send, where every scheduled approach
-dies at a TCC prompt nobody is there to click.
-
-With `ControlMaster` in `~/.ssh/config`, a round trip is ~47 ms warm. Fast
-enough to poll, fast enough that the panel feels local.
-
 ## Install
 
-Blip is **one source**: the Mac-side tools ride along in `bridge/mac/`
-(vendored from [claude-on-mac](https://github.com/nixfred/claude-on-mac),
-pinned in `bridge/BRIDGE-VERSION`), and `blip-setup` wires everything.
+The Mac tools ship with the plugin in [bridge/mac](bridge/mac). Allow about
+ten minutes for setup and keep the Mac's screen within reach.
 
-### Fonts
+### Requirements
 
-Blip renders in the first of these it finds, so it is optional either way:
+- **Mac** running macOS 13 Ventura or newer, signed in to Messages with
+  Messages in iCloud enabled. Install Xcode Command Line Tools with
+  `xcode-select --install`. Linux needs SSH key access to this Mac.
+- **A logged-in Mac desktop** where Messages can run. Use the screen or
+  Screen Sharing to approve the two prompts. After a reboot, sign back in
+  before sending. See [Keeping the Mac awake](#keeping-the-mac-awake).
+- **Linux** running [Omarchy](https://omarchy.org) with Hyprland and the
+  Omarchy shell. The wizard checks for `bun`, `jq`, `openssh`, `libnotify`,
+  `wl-clipboard` and `xdg-utils` and prints the install command for missing
+  packages. The **Save vCard…** and **Save image…** pickers use `zenity`.
 
-| | | |
-|---|---|---|
-| **SF Pro** | what Messages itself uses | [developer.apple.com/fonts](https://developer.apple.com/fonts/) · Arch: [`otf-san-francisco`](https://aur.archlinux.org/packages/otf-san-francisco) (AUR, downloads it from Apple) |
-| **Inter** | open licence, drawn for interfaces, very close | [rsms/inter](https://github.com/rsms/inter) · Arch: [`inter-font`](https://archlinux.org/packages/extra/any/inter-font/) — `sudo pacman -S inter-font` |
-| your theme font | whatever Omarchy is set to | nothing to install |
-
-`blip-setup` offers to install Inter if you have neither. `ui_font=theme` in
-`bridge.conf` always uses the Omarchy family. `ui_font_size=14` (9–24) sets
-bubble text in pixels so Blip can be larger than the rest of the shell;
-unset, it follows Omarchy's type size.
-
-**Scroll speed.** Blip applies the wheel delta the compositor delivers, 1:1,
-so Hyprland's `input:scroll_factor` decides the speed as it does everywhere
-else. Some hi-res wheels send several notches per physical click (an MX
-Master 4 sends four, which is a whole 600 px window per click). Slow Blip
-alone with
-
-```
-# ~/.config/blip/bridge.conf — re-read on save, no restart
-scroll_gain=0.25           # wheel: 0.05–10, default 1
-touchpad_scroll_gain=0.5   # touchpad, separately: same range, default 1
-```
-
-`0.25` makes one MX Master click about 120 px, roughly five lines. `status`
-reports the live value as `scroll_gain=`.
-
-> **Blip ships no fonts.** SF Pro is Apple's and its licence forbids
-> redistribution, so it is not carried in this repo — note that even the AUR
-> package fetches it from Apple rather than mirroring it.
-
-**Requirements**
-
-- A Mac on **macOS 13 Ventura or newer** (the Recently-Deleted table Blip
-  filters on arrived there; Sequoia is what it is developed on), signed into
-  Messages with your Apple ID, reachable from the Linux box over SSH with
-  key auth — Tailscale recommended. *Messages in iCloud* on, so its `chat.db`
-  mirrors your phone. Xcode Command Line Tools installed (`xcode-select
-  --install`) — `python3` on a fresh Mac is a stub until then.
-- A "Mac mini in a closet" works **after** the one-time grants: the two
-  permission prompts and the first Automation approval need a screen (or
-  Screen Sharing) once. After that it must stay in a **logged-in desktop
-  session with Messages able to run** — enable auto-login, keep FileVault
-  from prompting at boot (or accept a trip to the keyboard after every
-  macOS update), and disable sleep (see [Keeping the Mac awake](#keeping-the-mac-awake)).
-  A Mac parked at the login window can
-  read `chat.db` but cannot send.
-- Linux: [Omarchy](https://omarchy.org) (Hyprland + the Omarchy shell), and on
-  the box: `bun`, `jq`, `openssh`, `libnotify`, `wl-clipboard`, `xdg-utils`.
-  `blip-setup` checks for each and prints the `pacman` line for what's missing.
-  The optional **Save vCard…** and **Save image…** actions also use `zenity` for their file pickers.
-
-> **Honest note on dependencies.** Blip is not a drop-in marketplace plugin
-> the way a clock widget is: it needs `bun` on the Linux side, a Mac you own
-> with two manual permission grants, and an ssh key between them. The
-> plugin files install like any other; the *bridge* is what `blip-setup`
-> exists for. Budget ten minutes and a trip to the Mac's System Settings.
-
-> **If you are a human:** budget ten minutes, keep the Mac's screen reachable
-> for two permission prompts, and use your *own* number for the first test
-> message. Nothing below sends anything until you press Enter in a
-> conversation.
+> **Use only your own number for a test message.** Setup checks the
+> connection without sending a message.
 >
 > **If you are an AI agent installing this for someone:** run exactly the
 > commands below, in order, and stop at step 3 until the human confirms the
@@ -403,34 +261,60 @@ cloned by hand: `omarchy plugin enable nixfred.blip --section right`, or add
 `~/.config/omarchy/shell.json`. Then `omarchy-restart-shell` — the speech
 bubble is in your bar.
 
-**Clock and dates.** Out of the box the time follows your locale — `9:08 PM`
-or `21:08` — and dates read the way Messages writes them: `Aug 28`, or
-`Aug 28, 2025` for another year. To change either, put Qt format strings on
-the same entry, exactly as Omarchy's clock takes its `format`:
+**5. Optional shortcuts.** [Bind the app or the panel](#open-blip-with-a-shortcut)
+if you want to launch Blip from the keyboard. See [Update Blip](#update-blip)
+when a new release lands.
+
+## Settings
+
+The Linux bridge reads `~/.config/blip/bridge.conf`. Keep your existing
+`host=` line and add only the settings you want.
+
+[Fonts](#fonts) · [Scrolling](#scrolling) · [Notifications](#notifications) ·
+[Mac actions](#mac-actions) · [Keeping the Mac awake](#keeping-the-mac-awake)
+
+### Fonts
+
+Blip uses the first available family in this list.
+
+| Font | Appearance | Where to get it |
+| --- | --- | --- |
+| **SF Pro** | The Messages typeface | [Apple](https://developer.apple.com/fonts/) or [otf-san-francisco](https://aur.archlinux.org/packages/otf-san-francisco) on the AUR |
+| **Inter** | Open source and designed for screens | [Inter](https://rsms.me/inter/) or `sudo pacman -S inter-font` on Arch |
+| **Theme font** | Matches Omarchy | Already installed |
+
+Blip ships no fonts. If neither SF Pro nor Inter is available, `blip-setup`
+offers to install Inter. Set `ui_font=theme` to always use the Omarchy font.
+Set `ui_font_size=14` to override the desktop text size. Values from 9 to 24
+set bubble text in pixels.
+
+### Clock and dates
+
+The default time follows your locale. Dates use `Aug 28` for this year and
+`Aug 28, 2025` for another year. To customize the display, use Qt format
+strings on the widget entry in `~/.config/omarchy/shell.json`.
 
 ```jsonc
 { "id": "nixfred.blip", "timeFormat": "HH:mm", "dateFormat": "dd.MM", "dateFormatWithYear": "dd.MM.yyyy" }
 ```
 
-**Smooth scrolling (opt-in).** By default a mouse-wheel notch lands at once.
-With
+### Scrolling
 
-```
-# ~/.config/blip/bridge.conf — re-read on save, no restart
+Blip follows Hyprland's `input:scroll_factor` by default. If one click on a
+high-resolution wheel skips several messages, adjust Blip independently.
+The wheel and touchpad gains both default to 1 and accept 0.05 to 10.
+
+```ini
+scroll_gain=0.25
+touchpad_scroll_gain=0.5
 smooth_scroll=on
 ```
 
-a notch glides to its place (180 ms, easing out) instead; notches that
-arrive mid-glide add up, so a fast spin never loses distance. Touchpad
-scrolling is always direct. `status` shows `smooth_scroll=on` while it is on.
+Blip reloads these settings on save. Smooth scrolling is optional and applies
+only to the wheel. Each notch glides for 180 ms and fast turns add up.
+Touchpad scrolling stays direct. The `status` command reports live values.
 
-**5. (Optional) `SUPER+M` for the app window** — the Lua snippet under
-"The app" above.
-
-**Updating:** `omarchy plugin update nixfred.blip`, then `omarchy-restart-shell`
-(a hot-reload alone leaves the plugin's IPC on a stale instance — see
-`CLAUDE.md`). Re-run `blip-setup` after updates that touch `bridge/`; it is
-safe to re-run.
+### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything
 else still counts and still shows. Right-click a person's conversation row or
@@ -527,60 +411,58 @@ a phone still flips the next send to RCS, if that is how they last texted
 you, or to SMS, so the send does not stick. Groups are unchanged
 (they send by chat id). Default is off.
 
-**Tapbacks (experimental).** Right-click a message, or select it
-(`Shift+PgUp`) and press `Ctrl+E`: the six classic tapbacks (❤️ 👍 👎 😂 ‼️ ❓)
-lead the menu, yours highlighted, and `1`–`6` (or `←`/`→` and `Enter`) pick one; choosing yours again
-takes it back. `↓` goes on to the row of emoji you used lately, `←`/`→` and `Enter` pick there too,
-and `↓` again is the menu's own rows. Behind it, `imsg-react` performs Messages' own tapback action on the
-Mac through Accessibility, the grant `imsg-read` already holds. Those actions
-are named in the Mac's language and Apple may rename them, so the menu row and
-the tool are off unless you turn them on:
+## Mac actions
 
-```
-# ~/.config/blip/bridge.conf
-tapbacks=on
-```
+These features are experimental and **off by default**. Add individual lines
+to `~/.config/blip/bridge.conf` after updating both sides. The Mac needs a
+logged-in desktop session and the relevant Accessibility and Automation
+permissions. Messages can briefly take focus on the Mac.
 
-From a terminal:
+| Setting | What it enables |
+| --- | --- |
+| `tapbacks=on` | [Reactions](#tapbacks) to delivered messages in direct and group conversations |
+| `replies=on` | [Native inline replies](#native-replies) in direct conversations |
+| `unsend=on` | [Undo Send](#undo-send) for your own plain text in a direct chat, within two minutes |
+| `typing=on` | [Incoming typing indicators](#incoming-typing-indicators) for conversations visible to Messages |
+| `facetime=on` | [Creating FaceTime links](#facetime-web-links) in sendable direct and group chats |
+
+### Tapbacks
+
+Right-click a message, or select one with `Shift+PgUp` and press `Ctrl+E`.
+The classic reactions come first. Choose with keys `1` through `6` or the
+arrow keys and `Enter`. Pick your current reaction again to remove it.
+Press `↓` for recent emoji or choose **+** to search the catalogue.
+
+The menu offers reactions on delivered messages with a message identifier,
+including photos, attachments, voice messages, links and app cards. Pending,
+failed, scheduled and withdrawn messages are excluded. The Mac helper checks
+the target again before it acts.
+
+Run the permission check over SSH with someone at the Mac to click Allow.
+The helper expects English action names and can bring Messages to the front.
 
 ```sh
-imsg-react --guid <message GUID> love          # dry run: says what it would do
-imsg-react --guid <message GUID> love --yes    # does it
-imsg-react --guid <message GUID> love --remove --yes
+ssh you@your-mac 'python3 "$HOME/.blip/bin/blip-check" --markread'
 ```
 
-Success is the tapback row appearing in `chat.db`, never the screen. Your
-choice shows on the bubble at once, dimmed, until the conversation reloads with
-what `chat.db` says; a failure takes it away and says why on the status line,
-once. A bubble that does not offer the action is reported
-and left alone; there is no guess at a neighbouring action and no retry. It works on plain-text bubbles
-in 1:1 and group conversations (no pictures, links or cards yet), with an
-English-language Mac. Messages comes to the front for a few seconds while it
-runs: anyone typing on the Mac just then types into that conversation, as with
-`push_read=thread`. It needs the read-push grants first: run
-`ssh your-mac 'python3 "$HOME/.blip/bin/blip-check" --markread'` once while
-someone sits at the Mac to click Allow (over ssh, so the grant is sshd's, not
-Terminal's); until then `imsg-react` refuses rather than raise a prompt nobody
-answers. Needs a
-`blip-setup` re-run: it installs `imsg-react` and the new `blip-dispatch` on
-the Mac and the `imsg-react` shim on Linux.
+On macOS 27, the **Tapback Details…** action opens the picker on the selected
+bubble, including older messages. Blip dims the reaction until it sees the
+matching database entry. If Messages can't identify the target, Blip reports
+the failure and leaves the conversation alone. See [the reaction guide](docs/reactions.md)
+for the CLI, custom emoji and verification details.
 
-On a macOS 27 gateway the bubbles no longer carry the tapbacks, so
-`imsg-react` opens Messages' own Edit ▸ Tapback Last Message… picker instead,
-checks that it opened on your message, and presses the tapback there. That
-picker only ever opens on a conversation's newest message, so on 27 only the
-newest message can take a tapback; an older one is refused with that reason.
-A run takes 15–20 seconds. Each run's outcome (code and exit status, never
-text) is appended to `~/.blip/react.log` on the Mac.
+### Native replies
 
-**Undo Send (experimental).** Right-click a message you sent in the last two
-minutes, or select it and press `Ctrl+E`: the menu offers Undo Send. Off
-unless you turn it on:
+With `replies=on`, select a bubble and press `Ctrl+R` or choose **Reply**.
+Blip supports direct messages with plain text, a single picture or an
+attachment with a text caption. Links, app cards, voice messages and groups
+are outside this feature. `Ctrl+R` falls back to quoting when a native reply
+is unavailable. See [how the Mac verifies a reply](docs/replies.md).
 
-```
-# ~/.config/blip/bridge.conf
-unsend=on
-```
+### Undo Send
+
+Right-click a message you sent in the last two minutes, or select it and
+press `Ctrl+E`. Enable the action with `unsend=on`.
 
 From a terminal:
 
@@ -602,7 +484,7 @@ one. Each run's outcome (code and exit status, never text) is appended to
 Messages names it something else on another locale or version, the tool reports
 that and presses nothing.
 
-**Incoming typing indicators ("...", experimental).** Off unless you turn it on:
+### Incoming typing indicators
 
 ```
 # ~/.config/blip/bridge.conf
@@ -619,27 +501,24 @@ Covers pinned conversations, top visible rows in Messages' sidebar, and
 whichever conversation Messages currently has open; pauses cleanly while the
 Mac screen is locked. `~/.blip/typing.log` holds non-PII diagnostic codes only.
 
-**FaceTime Web Links (experimental).** Off unless you turn it on:
+### FaceTime Web Links
 
-```
-# ~/.config/blip/bridge.conf
-facetime=on
-```
+With `facetime=on`, click the video button in a sendable direct or group
+conversation. The Mac creates an official FaceTime link through Accessibility
+and joins the room with its camera off and microphone muted. **Only after the
+Mac joins** does Blip send the link to the conversation and open a dedicated
+Chromium or Brave window on Linux.
 
-When enabled, sendable 1:1 and group headers show a FaceTime video button.
-Clicking it asks `imsg-facetime` on the Mac to create an official
-`https://facetime.apple.com/join#...` link via Native Accessibility, posts the
-link into the conversation over stdin, opens a dedicated Chromium or Brave
-`--app` window on Linux (persisting mic/camera permissions under
-`~/.cache/blip/facetime-browser`), and silently holds the room on the Mac with
-camera off and mic muted so it can auto-approve your Linux guest. Closing the
-call window or clicking **End** on Blip's active-call banner leaves the room on
-the Mac cleanly. Incoming `facetime.apple.com/join#...` links in any
-conversation also open in the standalone app window even when `facetime=off`.
-`imsg-facetime` uses its own `~/.blip/facetime-ui.lock` so active calls never
-block Messages read pushes or tapbacks.
+The Mac can then approve your Linux guest. Browser permissions persist in
+`~/.cache/blip/facetime-browser`. Close the window or click **End** on the
+active-call banner to leave the room on the Mac. The banner names the active
+conversation if you switch chats. You can still open incoming FaceTime links
+with `facetime=off`. FaceTime uses its own Mac lock so calls can run alongside
+read updates and tapbacks.
 
-**Blocking contacts.** Blip automatically hides 1:1 conversations whose sender
+### Blocking contacts
+
+Blip automatically hides 1:1 conversations whose sender
 is in Apple's iCloud-synced Blocked Contacts list (`com.apple.cmfsyncagent`) or
 marked blackholed in `chat.db`, across chats, recent messages, read-state,
 search, and threads (groups stay visible; pass `--include-blocked` or set
@@ -883,6 +762,36 @@ enter a name, review the fields, and confirm **Save to Contacts**. Blip checks
 for duplicates and reads the new card back before reporting success. Existing
 cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md).
 
+## Open Blip with a shortcut
+
+Add either binding to `~/.config/hypr/bindings.lua`. For the **bar panel**,
+use Omarchy's panel toggle. On a multi-monitor bar, it opens on the first
+screen's copy.
+
+```lua
+o.bind("SUPER + CTRL + M", "Blip", "omarchy-shell shell toggle nixfred.blip")
+```
+
+For the **app window**, this binding asks Hyprland which window is active.
+It opens Blip, focuses an existing window or closes it if it's already in
+front. Matching the Quickshell class and exact title protects other windows
+with “Blip” in their titles.
+
+```lua
+o.bind("SUPER + M", "Blip messages", [[sh -c '
+  blip() { hyprctl clients -j | jq -r ".[] | select(.class == \"org.quickshell\" and (.title | test(\"^Blip( [(][0-9]+[)])?$\"))) | .address" | head -1; }
+  a=$(blip)
+  if [ -z "$a" ]; then
+    omarchy-shell nixfred.blip app >/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do a=$(blip); [ -n "$a" ] && break; sleep 0.15; done
+    [ -n "$a" ] && hyprctl dispatch "hl.dsp.focus({ window = \"address:$a\" })"
+  elif [ "$(hyprctl activewindow -j | jq -r .address)" = "$a" ]; then
+    hyprctl dispatch "hl.dsp.window.close({ window = \"address:$a\" })"
+  else
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$a\" })"
+  fi']])
+```
+
 ## Keyboard
 
 | where | key | does |
@@ -905,7 +814,7 @@ cards are not edited or merged. See [contact saving setup](docs/SAVE-CONTACT.md)
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
-| thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open its attachment or link · copy its text, or the picture itself when the bubble is only a picture · quote it into the compose field (`> …`) |
+| thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
 | thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
 | thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
@@ -922,6 +831,8 @@ replacing your saved preference. The separate app window keeps its own size.
 The message composer exposes a named, editable multiline accessibility field for
 apps such as hyprcorrect. Quickshell must include upstream accessibility fix
 `916a0dd90c`; unpatched 0.3.1 hides its windows from accessibility clients.
+
+### Spelling
 
 Misspellings receive red underlines using local Hunspell with an English (US)
 dictionary. Install `hunspell` and `hunspell-en_us` to enable this on Arch, or
@@ -943,7 +854,7 @@ one replaces the word. It opens beside the line, not over the word. That one wor
 travels to the local helper over stdin when you right-click it, and only the
 suggestions come back.
 
-IPC, for scripts and other plugins:
+### IPC for scripts and plugins
 
 ```sh
 omarchy-shell shell toggle nixfred.blip                                # open/close the panel (Omarchy's standard path)
@@ -1135,7 +1046,7 @@ The 273,000-message history stays on the Mac where it lives.
 
 - **Send message edits or outgoing typing indicators.** Blip *displays* message
   edits and can show read-only incoming typing indicators (`typing=on`), plus
-  opt-in tapbacks (1:1 and group text bubbles, `tapbacks=on`), inline replies
+  opt-in tapbacks (direct and group messages, `tapbacks=on`), inline replies
   (`replies=on`), Undo Send (`unsend=on`), and FaceTime Web Links
   (`facetime=on`) through Messages'/FaceTime's own Accessibility actions with
   SIP on. Sending edits and broadcasting your own typing state have no clean
@@ -1150,7 +1061,7 @@ The 273,000-message history stays on the Mac where it lives.
 bun test                                     # isolated home and synthetic bridge tests
 python3 scripts/test-send-service-ui.py       # Qt 6, no desktop required
 python3 scripts/test-receipt-line-ui.py
-scripts/demo/blip-shots                      # regenerate docs/img/*.png
+scripts/demo/blip-shots                      # capture the standard demo scenes
 ```
 
 Logic lives in TypeScript where it can be tested; QML only renders. Every
@@ -1163,8 +1074,9 @@ a private conversation, and blurring is not privacy. `scripts/demo/blip-shots`
 builds a sandbox `HOME` whose `bin/imsg` is a fake bridge
 (`scripts/demo/fake-imsg`, fixtures in `scripts/demo/fixtures.json`), then runs
 the shipping collector, thread loader, avatar fetcher and QML against it in a
-throwaway Quickshell instance and writes `docs/img/*.png`. Same code paths,
-invented people. Change the fixtures and re-run to document a new feature.
+throwaway Quickshell instance. The 3.0 screenshots use a custom scene in
+that harness with the landscape from [the banner](docs/blip-3.svg) as a
+fictional attachment. The standard demo command captures its own scenes.
 
 ## Contributing
 

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1300 406" width="1300" height="406" role="img" aria-labelledby="title desc">
+  <title id="title">Blip 3.0</title>
+  <desc id="desc">iMessage on Omarchy. A blue chat bubble and a heart float above a mountain lake at sunrise.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#182568"/><stop offset=".32" stop-color="#775ecc"/>
+      <stop offset=".55" stop-color="#ff929c"/><stop offset=".75" stop-color="#ffcf89"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#ffe9a2"/><stop offset=".34" stop-color="#ffb56d" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#ff8b98" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#ffa185"/><stop offset=".24" stop-color="#d86d9d"/>
+      <stop offset=".64" stop-color="#7459bb"/><stop offset="1" stop-color="#32429a"/>
+    </linearGradient>
+    <linearGradient id="night">
+      <stop stop-color="#080f29"/><stop offset=".36" stop-color="#0a1432"/>
+      <stop offset=".5" stop-color="#101a48" stop-opacity=".85"/>
+      <stop offset=".69" stop-color="#203977" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="chat" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#52dcff"/><stop offset=".48" stop-color="#1188ff"/><stop offset="1" stop-color="#1655eb"/>
+    </linearGradient>
+    <linearGradient id="berry" x2="0" y2="1">
+      <stop stop-color="#ff8296"/><stop offset="1" stop-color="#fa335a"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-6 16 3-1-8 15 5-2-9 17 7-3-10 20 16-4v12h4V58l16 4-10-20 7 3-9-17 5 2-8-15 3 1z"/>
+    <g id="grove">
+      <use xlink:href="#pine" transform="translate(0 23) scale(.64)"/>
+      <use xlink:href="#pine" transform="translate(19 8) scale(.9)"/>
+      <use xlink:href="#pine" transform="translate(37 29) scale(.56)"/>
+      <use xlink:href="#pine" transform="translate(53 14) scale(.8)"/>
+      <use xlink:href="#pine" transform="translate(73 -12) scale(1.2)"/>
+      <use xlink:href="#pine" transform="translate(93 24) scale(.69)"/>
+    </g>
+    <path id="spark" d="M0-8Q1-1 7 0 1 1 0 8-1 1-7 0-1-1 0-8" fill="#fff"/>
+  </defs>
+  <g id="ridge">
+    <rect width="1300" height="406" fill="url(#sky)"/>
+    <circle cx="982" cy="210" r="262" fill="url(#light)"/>
+    <circle cx="982" cy="210" r="59" fill="#fff4bc"/>
+    <path fill="#ffd9c6" opacity=".47" d="M1090 129l67-5 12 2 35-7 64 10zm-256 66 46-8 10 2 18-1 32 7zm187-32 22-3 24-6 44 8z"/>
+    <path fill="#c16d96" d="M640 204l115-32 41 16 22-3 84 48 38-22 18 10 38-24 26 6 80-41 99 65 99-66v130H640z"/>
+    <path fill="#714d9d" d="M490 187l128-65 99 46 46-13 84 41 40 29 25 2 60 42 59-27 29-5 52-37 13 4 56-57 57 21 62-82v207H490z"/>
+    <path fill="#ffb4a7" d="M1181 147l-56 57 60-35-7-4 20 5zm-418 8 84 41-49-12-11-12-23 2-10-7-37 1z"/>
+    <path fill="#443c86" d="M536 161l180-52 43 40 36 20 46 53 22 4 85 53 88-17 27-18 44-11 101-54 92-68v186H536z"/>
+    <path fill="#ec9dab" d="M716 109l-50 30 41-9 23 26-4-15 34 21-12-15 47 22-45-26z"/>
+    <path fill="#202765" d="M488 128l179 54 112 58 61 15 81 29 126-7 62-19 34-23 37-5 120-63v152H488z"/>
+    <path fill="url(#water)" d="M0 283h1300v123H0z"/>
+    <path fill="#ffdc99" d="M910 284h142l-120 4 82 3-79 3 111 4-132 3 63 3-51 4 94 2-37 3-73-1 55 7-41 2 82 4-42 3-61-6 16-5-31-1 14-8-27-3 49-4-32-7 49-3z"/>
+    <path fill="none" stroke="#ffb8ad" stroke-width="2" stroke-linecap="round" d="M830 305h39m165 2h62m-57 8h17m-72 21h41m-109-4h26m-24 17h58m13 0h10m-45 15h15m-104-44h25m47 62h63"/>
+    <g fill="#121c50">
+      <path d="M0 160l620 42 155 68 81 17 54 11-205 9-190 99H0zm1300 53-106 32-70 39-67 9 243 7z"/>
+      <use xlink:href="#grove" transform="translate(750 238) scale(.65)"/>
+      <use xlink:href="#grove" transform="translate(805 266) scale(.35)"/>
+      <use xlink:href="#grove" transform="translate(1116 264) scale(.32)"/>
+      <use xlink:href="#grove" transform="translate(1150 237) scale(.58)"/>
+    </g>
+    <g fill="#090f32">
+      <path d="M0 170l606 47 109 93 139 25 80 17-133 16 141 38H0zm1300 103-115 43-96 20-48 21 113 3-83 21-22 25h251z"/>
+      <use xlink:href="#grove" transform="translate(622 198) scale(1.9)"/>
+      <use xlink:href="#grove" transform="translate(752 263) scale(1.1)"/>
+      <use xlink:href="#grove" transform="translate(839 309) scale(.48)"/>
+      <use xlink:href="#grove" transform="translate(1070 299) scale(.65)"/>
+      <use xlink:href="#grove" transform="translate(1120 229) scale(1.45)"/>
+      <use xlink:href="#grove" transform="translate(1200 146) scale(2.3)"/>
+    </g>
+    <use xlink:href="#spark" x="717" y="55"/><use xlink:href="#spark" x="1042" y="76"/>
+    <use xlink:href="#spark" x="1248" y="34"/>
+    <g fill="white" opacity=".77">
+      <circle cx="816" cy="38" r="2"/><circle cx="753" cy="91" r="2"/><circle cx="854" cy="62" r="1.7"/>
+      <circle cx="1112" cy="22" r="2"/><circle cx="1179" cy="63" r="1.7"/><circle cx="1211" cy="92" r="2"/>
+      <circle cx="939" cy="51" r="1.5"/><circle cx="1074" cy="106" r="1.5"/><circle cx="1011" cy="28" r="2"/>
+    </g>
+  </g>
+  <rect width="1300" height="406" fill="url(#night)"/>
+  <g font-family="Inter, Helvetica, Arial, sans-serif" font-weight="700">
+    <text x="72" y="225" font-size="173" letter-spacing="-8" fill="#fff">Blip <tspan fill="#63ddff">3.0</tspan></text>
+    <text x="82" y="311" font-size="44" font-weight="500" fill="#dbe6ff">iMessage on Omarchy</text>
+  </g>
+  <g transform="translate(806 117) rotate(-10)">
+    <path d="M-108 0a108 85 0 1 1 182 62Q87 85 98 90Q66 93 45 78A108 85 0 0 1-108 0" fill="url(#chat)" stroke="#b1eaff" stroke-width="3"/>
+    <g fill="white"><circle cx="-46" r="14"/><circle r="14"/><circle cx="46" r="14"/></g>
+    <g transform="translate(97 -48) rotate(23)">
+      <circle r="43" fill="url(#berry)" stroke="#ffc5ca" stroke-width="3"/>
+      <path fill="white" d="M0 23C-38-2-21-30-3-17L0-13 3-17C21-30 38-2 0 23"/>
+    </g>
+  </g>
+</svg>

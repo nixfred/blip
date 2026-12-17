@@ -10,7 +10,7 @@ again, and Up from there the strip.
 The plus button opens a searchable, categorized emoji catalogue. A pasted
 emoji keeps its complete sequence, including skin tone and joined characters.
 Choosing the reaction already on the message requests removal. The same
-catalogue is available to the separate composer emoji PR (#161).
+catalogue powers the [composer emoji picker](emoji-picker.md).
 
 The catalogue contains the 3,963 fully qualified Emoji 18.0 sequences, from
 [Unicode's released data](https://www.unicode.org/Public/emoji/18.0/emoji-test.txt).
@@ -22,10 +22,12 @@ License v3 is included in [UNICODE-LICENSE.txt](UNICODE-LICENSE.txt).
 ## What the bridge does
 
 Sending still requires `tapbacks=on` and the Mac's existing Accessibility and
-Automation grants. It never requests new consent as part of a reaction. The
-existing target restrictions remain: delivered plain-text 1:1 and group
-bubbles, without attachments or link/app cards. Opening Messages can briefly
-change focus on the Mac.
+Automation grants. It never requests new consent as part of a reaction.
+Blip 3.0 offers reactions on delivered direct and group messages with a GUID,
+including links, app cards, attachments with or without captions, and audio.
+Pending, scheduled, failed and retracted messages are excluded. The Mac
+must identify the intended bubble before acting. Opening Messages can
+briefly change focus on the Mac.
 
 On macOS 27, the bubble's "Tapback Details…" action opens the picker on any
 message, so older messages work. The picker needs about 0.8 s to settle: a press

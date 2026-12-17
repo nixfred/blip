@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.1 - 2026-12-17 - Safer sends, private alerts and reconnects
 
 [Reliability milestone](https://github.com/nixfred/blip/tree/milestone/blip-reliability-2026-12-17)
 
@@ -30,6 +30,8 @@ Positional message bodies and captions are rejected.
   stages key-file changes and checks metadata without reading a message.
 - CI exercises JPEG orientation, checks every shell script individually
   and parses all shipped QML. The tests use isolated home directories.
+- The README introduces Blip 3.0 with new screenshots, a diagram of the
+  Mac bridge and instructions for updating both machines.
 
 ## 3.0.0 - 2026-12-16 - Universal tapbacks & message actions, FaceTime reliability overhaul
 
