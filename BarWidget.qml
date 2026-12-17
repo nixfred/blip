@@ -1772,6 +1772,10 @@ BarWidget {
    *  which is what the key is for. scroll-gain.ts is the tested twin. */
   property real scrollGain: 1.0
   property real touchpadScrollGain: 1.0
+  /** `scroll_accel=N` in bridge.conf (1 to 10, default 1 = none): a wheel
+   *  notch that comes at speed moves up to N times what a slow one does
+   *  (wheel-travel.ts). Same parser as the gains; under 1 is 1. */
+  property real scrollAccel: 1.0
   // The version, read from THIS plugin's manifest.json — the one place it is
   // written, so a release bump is the only thing that ever updates what the
   // header shows (Fred, 2.3.3: "keep it there forever updated"). Both surfaces
@@ -1820,6 +1824,7 @@ BarWidget {
       root.uiFontSize = (!isFinite(n) || n <= 0) ? 0 : Math.min(24, Math.max(9, n))
       root.scrollGain = root.parseGain(t, "scroll_gain")
       root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
+      root.scrollAccel = Math.max(1, root.parseGain(t, "scroll_accel"))
       root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
@@ -1829,7 +1834,7 @@ BarWidget {
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1846,6 +1851,7 @@ BarWidget {
         + (root.readSync ? " read_sync=" + root.readSync.reason + "(" + root.readSync.pending + ")" : "")
         + " autofill=" + (root.otpAutofill ? (otp.ready ? "ready" : "starting") : "off")
         + " scroll_gain=" + root.scrollGain + (root.touchpadScrollGain !== 1 ? "/" + root.touchpadScrollGain : "")
+        + (root.scrollAccel > 1 ? " scroll_accel=" + root.scrollAccel : "")
         + (root.smoothScroll ? " smooth_scroll=on" : "")
         + (root.tapbacks ? " tapbacks=on" : "")
         + (root.replies ? " replies=on" : "")

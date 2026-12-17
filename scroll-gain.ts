@@ -3,6 +3,7 @@
  *
  *   scroll_gain=0.25            wheel: multiplies angleDelta (120 per notch)
  *   touchpad_scroll_gain=0.5    touchpad: multiplies pixelDelta
+ *   scroll_accel=4              wheel: a notch at speed moves up to 4 times a slow one
  *
  * 1.0 applies the delta the compositor delivers, which already carries
  * Hyprland's input:scroll_factor / input:touchpad:scroll_factor (#114). The
@@ -34,6 +35,12 @@ export function parseScrollGain(conf: string): number {
 /** `touchpad_scroll_gain=` → touchpad multiplier; unset → 1. */
 export function parseTouchpadScrollGain(conf: string): number {
   return parseGain(conf, "touchpad_scroll_gain");
+}
+
+/** `scroll_accel=` → how many times a slow notch's distance a notch at speed
+ *  moves (wheel-travel.ts); 1 to 10, and unset, nonsense or under 1 → 1, none. */
+export function parseScrollAccel(conf: string): number {
+  return Math.max(1, parseGain(conf, "scroll_accel"));
 }
 
 /** `smooth_scroll=on` → mouse-wheel notches glide (#115). OFF unless the key
