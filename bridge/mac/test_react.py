@@ -134,6 +134,7 @@ OK = {"ok": True, "atBottom": True, "seen": 3, "frame": "10,20,100,30"}
 class Resolve(unittest.TestCase):
     def setUp(self):
         self.con = db()
+        self.addCleanup(self.con.close)
 
     def resolve(self, guid, self_handles=()):
         return react.resolve(self.con, imsg, guid, list(self_handles))
@@ -314,6 +315,7 @@ class Resolve(unittest.TestCase):
 class Rows(unittest.TestCase):
     def setUp(self):
         self.con = db()
+        self.addCleanup(self.con.close)
         add(self.con, 2, "SENT", "note", True, T0)
 
     def test_self_handle_echo_is_mine_and_others_are_not(self):
@@ -344,6 +346,7 @@ class Rows(unittest.TestCase):
 class React(unittest.TestCase):
     def setUp(self):
         self.con = db()
+        self.addCleanup(self.con.close)
         add(self.con, 1, "M", "see you", False, T0)
         self.target = react.resolve(self.con, imsg, "M", [])
         self.ui = FakeUI()
@@ -640,7 +643,9 @@ class Consent(unittest.TestCase):
         self.assertEqual(react._bounded(lambda: react.AE_DENIED, 5), react.AE_DENIED)
         def broken():
             raise OSError("no CoreServices")
-        self.assertIsNone(react._bounded(broken, 5))
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertIsNone(react._bounded(broken, 5))
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_system_events_is_addressed_by_pid_not_bundle_id(self):
         # By bundle id needs LaunchServices, which ssh sessions on 27.2 cannot use.

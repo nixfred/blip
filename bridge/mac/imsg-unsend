@@ -43,6 +43,7 @@ import re
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
@@ -226,7 +227,8 @@ def emit(result) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="imsg-unsend", description="Retract one message you sent. Dry run unless --yes.")
+    parser = argparse.ArgumentParser(prog="imsg-unsend", allow_abbrev=False,
+                                     description="Retract one message you sent. Dry run unless --yes.")
     parser.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
     parser.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
     try:
@@ -241,18 +243,18 @@ def main(argv=None) -> int:
             self_handles = rx.sibling("imsg-send").detect_self_handles()
         except Exception:
             self_handles = []
-        con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
-        con.row_factory = sqlite3.Row
-        if not args.yes:
-            prepared = prepare(con, imsg, args.guid, self_handles, time.time())
-            result = "unchanged" if prepared["would"] == "unchanged" else "dry-run"
-            return emit({"ok": True, "result": result, "would": prepared["would"]})
-        ui = rx.sibling("imsg-read")
-        with ui.messages_ui_lock():
-            prepared = prepare(con, imsg, args.guid, self_handles, time.time())
-            if prepared["would"] == "unchanged":
-                return emit({"ok": True, "result": "unchanged", "would": "unchanged"})
-            return emit(commit(con, imsg, prepared, ui))
+        with closing(sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)) as con:
+            con.row_factory = sqlite3.Row
+            if not args.yes:
+                prepared = prepare(con, imsg, args.guid, self_handles, time.time())
+                result = "unchanged" if prepared["would"] == "unchanged" else "dry-run"
+                return emit({"ok": True, "result": result, "would": prepared["would"]})
+            ui = rx.sibling("imsg-read")
+            with ui.messages_ui_lock():
+                prepared = prepare(con, imsg, args.guid, self_handles, time.time())
+                if prepared["would"] == "unchanged":
+                    return emit({"ok": True, "result": "unchanged", "would": "unchanged"})
+                return emit(commit(con, imsg, prepared, ui))
     except Stop as stop:
         return emit(stop)
     except TimeoutError as exc:

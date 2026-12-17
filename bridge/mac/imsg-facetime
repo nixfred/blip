@@ -846,9 +846,9 @@ def main(argv=None) -> int:
         description="Create or silently host a FaceTime Web Link on the Mac. Dry run unless --yes.",
     )
     sub = p.add_subparsers(dest="cmd")
-    c = sub.add_parser("create", help="create a facetime.apple.com link")
+    c = sub.add_parser("create", allow_abbrev=False, help="create a facetime.apple.com link")
     c.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
-    h = sub.add_parser("host", help="join muted/cam-off, approve Linux guest, and anchor until EOF")
+    h = sub.add_parser("host", allow_abbrev=False, help="join muted/cam-off, approve Linux guest, and anchor until EOF")
     h.add_argument("--url-stdin", action="store_true", required=True, help="read one JSON line with url on stdin")
     h.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
     try:

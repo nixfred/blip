@@ -8,21 +8,15 @@ imsg-send: send an iMessage / SMS / RCS via Messages.app (AppleScript bridge).
 █ override the per-send authorization. See CONSENT.md in the repo root.
 
 Usage:
-  imsg-send --to <handle> [--service iMessage|SMS|RCS] [--yes] <text>...
-  imsg-send --chat-id <chat-guid> [--yes] <text>...
+  imsg-send --to <handle> [--service iMessage|SMS|RCS] --text-stdin [--yes]
+  imsg-send --chat-id <chat-guid> --text-stdin [--yes]
   imsg-send --new-group-stdin --yes                    # JSON recipients + text
-  imsg-send --self [--yes] <text>...                 # send to your own iMessage
+  imsg-send --self --text-stdin [--yes]                # your own iMessage
   imsg-send --list-services
   imsg-send --list-self                              # show auto-detected self handles
 
-Examples:
-  imsg-send --to +15551234567 "On my way"            # dry run, prints AppleScript
-  imsg-send --to +15551234567 --yes "On my way"      # actually sends iMessage
-  imsg-send --to alice@icloud.com --yes "hi"         # send to email handle
-  imsg-send --self --yes "test from claude"          # send to yourself
-
 Safety:
-  * No --yes => dry run, prints the AppleScript that would have run
+  * Without the exact --yes flag, dry run only. Message bodies use stdin.
   * Refuses empty messages and messages > 4000 chars (Messages will fragment longer)
   * Verifies a prior chat exists before SMS/RCS sends (those need iPhone Continuity)
   * Auto-scrubs em/en dashes from outbound text (--keep-dashes overrides)
@@ -42,6 +36,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 CHAT_DB = os.path.expanduser("~/Library/Messages/chat.db")
 MAX_LEN = 4000
@@ -69,26 +64,26 @@ def detect_self_handles() -> list[str]:
         con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
     except sqlite3.DatabaseError:
         return []
-    handles: list[str] = []
-    seen: set[str] = set()
-    for col in ("destination_caller_id", "account"):
-        try:
-            for (val,) in con.execute(
-                f"SELECT DISTINCT {col} FROM message "
-                "WHERE is_from_me=1 AND " f"{col} IS NOT NULL AND " f"{col} != ''"
-            ):
-                # 'account' rows look like "E:address" or "P:phone"; strip the prefix
-                v = val.split(":", 1)[1] if ":" in val and val[1:2] == ":" else val
-                v = v.strip()
-                # RCS service rows prefix phone numbers with 'tel:'; strip it.
-                if v.startswith("tel:"):
-                    v = v[4:]
-                if v and v not in seen:
-                    seen.add(v)
-                    handles.append(v)
-        except sqlite3.DatabaseError:
-            continue
-    con.close()
+    with closing(con):
+        handles: list[str] = []
+        seen: set[str] = set()
+        for col in ("destination_caller_id", "account"):
+            try:
+                for (val,) in con.execute(
+                    f"SELECT DISTINCT {col} FROM message "
+                    "WHERE is_from_me=1 AND " f"{col} IS NOT NULL AND " f"{col} != ''"
+                ):
+                    # 'account' rows look like "E:address" or "P:phone"; strip the prefix
+                    v = val.split(":", 1)[1] if ":" in val and val[1:2] == ":" else val
+                    v = v.strip()
+                    # RCS service rows prefix phone numbers with 'tel:'; strip it.
+                    if v.startswith("tel:"):
+                        v = v[4:]
+                    if v and v not in seen:
+                        seen.add(v)
+                        handles.append(v)
+            except sqlite3.DatabaseError:
+                continue
     return handles
 
 
@@ -306,7 +301,8 @@ def explain_appleevent_timeout(pids_fn=None, texts_fn=None) -> str:
     if pids:
         requester = parse_messages_prompt((_read_ax_static_texts if texts_fn is None else texts_fn)(pids))
         if requester is not None:
-            return format_prompt_blocked(requester)
+            # Distinguish a timeout after dispatch from the preflight refusal.
+            return "Messages timed out. " + format_prompt_blocked(requester)
         return (
             "Messages did not answer on the Mac: a permission prompt is open "
             "there. Answer it on the Mac, then send again."
@@ -371,8 +367,8 @@ def find_service_id(stype: str) -> str:
 # chat.db error=25) from ~/Documents, ~/Desktop, /tmp — anywhere EXCEPT the
 # Pictures folder (macscripter.net/t/sequoia-messages-send-file/76468).
 # A dot-subfolder of Pictures works too (verified 2026-08-31: state=5, sent=1).
-# Messages copies the file into ~/Library/Messages/Attachments before upload,
-# so the staged copy can be deleted as soon as the send returns.
+# A successful AppleEvent does not prove Messages copied the file. Retain
+# the stage until a separate copy exists or the outbox grace period expires.
 #
 # Files arrive on STDIN, never as a Mac filesystem path: accepting arbitrary
 # paths would let any remote caller exfiltrate any readable Mac file.
@@ -453,17 +449,18 @@ def stage_stdin_file(name: str, expected: int = 0) -> str:
     return path
 
 
-def _max_attachment_rowid() -> int:
+def _max_attachment_rowid() -> int | None:
     try:
-        con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
-        row = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM attachment").fetchone()
-        con.close()
+        with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
+            row = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM attachment").fetchone()
         return int(row[0] or 0)
     except (sqlite3.DatabaseError, OSError):
-        return 0
+        # Zero is a valid baseline for a new database. Falling back to it
+        # could mistake any older same-name attachment for this send.
+        return None
 
 
-def wait_for_copy(staged: str, baseline: int = 0, timeout: float = 20.0, chat_ident: str | None = None) -> tuple[bool, int]:
+def wait_for_copy(staged: str, baseline: int, timeout: float = 20.0, chat_ident: str | None = None) -> tuple[bool, int | None]:
     """After `send POSIX file`, Messages copies the staged file into its own
     Attachments store — but for a REMOTE recipient that copy (and the upload
     that reads it) can lag several seconds. Deleting the staged file the
@@ -471,45 +468,49 @@ def wait_for_copy(staged: str, baseline: int = 0, timeout: float = 20.0, chat_id
     ones (error 25, "Not Delivered" — found live 2026-08-31, exactly the
     race the design review warned about).
 
-    Polls chat.db until an attachment row for our basename points at an
-    EXISTING file that is not the staged path. Returns (copy_exists,
-    message_error). On timeout the staged file must be LEFT for the hourly
-    GC rather than yanked out from under an in-flight upload."""
+    Returns (separate_copy_exists, message_error). A zero error requires a
+    new outgoing record pointing to a copy or our exact stage. None means no
+    confirmation. Leave the stage for hourly GC whenever it may be in use."""
     import time
 
     base = os.path.basename(staged)
     staged_real = os.path.realpath(staged)
-    deadline = time.time() + timeout
-    err = 0
-    while time.time() < deadline:
+    outbox = os.path.realpath(OUTBOX) + os.sep
+    deadline = time.monotonic() + timeout
+    saw_stage = False
+    while time.monotonic() < deadline:
         try:
-            con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
-            row = con.execute(
-                # Correlated with THIS send's conversation: two overlapping sends
-                # of image.png used to read each other's rows, and one deleted
-                # the other's staged file on a stray error=25 (Astra C#3).
-                """SELECT a.filename, m.error FROM attachment a
-                   JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID
-                   JOIN message m ON m.ROWID = maj.message_id
-                   JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
-                   JOIN chat c ON c.ROWID = cmj.chat_id
-                   WHERE a.transfer_name = ? AND m.is_from_me = 1 AND a.ROWID > ?
-                     AND (? IS NULL OR c.chat_identifier = ?)
-                   ORDER BY a.ROWID DESC LIMIT 1""",
-                (base, baseline, chat_ident, chat_ident),
-            ).fetchone()
-            con.close()
+            with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
+                row = con.execute(
+                    # Correlated with THIS send's conversation: two overlapping sends
+                    # of image.png used to read each other's rows, and one deleted
+                    # the other's staged file on a stray error=25 (Astra C#3).
+                    """SELECT a.filename, m.error FROM attachment a
+                       JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID
+                       JOIN message m ON m.ROWID = maj.message_id
+                       JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                       JOIN chat c ON c.ROWID = cmj.chat_id
+                       WHERE a.transfer_name = ? AND m.is_from_me = 1 AND a.ROWID > ?
+                         AND (? IS NULL OR c.chat_identifier = ?)
+                       ORDER BY a.ROWID DESC LIMIT 1""",
+                    (base, baseline, chat_ident, chat_ident),
+                ).fetchone()
             if row:
-                err = int(row[1] or 0)
-                if err:
-                    return (False, err)
-                p = os.path.expanduser(row[0] or "")
-                if p and os.path.exists(p) and os.path.realpath(p) != staged_real:
-                    return (True, 0)
+                path = os.path.realpath(os.path.expanduser(row[0])) if row[0] else ""
+                # A second same-name send can have a different stage even in
+                # this conversation. Neither its success nor its error is ours.
+                if path == staged_real or not path.startswith(outbox):
+                    err = int(row[1] or 0)
+                    if err:
+                        return (False, err)
+                    if path == staged_real:
+                        saw_stage = True
+                    elif path and os.path.isfile(path):
+                        return (True, 0)
         except (sqlite3.DatabaseError, OSError, ValueError):
             pass
         time.sleep(0.5)
-    return (False, err)
+    return (False, 0 if saw_stage else None)
 
 
 def keep_sent(path: str) -> None:
@@ -628,11 +629,11 @@ def has_existing_chat(handle: str, service_name: str) -> bool:
     if not os.path.exists(CHAT_DB):
         return False
     try:
-        con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
-        row = con.execute(
-            "SELECT 1 FROM chat WHERE chat_identifier=? AND service_name=? LIMIT 1",
-            (handle, service_name),
-        ).fetchone()
+        with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
+            row = con.execute(
+                "SELECT 1 FROM chat WHERE chat_identifier=? AND service_name=? LIMIT 1",
+                (handle, service_name),
+            ).fetchone()
         return row is not None
     except sqlite3.DatabaseError:
         return False
@@ -645,16 +646,22 @@ def run_applescript(script: str) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
+def send_diagnostic(err: str) -> str:
+    """Keep the error number, never an AppleScript quote of the body."""
+    code = re.search(r"\((-?\d{1,6})\)\s*$", err)
+    return "Messages error " + code.group(1) if code else "Messages refused the send"
+
+
 def _chat_group_id(chat_guid: str) -> str | None:
     """chat.db's group_id for a chat guid: the key Messages' own
     `imessage:open?groupid=` link takes. None when chat.db has no such row."""
     if not os.path.exists(CHAT_DB):
         return None
     try:
-        con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
-        row = con.execute(
-            "SELECT group_id FROM chat WHERE guid=? LIMIT 1", (chat_guid,)
-        ).fetchone()
+        with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
+            row = con.execute(
+                "SELECT group_id FROM chat WHERE guid=? LIMIT 1", (chat_guid,)
+            ).fetchone()
     except sqlite3.DatabaseError:
         return None
     gid = row[0] if row else None
@@ -715,25 +722,47 @@ def consent_banner(recipient: str, text: str) -> None:
     print("=" * 72, file=sys.stderr)
 
 
+def read_body(length: int | None = None, *, caption: bool = False) -> str:
+    """Read a whole UTF-8 body or exactly the declared caption bytes."""
+    limit = MAX_LEN * 4
+    if length is not None and not 0 <= length <= limit:
+        sys.exit("error: invalid message length")
+    # A caption has binary data immediately after it. Standalone text must
+    # account for the entire stream, including any unexpected suffix.
+    data = sys.stdin.buffer.read(length if caption else limit + 1)
+    if len(data) > limit:
+        sys.exit("error: message too long")
+    if length is not None and len(data) != length:
+        sys.exit("error: short caption on stdin" if caption else "error: message length mismatch")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        sys.exit("error: invalid UTF-8 message")
+    if "\0" in text:
+        sys.exit("error: invalid message text")
+    return text.strip()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False
     )
-    p.add_argument("--new-group-stdin", action="store_true", help="First group message: bounded JSON recipients and text on stdin")
-    p.add_argument("--to", help="Recipient handle (phone or email)")
-    p.add_argument("--chat-id", help="Existing chat GUID (alternative to --to)")
-    p.add_argument("--self", action="store_true",
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--new-group-stdin", action="store_true", help="First group message: bounded JSON recipients and text on stdin")
+    target.add_argument("--to", action="append", help="Recipient handle (phone or email)")
+    target.add_argument("--chat-id", action="append", help="Existing chat GUID (alternative to --to)")
+    target.add_argument("--self", action="store_true",
                    help="Shortcut: send to your own iMessage address (auto-detected)")
     p.add_argument("--service", default="iMessage",
                    choices=["iMessage", "SMS", "RCS"],
                    help="Messages service to use (default iMessage)")
     p.add_argument("--yes", action="store_true",
-                   help="Actually send. Without this, prints dry-run AppleScript.")
+                   help="Actually send. Without this, preview the destination and size only.")
     p.add_argument("--keep-dashes", action="store_true",
                    help="Skip the auto-scrub of em/en dashes (default scrubs them).")
-    p.add_argument("--list-services", action="store_true",
+    target.add_argument("--list-services", action="store_true",
                    help="List Messages services and exit")
-    p.add_argument("--list-self", action="store_true",
+    target.add_argument("--list-self", action="store_true",
                    help="Print auto-detected self-handles (own iMessage/SMS addresses)")
     p.add_argument("--file-stdin", action="store_true",
                    help="Read ONE attachment from stdin and send it. Stages via "
@@ -745,19 +774,25 @@ def main() -> None:
                    help="Filename for --file-stdin (shown to the recipient)")
     p.add_argument("--text-stdin", action="store_true",
                    help="Read the message body from stdin (keeps it out of argv)")
-    p.add_argument("--text-stdin-bytes", type=int, default=0, metavar="N",
-                   help="With --file-stdin: the first N bytes of stdin are the UTF-8 "
-                        "caption, the rest is the file")
-    p.add_argument("text", nargs="*", help="Message body (joined with spaces)")
-    args = p.parse_args()
+    p.add_argument("--text-stdin-bytes", type=int, metavar="N",
+                   help="Exact UTF-8 length of the text, or of the caption before a file")
+    args, extra = p.parse_known_args()
+    if extra:
+        # argparse's default error echoes positional arguments to stderr.
+        p.error("unexpected arguments, use --text-stdin for the message body")
+    if len(args.to or []) > 1 or len(args.chat_id or []) > 1:
+        p.error("specify exactly one recipient")
+    args.to = args.to[0] if args.to else None
+    args.chat_id = args.chat_id[0] if args.chat_id else None
+    if args.file_bytes < 0 or args.file_bytes > MAX_FILE_BYTES or (args.file_bytes and not args.file_stdin):
+        p.error("invalid attachment length")
 
     if args.new_group_stdin:
         import json
         from group_compose import request_from_bytes, send_group, MAX_REQUEST
-        if (not args.yes or args.to or args.chat_id or args.self or args.file_stdin
+        if (not args.yes or args.file_stdin
                 or args.file_bytes or args.name != "file" or args.service != "iMessage"
-                or args.text_stdin or args.text_stdin_bytes or args.text
-                or args.list_services or args.list_self):
+                or args.text_stdin or args.text_stdin_bytes is not None):
             p.error("--new-group-stdin requires --yes and cannot combine with other send modes")
         try:
             request = request_from_bytes(sys.stdin.buffer.read(MAX_REQUEST + 1))
@@ -789,20 +824,15 @@ def main() -> None:
             print(h)
         return
 
-    text = " ".join(args.text).strip()
+    text = ""
     if args.text_stdin:
         if args.file_stdin:
             sys.exit("error: --text-stdin cannot combine with --file-stdin; use --text-stdin-bytes N")
-        text = sys.stdin.buffer.read(MAX_LEN * 4 + 1).decode("utf-8", "replace").strip()
-    elif args.text_stdin_bytes > 0:
+        text = read_body(args.text_stdin_bytes)
+    elif args.text_stdin_bytes is not None:
         if not args.file_stdin:
             sys.exit("error: --text-stdin-bytes needs --file-stdin")
-        if args.text_stdin_bytes > MAX_LEN * 4:
-            sys.exit("error: caption too long")
-        head = sys.stdin.buffer.read(args.text_stdin_bytes)
-        if len(head) != args.text_stdin_bytes:
-            sys.exit("error: short caption on stdin")
-        text = head.decode("utf-8", "replace").strip()
+        text = read_body(args.text_stdin_bytes, caption=True)
     if not text and not args.file_stdin:
         sys.exit("error: empty message text")
     if len(text) > MAX_LEN:
@@ -866,9 +896,7 @@ def main() -> None:
         if args.file_stdin:
             print(f"file     : <stdin> as {args.name!r} (not read in dry run)")
         if text:
-            print(f"text     : {text!r}")
-            print("AppleScript:")
-            print("  " + build("text", text).replace("\n", "\n  "))
+            print(f"text     : {len(text)} characters")
         return
 
     # File first, then text — two AppleScript sends, reported per-part so a
@@ -876,33 +904,44 @@ def main() -> None:
     parts_failed = []
     if args.file_stdin:
         staged = stage_stdin_file(args.name, args.file_bytes)
-        consent_banner(recipient, f"[file: {os.path.basename(staged)}]")
         baseline = _max_attachment_rowid()
-        rc, out, err = send_script(build("file", staged), args.chat_id)
-        if rc != 0:
+        if baseline is None:
             unstage(staged)
+            sys.exit("error: cannot read the Messages attachment database. File not sent.")
+        consent_banner(recipient, f"[file: {os.path.basename(staged)}]")
+        rc, _, err = send_script(build("file", staged), args.chat_id)
+        if rc < 0:
+            # Messages might still be copying. Leave the stage for GC.
+            sys.exit("File delivery unconfirmed. Check Messages before sending again.")
+        if rc != 0:
             if is_appleevent_timeout(err):
                 sys.exit(explain_appleevent_timeout())
-            parts_failed.append(f"file ({err})")
+            unstage(staged)
+            parts_failed.append(f"file ({send_diagnostic(err)})")
         else:
             # osascript returning 0 proves NOTHING for files — failures
             # surface later in chat.db. Wait for Messages' own copy before
             # touching the staged file, and surface a delivery error loudly.
             chat_ident = (args.chat_id.split(";+;")[-1].split(";-;")[-1] if args.chat_id else handle) or None
             copied, msg_err = wait_for_copy(staged, baseline, chat_ident=chat_ident)
+            if msg_err is None:
+                sys.exit("File delivery unconfirmed. Check Messages before sending again.")
             if msg_err:
                 unstage(staged)
-                parts_failed.append(f"file (Messages error {msg_err} — not delivered)")
-            elif copied:
-                keep_sent(staged)
-                print("file: sent.")
+                parts_failed.append(f"file (Messages error {msg_err}, not delivered)")
             else:
-                # Copy not observed yet: leave staging for the hourly GC —
-                # never yank a file an upload might still be reading.
-                print("file: sent (staged copy retained for GC).")
-    if text:
+                # The Mac has a matching row. If it still references our
+                # outbox path, leave that file for the hourly sweep.
+                if copied:
+                    keep_sent(staged)
+                print("file: sent.", flush=True)
+    # A caption belongs to its file. A rejected file must leave both parts
+    # for the sender to retry together.
+    if text and not parts_failed:
         consent_banner(recipient, text)
-        rc, out, err = send_script(build("text", text), args.chat_id)
+        rc, _, err = send_script(build("text", text), args.chat_id)
+        if rc < 0:
+            sys.exit("Text delivery unconfirmed. Check Messages before sending again.")
         if rc != 0:
             if is_appleevent_timeout(err):
                 msg = explain_appleevent_timeout()
@@ -910,10 +949,8 @@ def main() -> None:
                     sys.exit(msg)
                 parts_failed.append(f"text ({msg})")
             else:
-                parts_failed.append(f"text ({err})")
+                parts_failed.append(f"text ({send_diagnostic(err)})")
         else:
-            if out:
-                print(out)
             print("text: sent." if args.file_stdin else "sent.")
     if parts_failed:
         sys.exit("send failed: " + "; ".join(parts_failed))

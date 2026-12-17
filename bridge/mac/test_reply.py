@@ -34,8 +34,9 @@ imsg = types.SimpleNamespace(message_text=lambda r: r["text"], chat_cluster_ids=
 
 
 class Db:
-    def __init__(self):
+    def __init__(self, case: unittest.TestCase):
         self.con = sqlite3.connect(":memory:")
+        case.addCleanup(self.con.close)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)
         self.con.execute("INSERT INTO chat VALUES (1, '+15551234567', 45)")
@@ -65,7 +66,7 @@ class Targets(unittest.TestCase):
         self.assertEqual(ctx.exception.result["code"], code)
 
     def test_text_and_a_single_picture_are_targets(self):
-        db = Db()
+        db = Db(self)
         db.msg("T", "hello")
         db.msg("P", "", files=[PNG], date=BASE + MINUTE)
         self.assertEqual(tool.resolve(db.con, imsg, "T", [])["text"], "hello")
@@ -73,7 +74,7 @@ class Targets(unittest.TestCase):
         self.assertEqual((picture["text"], picture["picture"], picture["ordinal"]), (tool.PICTURE_LABEL, True, 0))
 
     def test_what_is_unproven_is_refused(self):
-        db = Db()
+        db = Db(self)
         db.msg("G", "hi", chat=2)
         db.msg("C", "caption", files=[PNG])
         db.msg("M", "", files=[PNG, ("image/jpeg", "b.jpg", 0)], date=BASE + MINUTE)
@@ -89,46 +90,46 @@ class Targets(unittest.TestCase):
 
     def test_other_attachment_types_never_shift_picture_ordinal(self):
         for files in ([('video/mp4','v.mp4',0)], [('image/png','s.png',1)], [PNG,PNG]):
-            db=Db(); db.msg("P",files=[PNG]); db.msg("OTHER",files=files,date=BASE+1)
+            db=Db(self); db.msg("P",files=[PNG]); db.msg("OTHER",files=files,date=BASE+1)
             self.assertEqual(tool.resolve(db.con,imsg,"P",[])["ordinal"],0)
 
     def test_group_picture_is_refused(self):
-        db=Db(); db.msg("P",files=[PNG],chat=2)
+        db=Db(self); db.msg("P",files=[PNG],chat=2)
         self.refused(db,"P","unsupported")
 
     def test_two_pictures_in_a_minute_are_refused_not_guessed(self):
-        db = Db()
+        db = Db(self)
         db.msg("P1", "", files=[PNG], date=BASE)
         db.msg("P2", "", files=[PNG], date=BASE + 10**9)
         self.refused(db, "P1", "ambiguous")
         self.refused(db, "P2", "ambiguous")
 
     def test_the_other_side_does_not_count_as_a_look_alike(self):
-        db = Db()
+        db = Db(self)
         db.msg("P1", "", files=[PNG], date=BASE)
         db.msg("P2", "", files=[PNG], date=BASE + 10**9, me=0)
         self.assertTrue(tool.resolve(db.con, imsg, "P1", [])["picture"])
 
     def test_the_same_minute_on_a_later_day_is_refused(self):
-        db = Db()
+        db = Db(self)
         db.msg("P1", "", files=[PNG], date=BASE)
         db.msg("P2", "", files=[PNG], date=BASE + 86400 * 2 * 10**9)
         self.refused(db, "P1", "ambiguous")
 
     def test_identical_text_in_a_minute_or_on_another_day_is_refused(self):
         for offset in (10**9, 86400 * 2 * 10**9):
-            db = Db()
+            db = Db(self)
             db.msg("T", "ok")
             db.msg("TWIN", "ok", date=BASE + offset)
             self.refused(db, "T", "ambiguous")
 
     def test_picture_with_balloon_is_refused(self):
-        db = Db()
+        db = Db(self)
         db.msg("P", files=[PNG], balloon_bundle_id="x.app")
         self.refused(db, "P", "unsupported")
 
     def test_a_self_thread_picture_aims_at_the_sent_row_and_knows_its_echo(self):
-        db = Db()
+        db = Db(self)
         db.msg("ECHO", "", files=[PNG], me=0, date=BASE + 10**9)
         db.msg("SENT", "", files=[PNG], me=1, date=BASE)
         target = tool.resolve(db.con, imsg, "ECHO", ["+15551234567"])
@@ -193,13 +194,13 @@ class Run(unittest.TestCase):
         return lambda: db.msg("R", text, date=BASE + 5 * 10**9, chat=chat, thread_originator_guid=orig, error=error)
 
     def test_prefix_neighbour_does_not_crash_shared_reaction_resolution(self):
-        db = Db()
+        db = Db(self)
         db.msg("T", "ok")
         db.msg("N", "ok, see you then", date=BASE+1)
         self.assertEqual(target_of(db, "T")["text"], "ok")
 
     def test_sent_when_chat_db_names_the_target(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         ui = Ui()
         s = Script(land=self.land(db, "T"))
         self.assertEqual(self.go(db, s, ui)["result"], "sent")
@@ -209,15 +210,15 @@ class Run(unittest.TestCase):
         self.assertEqual(ui.restored, ["Terminal"])
 
     def test_a_reply_under_another_address_of_the_same_person_still_counts(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         self.assertEqual(self.go(db, Script(land=self.land(db, "T", chat=3)))["result"], "sent")
 
     def test_a_reply_to_a_reply_names_the_start_of_the_thread(self):
-        db = Db(); db.msg("ROOT", "first"); db.msg("T", "hello", date=BASE + MINUTE, thread_originator_guid="ROOT")
+        db = Db(self); db.msg("ROOT", "first"); db.msg("T", "hello", date=BASE + MINUTE, thread_originator_guid="ROOT")
         self.assertEqual(self.go(db, Script(land=self.land(db, "ROOT")))["result"], "sent")
 
     def test_a_draft_stops_the_run_before_anything_is_pressed(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script(composer=[{"ok": True, "length": 5, "inReply": False}])
         with self.assertRaises(rx.Stop) as ctx:
             self.go(db, s)
@@ -227,14 +228,14 @@ class Run(unittest.TestCase):
         self.assertNotIn("send", s.calls)
 
     def test_a_reply_view_left_open_is_closed_first(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script(composer=[{"ok": True, "length": 0, "inReply": True}, {"ok": True, "length": 0, "inReply": False}],
                    land=self.land(db, "T"))
         self.assertEqual(self.go(db, s)["result"], "sent")
         self.assertEqual(s.calls[:3], ["composer", "close", "composer"])
 
     def test_a_locked_mac_is_said_plainly_and_nothing_is_pressed(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script()
         with self.assertRaises(rx.Stop) as ctx:
             self.go(db, s, Ui(select="the Mac's screen is locked"))
@@ -244,7 +245,7 @@ class Run(unittest.TestCase):
 
     def test_nothing_sent_is_a_retryable_failure_and_the_view_closes(self):
         for code in tool.NOT_SENT:
-            db = Db(); db.msg("T", "hello")
+            db = Db(self); db.msg("T", "hello")
             s = Script(send={"ok": False, "error": code})
             with self.assertRaises(rx.Stop) as ctx:
                 self.go(db, s)
@@ -252,26 +253,26 @@ class Run(unittest.TestCase):
             self.assertEqual(s.calls[-1], "close")
 
     def test_slow_field_clear_confirms_instead_of_inviting_resend(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         for error in ("not-sent", "unconfirmed"):
             s = Script(send={"ok":False,"error":error}, land=self.land(db,"T"))
             self.assertEqual(self.go(db,s)["result"], "sent")
 
     def test_confirmation_errors_are_always_uncertain(self):
         for error in (sqlite3.OperationalError("unavailable"), OSError("unavailable")):
-            db = Db(); db.msg("T", "hello")
+            db = Db(self); db.msg("T", "hello")
             with patch.object(tool, "find_reply", side_effect=error):
                 with self.assertRaises(rx.Stop) as ctx: self.go(db, Script())
             self.assertEqual(ctx.exception.exit_code, 76)
 
     def test_old_or_incoming_rows_cannot_confirm(self):
         for me, date in ((0, BASE+1), (1, BASE-1)):
-            db = Db(); db.msg("T", "hello")
+            db = Db(self); db.msg("T", "hello")
             db.msg("R", "the reply", me=me,date=date,thread_originator_guid="T")
             self.assertIsNone(tool.find_reply(db.con,imsg,{"T"},"the reply",BASE))
 
     def test_no_row_after_return_is_unconfirmed_and_never_says_resend(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script()
         with patch.object(tool, "CONFIRM_SECONDS", 0.5), self.assertRaises(rx.Stop) as ctx:
             tool.reply(db.con, imsg, target_of(db, "T"), "the reply", Ui(), run=s.run, perform=s.perform,
@@ -279,13 +280,13 @@ class Run(unittest.TestCase):
         self.assertEqual((ctx.exception.result["code"], ctx.exception.exit_code), ("unconfirmed", tool.EX_UNCONFIRMED))
 
     def test_a_script_that_dies_during_send_is_checked_never_retried(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script(send={"ok": False, "error": "timeout"}, land=self.land(db, "T"))
         self.assertEqual(self.go(db, s)["result"], "sent")
         self.assertEqual(s.calls.count("send"), 1)
 
     def test_send_script_exception_never_claims_nothing_sent(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         script = Script()
         original = script.run
         def run(q):
@@ -298,25 +299,25 @@ class Run(unittest.TestCase):
         self.assertEqual(ctx.exception.exit_code, tool.EX_UNCONFIRMED)
 
     def test_wrong_text_in_correct_thread_cannot_confirm(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         db.msg("R", "other words", date=BASE+1, thread_originator_guid="T")
         self.assertIsNone(tool.find_reply(db.con, imsg, {"T"}, "the reply", BASE))
 
     def test_a_row_with_the_wrong_thread_or_text_does_not_confirm(self):
-        db = Db(); db.msg("T", "hello"); db.msg("OTHER", "other", date=BASE + MINUTE)
+        db = Db(self); db.msg("T", "hello"); db.msg("OTHER", "other", date=BASE + MINUTE)
         s = Script(land=self.land(db, "OTHER"))
         with patch.object(tool, "CONFIRM_SECONDS", 0.5), self.assertRaises(rx.Stop) as ctx:
             tool.reply(db.con, imsg, target_of(db, "T"), "the reply", Ui(), run=s.run, perform=s.perform, pause=lambda _: None)
         self.assertEqual(ctx.exception.result["code"], "unconfirmed")
 
     def test_a_delivery_error_is_reported_without_inviting_a_resend(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         with self.assertRaises(rx.Stop) as ctx:
             self.go(db, Script(land=self.land(db, "T", error=22)))
         self.assertEqual((ctx.exception.result["code"], ctx.exception.exit_code), ("failed", tool.EX_UNCONFIRMED))
 
     def test_a_bubble_not_found_says_nothing_was_sent(self):
-        db = Db(); db.msg("T", "hello")
+        db = Db(self); db.msg("T", "hello")
         s = Script()
         s.perform = lambda target, action, deadline=None: {"ok": False, "error": "not-rendered"}
         with self.assertRaises(rx.Stop) as ctx:
@@ -331,9 +332,18 @@ class Text(unittest.TestCase):
 
     def test_limits(self):
         self.assertEqual(self.read("  two\nlines 👍\n".encode()), "two\nlines 👍")
-        for bad in (b"", b"  \n", b"\xff\xfe", b"x" * (tool.MAX_BYTES + 1), b"x" * (tool.MAX_CHARS + 1)):
+        for bad in (b"", b"  \n", b"x\x00y", b"\xff\xfe", b"x" * (tool.MAX_BYTES + 1), b"x" * (tool.MAX_CHARS + 1)):
             with self.assertRaises(rx.Stop):
                 self.read(bad)
+
+    def test_reply_requires_the_declared_number_of_bytes_before_lookup(self):
+        data = "one 🧩".encode()
+        self.assertEqual(tool.read_text(types.SimpleNamespace(buffer=io.BytesIO(data)), len(data)), "one 🧩")
+        for n in [len(data) - 1, len(data) + 1, -1]:
+            with patch.object(rx, "sibling", side_effect=AssertionError("unexpected lookup")), \
+                 patch.object(tool.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(data))), \
+                 patch.object(tool, "emit", side_effect=lambda r: r.exit_code):
+                self.assertEqual(tool.main(["--guid", "T", "--yes", "--text-stdin", "--text-stdin-bytes", str(n)]), tool.EX_USAGE)
 
     def test_the_log_never_holds_a_guid_or_text(self):
         with tempfile.TemporaryDirectory() as d, patch.object(tool, "LOG", os.path.join(d, "reply.log")):
@@ -346,7 +356,7 @@ class Text(unittest.TestCase):
         self.assertNotIn("a draft", log)
 
     def test_dry_run_never_touches_the_ui(self):
-        db=Db(); db.msg("T","hello")
+        db=Db(self); db.msg("T","hello")
         fake_imsg=types.SimpleNamespace(DB_PATH="synthetic",message_text=imsg.message_text,chat_cluster_ids=imsg.chat_cluster_ids)
         def sibling(name):
             if name == "imsg": return fake_imsg

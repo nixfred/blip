@@ -49,8 +49,9 @@ UNSENT = plistlib.dumps({"rp": [0]}, fmt=plistlib.FMT_BINARY)
 
 
 class Db:
-    def __init__(self):
+    def __init__(self, case: unittest.TestCase):
         self.con = sqlite3.connect(":memory:")
+        case.addCleanup(self.con.close)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)
         self.con.execute("INSERT INTO chat VALUES (1, '+15551234567', 45, NULL)")
@@ -110,7 +111,7 @@ class Decide(unittest.TestCase):
         self.assertNotIn("hello", caught.exception.why)
 
     def test_a_young_message_of_yours_is_eligible(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE")
         got = tool.prepare(db.con, imsg, "MINE", [], NOW)
         self.assertEqual(got["would"], "unsend")
@@ -118,24 +119,24 @@ class Decide(unittest.TestCase):
         self.assertGreater(got["remaining"], 0)
 
     def test_the_window_is_closed_at_two_minutes(self):
-        db = Db()
+        db = Db(self)
         db.msg("OLD", age=tool.WINDOW_S)
         db.msg("OLDER", age=tool.WINDOW_S + 30)
         self.refused(db, "OLD", "too-old")
         self.refused(db, "OLDER", "too-old")
 
     def test_one_second_inside_the_window_is_still_eligible(self):
-        db = Db()
+        db = Db(self)
         db.msg("YOUNG", age=tool.WINDOW_S - 1)
         self.assertEqual(tool.prepare(db.con, imsg, "YOUNG", [], NOW)["would"], "unsend")
 
     def test_someone_elses_message_is_refused(self):
-        db = Db()
+        db = Db(self)
         db.msg("THEIRS", me=0)
         self.refused(db, "THEIRS", "not-mine")
 
     def test_an_unsent_row_is_left_alone(self):
-        db = Db()
+        db = Db(self)
         db.msg("GONE")
         db.withdraw("GONE")
         got = tool.prepare(db.con, imsg, "GONE", [], NOW)
@@ -143,17 +144,17 @@ class Decide(unittest.TestCase):
         self.assertNotIn("target", got)
 
     def test_a_group_is_refused_even_when_the_message_is_yours(self):
-        db = Db()
+        db = Db(self)
         db.msg("GROUP", chat=2)
         self.refused(db, "GROUP", "unsupported")
 
     def test_a_link_is_refused(self):
-        db = Db()
+        db = Db(self)
         db.msg("LINK", text="see https://example.com")
         self.refused(db, "LINK", "unsupported")
 
     def test_a_missing_guid_is_refused(self):
-        self.refused(Db(), "NOPE", "no-such-message")
+        self.refused(Db(self), "NOPE", "no-such-message")
 
     def test_a_bad_guid_never_opens_the_database(self):
         with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
@@ -186,7 +187,7 @@ class Act(unittest.TestCase):
         return result, calls, ui
 
     def test_a_confirmed_row_is_the_only_success(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE", text="hello")
 
         def press(db, target):
@@ -199,7 +200,7 @@ class Act(unittest.TestCase):
         self.assertEqual(ui.selected, "+15551234567")
 
     def test_a_press_that_chat_db_does_not_record_fails_and_is_not_retried(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE")
         with self.assertRaises(rx.Stop) as caught:
             self.run_unsend(db, "MINE", lambda db, target: None)
@@ -207,7 +208,7 @@ class Act(unittest.TestCase):
         self.assertEqual(caught.exception.exit_code, rx.EX_TEMPFAIL)
 
     def test_a_press_on_a_different_message_is_named_and_not_taken_back(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE", age=20)
         db.msg("OTHER", text="other", age=30)
 
@@ -219,7 +220,7 @@ class Act(unittest.TestCase):
         self.assertEqual(caught.exception.result["code"], "stray")
 
     def test_an_action_messages_does_not_offer_presses_nothing(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE")
         prepared = tool.prepare(db.con, imsg, "MINE", [], NOW)
         ui = UI()
@@ -235,7 +236,7 @@ class Act(unittest.TestCase):
         self.assertIsNone(db.con.execute("SELECT message_summary_info FROM message WHERE guid = 'MINE'").fetchone()[0])
 
     def test_no_consent_means_messages_is_not_touched(self):
-        db = Db()
+        db = Db(self)
         db.msg("MINE")
         prepared = tool.prepare(db.con, imsg, "MINE", [], NOW)
         ui = UI()
@@ -248,7 +249,7 @@ class Act(unittest.TestCase):
         self.assertFalse(ui.restored)
 
     def test_the_self_thread_confirms_the_sent_copy_and_leaves_the_echo(self):
-        db = Db()
+        db = Db(self)
         db.msg("SENT", text="hello", me=1, age=10, chat=3)
         db.msg("ECHO", text="hello", me=0, age=10, chat=3)
 
@@ -263,7 +264,7 @@ class Act(unittest.TestCase):
         self.assertIsNone(echo["message_summary_info"])
 
     def test_an_already_withdrawn_message_is_not_pressed(self):
-        db = Db()
+        db = Db(self)
         db.msg("GONE")
         db.withdraw("GONE")
         prepared = tool.prepare(db.con, imsg, "GONE", [], NOW)

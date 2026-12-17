@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """imsg-reply: send one native inline reply through Messages. Dry run unless --yes.
 
-    imsg-reply --guid GUID --text-stdin [--yes]
+    imsg-reply --guid GUID --text-stdin [--text-stdin-bytes N] [--yes]
 
 AppleScript cannot reply, so this drives the bubble's "Reply…" action through
 Accessibility, the way imsg-react drives "Tapback Details…". Measured on macOS
@@ -191,10 +191,14 @@ def jxa(request: dict) -> dict:
     return answer if isinstance(answer, dict) else {"ok": False, "error": "osascript"}
 
 
-def read_text(stream) -> str:
+def read_text(stream, expected=None) -> str:
     raw = stream.buffer.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise Stop("too-long", EX_USAGE, f"replies are limited to {MAX_CHARS} characters; nothing was sent")
+    if expected is not None and len(raw) != expected:
+        raise Stop("usage", EX_USAGE, "reply length mismatch, nothing was sent")
+    if b"\x00" in raw:
+        raise Stop("usage", EX_USAGE, "invalid reply text, nothing was sent")
     try:
         text = raw.decode("utf-8").strip()
     except UnicodeDecodeError:
@@ -447,9 +451,11 @@ def emit(result) -> int:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="imsg-reply", description="Send one native reply. Dry run unless --yes.")
+    p = argparse.ArgumentParser(prog="imsg-reply", allow_abbrev=False,
+                                description="Send one native reply. Dry run unless --yes.")
     p.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
     p.add_argument("--text-stdin", action="store_true", required=True, help="read the reply from stdin")
+    p.add_argument("--text-stdin-bytes", type=int, metavar="N", help="require exactly N bytes of UTF-8 on stdin")
     p.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
     try:
         a = p.parse_args(argv)
@@ -458,7 +464,7 @@ def main(argv=None) -> int:
     if not re.fullmatch(r"[A-Za-z0-9:/_-]{1,128}", a.guid):
         return emit(Stop("usage", EX_USAGE, "that is not a message GUID"))
     try:
-        text = read_text(sys.stdin)
+        text = read_text(sys.stdin, a.text_stdin_bytes)
         imsg = rx.sibling("imsg")
         try:
             self_handles = rx.sibling("imsg-send").detect_self_handles()

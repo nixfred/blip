@@ -1292,7 +1292,16 @@ def _bounded(fn, seconds: float):
     """fn() on a daemon thread; None if it has not answered within `seconds`
     or raised. The thread is left behind: the run refuses and exits."""
     box = []
-    worker = threading.Thread(target=lambda: box.append(fn()), daemon=True)
+
+    def probe():
+        try:
+            box.append(fn())
+        except Exception:
+            # An unavailable consent probe must refuse without leaking an
+            # uncaught worker traceback into the bridge's diagnostics.
+            box.append(None)
+
+    worker = threading.Thread(target=probe, daemon=True)
     worker.start()
     worker.join(seconds)
     return box[0] if box else None
@@ -1567,7 +1576,7 @@ def failure(r: dict, action: str) -> Stop:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="imsg-react", add_help=True,
+    p = argparse.ArgumentParser(prog="imsg-react", add_help=True, allow_abbrev=False,
                                 description="Add or remove one tapback. Dry run unless --yes.")
     p.add_argument("tapback", nargs="?", choices=sorted(TAPBACKS))
     p.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
