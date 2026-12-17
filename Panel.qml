@@ -73,6 +73,30 @@ Panel {
   }
   function close() { controller.hide() }
   function toggle() { opened ? close() : open() }
+
+  // The map an address opened is a window of its own, in the centre of the display, and the popout
+  // stays open beside it (Jon, 2026-12-16: "leave blip open and just have a real floating window").
+  // A popout is a layer over the whole screen: it has the keyboard, and a click anywhere outside its
+  // card closes it, so left as it is the map could be seen and not used. While `mapAside`, the panel
+  // is Omarchy's `yielding`: it stays on show, only its card takes clicks, and the keyboard and
+  // every other click go to the windows, the map first (BarWidget gives it the keyboard when it
+  // opens). It ends three ways. The map closes, and the popout is as it was. The popout closes, and
+  // the map is a window like any other. Or the reader clicks the card: that click brings the
+  // keyboard back, and from then on the popout is its usual self, the map still open under it. The
+  // keyboard moves on a click and never on the pointer passing over: a message half typed must not
+  // land in whatever window the pointer came to rest on. On an Omarchy whose panel cannot step aside
+  // the popout closes instead, so the map can be used at once.
+  property bool mapAside: false
+  readonly property string mapAddress: hostWidget ? String(hostWidget.mapAddress || "") : ""
+  function canStepAside() { return typeof panel.yielding === "boolean" }
+  function mapShown() {
+    if (!opened || mapAddress === "") { mapAside = false; return }
+    if (canStepAside()) mapAside = true
+    else close()
+  }
+  onMapAddressChanged: mapShown()
+  onOpenedChanged: if (!opened) mapAside = false
+  onMapAsideChanged: if (canStepAside()) panel.yielding = mapAside
   function switchPanel(direction) {
     if (bar && typeof bar.switchPanelFrom === "function")
       return bar.switchPanelFrom(barIdentity, direction)
@@ -132,6 +156,17 @@ Panel {
         themeFont: root.bar ? root.bar.fontFamily : Style.font.family
         onNavigationFocusRequested: view.navigationKeys.forceActiveFocus()
       }
+    }
+    // Stepped aside for the map, the card still takes clicks, and the first one brings the keyboard
+    // back. The press is not kept: it goes on to what was pressed.
+    MouseArea {
+      id: mapAsideCatch
+      anchors.fill: parent
+      anchors.margins: -panel.padding
+      z: 200
+      visible: root.mapAside
+      acceptedButtons: Qt.AllButtons
+      onPressed: function(mouse) { root.mapAside = false; mouse.accepted = false }
     }
     MouseArea {
       id: resizeGrip

@@ -63,3 +63,49 @@ export function mapLinks(html: unknown): string[] {
   }
   return out;
 }
+
+// ------------------------------------------------------------ the map's own window
+// An address clicked in Blip opens in a window of its own (map-window.ts starts it, and says what its
+// class will hold). What follows is the part QML runs: the key that turns the window off, and what
+// Hyprland's window events mean for the one map window Blip keeps track of.
+
+/** `map_window=` in bridge.conf: the window is the default, and only a value that says no turns it off
+ *  (`off`, as the other keys spell it, or `browser`, which is where the map then opens). */
+export function mapWindowWanted(value: unknown): boolean {
+  return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");
+}
+
+/** What a map window's class may hold: the page's host and path, as map-window.ts's classPart makes it. */
+export function mapClassPart(part: unknown): string {
+  return typeof part === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(part) ? part : "";
+}
+
+export interface MapWindow {
+  /** What the class of the window being waited for holds, "" when none was asked for. */
+  awaited: string;
+  /** Hyprland's address of the map window that is open, bare hex, "" when there is none. */
+  address: string;
+}
+export interface MapWindowStep extends MapWindow {
+  /** A window to close: the map that was open when another address was opened. One map, not a pile. */
+  close: string;
+  /** A window to give the keyboard: the map that just opened. */
+  focus: string;
+}
+
+/** What one Hyprland event (`openwindow>>address,workspace,class,title`, `closewindow>>address`) makes of
+ *  the map window, or null when it changes nothing. A window is the map only while one is waited for and
+ *  only by its class, so no window Blip did not ask for is ever closed, focused or stepped aside for. */
+export function mapWindowEvent(state: MapWindow, name: unknown, data: unknown): MapWindowStep | null {
+  const fields = (typeof data === "string" ? data : "").split(",");
+  const address = (fields[0] || "").trim().toLowerCase().replace(/^0x/, "");
+  if (!/^[0-9a-f]{1,16}$/.test(address)) return null;
+  if (name === "openwindow") {
+    const part = mapClassPart(state.awaited);
+    if (part === "" || fields.length < 3 || fields[2]!.indexOf(part) < 0) return null;
+    return { awaited: "", address, close: state.address !== address ? state.address : "", focus: address };
+  }
+  if (name === "closewindow" && state.address !== "" && address === state.address)
+    return { awaited: state.awaited, address: "", close: "", focus: "" };
+  return null;
+}

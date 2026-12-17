@@ -1348,7 +1348,7 @@ FocusScope {
    *  Then the window, as for any link. A handler called `*-geo-handler` is one of KDE's, which
    *  pass the address on to a web map, so that is the browser's window; any other is a map
    *  application, whose window carries the handler's own name. */
-  function openMap(u) {
+  function openMapDesktop(u) {
     var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)
     if (geo === "" || web === "") return
     Quickshell.execDetached(["sh", "-c",
@@ -1357,6 +1357,42 @@ FocusScope {
       'case "$h" in ""|*-geo-handler) b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//");; *) b=$h;; esac; ' +
       'b=$(printf %s "$b" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
       focusWindowOf, "blip", geo, windowOfClass, web])
+  }
+  /** An address opens in a window of its own (Jon, 2026-12-16: "a real floating window like 1/4
+   *  screen size ... centered in the display", with Blip left open). map-window.ts does it: the
+   *  desktop's web map in a browser app window, placed by a Hyprland rule before the browser starts.
+   *  It prints one line, what the window's class will hold, which the host needs before the window
+   *  opens (that is how it knows the window, and the popout steps aside for it), and then its exit
+   *  status says whether the browser started. Anything but 0 is "not here": a map application, a
+   *  handler it cannot read, no Hyprland, no browser for an app window. Then the address opens the
+   *  desktop's way (`openMapDesktop`), as it did before there was a window, and as it always does
+   *  with `map_window=off`. The address goes to the helper on stdin. One click is one map: a click
+   *  while the helper is still starting the browser is the same click again. */
+  readonly property string mapWindowScript: fetchScript.replace(/fetch\.ts$/, "map-window.ts")
+  function openMap(u) {
+    var query = AddressLinks.mapQuery(u)
+    if (query === "") return
+    if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
+    if (mapWindowProc.running) return
+    mapWindowProc.link = AddressLinks.mapHref(query)
+    mapWindowProc.sawExit = false
+    mapWindowProc.command = ["bun", root.mapWindowScript]
+    mapWindowProc.stdinEnabled = true
+    mapWindowProc.running = true
+    mapWindowProc.write(query + "\n")
+    mapWindowProc.stdinEnabled = false
+  }
+  function mapWindowSaid(line) {
+    var part = ""
+    try { part = String(JSON.parse(String(line))["class"] || "") } catch (e) { part = "" }
+    if (root.hostWidget && part !== "") root.hostWidget.mapOpening(part)
+  }
+  function mapWindowDone(code) {
+    var link = mapWindowProc.link
+    mapWindowProc.link = ""
+    if (link === "" || code === 0) return
+    if (root.hostWidget) root.hostWidget.mapOpening("")
+    openMapDesktop(link)
   }
 
 
@@ -1388,6 +1424,20 @@ FocusScope {
     previewProc.running = true
     previewProc.write(previewProc.url)
     previewProc.stdinEnabled = false
+  }
+  Process {
+    id: mapWindowProc
+    property string link: ""        // the map link being opened, "" when none is
+    property bool sawExit: false
+    stdout: SplitParser { onRead: function(line) { root.mapWindowSaid(line) } }
+    // a helper that could not be started at all never says it exited
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)
+    })
+    onExited: function(exitCode) {
+      mapWindowProc.sawExit = true
+      root.mapWindowDone(exitCode)
+    }
   }
   Process {
     id: previewProc

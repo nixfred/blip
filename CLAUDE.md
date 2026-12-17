@@ -30,6 +30,8 @@ address-find.ts                     where a street address is in a message: thre
                                     (its patterns use \p{L}, which QML's engine refuses). linkify() anchors each one as a link.
 address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
                                     opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
+map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
+                                    Hyprland rule (floating, centred, a quarter of the display). Bun only; address on stdin.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
@@ -360,7 +362,8 @@ what it is handed. Keep it that way.
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
-  A street address is such a link: clicked, it is on the opener's argv (`gio open`, or `xdg-open`) as a `geo:` link.
+  A street address is such a link: clicked, it is on the opener's argv (`gio open`, or `xdg-open`) as a `geo:` link,
+  or on the browser's as the map's page (map-window.ts).
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
@@ -538,10 +541,11 @@ what it is handed. Keep it that way.
 - **A street address is a link, and the map it opens is the desktop's** (Jon, 2026-12-16: "Can we make
   addresses clickable? Is there a default map app?"). Messages underlines an address and a click opens Maps.
   `findAddresses` (address-find.ts) says where one is, `linkify` anchors it as `geo:0,0?q=<address>`
-  (address-links.ts), and a click runs `openMap`: `gio open` on that link when `xdg-mime query default
-  x-scheme-handler/geo` names a handler, OpenStreetMap's search in the browser when it names none. Blip has
-  no map setting: the desktop already has one (`xdg-mime default <handler>.desktop x-scheme-handler/geo`).
-  Nine things to keep. The handler is started by `gio`, and by `xdg-open` only where there is no gio or gio
+  (address-links.ts), and a click runs `openMap`. The map opens in a window of its own where that can be done
+  (the next invariant), and otherwise the desktop's way, `openMapDesktop`: `gio open` on that link when
+  `xdg-mime query default x-scheme-handler/geo` names a handler, OpenStreetMap's search in the browser when it
+  names none. Blip does not choose the map: the desktop already has (`xdg-mime default <handler>.desktop
+  x-scheme-handler/geo`). Nine things to keep, about the link and the desktop's way. The handler is started by `gio`, and by `xdg-open` only where there is no gio or gio
   refuses. On a desktop `xdg-open` has no helper for, which Hyprland is, it starts the handler itself and
   passes a quoted argument WITH its quote marks (xdg-utils 1.2.1, measured). KDE's handlers are given their
   map's web address in exactly such an argument, so the page they made began with a quote mark and nothing
@@ -574,6 +578,50 @@ what it is handed. Keep it that way.
   when the message has no page: a page still gets the sheet. `scripts/test-address-link-ui.py` clicks the
   shipping bubble, runs the recorded commands on stand-in desktops, and then runs the map's command with
   the real `xdg-mime` and `gio` against a handler written as KDE's are, and reads what it was started with.
+- **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
+  "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
+  with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on
+  stdin. It opens the desktop's web map (the `--query-template` of the KDE `*-geo-handler` entry that answers
+  `geo:` links, OpenStreetMap when nothing does) in a browser app window, through `omarchy-launch-webapp`:
+  half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
+  than nine tenths), centred. `map_window=off` in bridge.conf, a map application, a handler entry it cannot
+  fill in (cartes.app's takes the whole link), no Hyprland and no browser for an app window all end in
+  `openMapDesktop`, as before there was a window. Seven things to keep. The window is placed by a Hyprland
+  RULE set before the browser starts (`hyprctl eval 'hl.window_rule({ name = "blip-map", match = { class = … },
+  float = true, center = true, size = { w, h } })'`), never moved after it appears: a running browser opens
+  the page in a window of its own process, so nothing can be tied to the pid that was started, and a window
+  floated after it mapped has first been tiled among the reader's windows. Measured in a private Hyprland
+  0.57.2 with Chrome: a rule's `class` is matched against the WHOLE class, so the pattern is `^.*<part>.*$`
+  (one that matched only its start never applied), and a size in percent was not understood (1050x880 for
+  "50%" of 1280x900), so the size is worked out from `hyprctl monitors -j` in layout pixels. The class is
+  the browser's, `chrome-<host>_<path with _ for />-<profile>`; Google's template has the address in the
+  path, so it is in the class. The rule, and everything Blip keeps, names only the part before it
+  (`classPart`), and nothing prints, logs or stores the address: stdin in, and out once, in the page's
+  address on the browser's argv (the exception for a link the reader clicked). The helper prints
+  `{"class": …}` BEFORE it starts the browser, and BarWidget waits for a window of that class
+  (`mapAwaited`, 20 s): a running browser had the window up 0.4 s after the click, sooner than a line
+  printed after the launcher returned would be read. The exit status then says whether the browser
+  started, and anything but 0 takes the announcement back and opens the desktop's way. `mapWindowEvent`
+  (address-links.ts) is the whole rule for which window is the map: only while one is waited for, only by
+  its class, from Hyprland's `openwindow`. No window Blip did not ask for is ever closed, focused or stepped
+  aside for. A second address closes the first map when its own opens: one map, not a pile of them in the
+  centre of the screen. The popout is a layer over the whole screen, so a map under it could be seen and not
+  used (a click outside the card closes the popout). While `Panel.mapAside`, the panel is Omarchy's
+  `KeyboardPanel.yielding`: the card stays on show, only it takes clicks, and the keyboard goes to the
+  windows, the map first. That ends when the map closes, when the popout closes (the map is then a window
+  like any other, and opening the popout beside it does not step aside again), or at a press on the card
+  (`mapAsideCatch`, which passes the press on to what was pressed). The keyboard moves on a click and never
+  on the pointer passing over: a message half typed must not land in whatever window the pointer came to
+  rest on. `yielding` is set from script, behind `canStepAside()`, so the file still loads on an Omarchy
+  whose panel has no such property; there the popout closes instead, so the map can be used at once. And no
+  test runs the real `omarchy-launch-webapp`: it hands the page to the reader's running browser, or starts
+  one through `uwsm-app`, which is the real session whatever the test's environment says. `map-window.test.ts`
+  runs the helper with stand-in tools, `scripts/test-address-link-ui.py` takes a click to the helper and
+  back to the desktop's way, and `scripts/test-map-window-ui.py` takes the shipping BarWidget and Panel code
+  from the helper's line to a window and back each of the three ways. The whole chain was run once in a
+  private compositor, Omarchy's real KeyboardPanel and a browser on a throwaway profile: the window was
+  960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
+  and came back when the map closed.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
@@ -677,7 +725,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the
