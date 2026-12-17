@@ -26,6 +26,7 @@ def load_tool(name):
 class Metadata(unittest.TestCase):
     def setUp(self):
         self.con = sqlite3.connect(':memory:')
+        self.addCleanup(self.con.close)
         self.con.executescript('''
             CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT,
               last_read_message_timestamp INTEGER, is_filtered INTEGER, group_id TEXT, style INTEGER);
@@ -186,16 +187,17 @@ class IndexedMatchesScan(unittest.TestCase):
     def test_random_databases_agree_with_the_scan(self):
         rng = random.Random(20261110)
         for case in range(1500):
-            con = self.random_db(rng)
-            for predicate in ("", "c.is_filtered NOT IN (1)", "(c.ROWID IS NULL OR c.is_filtered NOT IN (1, 2))"):
-                for deleted in (False, True):
-                    want = read_state_scan(con, predicate, deleted)
-                    got = read_state(con, predicate, deleted)
-                    self.assertEqual(got, sorted(want, key=lambda r: r["chat"]),
-                                     "case %d predicate=%r include_deleted=%r" % (case, predicate, deleted))
+            with contextlib.closing(self.random_db(rng)) as con:
+                for predicate in ("", "c.is_filtered NOT IN (1)", "(c.ROWID IS NULL OR c.is_filtered NOT IN (1, 2))"):
+                    for deleted in (False, True):
+                        want = read_state_scan(con, predicate, deleted)
+                        got = read_state(con, predicate, deleted)
+                        self.assertEqual(got, sorted(want, key=lambda r: r["chat"]),
+                                         "case %d predicate=%r include_deleted=%r" % (case, predicate, deleted))
 
     def test_row_shape_and_key_order_are_the_scans(self):
         con = self.random_db(random.Random(3))
+        self.addCleanup(con.close)
         con.execute("INSERT INTO message VALUES (900, 50, 0, 0, 0, 0)")
         con.execute("INSERT INTO chat_message_join VALUES (1, 900, 50)")
         got = read_state(con)
@@ -204,6 +206,7 @@ class IndexedMatchesScan(unittest.TestCase):
 
     def test_schema_without_message_date_takes_the_scan(self):
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.executescript("""
             CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, is_filtered INTEGER, group_id TEXT, style INTEGER);
             CREATE TABLE message (ROWID INTEGER PRIMARY KEY, date INTEGER, is_read INTEGER, is_from_me INTEGER, item_type INTEGER);
@@ -216,13 +219,13 @@ class IndexedMatchesScan(unittest.TestCase):
 
     def test_a_predicate_on_messages_takes_the_scan(self):
         # The contract is "alias c"; one that reaches into m must still be honoured.
-        con = self.random_db(random.Random(5))
-        for _ in range(200):
-            con = self.random_db(random.Random(_))
-            self.assertEqual(read_state(con, "m.date > 3"), read_state_scan(con, "m.date > 3"))
+        for seed in range(200):
+            with contextlib.closing(self.random_db(random.Random(seed))) as con:
+                self.assertEqual(read_state(con, "m.date > 3"), read_state_scan(con, "m.date > 3"))
 
     def test_more_candidates_than_the_limit_take_the_scan(self):
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.executescript(self.SCHEMA)
         for i in range(1, MAX_CANDIDATE_CHATS + 6):
             con.execute("INSERT INTO chat VALUES (?,?,0,NULL,45)", (i, "+1555%07d" % i))
@@ -235,6 +238,7 @@ class IndexedMatchesScan(unittest.TestCase):
     def test_a_chat_with_nothing_unread_still_reports_its_newest_inbound(self):
         # reconcileReadIntents needs a row for a read chat, or a mark-read intent never clears.
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.executescript(self.SCHEMA)
         con.execute("INSERT INTO chat VALUES (1,'+15551234567',0,NULL,45)")
         for mid, date, mine, read in ((1, 10, 0, 1), (2, 20, 1, 1), (3, 30, 0, 1), (4, 40, 1, 1)):

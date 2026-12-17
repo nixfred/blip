@@ -38,11 +38,13 @@ class Scheduled(unittest.TestCase):
 
     def test_sql_predicate_follows_the_schema(self) -> None:
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         self.imsg._COLS = None
         con.execute("CREATE TABLE message (ROWID INTEGER PRIMARY KEY, date INTEGER)")
         self.assertEqual(self.imsg.pending_schedule_sql(con), "(0 = 1)")
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         self.imsg._COLS = None
         con.execute("CREATE TABLE message (ROWID INTEGER PRIMARY KEY, schedule_type INTEGER, schedule_state INTEGER)")

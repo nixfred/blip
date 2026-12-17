@@ -10,6 +10,7 @@ import plistlib
 import sqlite3
 import sys
 import unittest
+from contextlib import closing
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -52,11 +53,11 @@ def archive(root: dict) -> bytes:
 
 
 def row(text: str | None, balloon: str | None, payload: bytes | None) -> sqlite3.Row:
-    con = sqlite3.connect(":memory:")
-    con.row_factory = sqlite3.Row
-    con.execute("CREATE TABLE m (text TEXT, attributedBody BLOB, balloon_bundle_id TEXT, payload_data BLOB)")
-    con.execute("INSERT INTO m VALUES (?, NULL, ?, ?)", (text, balloon, payload))
-    return con.execute("SELECT * FROM m").fetchone()
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.row_factory = sqlite3.Row
+        con.execute("CREATE TABLE m (text TEXT, attributedBody BLOB, balloon_bundle_id TEXT, payload_data BLOB)")
+        con.execute("INSERT INTO m VALUES (?, NULL, ?, ?)", (text, balloon, payload))
+        return con.execute("SELECT * FROM m").fetchone()
 
 
 class AppCards(unittest.TestCase):
@@ -94,6 +95,7 @@ class AppCards(unittest.TestCase):
 
     def test_rows_without_the_columns_still_work(self) -> None:
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         con.execute("CREATE TABLE m (text TEXT, attributedBody BLOB)")
         con.execute("INSERT INTO m VALUES ('snippet', NULL)")

@@ -123,6 +123,7 @@ class ClusterCacheFollowsWhatItDerivesFrom(unittest.TestCase):
     def setUp(self) -> None:
         imsg._CLUSTER_CACHE = None
         self.con = chat_db()
+        self.addCleanup(self.con.close)
         self.con.execute("INSERT INTO chat VALUES (1, ?, '', '', 45, 'G1', '')", (self.PHONE,))
         self.con.execute("INSERT INTO chat VALUES (2, ?, '', '', 45, 'G2', '')", (self.EMAIL,))
         add_msg(self.con, 1, 10, 100)

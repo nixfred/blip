@@ -96,12 +96,11 @@ def _child_delegate_sources() -> set[str]:
     Any failure -> empty set, i.e. the old read-every-source behavior."""
     out: set[str] = set()
     try:
-        con = sqlite3.connect(f"file:{_ACCOUNTS_DB}?mode=ro", uri=True)
-        rows = con.execute(
-            "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
-            "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
-        ).fetchall()
-        con.close()
+        with open_db(_ACCOUNTS_DB) as con:
+            rows = con.execute(
+                "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
+                "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
+            ).fetchall()
     except sqlite3.DatabaseError:
         return out
     for ident, blob in rows:

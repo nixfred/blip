@@ -626,7 +626,7 @@ console.log('PASS');
                 connection.execute("INSERT INTO ZABCDRECORD VALUES ('invented')")
                 connection.commit()
             contacts = SimpleNamespace(bounded_source_dbs=lambda: [str(database)],
-                                       open_db=lambda path: sqlite3.connect(f"file:{path}?mode=ro", uri=True),
+                                       open_db=lambda path: closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)),
                                        fetch_contacts=lambda connection: [card()])
             self.assertEqual(city.load_cards(contacts), [card()])
             contacts.bounded_source_dbs = lambda: [str(database), str(database) + ".missing"]

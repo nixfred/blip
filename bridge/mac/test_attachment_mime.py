@@ -30,6 +30,7 @@ class AttachmentMime(unittest.TestCase):
     def setUp(self) -> None:
         self.imsg = load_imsg()
         self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
         self.con.execute("CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, mime_type TEXT, uti TEXT)")
 
     def mime(self, mime_type, uti):
@@ -57,6 +58,7 @@ class AttachmentMime(unittest.TestCase):
 
     def test_schema_without_uti_uses_mime_type_only(self) -> None:
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.execute("CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, mime_type TEXT)")
         self.assertEqual(self.imsg.attachment_mime_sql(con), "a.mime_type")
         con.execute("INSERT INTO attachment VALUES (1, 'image/png')")

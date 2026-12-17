@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from unittest import mock
 
 
@@ -28,6 +28,27 @@ class Stdin:
 
 
 class ContactResolverTests(unittest.TestCase):
+    def test_shared_city_reads_the_actual_contacts_adapter_and_closes_it(self):
+        from findmy_city import load_cards
+        with tempfile.TemporaryDirectory() as root:
+            source = os.path.join(root, "source.sqlite")
+            with closing(sqlite3.connect(source)) as db:
+                db.executescript("""
+                    CREATE TABLE ZABCDRECORD (Z_PK, ZFIRSTNAME, ZLASTNAME, ZNICKNAME, ZORGANIZATION,
+                                              ZJOBTITLE, ZMODIFICATIONDATE);
+                    CREATE TABLE ZABCDPHONENUMBER (ZOWNER, ZFULLNUMBER, ZLABEL);
+                    CREATE TABLE ZABCDEMAILADDRESS (ZOWNER, ZADDRESS, ZLABEL);
+                    INSERT INTO ZABCDRECORD VALUES (1, 'Sample', 'Contact', NULL, NULL, NULL, 0);
+                    INSERT INTO ZABCDPHONENUMBER VALUES (1, '+15551234567', 'mobile');
+                """)
+            with mock.patch.object(contacts, "bounded_source_dbs", return_value=[source]), \
+                 mock.patch.object(contacts, "fetch_contacts", wraps=contacts.fetch_contacts) as fetch:
+                cards = load_cards(contacts)
+            self.assertEqual([c["name"] for c in cards], ["Sample Contact"])
+            self.assertEqual(cards[0]["phones"][0]["number"], "+15551234567")
+            with self.assertRaises(sqlite3.ProgrammingError):
+                fetch.call_args.args[0].execute("SELECT 1")
+
     def test_handle_normalization(self):
         self.assertEqual(contacts.normalize_resolve_handle("+1 (555) 010-0001")[1], "5550100001")
         self.assertEqual(contacts.normalize_resolve_handle("Person@Example.COM")[1], "person@example.com")
@@ -39,7 +60,7 @@ class ContactResolverTests(unittest.TestCase):
     def test_source_names_come_from_active_mac_accounts_without_exposing_ids(self):
         with tempfile.TemporaryDirectory() as root:
             accounts_db = os.path.join(root, "Accounts4.sqlite")
-            with sqlite3.connect(accounts_db) as con:
+            with closing(sqlite3.connect(accounts_db)) as con, con:
                 con.executescript("""
                     CREATE TABLE ZACCOUNTTYPE (
                         Z_PK INTEGER PRIMARY KEY,
@@ -250,6 +271,8 @@ class SourceOrderTests(unittest.TestCase):
             "/AB/Sources/ccc/AddressBook-v22.abcddb": 500,
         }
         def fake_open(path):
+            if path not in counts:
+                raise sqlite3.OperationalError("missing synthetic source")
             connection = mock.MagicMock()
             connection.__enter__.return_value = connection
             connection.__exit__.return_value = False

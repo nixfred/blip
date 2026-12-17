@@ -56,6 +56,7 @@ class ClusterPins(unittest.TestCase):
     def setUp(self) -> None:
         self.imsg = load_imsg()
         self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
         self.con.row_factory = sqlite3.Row
         schema(self.con)
 
@@ -90,6 +91,7 @@ class ClusterPins(unittest.TestCase):
         self.assertEqual(expanded[0], pins[0])  # a DM pin is untouched
         # an older macOS without chat_lookup leaves the pins as they were
         bare = sqlite3.connect(":memory:")
+        self.addCleanup(bare.close)
         self.assertEqual(self.imsg.expand_pins_via_lookup(bare, pins), pins)
 
     def test_rekeyed_group_pin_on_retired_row_attaches_to_live_id(self) -> None:

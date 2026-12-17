@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from glob import glob
 
 
@@ -31,8 +32,8 @@ def messages_db() -> tuple[bool, str]:
     if not os.path.exists(db):
         return False, "chat.db not found (Messages.app never run?)"
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        n = con.execute("SELECT COUNT(*) FROM message").fetchone()[0]
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as con:
+            n = con.execute("SELECT COUNT(*) FROM message").fetchone()[0]
         return True, f"{n:,} messages readable"
     except sqlite3.DatabaseError as e:
         return False, f"open failed: {e} → grant Full Disk Access"
@@ -49,8 +50,8 @@ def contacts_db() -> tuple[bool, str]:
     try:
         total = 0
         for p in paths:
-            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
-            total += con.execute("SELECT COUNT(*) FROM ZABCDRECORD").fetchone()[0]
+            with closing(sqlite3.connect(f"file:{p}?mode=ro", uri=True)) as con:
+                total += con.execute("SELECT COUNT(*) FROM ZABCDRECORD").fetchone()[0]
         return True, f"{total:,} records across {len(paths)} sources"
     except sqlite3.DatabaseError as e:
         return False, f"open failed: {e}"
@@ -63,10 +64,10 @@ def notes_db() -> tuple[bool, str]:
     if not os.path.exists(db):
         return False, "NoteStore.sqlite not found"
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        n = con.execute(
-            "SELECT COUNT(*) FROM ZICCLOUDSYNCINGOBJECT WHERE ZTITLE1 IS NOT NULL"
-        ).fetchone()[0]
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as con:
+            n = con.execute(
+                "SELECT COUNT(*) FROM ZICCLOUDSYNCINGOBJECT WHERE ZTITLE1 IS NOT NULL"
+            ).fetchone()[0]
         return True, f"{n:,} notes (titles) readable"
     except sqlite3.DatabaseError as e:
         return False, f"open failed: {e} → grant Full Disk Access"
@@ -77,8 +78,8 @@ def mail_envelope() -> tuple[bool, str]:
     if not candidates:
         return False, "Mail Envelope Index not found"
     try:
-        con = sqlite3.connect(f"file:{candidates[-1]}?mode=ro", uri=True)
-        n = con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        with closing(sqlite3.connect(f"file:{candidates[-1]}?mode=ro", uri=True)) as con:
+            n = con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         return True, f"{n:,} messages indexed in {os.path.basename(os.path.dirname(os.path.dirname(candidates[-1])))}"
     except sqlite3.DatabaseError as e:
         return False, f"open failed: {e} → grant Full Disk Access"

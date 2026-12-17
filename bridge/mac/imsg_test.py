@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 def load_imsg():
@@ -23,6 +24,31 @@ def load_imsg():
 
 
 imsg = load_imsg()
+
+
+class DatabaseLifetimeTests(unittest.TestCase):
+    def test_open_rechecks_recently_deleted_on_each_schema(self):
+        with patch.object(imsg, "HIDE_DELETED", True), patch.object(imsg, "DB_PATH", __file__), \
+             patch.object(imsg, "MESSAGE_SRC", imsg.MESSAGE_SRC):
+            for has_deleted in (False, True):
+                con = sqlite3.connect(":memory:")
+                self.addCleanup(con.close)
+                if has_deleted:
+                    con.execute("CREATE TABLE chat_recoverable_message_join (message_id)")
+                with patch.object(imsg.sqlite3, "connect", return_value=con):
+                    self.assertIs(imsg.open_db(), con)
+                self.assertEqual(imsg.MESSAGE_SRC, imsg.message_src(has_deleted))
+
+    def test_broken_contacts_databases_are_closed_even_after_a_failed_query(self):
+        for probe in (imsg._source_ranks, imsg._child_delegate_sources,
+                      lambda: imsg._avatar_bytes(__file__, 1)):
+            with self.subTest(probe=probe):
+                con = sqlite3.connect(":memory:")
+                self.addCleanup(con.close)
+                with patch.object(imsg.sqlite3, "connect", return_value=con):
+                    probe()
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    con.execute("SELECT 1")
 
 
 class ShortNameTests(unittest.TestCase):
@@ -96,6 +122,7 @@ class ChatPreviewUsesJoinIndex(unittest.TestCase):
                 imsg.cmd_chats(con, SimpleNamespace(n=300, json=True, no_names=True))
             return json.loads(out.getvalue())
         finally:
+            con.close()
             imsg.pinned_chat_identifiers, imsg.unified_names = pins, names
             for name in self.CACHES:
                 setattr(imsg, name, None)
@@ -193,6 +220,7 @@ class GuiSessionTests(unittest.TestCase):
 class ChatProjectionTests(unittest.TestCase):
     def test_chat_json_deduplicates_parallel_service_rows(self):
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         con.executescript("""
             CREATE TABLE chat (
@@ -236,6 +264,7 @@ class ChatProjectionTests(unittest.TestCase):
 
     def test_chat_json_labels_an_attachment_without_leaking_placeholder_text(self):
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         con.executescript("""
             CREATE TABLE chat (
@@ -280,6 +309,7 @@ class ChatProjectionTests(unittest.TestCase):
 
     def test_named_group_migrations_coalesce_only_with_the_same_participants(self):
         con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
         con.row_factory = sqlite3.Row
         con.executescript("""
             CREATE TABLE chat (

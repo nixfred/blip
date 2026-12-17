@@ -7,7 +7,7 @@ The AX strings and address book stay in this process and are never persisted.
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 import ctypes
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -533,7 +533,8 @@ def load_cards(contacts) -> list[dict]:
     for path in contacts.bounded_source_dbs():
         if time.monotonic() >= deadline:
             raise Unavailable()
-        with closing(contacts.open_db(path)) as connection:
+        # The Contacts adapter already owns the connection's lifetime.
+        with contacts.open_db(path) as connection:
             connection.execute("PRAGMA busy_timeout = 100")
             connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             count = connection.execute("SELECT COUNT(*) FROM ZABCDRECORD").fetchone()[0]

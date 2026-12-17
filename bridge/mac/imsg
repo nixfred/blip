@@ -37,6 +37,7 @@ import struct
 import subprocess
 import sys
 import unicodedata
+from contextlib import closing
 from glob import glob
 from xml.parsers.expat import ExpatError
 
@@ -156,12 +157,11 @@ def _child_delegate_sources() -> set[str]:
     Any failure -> empty set, i.e. the old read-every-source behavior."""
     out: set[str] = set()
     try:
-        con = sqlite3.connect(f"file:{_ACCOUNTS_DB}?mode=ro", uri=True)
-        rows = con.execute(
-            "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
-            "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
-        ).fetchall()
-        con.close()
+        with closing(sqlite3.connect(f"file:{_ACCOUNTS_DB}?mode=ro", uri=True)) as con:
+            rows = con.execute(
+                "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
+                "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
+            ).fetchall()
     except sqlite3.DatabaseError:
         return out
     for ident, blob in rows:
@@ -189,13 +189,12 @@ def _source_ranks() -> dict:
     """Source identifier -> rank. Empty when Accounts cannot be read."""
     out: dict = {}
     try:
-        con = sqlite3.connect(f"file:{_ACCOUNTS_DB}?mode=ro", uri=True)
-        rows = con.execute(
-            "SELECT a.ZIDENTIFIER, COALESCE(t.ZIDENTIFIER, ''), "
-            "       COALESCE(a.ZOWNINGBUNDLEID, ''), COALESCE(a.ZACCOUNTDESCRIPTION, '') "
-            "FROM ZACCOUNT a LEFT JOIN ZACCOUNTTYPE t ON t.Z_PK = a.ZACCOUNTTYPE"
-        ).fetchall()
-        con.close()
+        with closing(sqlite3.connect(f"file:{_ACCOUNTS_DB}?mode=ro", uri=True)) as con:
+            rows = con.execute(
+                "SELECT a.ZIDENTIFIER, COALESCE(t.ZIDENTIFIER, ''), "
+                "       COALESCE(a.ZOWNINGBUNDLEID, ''), COALESCE(a.ZACCOUNTDESCRIPTION, '') "
+                "FROM ZACCOUNT a LEFT JOIN ZACCOUNTTYPE t ON t.Z_PK = a.ZACCOUNTTYPE"
+            ).fetchall()
     except sqlite3.DatabaseError:
         return out
     for ident, kind, bundle, desc in rows:
@@ -468,38 +467,37 @@ def name_for(handle: str | None) -> str | None:
             rank = _rank_of(path, ranks)
             size = _record_count(path)
             try:
-                con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-                con.row_factory = sqlite3.Row
-                cards = con.execute(
-                    "SELECT Z_PK AS pk, ZFIRSTNAME AS first, ZLASTNAME AS last, "
-                    "ZORGANIZATION AS org, ZNICKNAME AS nick FROM ZABCDRECORD"
-                ).fetchall()
-                names = {}
-                for card in cards:
-                    full = _card_name(card["first"], card["last"], card["org"], card["nick"])
-                    names[card["pk"]] = full
-                    short = card["first"] or card["nick"] or full
-                    if full and short:
-                        _SHORT_NAMES.setdefault(full, set()).add(short)
-                local: dict[str | Phone, str | None] = {}   # None = ambiguous within this source
-                for r in con.execute(
-                    "SELECT ZOWNER AS pk, ZFULLNUMBER AS num FROM ZABCDPHONENUMBER"
-                ):
-                    name = names.get(r["pk"])
-                    key = _normalize_phone(r["num"] or "")
-                    if name and key:
-                        _vote(local, key, name)
-                    parsed = _parse_phone(r["num"] or "")
-                    if name and parsed:
-                        _vote(local, parsed, name)
-                for r in con.execute(
-                    "SELECT ZOWNER AS pk, ZADDRESS AS addr FROM ZABCDEMAILADDRESS"
-                ):
-                    name = names.get(r["pk"])
-                    addr = (r["addr"] or "").strip().lower()
-                    if name and addr:
-                        _vote(local, addr, name)
-                con.close()
+                with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
+                    con.row_factory = sqlite3.Row
+                    cards = con.execute(
+                        "SELECT Z_PK AS pk, ZFIRSTNAME AS first, ZLASTNAME AS last, "
+                        "ZORGANIZATION AS org, ZNICKNAME AS nick FROM ZABCDRECORD"
+                    ).fetchall()
+                    names = {}
+                    for card in cards:
+                        full = _card_name(card["first"], card["last"], card["org"], card["nick"])
+                        names[card["pk"]] = full
+                        short = card["first"] or card["nick"] or full
+                        if full and short:
+                            _SHORT_NAMES.setdefault(full, set()).add(short)
+                    local: dict[str | Phone, str | None] = {}   # None = ambiguous within this source
+                    for r in con.execute(
+                        "SELECT ZOWNER AS pk, ZFULLNUMBER AS num FROM ZABCDPHONENUMBER"
+                    ):
+                        name = names.get(r["pk"])
+                        key = _normalize_phone(r["num"] or "")
+                        if name and key:
+                            _vote(local, key, name)
+                        parsed = _parse_phone(r["num"] or "")
+                        if name and parsed:
+                            _vote(local, parsed, name)
+                    for r in con.execute(
+                        "SELECT ZOWNER AS pk, ZADDRESS AS addr FROM ZABCDEMAILADDRESS"
+                    ):
+                        name = names.get(r["pk"])
+                        addr = (r["addr"] or "").strip().lower()
+                        if name and addr:
+                            _vote(local, addr, name)
                 for key, name in local.items():
                     _EXACT_SEEN.add(key)
                     if name:
@@ -627,12 +625,16 @@ def open_db() -> sqlite3.Connection:
     # macOS 12 and earlier have no Recently Deleted table: filter without it
     # instead of dying with a traceback on every command.
     global MESSAGE_SRC
-    if not con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_recoverable_message_join'"
-    ).fetchone():
-        MESSAGE_SRC = message_src(has_recently_deleted=False)
-    con.row_factory = sqlite3.Row
-    return con
+    try:
+        has_deleted = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_recoverable_message_join'"
+        ).fetchone()
+        MESSAGE_SRC = message_src(has_recently_deleted=bool(has_deleted))
+        con.row_factory = sqlite3.Row
+        return con
+    except BaseException:
+        con.close()
+        raise
 
 
 def decode_attributed_body(blob: bytes | None) -> str | None:
@@ -2709,11 +2711,10 @@ def _avatar_bytes(db_path: str, pk: int) -> bytes:
     (\x02<UUID>\x00) naming a file under
     <Source>/.AddressBook-v22_SUPPORT/_EXTERNAL_DATA/."""
     try:
-        con2 = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        row = con2.execute(
-            "SELECT ZTHUMBNAILIMAGEDATA, ZIMAGEDATA FROM ZABCDRECORD WHERE Z_PK = ?", (pk,)
-        ).fetchone()
-        con2.close()
+        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as con2:
+            row = con2.execute(
+                "SELECT ZTHUMBNAILIMAGEDATA, ZIMAGEDATA FROM ZABCDRECORD WHERE Z_PK = ?", (pk,)
+            ).fetchone()
     except sqlite3.DatabaseError:
         return b""
     ext_dir = os.path.realpath(os.path.join(os.path.dirname(db_path), ".AddressBook-v22_SUPPORT", "_EXTERNAL_DATA"))
@@ -2777,26 +2778,25 @@ def _avatar_candidates(handle: str) -> list[tuple[str, int]]:
     exact_any = False                      # an exact card exists somewhere, even ambiguously
     for path in _ab_sources():
         try:
-            con2 = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            q = ("SELECT ZOWNER AS pk, ZADDRESS AS v FROM ZABCDEMAILADDRESS" if want_email
-                 else "SELECT ZOWNER AS pk, ZFULLNUMBER AS v FROM ZABCDPHONENUMBER")
-            exact: set[int] = set()
-            near: set[int] = set()
-            for pk, v in con2.execute(q):
-                if pk is None:
-                    continue
-                if want_email:
-                    if (v or "").strip().lower() == key:
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con2:
+                q = ("SELECT ZOWNER AS pk, ZADDRESS AS v FROM ZABCDEMAILADDRESS" if want_email
+                     else "SELECT ZOWNER AS pk, ZFULLNUMBER AS v FROM ZABCDPHONENUMBER")
+                exact: set[int] = set()
+                near: set[int] = set()
+                for pk, v in con2.execute(q):
+                    if pk is None:
+                        continue
+                    if want_email:
+                        if (v or "").strip().lower() == key:
+                            exact.add(pk)
+                    elif _normalize_phone(v or "") == key:
                         exact.add(pk)
-                elif _normalize_phone(v or "") == key:
-                    exact.add(pk)
-                elif parsed and (card := _parse_phone(v or "")) and _same_number(parsed, card):
-                    near.add(pk)
-            # Several records inside ONE source: ambiguous there — skip that
-            # source only — unless they are one person saved twice (_one_person).
-            exact_pks = _one_person(con2, exact)
-            near_pks = _one_person(con2, near)
-            con2.close()
+                    elif parsed and (card := _parse_phone(v or "")) and _same_number(parsed, card):
+                        near.add(pk)
+                # Several records inside ONE source: ambiguous there — skip that
+                # source only — unless they are one person saved twice (_one_person).
+                exact_pks = _one_person(con2, exact)
+                near_pks = _one_person(con2, near)
         except sqlite3.DatabaseError:
             continue
         if exact:
@@ -3332,7 +3332,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    with open_db() as con:
+    with closing(open_db()) as con:
         args.func(con, args)
 
 

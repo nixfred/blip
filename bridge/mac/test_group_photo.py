@@ -62,6 +62,7 @@ class GroupPhotoPath(unittest.TestCase):
     def setUp(self) -> None:
         self.imsg = load_imsg()
         self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
         self.con.row_factory = sqlite3.Row
         schema(self.con)
 

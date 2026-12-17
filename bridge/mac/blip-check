@@ -25,6 +25,7 @@ import plistlib
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 CHAT_DB = os.path.expanduser("~/Library/Messages/chat.db")
 AB_DIR = os.path.expanduser("~/Library/Application Support/AddressBook")
@@ -46,9 +47,8 @@ FIX = {
 
 def check_chatdb() -> tuple[bool, str]:
     try:
-        con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)
-        n = con.execute("SELECT COUNT(*) FROM message").fetchone()[0]
-        con.close()
+        with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
+            n = con.execute("SELECT COUNT(*) FROM message").fetchone()[0]
         return True, f"{n} messages readable"
     except sqlite3.DatabaseError as e:
         return False, str(e)
@@ -104,12 +104,11 @@ def _child_delegate_sources() -> set[str]:
     photos. Unreadable Accounts db -> empty set."""
     out: set[str] = set()
     try:
-        con = sqlite3.connect(f"file:{ACCOUNTS_DB}?mode=ro", uri=True)
-        rows = con.execute(
-            "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
-            "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
-        ).fetchall()
-        con.close()
+        with closing(sqlite3.connect(f"file:{ACCOUNTS_DB}?mode=ro", uri=True)) as con:
+            rows = con.execute(
+                "SELECT a.ZIDENTIFIER, p.ZVALUE FROM ZACCOUNTPROPERTY p "
+                "JOIN ZACCOUNT a ON a.Z_PK = p.ZOWNER WHERE p.ZKEY = 'isChildDelegate'"
+            ).fetchall()
     except sqlite3.DatabaseError:
         return out
     for ident, blob in rows:
@@ -144,9 +143,8 @@ def check_contacts() -> tuple[bool, str]:
     last_err = ""
     for p in paths:
         try:
-            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
-            total += con.execute("SELECT COUNT(*) FROM ZABCDRECORD").fetchone()[0]
-            con.close()
+            with closing(sqlite3.connect(f"file:{p}?mode=ro", uri=True)) as con:
+                total += con.execute("SELECT COUNT(*) FROM ZABCDRECORD").fetchone()[0]
             readable += 1
         except sqlite3.DatabaseError as e:
             last_err = str(e)
