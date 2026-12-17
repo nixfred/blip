@@ -462,13 +462,18 @@ describe("QML safety invariants", () => {
     // The list is a multi-section Column, so there is no ListView to do this;
     // each move function ends by scrolling its row into the viewport. A modulo
     // here would bring the wrap-around back.
-    for (const name of ["moveCursor", "moveSearchCursor", "moveNewCursor"]) {
+    for (const name of ["moveSearchCursor", "moveNewCursor"]) {
       const fn = qmlFunction(name);
       expect(fn).toContain("Math.max(0, Math.min(");
       expect(fn).not.toContain("%");
-      // the thread cursor goes through cursorMoved() (scroll + split-view preview)
-      expect(fn).toMatch(/scrollCursorIntoView\(\)|cursorMoved\(\)/);
+      expect(fn).toContain("scrollCursorIntoView()");
     }
+    // The thread cursor's step is ListKeys.stepList, which stops at the ends too
+    // (list-keys.test.ts), and it goes through cursorMoved() (scroll + split-view preview).
+    const move = qmlFunction("moveCursor");
+    expect(move).toContain("ListKeys.stepList(cursor, across, down, threads.length, pinCount, pinColumns, pinGoal)");
+    expect(move).not.toContain("%");
+    expect(move).toContain("cursorMoved()");
     const scroll = qmlFunction("scrollCursorIntoView");
     expect(scroll).toContain("row.mapToItem(threadFlick.contentItem, 0, 0)");
     expect(scroll).toContain("Math.min(maxY, bottom + margin - threadFlick.height)");
@@ -802,6 +807,35 @@ describe("QML safety invariants", () => {
     expect(qmlFunction("clearThread")).toContain("peeking = false");
     for (const name of ["back", "resetToList"]) expect(qmlFunction(name)).toContain("clearThread()");
     expect(qmlFunction("moveCursor")).toContain("cursorMoved()");
+  });
+
+  test("the pinned tiles are a grid to the keys, in both hosts", () => {
+    // One rule (list-keys.ts) for the popout and the window, and the grid it walks is the one drawn.
+    expect(panel).toContain('import "ListKeys.mjs" as ListKeys');
+    const grid = panel.slice(panel.indexOf("id: pinnedGrid"), panel.indexOf("id: pinnedRepeater"));
+    expect(grid).toContain("columns: root.pinColumns");
+    expect(panel).toContain("readonly property int pinCount: ListKeys.leadingPins(threads)");
+    // The column Up and Down aim for is worked out when a key asks. The landing puts the cursor
+    // while the list is arriving, before the tiles are counted: a column stored then was 0.
+    expect(panel).toContain("readonly property int pinGoal: ListKeys.columnOf(cursorPut, pinCount, pinColumns)");
+    expect(panel).toContain("if (!pinStepping) cursorPut = cursor");
+    const move = qmlFunction("moveCursor");
+    expect(move).toContain("function moveCursor(dy, dx) {");
+    expect(move).toContain("if (next === ListKeys.LIST_ABOVE) { startSearch(); return true }");
+    // no tile that way is the host's key: the window's Right into the pane depends on the false
+    expect(move).toContain("if (next === cursor && across !== 0) return false");
+    expect(move.indexOf("pinStepping = down !== 0")).toBeLessThan(move.indexOf("cursor = next"));
+    expect(move.indexOf("cursor = next")).toBeLessThan(move.indexOf("pinStepping = false"));
+    // The popout: Omarchy's catcher sends Left, Right, h and l as dx. It was dropped.
+    const panelQml = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
+    expect(panelQml).toContain("onMoveRequested: function(dx, dy) { view.moveCursor(dy, dx) }");
+    // The window: the arrows through catchNavKey, the tile first and the pane only where there is none,
+    // and the letters in the one table of the list's letters.
+    const nav = qmlFunction("catchNavKey");
+    const tiles = nav.indexOf("if ((key === Qt.Key_Left || key === Qt.Key_Right) && moveCursor(0, key === Qt.Key_Right ? 1 : -1)) return true");
+    expect(tiles).toBeGreaterThan(-1);
+    expect(tiles).toBeLessThan(nav.indexOf("if (key === Qt.Key_Right && inThread)"));
+    expect(handleTextKeySource()).toContain('if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }');
   });
 
   test("PgUp/PgDn/Home/End page whichever list is showing, in both hosts", () => {

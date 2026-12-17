@@ -49,6 +49,8 @@ ComposerMenu.qml                    the draft's right-click menu, in Blip's colo
                                     under the pointer (`spellcheck.ts --suggest`, one word on stdin), then Cut, Copy, Paste, Select All.
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
                                     RECEIVED message (the collector's `last_in_ts`) → ListLanding.mjs.
+list-keys.ts                        where an arrow takes the list cursor: the pinned tiles are a grid (the tile beside, over
+                                    and under), the rows under them a list → ListKeys.mjs.
 toast-allowlist.ts                  local allowlist load/set helper; bounded JSON stdin, atomic private writes.
 blocklist.ts                        local blocklist (~/.config/blip/blocklist.json, 0600 atomic) + normalized DM matching;
                                     hides blocked 1:1 senders locally while `imsg` also hides Apple Blocked Contacts
@@ -278,8 +280,8 @@ what it is handed. Keep it that way.
 - **Dedupe the self-thread before counting.** A message you send yourself lands
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
-- **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move, `Enter` or
-  `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
+- **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move (and `h`/`l`
+  among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
   `1` to `9` open a row, in both. Type-to-reply (#179: every key in the window's list started a reply)
   was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
   the popout did not, and the two stopped being one keyboard. Keep it one: `handleTextKey` is the ONLY
@@ -308,6 +310,30 @@ what it is handed. Keep it that way.
   read), otherwise Mark as Unread (`markUnread`, which in the window makes it a peek again). It
   reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Do not split it
   into `u` and `Shift+U`: the letters are matched in both cases so that Caps Lock changes nothing.
+  **The pinned tiles are a grid to the keys, as they are to the eye** (Jon, 2026-12-16: "navigate them
+  with up/down/left/right, not just left to right by pressing down or j"). The cursor is one index over
+  tiles and rows, pins first, and every key used to be "one index on", so Down walked the tiles left to
+  right, row after row. `stepList` (list-keys.ts) is the one rule for both hosts: Left and Right (`h`,
+  `l`) are the tile beside and stop at the row's ends; Up and Down (`k`, `j`) are the tile over and
+  under, by the emoji grids' rule (`stepGrid`; `list-keys.test.ts` holds the two to each other); Down
+  from the last row of tiles is the first row of the list; Up from the top row of tiles is the search
+  field, from any column. Five things to keep. The popout gets Left, Right, `h` and `l` from Omarchy's
+  catcher as `moveRequested(dx, 0)`, which Panel.qml used to drop; the window gets the arrows through
+  `catchNavKey` and the letters through `handleTextKey`, the one table. `moveCursor(dy, dx)` answers
+  whether the key was the list's: with no tile that way it says false, and that false is what leaves the
+  window's Right its older meaning, into the draft (from the last tile of a row, and from any row). `l`
+  has no such meaning: it is the tile beside and nothing more. Up and Down aim for the column the cursor
+  was last PUT in (`cursorPut`: Left or Right, a click, the landing, paging) and their own steps leave it
+  alone (`pinStepping`), as a caret keeps its column through a short line: Down from the third tile onto
+  a last row of two and Up again is the third tile, and Down off the tiles and Up again is the tile it
+  left. That column is worked out when a key asks (`pinGoal` is a binding on `cursorPut`), never stored
+  when the cursor is put: the landing puts the cursor inside `onThreadsChanged`, before the `pinCount`
+  binding has counted the list that just arrived, so a column stored there was 0 and Down from a landed
+  third tile went to the first tile of the next row. And `pinCount` is the LEADING run of pinned
+  conversations (`leadingPins`), because a tile's place in the grid is its index only while the pins
+  come first; the grid's `columns` is `pinColumns`, the number the keys use.
+  `scripts/test-window-list-keys-ui.py` presses real keys over the shipping GridLayout and checks each
+  against where the tiles are drawn; `scripts/test-landing-ui.py` has the landing case.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
 - **A menu row that is shown but cannot be used says so itself: `opacity: enabled ? 1 : 0.4`.** Blip's
