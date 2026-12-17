@@ -7,8 +7,11 @@ starts with is rarely the one it ends with, so the view remembers the CHAT and
 keeps the cursor on it until the reader does something of their own. And a
 popout hidden on a conversation comes back on that conversation instead.
 
+And every open reads again where the bar icon is: Omarchy's panel does not
+notice an icon that was dragged to another place on the bar.
+
 Everything that decides that is cut out of the real files and run against the
-real ListLanding.mjs: Panel.qml's open(), and from BlipView.qml resetToList,
+real ListLanding.mjs: Panel.qml's open() and seatAnchor(), and from BlipView.qml resetToList,
 land, settleLanding, endLanding, resume, pushReload, the onCursorChanged,
 onThreadsChanged and onSurfaceOpenChanged handlers, and the reader's own ways
 of moving (moveCursor, openThread, startSearch, startNew, the peek). Only what
@@ -102,9 +105,18 @@ Item {
     property bool blockedDrawerOpen: false
     property var blockedList: []
     QtObject { id: hostWidget; function refresh(deep, read) { root.refreshes++ } }
-    // Panel.qml's open() talks to these two
+    // Panel.qml's open() talks to these
     readonly property Item view: root
     QtObject { id: controller; function show() { root.surfaceOpen = true } }
+    // Omarchy's panel, as far as its anchor goes: it reads where the icon is when it is GIVEN one.
+    // (Also when something between the bar and the icon changes shape, which the end of a drag
+    // does not do.) Asking where the card goes reads nothing.
+    property var anchorItem: null
+    QtObject { id: panel; property bool visible: false; property real anchorX: -1; property int reads: 0 }
+    onAnchorItemChanged: if (anchorItem) { panel.anchorX = anchorItem.mapToItem(root, 0, 0).x; panel.reads++ }
+    Item { id: barRight; x: 900 }
+    Item { id: barCentre; x: 300 }
+    Item { id: barIcon; width: 33; height: 26 }
     QtObject { id: searchWatch; property string lastQ: "" }
     QtObject { id: threadProc; property bool running: false }
     QtObject { id: flick; property bool stick: true }
@@ -485,12 +497,45 @@ Item {
             root.peeking = false                      // the draft taking the keyboard commits it
             verify(root.resumable)
         }
+        // Jon, 2026-12-16: the icon dragged from the bar's right into its centre, and the popout
+        // still opened at the right.
+        function test_the_popout_opens_under_an_icon_that_was_dragged_elsewhere() {
+            barIcon.parent = barRight
+            root.anchorItem = barIcon
+            compare(panel.anchorX, 900)
+            // the drag: the bar keeps the widget and sets it down in room that is already open,
+            // so nothing the panel watches changes shape, and it believes the old place
+            barIcon.parent = barCentre
+            compare(panel.anchorX, 900)
+            hostOpen()
+            compare(panel.anchorX, 300)
+            compare(root.anchorItem, barIcon)
+            // a card on show is left alone: the panel takes its screen from its anchor
+            var reads = panel.reads
+            panel.visible = true
+            barIcon.parent = barRight
+            hostOpen()
+            compare(panel.reads, reads)
+            // and the next open, once it is gone, reads again
+            panel.visible = false
+            hostOpen()
+            compare(panel.anchorX, 900)
+            root.anchorItem = null
+        }
+        function test_a_popout_with_no_icon_yet_opens_as_before() {
+            root.anchorItem = null
+            var reads = panel.reads
+            root.threads = rows()
+            hostOpen()
+            compare(panel.reads, reads)
+            verify(root.surfaceOpen)
+        }
     }
 }
 '''
     properties = "\n    ".join(declared(name).strip() for name in PROPERTIES)
     code = "\n".join([handler(name) for name in HANDLERS] + [function(name) for name in FUNCTIONS])
-    opener = function("open", panel)
+    opener = function("seatAnchor", panel) + "\n" + function("open", panel)
     # Search and the new-message picker reset fields of their own on the way
     # in (results, notes, cursors), and a branch that adds to them adds one
     # more. None of it is read here, so whatever the cut-out code assigns that

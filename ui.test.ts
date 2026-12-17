@@ -749,6 +749,26 @@ describe("QML safety invariants", () => {
     expect(panelQml).toContain("onNavigationFocusRequested: view.navigationKeys.forceActiveFocus()");
   });
 
+  test("every open reads again where the bar icon is, and never while the card is on show", () => {
+    // Omarchy's panel reads its anchor's place when it is given one, and a drag of the icon to
+    // another place on the bar ends without anything it watches changing shape: the popout kept
+    // opening where the icon had been part-way through the drag (2026-12-16).
+    const panelQml = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
+    const from = panelQml.indexOf("  function seatAnchor() {");
+    const seat = panelQml.slice(from, panelQml.indexOf("\n  }", from));
+    expect(seat).toContain("var seat = root.anchorItem");
+    expect(seat).toContain("if (!seat) return");
+    expect(seat.indexOf("root.anchorItem = null")).toBeGreaterThan(0);
+    expect(seat.indexOf("root.anchorItem = seat")).toBeGreaterThan(seat.indexOf("root.anchorItem = null"));
+    const at = panelQml.indexOf("  function open() {");
+    const open = panelQml.slice(at, panelQml.indexOf("\n  }", at));
+    // the panel takes its screen from its anchor, so not while its window is mapped (open or fading)
+    expect(open).toContain("if (!panel.visible) root.seatAnchor()");
+    expect(open.indexOf("root.seatAnchor()")).toBeLessThan(open.indexOf("controller.show()"));
+    // the one place the popout is shown from
+    expect(panelQml.split("controller.show()").length - 1).toBe(1);
+  });
+
   test("the conversation list builds only the rows near the viewport", () => {
     // A Repeater inside a Flickable instantiates AND renders every row it is
     // handed, and the popout's layer surface is destroyed on close — so all
