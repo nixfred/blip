@@ -56,8 +56,19 @@ class ParserTests(unittest.TestCase):
                          "2026-11-06T11:59:29Z")
         self.assertEqual(city.parse_row(row(age="1 hr. ago"), NOW)["observedAt"],
                          "2026-11-06T10:00:01Z")
+        # Find My spells the same ages out on some rows of the same list.
+        for short, spelled in (("2 min. ago", "2 minutes ago"), ("1 min. ago", "1 minute ago"),
+                               ("30 sec. ago", "30 seconds ago"), ("1 sec. ago", "1 second ago"),
+                               ("1 hr. ago", "1 hour ago"), ("23 hr. ago", "23 hours ago")):
+            with self.subTest(age=spelled):
+                self.assertIsNotNone(city.parse_row(row(age=short), NOW))
+                self.assertEqual(city.parse_row(row(age=spelled), NOW), city.parse_row(row(age=short), NOW))
+        self.assertTrue(city.needs_refresh(row(age="7 minutes ago"), NOW))
+        self.assertIsNone(city.parse_row(row(age="24 hours ago"), NOW))
+        self.assertEqual(city.unavailable_reason(row(age="24 hours ago"), NOW), "observation-too-old")
         for age in ("Yesterday",
-                    "in 2 min.", "-2 min. ago", "Now · extra", "Maintenant", "5 min ago"):
+                    "in 2 min.", "-2 min. ago", "Now · extra", "Maintenant", "5 min ago",
+                    "in 2 minutes", "2 minutes", "minutes ago", "2 mins ago", "2 days ago", "1000 minutes ago"):
             with self.subTest(age=age):
                 self.assertIsNone(city.parse_row(row(age=age), NOW))
 
