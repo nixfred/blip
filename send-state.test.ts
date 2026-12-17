@@ -1,6 +1,38 @@
 import { expect, test } from "bun:test";
-import { canRetryFailedSend, markSendFailed, friendlySendError, sendInFlight, sendServiceArg } from "./send-state";
+import { canRetryFailedSend, fileSendReceipt, markSendFailed, friendlySendError, sendInFlight, sendServiceArg, textSendFailure, messageBytes, retryCandidate, lastMessageGuid } from "./send-state";
 import { pendingBubble, withPendingSends, DEFAULT_FORMATS } from "./thread";
+
+test("body sizes match the real UTF-8 stream and the Mac's Unicode character limit", async () => {
+  for (const bytes of [messageBytes, (await import("./SendState.mjs")).messageBytes]) {
+    for (const text of ["", "a % 4", "café\n🧩", "♻️", "漢字", "🧩".repeat(4000)]) {
+      expect(bytes(text)).toBe(Buffer.byteLength(text));
+    }
+    for (const bad of ["\0", "\ud800", "\udfff", "a".repeat(4001), "🧩".repeat(4001)]) {
+      expect(bytes(bad)).toBe(-1);
+    }
+  }
+});
+
+test("a retry belongs to a live failed row and cannot be pressed twice or after switching chats", () => {
+  const failed = {localId:"1", failed:true, from_me:true, text:"fixture"};
+  const pending = [{...failed, chat:"611"}];
+  expect(retryCandidate(failed, "611", [failed], pending)).toBe(true);
+  expect(retryCandidate(failed, "711", [failed], pending)).toBe(false);
+  expect(retryCandidate(failed, "611", [], pending)).toBe(false);
+  expect(retryCandidate(failed, "611", [failed], [])).toBe(false);
+  const apple = {guid:"GUID", failed:true, from_me:true, text:"fixture"};
+  expect(retryCandidate(apple, "611", [apple], [])).toBe(true);
+  expect(retryCandidate(apple, "611", [apple], [{chat:"611", retryOf:"GUID", inFlight:true}])).toBe(false);
+  expect(retryCandidate(apple, "611", [apple], [{chat:"611", retryOf:"GUID", inFlight:false}])).toBe(false);
+  expect(retryCandidate(apple, "611", [apple], [{chat:"611", retryOf:"GUID", failed:true}])).toBe(false);
+  expect(retryCandidate(apple, "611", [{...apple, failed:false}], [])).toBe(false);
+});
+
+test("only existing unscheduled messages anchor a send, including failed rows", () => {
+  expect(lastMessageGuid([])).toBe("");
+  const current = {guid:"CURRENT", failed:true};
+  expect(lastMessageGuid([{guid:"OLD"}, current, {guid:""}, {pending:true}, {guid:"FUTURE", scheduled:true}])).toBe("CURRENT");
+});
 
 test("failure targets one of two sends in the same second and keeps the original immutable", () => {
   const sends = ["1", "2"].map(localId => ({localId, chat: "+15551234567", text: "hello", ts: "2026-09-09 12:00:00"}));
@@ -65,7 +97,7 @@ test("a send in flight holds the receipt; a failed one, a landed one and no list
 test("a late transport failure is retained even if a fetched row already resolved the local placeholder", () => {
   const send = {localId:"1", text:"hello", ts:"2026-09-09 12:00:00", chat:"+15551234567"};
   const result = markSendFailed([], "1", "Mac unreachable", send);
-  expect(result).toEqual([{...send, failed:true, failureReason:"Mac unreachable"}]);
+  expect(result).toEqual([{...send, inFlight:false, failed:true, failureReason:"Mac unreachable"}]);
   expect(markSendFailed(result, "1", "Mac unreachable", send)).toHaveLength(1);
 });
 
@@ -208,4 +240,36 @@ test("canRetryFailedSend allows definite text failures and refuses uncertain or 
   expect(canRetryFailedSend({ failed: false, text: "hello" })).toBe(false);
   expect(canRetryFailedSend({ failed: true, text: "   " })).toBe(false);
   expect(canRetryFailedSend(null)).toBe(false);
+});
+
+test("plain retry cannot silently drop a reply target, attachment or scheduled context", () => {
+  for (const extra of [{replyText:"quoted"}, {replyAttachment:{}}, {replyGuid:"g"}, {attachments:[{}]},
+      {scheduled:true}, {retracted:true}, {from_me:false}, {audio:true}]) {
+    expect(canRetryFailedSend({text:"fixture", failed:true, ...extra})).toBe(false);
+  }
+});
+
+test("malformed receipts cannot consume either part of a file draft", () => {
+  for (const raw of ["", "null", "{}", "not-json", '{"ok":"true","fileSent":true}',
+    '{"ok":false,"fileSent":"no","captionSent":true,"error":"stopped"}',
+    '{"ok":true,"fileSent":false}', '{"ok":true,"captionSent":false}',
+    '{"ok":true,"online":false}', '{"ok":true,"uncertain":true}', '{"ok":true,"error":"failed"}']) {
+    expect(fileSendReceipt(raw)).toMatchObject({ok:false, fileSent:false, captionSent:false});
+  }
+  expect(fileSendReceipt('{"ok":false,"online":false,"error":"offline"}').error).toContain("Check Messages");
+});
+
+test("connection loss and timeout never put an uncertain send back into the composer", () => {
+  for (const [code, status, detail] of [
+    [69, 0, "offline"], [255, 0, ""], [0, 1, ""], [9, 1, ""], [1, 0, "Apple event (-1712)"],
+    [1, 0, "Messages did not answer on the Mac (timed out)."], [76, 0, ""], [1, 0, ""],
+    [1, 0, "Traceback: broken pipe"], [1, 0, "Unknown helper error"],
+  ] as const) {
+    const result = textSendFailure(code, status, detail);
+    expect(result).toEqual({reason:"Check Messages before sending again", restore:false});
+    expect(canRetryFailedSend({failed:true, text:"fixture", failureReason:result.reason})).toBe(false);
+  }
+  expect(textSendFailure(-1, 0, "").restore).toBe(true);
+  expect(textSendFailure(1, 0, "error: message too long").restore).toBe(true);
+  expect(textSendFailure(1, 0, "LaunchServices (-10810)").reason).toContain("nobody is logged in");
 });

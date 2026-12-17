@@ -364,7 +364,7 @@ async function runStart(): Promise<number> {
   emit({ event: "sending" });
   const sendCmd = bridgeArgv(chat, "imsg-send", binDir)
     .concat(targetArgs)
-    .concat(["--yes", "--text-stdin", "--keep-dashes"]);
+    .concat(["--yes", "--text-stdin", "--text-stdin-bytes", String(Buffer.byteLength(url)), "--keep-dashes"]);
   sendProc = Bun.spawn(sendCmd, { stdout: "pipe", stderr: "pipe", stdin: "pipe" });
   sendProc.stdin.write(url);
   sendProc.stdin.end();

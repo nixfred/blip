@@ -8,7 +8,7 @@ function recipient(value) {
   if (typeof raw.handle !== "string" || raw.handle.length > 254 || unsafe.test(raw.handle))
     return null;
   const handle = raw.handle.trim().toLowerCase();
-  if (!/^\+?[0-9]{3,15}$/.test(handle) && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(handle))
+  if (handle.startsWith("-") || !/^\+?[0-9]{3,15}$/.test(handle) && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(handle))
     return null;
   const name = typeof raw.name === "string" ? raw.name.slice(0, 160).replace(new RegExp(unsafe.source, "g"), " ").trim() : "";
   return { handle, name: name || handle };
@@ -51,28 +51,34 @@ function groupDraft(selected, nonce) {
     unread: 0
   };
 }
+function groupDestination(chat, guid, aliases) {
+  if (typeof chat !== "string" || !/^(?:chat[0-9]{1,40}|[0-9a-fA-F]{32})$/.test(chat))
+    return null;
+  if (typeof guid !== "string" || guid.length > 100)
+    return null;
+  const parts = /^(iMessage|SMS|RCS|any);\+;(chat[0-9]{1,40}|[0-9a-fA-F]{32})$/.exec(guid);
+  if (!parts || chat !== parts[2] && !(Array.isArray(aliases) && aliases.includes(parts[2])))
+    return null;
+  return { chat, guid, service: parts[1] === "any" ? "iMessage" : parts[1] };
+}
 function createdGroup(value) {
   if (!value || typeof value !== "object")
     return null;
   const d = value;
-  if (d.ok !== true || typeof d.guid !== "string" || d.guid.length > 100)
-    return null;
-  const parts = /^(iMessage|SMS|RCS|any);\+;(chat[0-9]{1,40}|[0-9a-fA-F]{32})$/.exec(d.guid);
-  if (!parts || d.chat !== parts[2])
-    return null;
-  return { chat: parts[2], guid: d.guid, service: parts[1] === "any" ? "iMessage" : parts[1] };
+  return d.ok === true ? groupDestination(d.chat, d.guid) : null;
 }
 function remapPending(pending, draftChat, chat) {
   return pending.map((p) => p.chat === draftChat ? Object.assign({}, p, { chat }) : p);
 }
 export {
-  removeRecipient,
-  remapPending,
-  recipient,
-  isDraftChat,
-  groupDraft,
-  createdGroup,
-  conversationTitle,
+  MAX_RECIPIENTS,
   addRecipient,
-  MAX_RECIPIENTS
+  conversationTitle,
+  createdGroup,
+  groupDestination,
+  groupDraft,
+  isDraftChat,
+  recipient,
+  remapPending,
+  removeRecipient
 };

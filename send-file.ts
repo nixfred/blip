@@ -3,9 +3,9 @@
  * Blip file sender — ships one local file (plus optional caption) to a chat
  * through `imsg-send --file-stdin` on the Mac. Prints {ok, error} JSON.
  *
- *   bun send-file.ts <chat> <path> [caption...]
+ *   bun send-file.ts <chat> <path> [--caption-stdin] [--service SMS|RCS] [--group-guid GUID]
  *
- * Target resolution is centralized HERE, not re-derived in QML: a group chat
+ * Target resolution is shared with text sends in send-state.ts: a group chat
  * sends via its full AppleScript GUID from the collector's group cache and is
  * REFUSED when the guid is unknown — never a fallback to the handle (a
  * group's handle is whichever member spoke last; sending to it DMs one
@@ -15,37 +15,41 @@
 
 import { bridgeFor } from "./shim-path";
 import { constants, fstatSync, openSync, readSync, closeSync } from "node:fs";
-import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
-import { isGroupChat, loadState } from "./collector";
+import { aliasesOf, loadState } from "./collector";
+import { readStdinBounded } from "./contact-review";
+import { isGroupChat, messageBytes, resolveSendTarget, type SendTarget } from "./send-state";
+export type { SendTarget } from "./send-state";
 
-const HOME = process.env.HOME ?? homedir();
 export const SEND_MAX_BYTES = 100 * 1024 * 1024;
 export const CAPTION_MAX_BYTES = 64 * 1024;
 
-export interface SendTarget { args: string[]; error: string }
-
-/** ["--chat-id", guid] for a known group, ["--to", chat] for a DM. */
+/** Resolve against the latest local cache. Never switch the group GUID
+ *  underneath a batch, even when another poll refreshes the cache. */
 export function resolveTarget(
   chat: string,
   groups: Record<string, { guid?: string } | undefined>,
+  service = "",
+  chatAliases: Record<string, string> = {},
+  expectedGuid = "",
 ): SendTarget {
-  const clean = String(chat ?? "").trim();
-  if (!clean || clean.startsWith("-") || /[\x00-\x1f\x7f]/.test(clean)) {
-    return { args: [], error: "invalid recipient" };
+  if (!chat || typeof chat !== "string" || !isGroupChat(chat)) {
+    return expectedGuid ? { args: [], error: "unexpected group id" } : resolveSendTarget(chat, "", service);
   }
-  if (isGroupChat(clean)) {
-    const guid = groups[clean]?.guid ?? "";
-    if (!guid || guid.startsWith("-") || /[\x00-\x1f\x7f]/.test(guid)) {
-      return { args: [], error: "group id unknown — refusing to send" };
-    }
-    return { args: ["--chat-id", guid], error: "" };
+  const aliases = aliasesOf(chatAliases, chat);
+  const info = groups[chat] ?? aliases.map((id) => groups[id]).find((row) => row !== undefined);
+  const guid = info?.guid ?? "";
+  if (expectedGuid && expectedGuid !== guid) {
+    return { args: [], error: "group changed, reopen the conversation before sending" };
   }
-  return { args: ["--to", clean], error: "" };
+  return resolveSendTarget(chat, guid, service, aliases);
 }
 
-export interface SendFileResult { ok: boolean; online: boolean; error: string }
+export interface SendFileResult {
+  ok: boolean; online: boolean; error: string;
+  fileSent?: boolean; captionSent?: boolean; uncertain?: boolean;
+}
 
 export function sendFile(
   chat: string,
@@ -53,10 +57,14 @@ export function sendFile(
   caption: string,
   runner = spawnSync,
   service = "",
+  expectedGuid = "",
 ): SendFileResult {
   const fail = (error: string, online = true): SendFileResult => ({ ok: false, online, error });
 
-  const target = resolveTarget(chat, loadState().groups ?? {});
+  if (Buffer.byteLength(caption) > CAPTION_MAX_BYTES) return fail(`caption exceeds ${CAPTION_MAX_BYTES} bytes`);
+  if (messageBytes(caption.trim()) < 0) return fail("invalid caption or more than 4000 characters");
+  const state = loadState();
+  const target = resolveTarget(chat, state.groups, service, state.chatAliases, expectedGuid);
   if (target.error) return fail(target.error);
 
   // Open non-blocking and inspect the open fd (avoid TOCTOU + FIFO hangs).
@@ -89,10 +97,8 @@ export function sendFile(
   const cap = Buffer.from(caption.trim(), "utf8");
   const args = [
     ...target.args,
-    // green-bubble threads go out on their own service, never silently as iMessage
-    ...(!target.args.includes("--chat-id") && /^(SMS|RCS)$/i.test(service) ? ["--service", service.toUpperCase()] : []),
     "--file-stdin",
-    "--name", basename(path),
+    "--name=" + basename(path),
     "--yes",
     "--file-bytes", String(buf.length),      // the Mac refuses a short stream (cut ssh) instead of sending a truncated file
     "--keep-dashes",                          // users' punctuation is theirs
@@ -100,61 +106,58 @@ export function sendFile(
   ];
   const bridge = bridgeFor(chat, "imsg-send");
   const res = runner(bridge.cmd, [...bridge.args, ...args], { input: cap.length > 0 ? Buffer.concat([cap, buf]) : buf, timeout: 180000 });
-  if (res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
-  if (res.status !== 0) {
-    const err = (res.stderr || "").toString().trim().split("\n").pop() || `imsg-send exit ${res.status}`;
-    return fail(err);
-  }
-  return { ok: true, online: true, error: "" };
+  // A caption and its file are separate AppleEvents. Trust only the Mac's
+  // exact receipts, including the older bridge's caption-only success.
+  const lines = String(res.stdout || "").split(/\r?\n/);
+  // A legacy "staged copy retained" line could also mean no row appeared.
+  const fileSent = lines.includes("file: sent.");
+  const captionSent = cap.length > 0 && lines.includes("text: sent.");
+  const online = res.status !== 69 && res.status !== 255 && res.status !== null && !res.error && !res.signal;
+  const complete = fileSent && (cap.length === 0 || captionSent);
+  if (online && res.status === 0 && complete) return { ok: true, online: true, error: "" };
+  const detail = String(res.stderr || "");
+  const refused = /^(?:error: |send failed: (?:file|text) \(|Messages is blocked |No Messages service |osascript error: )/im.test(detail);
+  const uncertain = !online || res.status === 0 || !refused || /-1712|timed out|Messages did not answer/i.test(detail);
+  // Raw diagnostics can quote the AppleScript source, including the caption.
+  const error = complete ? "The Mac accepted this attachment. The batch stopped before the next file."
+    : fileSent ? "File sent. Check Messages for the caption before trying again."
+    : captionSent ? "Caption sent. Check Messages for the file before trying again."
+    : uncertain ? "File delivery unconfirmed. Check Messages before sending again."
+    : "File send failed. Check the Mac and try again.";
+  return { ok: false, online, error, fileSent, captionSent, uncertain };
 }
 
-function readBoundedStdin(maxBytes = CAPTION_MAX_BYTES): string {
-  const chunks: Buffer[] = [];
-  const scratch = Buffer.allocUnsafe(4096);
-  let total = 0;
-  while (true) {
-    let n = 0;
-    try {
-      n = readSync(0, scratch, 0, scratch.length, null);
-    } catch (e: any) {
-      if (e?.code === "EAGAIN") continue;
-      throw e;
-    }
-    if (n <= 0) break;
-    total += n;
-    if (total > maxBytes) throw new Error(`caption exceeds ${maxBytes} bytes`);
-    chunks.push(Buffer.from(scratch.subarray(0, n)));
-  }
-  return Buffer.concat(chunks, total).toString("utf8");
-}
-
-export function parseSendFileCli(argv: string[]): { chat: string; path: string; service: string; captionStdin: boolean; captionArgs: string[] } {
+export function parseSendFileCli(argv: string[]) {
   const chat = argv[0] ?? "";
   const path = argv[1] ?? "";
+  if (!chat || !path) throw new Error("usage: send-file <chat> <path> [--caption-stdin]");
   let service = "";
   let captionStdin = false;
-  const captionArgs: string[] = [];
+  let groupGuid = "";
   for (let i = 2; i < argv.length; i++) {
     const tok = argv[i]!;
-    if (tok === "--service") {
-      service = String(argv[i + 1] ?? "");
-      i++;
-    } else if (tok === "--caption-stdin") {
+    if (tok === "--service" && !service && /^(?:iMessage|SMS|RCS)$/i.test(argv[i + 1] ?? "")) {
+      service = argv[++i]!;
+    } else if (tok === "--group-guid" && !groupGuid && argv[i + 1] && !argv[i + 1]!.startsWith("-")) {
+      groupGuid = argv[++i]!;
+    } else if (tok === "--caption-stdin" && !captionStdin) {
       captionStdin = true;
     } else {
-      captionArgs.push(tok);
+      throw new Error("invalid file send options, use --caption-stdin for captions");
     }
   }
-  return { chat, path, service, captionStdin, captionArgs };
+  return { chat, path, service, captionStdin, groupGuid };
 }
 
-if (import.meta.main) {
+async function main(): Promise<void> {
   try {
     const parsed = parseSendFileCli(process.argv.slice(2));
     // Caption arrives on stdin (--caption-stdin) so it never sits in this process's argv.
-    const caption = parsed.captionStdin ? readBoundedStdin() : parsed.captionArgs.join(" ");
-    console.log(JSON.stringify(sendFile(parsed.chat, parsed.path, caption, undefined, parsed.service)));
+    const caption = parsed.captionStdin ? await readStdinBounded(process.stdin, CAPTION_MAX_BYTES, "caption") : "";
+    console.log(JSON.stringify(sendFile(parsed.chat, parsed.path, caption, undefined, parsed.service, parsed.groupGuid)));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, error: String(e) }));
   }
 }
+
+if (import.meta.main) void main();

@@ -775,6 +775,26 @@ describe("pending sends (the bubble drawn before the Mac writes the row)", () =>
     expect(r.pending).toEqual([twice[1]]);
   });
 
+  test("a retry cannot be acknowledged by the original failed row or earlier identical text", () => {
+    const prior = real({guid:"BEFORE", text:"see you soon"});
+    const original = real({guid:"FAILED", failed:true, text:"see you soon"});
+    const retry = send({retryOf:"FAILED", afterGuid:"FAILED", inFlight:true});
+    const before = withPendingSends([prior, original], [retry], today, DEFAULT_FORMATS, now);
+    expect(before.pending).toEqual([retry]);
+    const landed = real({guid:"NEW", text:"see you soon", ts:"2026-08-30T11:59:59Z"});
+    expect(withPendingSends([prior, original, landed], [retry], today, DEFAULT_FORMATS, now).pending).toEqual([]);
+  });
+
+  test("a new send ignores duplicate words already on screen even under clock skew", () => {
+    const earlier = real({guid:"KNOWN", text:"see you soon", ts:"2026-08-30T12:00:00Z"});
+    const repeat = send({afterGuid:"KNOWN"});
+    expect(withPendingSends([earlier], [repeat], today, DEFAULT_FORMATS, now).pending).toEqual([repeat]);
+    const landed = {...earlier, guid:"FRESH"};
+    expect(withPendingSends([earlier, landed], [repeat], today, DEFAULT_FORMATS, now).pending).toEqual([]);
+    // Older anchors fall out of the fetch window. Existing clock-skew rules apply then.
+    expect(withPendingSends([landed], [repeat], today, DEFAULT_FORMATS, now).pending).toEqual([]);
+  });
+
   test("an identical message from yesterday does not resolve today's send", () => {
     const old = real({ text: "see you soon", ts: "2026-08-29T12:00:00Z" });
     const r = withPendingSends([old], [send()], today, DEFAULT_FORMATS, now);

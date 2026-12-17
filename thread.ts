@@ -132,6 +132,8 @@ export interface PendingSend {
   failed?: boolean;
   failureReason?: string;
   inFlight?: boolean;
+  afterGuid?: string;
+  retryOf?: string;
   replyText?: string;
   replyMine?: boolean;
   replyGuid?: string;
@@ -496,9 +498,14 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     .filter((p) => Number.isFinite(stampMs(p.ts)) && (p.failed === true || p.inFlight === true || now - stampMs(p.ts) <= PENDING_MAX_AGE_MS))
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   if (live.length === 0) return { bubbles, pending: [] };
+  const positions = new Map<string, number>();
+  bubbles.forEach((b, i) => { if (b.guid && !b.pending) positions.set(b.guid, i); });
   const taken = new Set<number>();
   const open: PendingSend[] = [];
   for (const p of live) {
+    // A repeat or retry may have the exact text and timestamp of an older
+    // message. Only a row after the last one visible at Enter can match it.
+    const after = Math.max(positions.get(p.afterGuid || "") ?? -1, positions.get(p.retryOf || "") ?? -1);
     // A rejected attempt is not resolved by an older identical message. It IS resolved by a NEWER one: the user
     // sent the same words again and they were delivered (2026-11-10: a retry went out the moment the gateway Mac
     // was logged in again, and the failed bubble stayed under it as a red ghost until a shell restart). Strictly
@@ -507,14 +514,14 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     // words clears with it and an in-flight send of those words can still claim it.
     if (p.failed === true) {
       const want = p.text.trim();
-      const sent = bubbles.some((b) => b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
+      const sent = bubbles.some((b, i) => i > after && b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
         && b.text === want && stampMs(b.ts) > stampMs(p.ts));
       if (!sent) open.push(p);
       continue;
     }
     const want = p.text.trim();
     let hit = -1;
-    for (let i = bubbles.length - 1; i >= 0; i--) {
+    for (let i = bubbles.length - 1; i > after; i--) {
       const b = bubbles[i]!;
       if (taken.has(i) || !b.from_me || b.retracted || b.pending || b.scheduled) continue;
       if (b.text !== want || stampMs(b.ts) < stampMs(p.ts) - PENDING_SKEW_MS) continue;

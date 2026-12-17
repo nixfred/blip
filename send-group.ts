@@ -5,6 +5,7 @@ import { normalizeBlockId } from "./blocklist";
 import { readStdinBounded } from "./contact-review";
 import { recipient, MAX_RECIPIENTS, createdGroup } from "./new-conversation";
 import { bridgeFor } from "./shim-path";
+import { messageBytes } from "./send-state";
 export const MAX_GROUP_REQUEST = 48 * 1024;
 export const MAX_GROUP_RESPONSE = 4096;
 export function groupRequest(value: unknown): { recipients: string[]; text: string } {
@@ -15,7 +16,7 @@ export function groupRequest(value: unknown): { recipients: string[]; text: stri
   const handles = d.recipients.map(handle => recipient({ handle })?.handle);
   const normKeys = handles.map(h => (h ? normalizeBlockId(h) || h.toLowerCase() : ""));
   if (handles.some(h => !h) || new Set(normKeys).size !== handles.length) throw new Error("Invalid or duplicate recipients");
-  if (typeof d.text !== "string" || !d.text.trim() || d.text.length > 4000 || d.text.includes("\0"))
+  if (typeof d.text !== "string" || !d.text.trim() || messageBytes(d.text.trim()) < 0)
     throw new Error("Write a message of at most 4000 characters");
   return { recipients: handles as string[], text: d.text.trim() };
 }
@@ -28,8 +29,8 @@ export function sendGroup(value: unknown, runner = spawnSync, home?: string) {
   const result = runner(bridge.cmd, [...bridge.args, "--new-group-stdin", "--yes"],
     { input, encoding: "utf8", timeout: 330000, maxBuffer: MAX_GROUP_RESPONSE });
   const fail = (error: string, uncertain = false) => ({ ok: false, error, uncertain });
-  if (result.status === 69) return fail("Mac unreachable");
-  if (result.error || result.signal || result.status === 255)
+  // The shim maps SSH 255 to 69 even if Messages already received Return.
+  if (result.error || result.signal || result.status === 69 || result.status === 255)
     return fail("Connection interrupted. Check Messages on the Mac before trying again.", true);
   let data: any;
   try { data = JSON.parse(String(result.stdout || "")); } catch {

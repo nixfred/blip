@@ -519,16 +519,20 @@ export function resolveOnMac(
 export async function readStdinBounded(
   input: AsyncIterable<Uint8Array | string> = process.stdin as any,
   maximum = MAX_IDENTITY_REQUEST_BYTES,
+  label = "identity request",
 ): Promise<string> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const raw of input) {
-    const chunk = typeof raw === "string" ? Buffer.from(raw) : Buffer.from(raw);
+    const chunk = typeof raw === "string" ? Buffer.from(raw) : raw;
     total += chunk.length;
-    if (total > maximum) throw new Error("identity request is too large");
-    chunks.push(chunk);
+    if (total > maximum) throw new Error(label + " is too large");
+    chunks.push(Buffer.from(chunk));
   }
-  return Buffer.concat(chunks, total).toString("utf8");
+  // An incomplete character at EOF must not become a different recipient
+  // or a silently altered caption. Decode only after joining split bytes.
+  try { return new TextDecoder("utf-8", {fatal:true}).decode(Buffer.concat(chunks, total)); }
+  catch { throw new Error(label + " is not valid UTF-8"); }
 }
 
 function parseRequest(text: string): Record<string, unknown> {

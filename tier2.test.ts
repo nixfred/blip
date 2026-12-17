@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { CACHE_DIR, bakeOrientation, cacheFileName, rewrapCaf, exifOrientation, fetchAttachment, imageMetrics, isAnimatedMime, isImageMime, jpegtranArgs, lruEvictions, sanitizeName, wantsJpeg } from "./fetch";
 import { extFor, existingLocalFile, firstFileUri, gcDrafts, localFileFromPayload, pickFileType, pickImageType, snapshotClipboard } from "./paste";
-import { resolveTarget, sendFile } from "./send-file";
+import { CAPTION_MAX_BYTES, parseSendFileCli, resolveTarget, sendFile } from "./send-file";
 import { linkHost, linkify, normalizeLink, selectThread } from "./thread";
 import {
   decodeEntities,
@@ -254,11 +254,56 @@ describe("clipboard file paste", () => {
 });
 
 describe("send-file caption transport", () => {
+  test("a partial send reports only the part acknowledged by the Mac", () => {
+    const path = new URL("./manifest.json", import.meta.url).pathname;
+    const send = (stdout: string, status: number | null = 1) => sendFile("+15551234567", path, "fixture",
+      (() => ({status, stdout, stderr:"private detail"})) as never);
+    for (const stdout of ["file: sent.\n", "file: sent.\r\n"]) {
+      const result = send(stdout);
+      expect(result).toMatchObject({ok:false, fileSent:true, captionSent:false});
+      expect(result.error).toContain("caption");
+      expect(result.error).not.toContain("private detail");
+    }
+    // An older gateway also printed this line when no Messages row appeared.
+    const noCopy = "file: sent (staged copy retained for GC).\n";
+    expect(send(noCopy, 0)).toMatchObject({ok:false, fileSent:false, captionSent:false, uncertain:true});
+    expect(send(noCopy + "text: sent.\n", 0)).toMatchObject({ok:false, fileSent:false, captionSent:true, uncertain:true});
+    // Older gateways could still send the caption after a rejected file.
+    expect(send("text: sent.\n")).toMatchObject({ok:false, fileSent:false, captionSent:true});
+    for (const status of [69, 255, null]) {
+      const result = send("", status);
+      expect(result).toMatchObject({ok:false, uncertain:true});
+      expect(result.error).toContain("Check Messages");
+      expect(result.error).not.toContain("private detail");
+    }
+    expect(send("file: sent.\n", 69)).toMatchObject({fileSent:true, uncertain:true});
+    expect(send("", 0)).toMatchObject({ok:false, fileSent:false, captionSent:false, uncertain:true});
+    expect(send("file: sent.\n", 0)).toMatchObject({ok:false, fileSent:true, captionSent:false, uncertain:true});
+    expect(send("text: sent.\n", 0)).toMatchObject({ok:false, fileSent:false, captionSent:true, uncertain:true});
+    expect(send("file: sent.\ntext: sent.\n", 0).ok).toBe(true);
+    expect(send("file: sent.\ntext: sent.\n", 69)).toMatchObject({ok:false, fileSent:true, captionSent:true, uncertain:true});
+    // The gateway may have crashed after the AppleEvent.
+    expect(send("", 1)).toMatchObject({ok:false, uncertain:true});
+  });
+  test("the file CLI refuses truncated UTF-8 and oversized input before resolving a file", () => {
+    for (const input of [Buffer.from([0xf0, 0x9f]), Buffer.alloc(CAPTION_MAX_BYTES + 1, 0x20)]) {
+      const child = spawnSync(process.execPath, [import.meta.dir + "/send-file.ts", "invalid chat", "absent.png", "--caption-stdin"],
+        {input, timeout:5000});
+      expect(child.status).toBe(0);
+      const result = JSON.parse(child.stdout.toString());
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/UTF-8|too large|exceeds/i);
+    }
+  });
+  test("a caption over the gateway character limit fails before reading the file", () => {
+    const result = sendFile("+15551234567", "absent.png", "x".repeat(4001), (() => { throw Error("unexpected launch"); }) as never);
+    expect(result.error).toContain("4000");
+  });
   test("caption travels on stdin ahead of the file, never in argv (audit #4)", () => {
     let seen: { args: string[]; input: Buffer } | null = null;
     const runner = ((_cmd: string, args: string[], opts: { input: Buffer }) => {
       seen = { args, input: opts.input };
-      return { status: 0, stdout: "", stderr: "" };
+      return { status: 0, stdout: "file: sent.\ntext: sent.\n", stderr: "" };
     }) as never;
     const tmp = `${process.env.XDG_CACHE_HOME}/blip-test-${process.pid}.txt`;
     writeFileSync(tmp, "FILEBYTES");
@@ -293,6 +338,45 @@ describe("send-file target resolution", () => {
 
   test("chat<digits> group shape is also refused without a guid", () => {
     expect(resolveTarget("chat16857519591879963", {}).error).toContain("refusing");
+  });
+
+  test("a stale group row cannot address another group or a DM", () => {
+    for (const guid of ["any;+;chat567", "iMessage;-;+15551234567", "SMS;-;chat123",
+                        "other;+;chat123", "any;+;chat123\n", "not a guid"]) {
+      const result = resolveTarget("chat123", { chat123: { guid } });
+      expect(result.args).toEqual([]);
+      expect(result.error).toContain("refusing");
+    }
+  });
+
+  test("only confirmed group aliases can supply a missing file destination", () => {
+    const groups = { chat123: { guid: "SMS;+;chat123" } };
+    expect(resolveTarget("chat567", groups, "RCS", { chat123: "chat567" }).args)
+      .toEqual(["--chat-id", "SMS;+;chat123"]);
+    expect(resolveTarget("chat567", groups, "", { chat123: "chat999" }).args).toEqual([]);
+    // A cache refresh between files must never redirect the next part.
+    expect(resolveTarget("chat123", groups, "", {}, "RCS;+;chat123").args).toEqual([]);
+    expect(resolveTarget("chat123", groups, "", {}, "SMS;+;chat123").error).toBe("");
+  });
+
+  test("file sends validate addresses and use the same service rule as text", () => {
+    for (const chat of ["a@", "a@b@example.com", "a@b.co,c@d.co", "-x@example.com", "a@b.co\n", "a\u202e@b.co"]) {
+      expect(resolveTarget(chat, {}).args).toEqual([]);
+    }
+    expect(resolveTarget("pat@example.com", {}, "SMS").args).toEqual(["--to", "pat@example.com"]);
+    expect(resolveTarget("agent@rbm.goog", {}, "rcs").args).toEqual(["--to", "agent@rbm.goog", "--service", "RCS"]);
+    expect(resolveTarget("611", {}, "sms").args).toEqual(["--to", "611", "--service", "SMS"]);
+  });
+
+  test("the file CLI refuses positional captions and malformed options without echoing them", () => {
+    const base = ["+15551234567", "demo.png"];
+    for (const args of [["private"], ["--service"], ["--service", "private"], ["--caption-stdin", "private"], ["--group-guid"]]) {
+      expect(() => parseSendFileCli([...base, ...args])).toThrow(/invalid|usage/i);
+    }
+    expect(parseSendFileCli([...base, "--service", "SMS", "--caption-stdin"])).toMatchObject({service:"SMS", captionStdin:true});
+    expect(parseSendFileCli(["chat123", "demo.png", "--group-guid", "any;+;chat123"])).toMatchObject({groupGuid:"any;+;chat123"});
+    const refused = sendFile(base[0]!, base[1]!, "é".repeat(CAPTION_MAX_BYTES / 2 + 1), (() => { throw Error("unexpected launch"); }) as never);
+    expect(refused.error).toContain("caption exceeds");
   });
 });
 
@@ -751,7 +835,7 @@ describe("war-room hardening (2.1)", () => {
   });
   test("file sends declare their exact size and keep the user's dashes", () => {
     let seen: string[] = [];
-    const runner = ((_c: string, args: string[]) => { seen = args; return { status: 0, stdout: "", stderr: "" }; }) as never;
+    const runner = ((_c: string, args: string[]) => { seen = args; return { status: 0, stdout: "file: sent.\n", stderr: "" }; }) as never;
     const tmp = `${process.env.XDG_CACHE_HOME}/sz-${process.pid}.txt`;
     writeFileSync(tmp, "12345");
     try {

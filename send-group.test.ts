@@ -7,6 +7,11 @@ import { join } from "node:path";
 const people = [{name:"Alice",handle:"alice@example.com"},{name:"Bob",handle:"bob@example.com"}];
 const request = {recipients:people.map(p=>p.handle), text:"Synthetic fixture"};
 const success = {ok:true, chat:"chat123", guid:"iMessage;+;chat123"};
+test("group text counts Unicode code points and rejects lone surrogates", () => {
+  const text = "🧩".repeat(4000);
+  expect(groupRequest({...request, text}).text).toBe(text);
+  expect(() => groupRequest({...request, text:"broken\ud800"})).toThrow();
+});
 test("group drafts never invent a sendable GUID", () => {
   const draft = groupDraft(people,"123-4")!;
   expect(draft.guid).toBe(""); expect(draft.handle).toBe(""); expect(draft.recipients).toEqual(people);
@@ -58,6 +63,12 @@ test("ambiguous sends cannot claim failure-before-send or expose stderr", () => 
   expect(JSON.stringify(sendGroup(request,run))).not.toContain("private source text");
   const failed:any=()=>({status:1,stdout:JSON.stringify({ok:false,error:"Cannot verify recipients",uncertain:false})});
   expect(sendGroup(request,failed)).toEqual({ok:false,error:"Cannot verify recipients",uncertain:false});
+});
+test("the shim translates a lost SSH channel to 69, including after a send", () => {
+  const run: any = () => ({status:69,stderr:"private detail"});
+  const result = sendGroup(request, run);
+  expect(result).toMatchObject({ok:false, uncertain:true});
+  expect(JSON.stringify(result)).not.toContain("private detail");
 });
 // Execute the exact portable JavaScript used inside JXA, with a synthetic AX
 // tree. No Messages process, contacts, or conversations are involved.

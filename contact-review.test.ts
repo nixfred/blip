@@ -295,7 +295,15 @@ describe("cache and streaming boundary", () => {
   test("stdin accepts the exact cap and rejects the sentinel byte", async () => {
     async function* bytes(n: number) { yield Buffer.alloc(n, 32); }
     expect((await readStdinBounded(bytes(MAX_IDENTITY_REQUEST_BYTES))).length).toBe(MAX_IDENTITY_REQUEST_BYTES);
-    expect(readStdinBounded(bytes(MAX_IDENTITY_REQUEST_BYTES + 1))).rejects.toThrow("too large");
+    await expect(readStdinBounded(bytes(MAX_IDENTITY_REQUEST_BYTES + 1))).rejects.toThrow("too large");
+  });
+  test("bounded stdin preserves split Unicode and rejects a truncated final character", async () => {
+    async function* split(complete: boolean) {
+      yield Buffer.from([0xf0, 0x9f]);
+      if (complete) yield Buffer.from([0xa7, 0xa9]);
+    }
+    expect(await readStdinBounded(split(true))).toBe("🧩");
+    await expect(readStdinBounded(split(false))).rejects.toThrow("UTF-8");
   });
   test("CLI rejects an oversized producer before stdin closes", async () => {
     const child = Bun.spawn(["bun", join(import.meta.dir, "contact-review.ts"), "review"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
