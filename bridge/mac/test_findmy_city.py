@@ -625,10 +625,25 @@ console.log('PASS');
                 connection.execute("CREATE TABLE ZABCDRECORD (name TEXT)")
                 connection.execute("INSERT INTO ZABCDRECORD VALUES ('invented')")
                 connection.commit()
-            contacts = SimpleNamespace(bounded_source_dbs=lambda: [str(database)],
-                                       open_db=lambda path: sqlite3.connect(f"file:{path}?mode=ro", uri=True),
+            # The contacts tool's own open_db, never a stand-in for it. It began handing back a
+            # context manager, a stand-in went on returning a bare connection, and every lookup
+            # that needed a contact's name answered "source-unavailable" with this test green.
+            loader = importlib.machinery.SourceFileLoader("city_contacts_db", str(Path(__file__).with_name("contacts")))
+            tool = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(tool)
+            opened = []
+
+            def open_db(path):
+                manager = tool.open_db(path)
+                opened.append(manager.thing)
+                return manager
+
+            contacts = SimpleNamespace(bounded_source_dbs=lambda: [str(database)], open_db=open_db,
                                        fetch_contacts=lambda connection: [card()])
             self.assertEqual(city.load_cards(contacts), [card()])
+            self.assertEqual(len(opened), 1)
+            with self.assertRaises(sqlite3.ProgrammingError):      # closed on the way out
+                opened[0].execute("SELECT 1")
             contacts.bounded_source_dbs = lambda: [str(database), str(database) + ".missing"]
             with self.assertRaises(sqlite3.OperationalError):
                 city.load_cards(contacts)
