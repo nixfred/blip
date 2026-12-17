@@ -65,6 +65,8 @@ Rectangle {
     }
     SignalSpy { id: choice; target: picker; signalName: "chosen" }
     SignalSpy { id: glyph; target: picker; signalName: "emojiChosen" }
+    SignalSpy { id: linkCopied; target: menu; signalName: "copyLinkRequested" }
+    SignalSpy { id: linkOpened; target: menu; signalName: "openRequested" }
     TestCase {
         name: "ReactionPicker"
         when: windowShown
@@ -86,6 +88,8 @@ Rectangle {
             root.note = ""
             fakeHost.starts = true
             fakeHost.ran = []
+            menu.linkUrl = ""
+            linkCopied.clear(); linkOpened.clear()
         }
         // ---- the emoji used lately ----
         function gridEmoji(grid, n) {
@@ -520,6 +524,44 @@ Rectangle {
             grid.forceActiveFocus(); keyClick(Qt.Key_Return)
             compare(glyph.count, 1)
             compare(glyph.signalArguments[0][0], "🚀")
+        }
+        function shownRows() {
+            var out = {}
+            for (var i = 0; i < menu.count; i++) {
+                var it = menu.itemAt(i)
+                if (it && it.text !== undefined && it.visible && it.height > 0) out[it.text] = it
+            }
+            return out
+        }
+        function test_a_street_address_gets_the_maps_rows_and_a_page_keeps_its_own() {
+            // an address is a geo: link (address-links.ts): it opens in a map, copies as an address,
+            // and has no share sheet, which is a QR code and LocalSend for a page
+            picker.visible = false
+            var place = "geo:0,0?q=418%20W%20Juniper%20Hl,%20Eau%20Claire,%20WI%2054701"
+            // open, and laid out: the list sizes the menu a frame after it opens, and a click before that misses
+            function open(link) {
+                menu.linkUrl = link
+                menu.popup(root, 20, 120)
+                tryVerify(function() { return menu.opened && menu.height > 60 })
+                return shownRows()
+            }
+            var rows = open(place)
+            verify(rows["Open in Maps"] !== undefined)
+            verify(rows["Copy address"] !== undefined)
+            verify(rows["Share link…"] === undefined)
+            verify(rows["Open in browser"] === undefined && rows["Copy link"] === undefined)
+            mouseClick(rows["Copy address"])
+            tryCompare(linkCopied, "count", 1)
+            compare(linkCopied.signalArguments[0][0], place)
+            tryVerify(function() { return !menu.visible })
+            mouseClick(open(place)["Open in Maps"])
+            tryCompare(linkOpened, "count", 1)
+            compare(linkOpened.signalArguments[0][0], place)
+            tryVerify(function() { return !menu.visible })
+            rows = open("https://example.com")
+            verify(rows["Open in browser"] !== undefined && rows["Copy link"] !== undefined && rows["Share link…"] !== undefined)
+            verify(rows["Open in Maps"] === undefined && rows["Copy address"] === undefined)
+            menu.close()
         }
         function test_composer_has_catalogue_without_classic_strip() {
             picker.showClassics = false

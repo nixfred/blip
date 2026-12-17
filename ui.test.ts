@@ -1386,6 +1386,48 @@ test("the share sheet steps through a message's links", () => {
   expect(qmlFunction("showShareUrl")).not.toContain('shareQr = ""');
 });
 
+// Qt leaves an activated link selected, and a sent bubble's selection is white: the clicked address
+// turned into a white block. The bubble clears the mark and opens nothing there (the tap handler does).
+test("a clicked link is not left selected, and is still opened once", () => {
+  expect(panel.match(/onLinkActivated:/g)).toHaveLength(1);
+  expect(panel).toContain("onLinkActivated: bubbleText.deselect()");
+  expect(panel.match(/root\.openLink\(String\(l\)\)/g)).toHaveLength(1);
+});
+
+// A street address is a link too: address-find.ts finds it, linkify anchors it as a geo: link.
+test("an address opens in the desktop's map, and only as a link Blip made", () => {
+  const open = qmlFunction("openLink");
+  expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeGreaterThan(0);
+  expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeLessThan(open.indexOf("if (!/^https?:"));
+  const map = qmlFunction("openMap");
+  // rebuilt from its address before it leaves: the opener is handed one query, whatever the link held
+  expect(map).toContain("var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)");
+  expect(map).toContain('if (geo === "" || web === "") return');
+  // with no handler xdg-open gives a geo: link to the browser as if it were a page
+  expect(map).toContain('h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null');
+  // and with one, gio starts it where there is a gio: xdg-open's own launcher, the one Hyprland gets,
+  // passes a quoted argument with its quote marks, which is how KDE's handlers are given their map
+  expect(map).toContain('if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi');
+  expect(map).toContain('"blip", geo, windowOfClass, web])');
+  // the address is on the opener's argv, where a clicked link has always been, and nowhere in the script
+  expect(map).not.toMatch(/sh", "-c",[^\]]*\+ (geo|web|u)\b/);
+  // Enter: a page still gets the sheet first; an address, with nowhere else to lead, opens
+  const enter = qmlFunction("openBubble");
+  expect(enter.indexOf("if (openShare(urls, false)) return")).toBeGreaterThan(0);
+  expect(enter.indexOf("if (openShare(urls, false)) return")).toBeLessThan(enter.indexOf("AddressLinks.mapLinks(b.html)"));
+  // the menu: Maps, the address itself on Copy, and no share sheet
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain("readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)");
+  expect(menu).toContain('text: menu.mapLink ? "Open in Maps" : "Open in browser"');
+  expect(menu).toContain('text: menu.mapLink ? "Copy address" : "Copy link"');
+  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink');
+  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
+  // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
+  const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
+  expect(thread).toContain('import { findAddresses } from "./address-find";');
+  expect(panel).not.toContain("findAddresses");
+});
+
 test("a thread response taken before a local send or failure cannot replace bubbles", () => {
   const start = panel.indexOf("onStreamFinished: {", panel.indexOf("id: threadProc"));
   const brace = panel.indexOf("{", start);

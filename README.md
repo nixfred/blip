@@ -138,6 +138,12 @@ LocalSend, copy or open. An incoming link can open the sheet while Blip is
 visible. Sending a link leaves the sheet closed.
 [See the share sheet](docs/img/share-sheet.png).
 
+**Street addresses.** An address in a message is underlined, as in Messages.
+Click it and it opens in the map your desktop uses for `geo:` links
+(`xdg-mime default <handler>.desktop x-scheme-handler/geo` chooses one; with
+none set up it opens in OpenStreetMap in the browser). Right-click for
+**Open in Maps** or **Copy address**. North American addresses, for now.
+
 **SMS and RCS.** Conversations your iPhone forwards to Messages can appear
 alongside iMessage, including short codes. Blip shows [delivery and read
 receipts](docs/delivery.md) when the service provides them.
