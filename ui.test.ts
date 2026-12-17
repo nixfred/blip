@@ -1215,6 +1215,103 @@ test("the share sheet steps through a message's links", () => {
   expect(qmlFunction("showShareUrl")).not.toContain('shareQr = ""');
 });
 
+// Qt leaves an activated link selected, and a sent bubble's selection is white: the clicked address
+// turned into a white block. The bubble clears the mark and opens nothing there (the tap handler does).
+test("a clicked link is not left selected, and is still opened once", () => {
+  expect(panel.match(/onLinkActivated:/g)).toHaveLength(1);
+  expect(panel).toContain("onLinkActivated: bubbleText.deselect()");
+  expect(panel.match(/root\.openLink\(String\(l\)\)/g)).toHaveLength(1);
+});
+
+// A street address is a link too: address-find.ts finds it, linkify anchors it as a geo: link.
+test("an address opens in the desktop's map, and only as a link Blip made", () => {
+  const open = qmlFunction("openLink");
+  expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeGreaterThan(0);
+  expect(open.indexOf("if (AddressLinks.isMapLink(u)) { openMap(u); return }")).toBeLessThan(open.indexOf("if (!/^https?:"));
+  // the desktop's way: what a click runs with `map_window=off`, and whenever the map cannot have a window
+  const map = qmlFunction("openMapDesktop");
+  // rebuilt from its address before it leaves: the opener is handed one query, whatever the link held
+  expect(map).toContain("var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)");
+  expect(map).toContain('if (geo === "" || web === "") return');
+  // with no handler xdg-open gives a geo: link to the browser as if it were a page
+  expect(map).toContain('h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null');
+  // and with one, gio starts it where there is a gio: xdg-open's own launcher, the one Hyprland gets,
+  // passes a quoted argument with its quote marks, which is how KDE's handlers are given their map
+  expect(map).toContain('if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi');
+  expect(map).toContain('"blip", geo, windowOfClass, web])');
+  // the address is on the opener's argv, where a clicked link has always been, and nowhere in the script
+  expect(map).not.toMatch(/sh", "-c",[^\]]*\+ (geo|web|u)\b/);
+  // Enter: a page still gets the sheet first; an address, with nowhere else to lead, opens
+  const enter = qmlFunction("openBubble");
+  expect(enter.indexOf("if (openShare(urls, false)) return")).toBeGreaterThan(0);
+  expect(enter.indexOf("if (openShare(urls, false)) return")).toBeLessThan(enter.indexOf("AddressLinks.mapLinks(b.html)"));
+  // the menu: Maps, the address itself on Copy, and no share sheet
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain("readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)");
+  expect(menu).toContain('text: menu.mapLink ? "Open in Maps" : "Open in browser"');
+  expect(menu).toContain('text: menu.mapLink ? "Copy address" : "Copy link"');
+  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink');
+  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
+  // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
+  const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
+  expect(thread).toContain('import { findAddresses } from "./address-find";');
+  expect(panel).not.toContain("findAddresses");
+});
+
+test("an address opens the map in a window of its own, and the desktop's way is what is left", () => {
+  const open = qmlFunction("openMap");
+  // only a link Blip made, and only for a host that wants the window (the default; `map_window=off` says no)
+  expect(open).toContain('var query = AddressLinks.mapQuery(u)');
+  expect(open).toContain('if (query === "") return');
+  expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
+  expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');
+  expect(widget).toContain("property bool mapWindow: true");
+  // a bridge.conf that cannot be read is the default again (and the line it shares still ends each statement)
+  expect(widget).toContain("root.bridgeConfLoaded = true; root.mapWindow = true }");
+  // the address is the helper's stdin, never its argv
+  expect(open).toContain('mapWindowProc.command = ["bun", root.mapWindowScript]');
+  // and after it, from the popout, where its card is: one line the popout made in one tested place
+  expect(open).toContain('mapWindowProc.write(query + "\\n" + (root.mapAvoid !== "" ? root.mapAvoid + "\\n" : ""))');
+  expect(panel).toContain('property string mapAvoid: ""');
+  expect(open.indexOf("mapWindowProc.stdinEnabled = true")).toBeLessThan(open.indexOf("mapWindowProc.write("));
+  expect(open.indexOf("mapWindowProc.write(")).toBeLessThan(open.indexOf("mapWindowProc.stdinEnabled = false"));
+  // one click is one map
+  expect(open.indexOf("if (mapWindowProc.running) return")).toBeLessThan(open.indexOf("mapWindowProc.command ="));
+  // a helper that could not open the window (any exit but 0) takes its announcement back and leaves the
+  // map to the desktop; one that could not even be started is the same
+  const done = qmlFunction("mapWindowDone");
+  expect(done).toContain('if (link === "" || code === 0) return');
+  expect(done).toContain('root.hostWidget.mapOpening("")');
+  expect(done).toContain("openMapDesktop(link)");
+  expect(panel).toContain("if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)");
+  // which window is the map is decided in one tested place, and an address in a Lua string is hex only
+  expect(widget).toContain("var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))");
+  expect(widget.match(/Hyprland\.dispatch\('hl\.dsp\.(?:window\.close|focus)\(\{ window = "address:0x' \+ step\.(?:close|focus) \+ '" \}\)'\)/g)).toHaveLength(2);
+  // a map put beside the popout's card is put there again when it appears (the rule alone did not always),
+  // with two numbers the tested place made, before it is given the keyboard
+  expect(widget).toContain("root.mapPlace = root.mapAwaited !== \"\" ? AddressLinks.mapPlace(at) : null");
+  const moved = "if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = \"address:0x' + step.focus + '\" })')";
+  expect(widget).toContain(moved);
+  expect(widget.indexOf(moved)).toBeLessThan(widget.indexOf("if (step.focus !== \"\") Hyprland.dispatch("));
+  expect(qmlFunction("mapWindowSaid")).toContain("root.hostWidget.mapOpening(part, at)");
+  // the popout steps aside through Omarchy's `yielding`, set from script only: a `yielding:` binding
+  // would stop Panel.qml loading on an Omarchy whose panel has no such property
+  const popout = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
+  expect(popout).toContain('function canStepAside() { return typeof panel.yielding === "boolean" }');
+  expect(popout).toContain("onMapAsideChanged: if (canStepAside()) panel.yielding = mapAside");
+  expect(popout).not.toMatch(/^\s*yielding\s*:/m);
+  // a layer is drawn over every window, so the popout says where its card is and the map opens clear of
+  // it; only a popout that stays on show for the map says so, and the window says nothing
+  expect(popout).toContain("mapAvoid: root.opened && root.canStepAside()\n"
+    + '          ? AddressLinks.mapAvoidLine(panel.screen ? panel.screen.name : "", panel.cardTarget) : ""');
+  expect(readFileSync(new URL("./BlipWindow.qml", import.meta.url), "utf8")).not.toContain("mapAvoid");
+  // the press that brings the keyboard back is passed on, and exists only while stepped aside
+  expect(popout).toContain("onPressed: function(mouse) { root.mapAside = false; mouse.accepted = false }");
+  expect(popout).toContain("visible: root.mapAside");
+  // the helper is bun's: its imports are node's, and the view's module must not hold it
+  expect(readFileSync(new URL("./AddressLinks.mjs", import.meta.url), "utf8")).not.toContain("child_process");
+});
+
 test("a thread response taken before a local send or failure cannot replace bubbles", () => {
   const start = panel.indexOf("onStreamFinished: {", panel.indexOf("id: threadProc"));
   const brace = panel.indexOf("{", start);

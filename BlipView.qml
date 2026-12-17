@@ -1,4 +1,5 @@
 import "EmojiText.mjs" as EmojiText
+import "AddressLinks.mjs" as AddressLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
@@ -1159,14 +1160,17 @@ FocusScope {
     return bubbleCursor >= 0 && bubbleCursor < bubbles.length ? bubbles[bubbleCursor] : null
   }
   /** Enter on the selected bubble: its first attachment, else its link card,
-   *  else the first URL in its text — the same handlers a click reaches. */
+   *  else the first URL in its text, else the first address — the same handlers a click reaches. */
   function openBubble(b) {
     if (b.attachments && b.attachments.length > 0) { openAttachment(b.attachments[0]); return }
     // A link goes to the share sheet, not straight to the browser: the sheet
     // shows the host and the URL and makes opening a deliberate second step.
     var urls = allUrls(b.text)
     if (b.link && b.link.url && urls.indexOf(String(b.link.url)) < 0) urls.unshift(String(b.link.url))
-    openShare(urls, false)
+    if (openShare(urls, false)) return
+    // An address has nowhere to lead but the map, so it opens there at once.
+    var places = AddressLinks.mapLinks(b.html)
+    if (places.length > 0) openLink(places[0])
   }
   /** Ctrl+C on the selected bubble: its text, or — for a bubble that is only
    *  a picture — the first image attachment, as an image. */
@@ -1309,8 +1313,11 @@ FocusScope {
   function linkHost(u) { var m = /^https?:\/\/([^/?#]+)/i.exec(String(u || "")); return (m ? m[1] : String(u || "")).replace(/^www\./, "").toLowerCase() }
   /** Only http(s) ever reaches xdg-open from a card (thread.ts filters too).
    *  Incoming facetime.apple.com join links launch in Blip's standalone app window. */
+  /** A click on a link. A web link goes to the browser; a street address (a `geo:` link, which
+   *  only address-links.ts makes) goes to the desktop's map. Nothing else is opened. */
   function openLink(u) {
     u = String(u || "")
+    if (AddressLinks.isMapLink(u)) { openMap(u); return }
     if (!/^https?:\/\//i.test(u)) return
     if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return
     // Open, then FOCUS the default browser's window: Omarchy sets
@@ -1320,11 +1327,78 @@ FocusScope {
     // .desktop name (brave-browser, firefox, chromium, google-chrome…).
     Quickshell.execDetached(["sh", "-c",
       'xdg-open "$1" >/dev/null 2>&1; b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
+      focusWindowOf, "blip", u, windowOfClass])
+  }
+  /** The end of an open: bring forward the window whose class holds $b. */
+  readonly property string focusWindowOf:
       'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do a=$(hyprctl clients -j 2>/dev/null | jq -r --arg b "$b" "$2"); ' +
-      '[ -n "$a" ] && { hyprctl dispatch "hl.dsp.focus({ window = \\"address:$a\\" })" >/dev/null 2>&1; exit 0; }; sleep 0.2; done',
-      "blip", u,
-      // the jq filter travels as $2 so no quote ever nests inside this QML string
-      '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'])
+      '[ -n "$a" ] && { hyprctl dispatch "hl.dsp.focus({ window = \\"address:$a\\" })" >/dev/null 2>&1; exit 0; }; sleep 0.2; done'
+  // the jq filter travels as $2 so no quote ever nests inside a QML string
+  readonly property string windowOfClass:
+      '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'
+  /** An address opens in the map the desktop is set up to use: whatever answers `geo:` links
+   *  (`xdg-mime query default x-scheme-handler/geo`). With none, xdg-open would hand the `geo:`
+   *  link to the browser as if it were a page, so the address goes to OpenStreetMap there instead.
+   *  The link is rebuilt from its address before it leaves: what reaches the opener is one query.
+   *  The opener is `gio open` where there is one. On a desktop xdg-open has no helper for, which
+   *  Hyprland is, it starts the handler itself and passes a quoted argument WITH its quote marks.
+   *  KDE's handlers are given their map's web address that way, so the page they made began with
+   *  a quote mark and nothing opened ("clicking on the address doesn't DO anything", Jon,
+   *  2026-12-16). gio reads the handler's entry as the entry is written.
+   *  Then the window, as for any link. A handler called `*-geo-handler` is one of KDE's, which
+   *  pass the address on to a web map, so that is the browser's window; any other is a map
+   *  application, whose window carries the handler's own name. */
+  function openMapDesktop(u) {
+    var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)
+    if (geo === "" || web === "") return
+    Quickshell.execDetached(["sh", "-c",
+      'h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null | sed "s/[.]desktop$//"); ' +
+      'if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi >/dev/null 2>&1; ' +
+      'case "$h" in ""|*-geo-handler) b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//");; *) b=$h;; esac; ' +
+      'b=$(printf %s "$b" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
+      focusWindowOf, "blip", geo, windowOfClass, web])
+  }
+  /** An address opens in a window of its own (Jon, 2026-12-16: "a real floating window like 1/4
+   *  screen size ... centered in the display", with Blip left open). map-window.ts does it: the
+   *  desktop's web map in a browser app window, placed by a Hyprland rule before the browser starts.
+   *  It prints one line, what the window's class will hold, which the host needs before the window
+   *  opens (that is how it knows the window, and the popout steps aside for it), and then its exit
+   *  status says whether the browser started. Anything but 0 is "not here": a map application, a
+   *  handler it cannot read, no Hyprland, no browser for an app window. Then the address opens the
+   *  desktop's way (`openMapDesktop`), as it did before there was a window, and as it always does
+   *  with `map_window=off`. The address goes to the helper on stdin. One click is one map: a click
+   *  while the helper is still starting the browser is the same click again. */
+  readonly property string mapWindowScript: fetchScript.replace(/fetch\.ts$/, "map-window.ts")
+  /** What the map keeps clear of, as the popout says it (`AddressLinks.mapAvoidLine`: its card on its
+   *  display). The popout is a layer and is drawn over every window, so a map that reached under the
+   *  card was covered by it, and no window can be raised over a layer ("the map window isn't above
+   *  the blip window", Jon, 2026-12-16). So the helper puts the map beside the card when the centre
+   *  is under it. "" in the window, which the map simply opens over. */
+  property string mapAvoid: ""
+  function openMap(u) {
+    var query = AddressLinks.mapQuery(u)
+    if (query === "") return
+    if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
+    if (mapWindowProc.running) return
+    mapWindowProc.link = AddressLinks.mapHref(query)
+    mapWindowProc.sawExit = false
+    mapWindowProc.command = ["bun", root.mapWindowScript]
+    mapWindowProc.stdinEnabled = true
+    mapWindowProc.running = true
+    mapWindowProc.write(query + "\n" + (root.mapAvoid !== "" ? root.mapAvoid + "\n" : ""))
+    mapWindowProc.stdinEnabled = false
+  }
+  function mapWindowSaid(line) {
+    var part = "", at = null
+    try { var said = JSON.parse(String(line)); part = String(said["class"] || ""); at = said["at"] } catch (e) { part = "" }
+    if (root.hostWidget && part !== "") root.hostWidget.mapOpening(part, at)
+  }
+  function mapWindowDone(code) {
+    var link = mapWindowProc.link
+    mapWindowProc.link = ""
+    if (link === "" || code === 0) return
+    if (root.hostWidget) root.hostWidget.mapOpening("")
+    openMapDesktop(link)
   }
 
 
@@ -1356,6 +1430,20 @@ FocusScope {
     previewProc.running = true
     previewProc.write(previewProc.url)
     previewProc.stdinEnabled = false
+  }
+  Process {
+    id: mapWindowProc
+    property string link: ""        // the map link being opened, "" when none is
+    property bool sawExit: false
+    stdout: SplitParser { onRead: function(line) { root.mapWindowSaid(line) } }
+    // a helper that could not be started at all never says it exited
+    onRunningChanged: if (!running) Qt.callLater(function() {
+      if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)
+    })
+    onExited: function(exitCode) {
+      mapWindowProc.sawExit = true
+      root.mapWindowDone(exitCode)
+    }
   }
   Process {
     id: previewProc
@@ -5186,8 +5274,16 @@ FocusScope {
                           )
                         : String(modelData.text || "")
                       textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
-                      // No onLinkActivated: the TapHandler below opens links (it
-                      // survives selectByMouse); having both opened every link twice.
+                      // The TapHandler below opens links (it survives selectByMouse);
+                      // opening them here as well opened every link twice. What this
+                      // handler does is undo Qt's mark: a link activated by the mouse is
+                      // left SELECTED, as a focus indicator, and stays so while the window
+                      // is merely inactive, which it is the moment a browser or a map
+                      // takes the keyboard. On a sent bubble the selection is white, so
+                      // the clicked address became a white block ("it also seems to color
+                      // the text white when you click it", Jon, 2026-12-16). A selection
+                      // the reader dragged is not touched: Qt activates no link then.
+                      onLinkActivated: bubbleText.deselect()
                       wrapMode: TextEdit.Wrap
                       readOnly: true
                       selectByMouse: true
@@ -6031,7 +6127,8 @@ FocusScope {
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
     onOpenRequested: function(url) { root.openLink(url) }
-    onCopyLinkRequested: function(url) { root.copyText(url) }
+    // an address copies as the address, not as the link that opens it
+    onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
     onShareRequested: function(url) { root.openShare(url) }
     attachmentRows: root.attachmentContext ? MessageActions.attachmentActions(root.attachmentContext) : null
     onOpenAttachmentRequested: if (root.attachmentContext) root.openAttachment(root.attachmentContext)

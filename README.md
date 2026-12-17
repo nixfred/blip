@@ -118,6 +118,19 @@ LocalSend, copy or open. An incoming link can open the sheet while Blip is
 visible. Sending a link leaves the sheet closed.
 [See the share sheet](docs/img/share-sheet.png).
 
+**Street addresses.** An address in a message is underlined, as in Messages.
+Click it and the map opens in a window of its own: no tabs, no address bar,
+floating in the centre of the display at a quarter of its size, with Blip
+left open beside it (when Blip's popout is where the centre is, the map
+opens next to it instead of under it). Close the map and you are back in
+Blip; click Blip and you are typing in it again, the map still there. The
+map is the one your desktop uses for `geo:` links (`xdg-mime default
+<handler>.desktop x-scheme-handler/geo` chooses one; with none set up it is
+OpenStreetMap). A map application opens as itself, and `map_window=off` in
+`~/.config/blip/bridge.conf` opens a web map as a tab in your browser
+instead. Right-click for **Open in Maps** or **Copy address**. North
+American addresses, for now.
+
 **SMS and RCS.** Conversations your iPhone forwards to Messages can appear
 alongside iMessage, including short codes. Blip shows [delivery and read
 receipts](docs/delivery.md) when the service provides them.

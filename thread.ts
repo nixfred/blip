@@ -14,6 +14,8 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { normalizeStickerAttachment, normalizeStickerOverlays, type StickerOverlay } from "./stickers";
+import { findAddresses } from "./address-find";
+import { mapHref } from "./address-links";
 import {
   chatKey,
   dedupeSelfEcho,
@@ -398,33 +400,43 @@ const URL_RE = new RegExp(
 
 /**
  * Message text → rich text with clickable anchors. The text is UNTRUSTED
- * (anyone can send "<img src=x>"), so non-URL segments are HTML-escaped and
- * URLs are matched on the RAW string, then escaped separately for href and
+ * (anyone can send "<img src=x>"), so non-link segments are HTML-escaped and
+ * links are matched on the RAW string, then escaped separately for href and
  * display — nothing a sender types is ever interpreted as markup.
- * Returns "" when the text holds no URL, so plain messages keep the cheap
+ * A link is a URL, or a street address (address-find.ts), which becomes a
+ * `geo:` link the desktop opens in its map. Where the two overlap the URL wins.
+ * Returns "" when the text holds neither, so plain messages keep the cheap
  * PlainText render path.
  */
 export function linkify(text: string): string {
   const t = String(text ?? "");
+  const links: { start: number; end: number; html: string }[] = [];
   URL_RE.lastIndex = 0;
-  let out = "";
-  let pos = 0;
-  let matched = false;
   for (let m = URL_RE.exec(t); m !== null; m = URL_RE.exec(t)) {
     // Reject email domains (user@example.com) and mid-path/mid-word matches
     if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]!)) continue;
-    matched = true;
-    out += escapeHtml(t.slice(pos, m.index));
     // Trailing punctuation reads as prose, not URL: "see https://x.com."
     let url = m[0].replace(/[.,;:!?\]]+$/, "");
     // A ")" that closes a "(" inside the URL belongs to it (Wikipedia_(band)).
     while (url.endsWith(")") && (url.split("(").length) < (url.split(")").length)) url = url.slice(0, -1);
     url = url.replace(/[.,;:!?\]]+$/, "");
     const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
-    out += `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>`;
-    pos = m.index + url.length;
+    links.push({ start: m.index, end: m.index + url.length, html: `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>` });
   }
-  if (!matched) return "";
+  for (const address of findAddresses(t)) {
+    if (links.some((link) => address.start < link.end && link.start < address.end)) continue;
+    const href = mapHref(address.query);
+    if (href === "") continue;
+    links.push({ start: address.start, end: address.end, html: `<a href="${escapeHtml(href)}">${escapeHtml(t.slice(address.start, address.end))}</a>` });
+  }
+  if (links.length === 0) return "";
+  links.sort((a, b) => a.start - b.start);
+  let out = "";
+  let pos = 0;
+  for (const link of links) {
+    out += escapeHtml(t.slice(pos, link.start)) + link.html;
+    pos = link.end;
+  }
   out += escapeHtml(t.slice(pos));
   return out.replace(/\n/g, "<br>");
 }

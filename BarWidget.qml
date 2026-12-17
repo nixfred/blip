@@ -1,4 +1,5 @@
 import QtQuick
+import "AddressLinks.mjs" as AddressLinks
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
 import "SourceId.mjs" as SourceId
@@ -64,6 +65,46 @@ BarWidget {
    *  from #115, is unproven on that mouse until Fred's hand says otherwise.
    *  Touchpads are never animated. Parsed with the other keys below. */
   property bool smoothScroll: false
+  /** An address clicked in a message opens in a window of its own: the desktop's web map in a
+   *  browser app window, floating, centred on the display, a quarter of it (map-window.ts). That is
+   *  the default; `map_window=off` in bridge.conf opens the map the way the desktop opens any `geo:`
+   *  link instead, which for a web map is a tab in the browser. */
+  property bool mapWindow: true
+  /** The one map window Blip keeps track of. `mapAwaited` is what the class of the window being
+   *  waited for holds, told by the helper before it starts the browser; `mapAddress` is Hyprland's
+   *  address of the map that is open, "" when there is none. The popout steps aside for that window
+   *  (Panel.qml), and a second address takes its place: one map, not a pile of them in the centre
+   *  of the screen. `mapWindowEvent` (address-links.ts) is the whole rule; this only carries it out. */
+  property string mapAwaited: ""
+  property string mapAddress: ""
+  /** Where the awaited map belongs when the helper put it beside the popout's card, else null. */
+  property var mapPlace: null
+  function mapOpening(part, at) {
+    root.mapAwaited = AddressLinks.mapClassPart(part)
+    root.mapPlace = root.mapAwaited !== "" ? AddressLinks.mapPlace(at) : null
+    if (root.mapAwaited !== "") mapAwaitTimer.restart()
+    else mapAwaitTimer.stop()
+  }
+  // A browser that never put a window up: stop waiting, so no later window is taken for the map.
+  Timer { id: mapAwaitTimer; interval: 20000; onTriggered: { root.mapAwaited = ""; root.mapPlace = null } }
+  Connections {
+    target: Hyprland
+    enabled: root.mapAwaited !== "" || root.mapAddress !== ""
+    function onRawEvent(event) {
+      var name = String(event.name)
+      if (name !== "openwindow" && name !== "closewindow") return
+      var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))
+      if (!step) return
+      root.mapAwaited = step.awaited
+      root.mapAddress = step.address
+      root.mapPlace = step.place
+      if (step.awaited === "") mapAwaitTimer.stop()
+      // An address is hex and nothing else (mapWindowEvent), so it is safe inside the Lua string.
+      if (step.close !== "") Hyprland.dispatch('hl.dsp.window.close({ window = "address:0x' + step.close + '" })')
+      if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = "address:0x' + step.focus + '" })')
+      if (step.focus !== "") Hyprland.dispatch('hl.dsp.focus({ window = "address:0x' + step.focus + '" })')
+    }
+  }
   /** `tapbacks=on` in bridge.conf: the message menu offers the six classic
    *  tapbacks, sent through the Mac's imsg-react (#69). OFF by default: it
    *  drives Messages through Accessibility, by action names Apple can rename.
@@ -1821,6 +1862,7 @@ BarWidget {
       root.scrollGain = root.parseGain(t, "scroll_gain")
       root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
       root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
+      root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
@@ -1829,7 +1871,7 @@ BarWidget {
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -1853,6 +1895,7 @@ BarWidget {
         + (root.unsend ? " unsend=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
+        + " map_window=" + (root.mapWindow ? "on" : "off")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {

@@ -21,7 +21,8 @@ jobs:
             qt6-declarative-dev-tools qt6-image-formats-plugins qml6-module-qttest \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
             qml6-module-qtquick-layouts qml6-module-qtquick-controls \
-            qml6-module-qtquick-templates qml6-module-qtmultimedia
+            qml6-module-qtquick-templates qml6-module-qtmultimedia \
+            libglib2.0-bin xdg-utils
           command -v jpegtran
       - name: unit tests (collector, thread, tier2, ui invariants)
         run: bun test
@@ -44,6 +45,10 @@ jobs:
         run: python3 scripts/test-composer-menu-ui.py
       - name: Emoji sizes in a bubble (synthetic QtTest, the shipping bubble)
         run: python3 scripts/test-emoji-size-ui.py
+      - name: A street address is a link to the map (synthetic QtTest, the shipping bubble; then what a click runs)
+        run: python3 scripts/test-address-link-ui.py
+      - name: The map's own window, and the popout stepping aside for it (synthetic QtTest, the shipping BarWidget and Panel code)
+        run: python3 scripts/test-map-window-ui.py
       - name: A receipt arriving moves nothing (synthetic QtTest, the shipping status line)
         run: python3 scripts/test-receipt-line-ui.py
       - name: Inline audio playback and captured play intent
