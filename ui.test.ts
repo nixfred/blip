@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { parseUiFontSize, scaleFontPx } from "./ui-font";
-import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadScrollGain } from "./scroll-gain";
+import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadMomentum, parseTouchpadScrollGain } from "./scroll-gain";
 
 // The renderer moved from Panel.qml into BlipView.qml in 1.8.0 (shared with the app window).
 const panel = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
@@ -624,6 +624,35 @@ describe("QML safety invariants", () => {
     expect(parseScrollGain("scroll_accel=4")).toBe(1);
   });
 
+  test("touchpad_momentum in bridge.conf lets a list coast when a finger lifts, default off", () => {
+    expect(widget).toContain("property bool touchpadMomentum: false");
+    expect(widget).toContain('root.touchpadMomentum = TapbackActions.confOn(t, "touchpad_momentum")');
+    expect(widget).toContain("root.scrollAccel = 1.0; root.touchpadMomentum = false;");
+    expect(widget).toContain('+ (root.touchpadMomentum ? " touchpad_momentum=on" : "")');
+    expect(panel).toContain("property bool touchpadMomentum: hostWidget ? hostWidget.touchpadMomentum === true : false");
+    // Off, or for a wheel, nothing is kept and nothing coasts.
+    const coast = qmlFunction("fingerCoast");
+    expect(coast).toContain("if (!touchpadMomentum || fromWheel(wheel)) return 0");
+    expect(coast).toContain("if (wheel.phase === Qt.ScrollEnd) {");
+    expect(coast).toContain("var coast = WheelTravel.coastFrom(fingerSpeeds[list], now)");
+    // Qt delivers a gesture's end twice: the speed is spent by the first
+    expect(coast.indexOf("fingerSpeeds[list] = null")).toBeLessThan(coast.indexOf("return coast"));
+    // The coast is the glide, told how long to take, and it starts only from a gesture's end.
+    expect(panel).toContain("if (coast !== 0) threadGlide.by(-coast, WheelTravel.COAST_MS)");
+    expect(panel).toContain("if (coast !== 0) root.glideConversation(-coast, WheelTravel.COAST_MS)");
+    const glide = panel.slice(panel.indexOf("component WheelGlide: Item {"), panel.indexOf("WheelGlide { id: threadGlide"));
+    expect(glide).toContain("function by(dy, ms) {");
+    expect(glide).toContain("var span = ms > 0 ? ms : duration");
+    // A finger back on the touchpad ends the coast; in the conversation the stick is then where the list stopped.
+    expect(panel).toContain("if (wheel.phase === Qt.ScrollBegin) threadGlide.stop()");
+    expect(panel).toContain("if (wheel.phase === Qt.ScrollBegin && convGlide.running) { convGlide.stop(); root.scrollConversation(0) }");
+    expect(parseTouchpadMomentum("")).toBe(false);
+    expect(parseTouchpadMomentum("touchpad_momentum=on\n")).toBe(true);
+    expect(parseTouchpadMomentum("touchpad_momentum=off\n")).toBe(false);
+    expect(parseTouchpadMomentum("smooth_scroll=on\n")).toBe(false);
+    expect(parseSmoothScroll("touchpad_momentum=on\n")).toBe(false);
+  });
+
   test("scroll_gain / touchpad_scroll_gain in bridge.conf lower the wheel gain, default 1", () => {
     // One click of an MX Master 4 is four notches: 480 px per click at 1:1 in
     // a 609 px window (measured 2026-09-25). The key lives in bridge.conf
@@ -930,12 +959,14 @@ describe("QML safety invariants", () => {
     expect(glide).toContain("easing.type: Easing.OutCubic");
     // any foreign contentY write (keys, jumps, the stick, a touchpad) cancels it
     expect(glide).toContain("if (!glide.writing && Math.abs(glide.flick.contentY - glide.last) > 1) anim.stop()");
-    // a finger on a touchpad never animates, in either list
+    // a finger's own pixels never animate, in either list
     expect(panel).toContain("function fromWheel(wheel) { return WheelTravel.fromWheel(wheel.pixelDelta.y, wheel.phase) }");
-    expect(panel).toContain("if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)");
-    expect(panel).toContain("if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)");
+    expect(panel).toContain("else if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)");
+    expect(panel).toContain("else if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)");
+    expect(panel).toContain("else if (d !== 0) threadFlick.contentY = Math.max(0, Math.min(max, threadFlick.contentY - d))");
+    expect(panel).toContain("else if (d !== 0) root.scrollConversation(-d)");
     // the stick follows where the glide is heading
-    expect(qmlFunction("glideConversation")).toContain("flick.stick = convGlide.by(dy) >= max - 4");
+    expect(qmlFunction("glideConversation")).toContain("flick.stick = convGlide.by(dy, ms) >= max - 4");
     // image growth above the viewport carries a running glide along
     expect(panel.split("convGlide.shift(d)").length - 1).toBe(2);
     // OPT-IN: one bridge.conf key, default OFF (the invariant: never animate

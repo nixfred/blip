@@ -43,6 +43,12 @@ export function parseScrollAccel(conf: string): number {
   return Math.max(1, parseGain(conf, "scroll_accel"));
 }
 
+/** `touchpad_momentum=on` → a list coasts on when a finger lifts from the
+ *  touchpad at speed. OFF unless the key says on/true/1/yes. */
+export function parseTouchpadMomentum(conf: string): boolean {
+  return confOn(conf, "touchpad_momentum");
+}
+
 /** `smooth_scroll=on` → mouse-wheel notches glide (#115). OFF unless the key
  *  says on/true/1/yes (last line wins, comments stripped). */
 export function parseSmoothScroll(conf: string): boolean {

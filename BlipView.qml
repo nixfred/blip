@@ -80,6 +80,32 @@ FocusScope {
   /** Each list's pace between its wheel events (WheelTravel.paceAfter). Plain
    *  data, changed in place: nothing binds to it. */
   readonly property var wheelPaces: ({ conversation: null, list: null })
+  /** OPT-IN: with `touchpad_momentum=on` in bridge.conf (read by the host) a
+   *  list coasts on when a finger lifts from the touchpad at speed, from the
+   *  speed it had (WheelTravel.coastFrom), over WheelTravel.COAST_MS. Off,
+   *  and without a host, a list stops where the finger leaves it, as always.
+   *  The finger's own pixels are never animated either way; a wheel is not
+   *  part of this. */
+  property bool touchpadMomentum: hostWidget ? hostWidget.touchpadMomentum === true : false
+  /** Each list's finger speed through a gesture (WheelTravel.speedAfter).
+   *  Plain data, changed in place: nothing binds to it. */
+  readonly property var fingerSpeeds: ({ conversation: null, list: null })
+  /** One finger event's part in the coast: how far the list coasts on from
+   *  this event, in pixels with the event's sign. That is 0 for every event
+   *  but the end of a gesture, and for that one too when the finger was slow
+   *  or had rested. A gesture's begin forgets the last one's speed. */
+  function fingerCoast(wheel, list) {
+    if (!touchpadMomentum || fromWheel(wheel)) return 0
+    var now = Date.now()
+    if (wheel.phase === Qt.ScrollEnd) {
+      var coast = WheelTravel.coastFrom(fingerSpeeds[list], now)
+      fingerSpeeds[list] = null
+      return coast
+    }
+    fingerSpeeds[list] = wheel.phase === Qt.ScrollBegin
+      ? null : WheelTravel.speedAfter(fingerSpeeds[list], wheel.pixelDelta.y * touchpadMultiplier, now)
+    return 0
+  }
   /** OPT-IN: with `smooth_scroll=on` in bridge.conf (read by the host),
    *  mouse-wheel notches (fromWheel: an event with no scroll phase) glide to their target
    *  over smoothWheelDuration ms (OutCubic) instead of jumping; see
@@ -1064,9 +1090,9 @@ FocusScope {
    *  the glide is HEADING, so a glide toward the newest re-arms it at once
    *  (a new message then snaps to the bottom and ends the glide) and one
    *  away releases it before anything can pull the view back down. */
-  function glideConversation(dy) {
+  function glideConversation(dy, ms) {
     var max = Math.max(0, flick.contentHeight - flick.height)
-    flick.stick = convGlide.by(dy) >= max - 4
+    flick.stick = convGlide.by(dy, ms) >= max - 4
   }
   /** Currently drag-selected bubble TextEdit (if left mouse button is held). */
   property var selectingBubble: null
@@ -1109,15 +1135,17 @@ FocusScope {
     }
     NumberAnimation { id: anim; target: glide; property: "pos"; easing.type: Easing.OutCubic }
     function stop() { anim.stop() }
-    /** Returns the contentY this glide is heading for. */
-    function by(dy) {
+    /** Returns the contentY this glide is heading for. `ms` is how long this
+     *  one takes (a finger's coast); without it, `duration`. */
+    function by(dy, ms) {
       var max = Math.max(0, flick.contentHeight - flick.height)
       var to = Math.max(0, Math.min(max, (anim.running ? target : flick.contentY) + dy))
+      var span = ms > 0 ? ms : duration
       anim.stop()
       target = to
-      if (duration <= 0) flick.contentY = to
+      if (span <= 0) flick.contentY = to
       else if (Math.abs(to - flick.contentY) >= 0.5) {
-        anim.duration = duration
+        anim.duration = span
         last = flick.contentY
         anim.from = flick.contentY
         anim.to = to
@@ -3453,8 +3481,12 @@ FocusScope {
               root.landScrolls = false   // the reader is scrolling: a refresh must not pull the list back
               var d = root.wheelTravel(wheel, "list")
               var max = Math.max(0, threadFlick.contentHeight - threadFlick.height)
-              if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)
-              else threadFlick.contentY = Math.max(0, Math.min(max, threadFlick.contentY - d))
+              var coast = root.fingerCoast(wheel, "list")
+              // a finger back on the touchpad ends what the last one left coasting
+              if (wheel.phase === Qt.ScrollBegin) threadGlide.stop()
+              if (coast !== 0) threadGlide.by(-coast, WheelTravel.COAST_MS)
+              else if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)
+              else if (d !== 0) threadFlick.contentY = Math.max(0, Math.min(max, threadFlick.contentY - d))
               wheel.accepted = true
             }
           }
@@ -4645,8 +4677,16 @@ FocusScope {
               var d = root.wheelTravel(wheel, "conversation")
               // the wheel bypasses Flickable movement signals — the helper
               // maintains the bottom-stick too
-              if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)
-              else root.scrollConversation(-d)
+              var coast = root.fingerCoast(wheel, "conversation")
+              // a finger back on the touchpad ends what the last one left
+              // coasting, and the stick is where the list stopped, not where
+              // it was heading
+              if (wheel.phase === Qt.ScrollBegin && convGlide.running) { convGlide.stop(); root.scrollConversation(0) }
+              if (coast !== 0) root.glideConversation(-coast, WheelTravel.COAST_MS)
+              else if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)
+              // an event that moves nothing (a gesture's begin and end) must not
+              // set the stick from where the list is while a coast is taking it on
+              else if (d !== 0) root.scrollConversation(-d)
               if (root.selectingBubble !== null && root.selectingBubble.selectPoint && root.selectingBubble.selectPoint.active) {
                 root.extendBubbleSelection()
               }

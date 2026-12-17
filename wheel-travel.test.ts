@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { NO_SCROLL_PHASE, PACE_FADE_MS, PACE_FAST, PACE_SLOW, fromWheel, paceAfter, paceGain, wheelTravel, type WheelPace } from "./wheel-travel";
+import { COAST_FADE_MS, COAST_MAX, COAST_MIN, COAST_MS, NO_SCROLL_PHASE, PACE_FADE_MS, PACE_FAST, PACE_SLOW, SPEED_FADE_MS, coastFrom, fromWheel, paceAfter, paceGain, speedAfter, wheelTravel,
+  type FingerSpeed, type WheelPace } from "./wheel-travel";
 
 // Qt::ScrollPhase, as a wheel handler reads it.
 const BEGIN = 1, UPDATE = 2, END = 3, MOMENTUM = 4;
@@ -161,10 +162,74 @@ test("the pace fades, turns over with the wheel, and counts a burst as it would 
   expect(paceAfter(undefined, 0, 7)).toEqual({ at: 7, level: 0, dir: 0 });
 });
 
+// A finger moving `pixels` every `every` ms, `events` times, lifting `lift` ms
+// after its last event: how far the list coasts on.
+function flick(events: number, pixels: number, every: number, lift = every): number {
+  let speed: FingerSpeed | null = null;
+  for (let i = 0; i < events; i++) speed = speedAfter(speed, pixels, i * every);
+  return coastFrom(speed, (events - 1) * every + lift);
+}
+
+test("a finger that lifts at speed leaves the list coasting, about a third of a second's worth", () => {
+  // 16 px every 8 ms is 2000 px a second: the coast is near speed * COAST_FADE_MS
+  const coast = flick(25, 16, 8);
+  expect(coast).toBeGreaterThan(2000 * COAST_FADE_MS / 1000 * 0.8);
+  expect(coast).toBeLessThan(2000 * COAST_FADE_MS / 1000 * 1.1);
+  // the other way is the same, the other way
+  expect(flick(25, -16, 8)).toBeCloseTo(-coast, 9);
+  // twice as fast coasts twice as far
+  expect(flick(25, 32, 8)).toBeCloseTo(2 * coast, 9);
+  // the same speed in fewer, larger events (a slower touchpad) coasts about as far
+  expect(flick(8, 60, 30)).toBeGreaterThan(coast * 0.7);
+  expect(flick(8, 60, 30)).toBeLessThan(coast * 1.3);
+  // eased out as a cubic over COAST_MS, the coast starts at the speed it was worked out from
+  expect(COAST_MS).toBe(3 * COAST_FADE_MS);
+});
+
+test("a slow finger, and one that rested before it lifted, stop the list where they leave it", () => {
+  // 1 px every 8 ms is 125 px a second: placing the list, not throwing it
+  expect(flick(40, 1, 8)).toBe(0);
+  // just under and just over the least speed that coasts
+  const at = (perSecond: number) => coastFrom({ at: 0, sum: perSecond * SPEED_FADE_MS / 1000 }, 0);
+  expect(at(COAST_MIN - 1)).toBe(0);
+  expect(at(COAST_MIN)).toBeCloseTo(COAST_MIN * COAST_FADE_MS / 1000, 9);
+  expect(at(-COAST_MIN)).toBeCloseTo(-COAST_MIN * COAST_FADE_MS / 1000, 9);
+  // fast, then a quarter second with the finger still down
+  expect(flick(25, 16, 8, 250)).toBe(0);
+  // no gesture, and a gesture that never moved
+  expect(coastFrom(null, 100)).toBe(0);
+  expect(coastFrom(undefined, 100)).toBe(0);
+  expect(coastFrom(speedAfter(null, 0, 0), 5)).toBe(0);
+});
+
+test("a coast is never longer than the top speed's", () => {
+  expect(flick(25, 400, 8)).toBe(COAST_MAX * COAST_FADE_MS / 1000);
+  expect(flick(25, -400, 8)).toBe(-COAST_MAX * COAST_FADE_MS / 1000);
+});
+
+test("the finger's speed fades, and a clock that steps back fades nothing", () => {
+  const one = speedAfter(null, 10, 1000);
+  expect(one).toEqual({ at: 1000, sum: 10 });
+  expect(speedAfter(one, 10, 1000 + SPEED_FADE_MS).sum).toBeCloseTo(10 + 10 * Math.exp(-1), 10);
+  expect(speedAfter(one, 10, 900).sum).toBe(20);
+  // a finger that turns round takes its speed with it
+  expect(speedAfter(speedAfter(null, 50, 0), -50, 0).sum).toBe(0);
+});
+
 test("the deployed QML module agrees with wheel-travel.ts", async () => {
   const runtime = await import("./WheelTravel.mjs");
   expect(runtime.NO_SCROLL_PHASE).toBe(NO_SCROLL_PHASE);
   expect([runtime.PACE_FADE_MS, runtime.PACE_SLOW, runtime.PACE_FAST]).toEqual([PACE_FADE_MS, PACE_SLOW, PACE_FAST]);
+  expect([runtime.SPEED_FADE_MS, runtime.COAST_FADE_MS, runtime.COAST_MS, runtime.COAST_MIN, runtime.COAST_MAX])
+    .toEqual([SPEED_FADE_MS, COAST_FADE_MS, COAST_MS, COAST_MIN, COAST_MAX]);
+  let speed: FingerSpeed | null = null, their: FingerSpeed | null = null;
+  for (let i = 0; i < 40; i++) {
+    const pixels = i < 20 ? 16 : i < 30 ? 1 : -40;
+    speed = speedAfter(speed, pixels, i * 9);
+    their = runtime.speedAfter(their, pixels, i * 9);
+    expect(their).toEqual(speed);
+    for (const lift of [0, 8, 60, 400]) expect(runtime.coastFrom(their, i * 9 + lift)).toBe(coastFrom(speed, i * 9 + lift));
+  }
   let mine: WheelPace | null = null, theirs: WheelPace | null = null;
   for (let i = 0; i < 60; i++) {
     const angle = i === 30 ? -120 : i % 7 === 0 ? 240 : 120;
@@ -193,12 +258,12 @@ test("the view's three wheel handlers ask it, and nothing reads the pixel distan
   // the two lists, through the view's gains
   expect(code).toContain('var d = root.wheelTravel(wheel, "list")');
   expect(code).toContain('var d = root.wheelTravel(wheel, "conversation")');
-  expect(code).toContain("if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)");
-  expect(code).toContain("if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)");
+  expect(code).toContain("else if (root.fromWheel(wheel) && root.smoothWheel) threadGlide.by(-d)");
+  expect(code).toContain("else if (root.fromWheel(wheel) && root.smoothWheel) root.glideConversation(-d)");
   // the draft's field: a line a notch
   expect(code).toContain("var d = WheelTravel.wheelTravel(wheel.pixelDelta.y, wheel.angleDelta.y, wheel.phase, line / 120, 1)");
   // the event's two distances are read in the two helpers and the draft's handler, and nowhere else
-  expect(code.split("wheel.pixelDelta").length - 1).toBe(3);
+  expect(code.split("wheel.pixelDelta").length - 1).toBe(4);
   expect(code.split("wheel.angleDelta").length - 1).toBe(3);
   expect(code).not.toContain("wheel.pixelDelta.y !== 0");
   expect(code).not.toContain("wheel.pixelDelta.y === 0");
