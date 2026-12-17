@@ -341,6 +341,29 @@ describe("QML safety invariants", () => {
     expect(widget).toContain("--act");
   });
 
+  test("a menu row that is shown but not offered is drawn dimmed", () => {
+    // Each menu's palette gives every row the theme's text colour, the disabled ones too, so the
+    // style no longer greys a disabled row, and no palette reaches an icon's own fill. The row says
+    // it itself. On a group, three rows of the conversation menu looked live and were not.
+    const at = panel.indexOf("id: contactMenu");
+    const menus = [
+      panel.slice(at, panel.indexOf("ContactReview {", at)),
+      readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8"),
+    ];
+    let rows = 0;
+    for (const menu of menus) {
+      const lines = menu.split("\n");
+      lines.forEach((line, i) => {
+        const gate = line.match(/^(\s*)enabled: (.+)$/);
+        // `enabled: visible` is a row that is hidden when it is off: nothing is drawn
+        if (!gate || gate[2] === "visible") return;
+        expect(`${gate[2]} -> ${lines[i + 1]}`).toBe(`${gate[2]} -> ${gate[1]}opacity: enabled ? 1 : 0.4`);
+        rows++;
+      });
+    }
+    expect(rows).toBe(8);
+  });
+
   test("mark as unread is a list action, not a compose jump that eats the letter u", () => {
     expect(panel).toContain('text: "Review contact"');
     expect(panel).toContain('text: "Mark as Unread"');
@@ -669,6 +692,17 @@ describe("QML safety invariants", () => {
     // and the view places the menu by a height it needs before the menu opens
     expect(menu).not.toContain("visible ? implicitHeight");
     expect(menu.match(/height: wanted \? implicitHeight : 0/g)!.length).toBe(7);
+    // A row that is shown but not offered is dimmed: the palette's text colour is the disabled rows' too,
+    // so the style no longer greys them. `enabled: wanted` is a row that is hidden when it is off.
+    const rows = menu.split("\n");
+    let gated = 0;
+    rows.forEach((line, i) => {
+      const gate = line.match(/^(\s*)enabled: (.+)$/);
+      if (!gate || gate[2] === "wanted") return;
+      expect(`${gate[2]} -> ${rows[i + 1]}`).toBe(`${gate[2]} -> ${gate[1]}opacity: enabled ? 1 : 0.4`);
+      gated++;
+    });
+    expect(gated).toBe(5);
     expect(panel).toContain("composerMenu.popup(root, under.x, under.y + tall <= root.height || over < 0 ? under.y : over)");
     const wired = panel.slice(panel.indexOf("  ComposerMenu {"), panel.indexOf("  property var contactContext: null"));
     for (const line of ["editor: composeField", "palette.window: Commons.Color.background", "palette.windowText: root.foreground",

@@ -236,6 +236,28 @@ Item {
       tryCompare(composerMenu, "visible", false)
       compare(composeField.selectedText, "I saw teh dog")
     }
+    function test_a_row_that_is_not_offered_is_drawn_dimmed() {
+      rightClick(2)                          // nothing selected: Cut and Copy have nothing to take
+      tryCompare(composerMenu, "opened", true)
+      verify(row(cut).opacity <= 0.5, "Cut is drawn at " + row(cut).opacity)
+      verify(row(copy).opacity <= 0.5, "Copy is drawn at " + row(copy).opacity)
+      compare(row(paste).opacity, 1)
+      compare(row(selectAll).opacity, 1)
+      composerMenu.close()
+      tryCompare(composerMenu, "visible", false)
+      composeField.select(6, 9)
+      rightClick(7)
+      tryCompare(composerMenu, "opened", true)
+      compare(row(cut).opacity, 1)
+      compare(row(copy).opacity, 1)
+    }
+    function test_no_suggestions_is_a_note_not_a_row_to_pick() {
+      rightClick(7)
+      answer([])
+      tryCompare(composerMenu, "opened", true)
+      verify(shown(noSuggestions))
+      verify(row(noSuggestions).opacity <= 0.5)
+    }
     function test_a_read_only_draft_offers_only_copy() {
       composeField.readOnly = true
       composeField.select(6, 9)

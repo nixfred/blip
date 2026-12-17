@@ -122,12 +122,16 @@ Menu {
     height: wanted ? implicitHeight : 0
     onTriggered: menu.pick(4)
   }
+  // A row that is shown but not offered is dimmed. The palette this menu is handed gives every row
+  // the theme's text colour, the disabled ones too, so the style no longer greys them: Cut and Copy
+  // with nothing selected looked as live as Paste. (A suggestion row is hidden when it is off.)
   MenuItem {
     objectName: "blipNoSuggestions"
     text: "No suggestions"
     readonly property bool wanted: menu.spelling && menu.suggestions.length === 0
     visible: wanted
     enabled: false
+    opacity: enabled ? 1 : 0.4
     height: wanted ? implicitHeight : 0
   }
   MenuSeparator {
@@ -139,18 +143,21 @@ Menu {
     objectName: "blipCut"
     text: "Cut"
     enabled: menu.hasSelection && !menu.editor.readOnly
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.copySelection(true)
   }
   MenuItem {
     objectName: "blipCopy"
     text: "Copy"
     enabled: menu.hasSelection
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.copySelection(false)
   }
   MenuItem {
     objectName: "blipPaste"
     text: "Paste"
     enabled: !!menu.editor && !menu.editor.readOnly
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.pasteRequested()
   }
   MenuSeparator {}
@@ -158,6 +165,7 @@ Menu {
     objectName: "blipSelectAll"
     text: "Select All"
     enabled: !!menu.editor && menu.editor.length > 0
+    opacity: enabled ? 1 : 0.4
     onTriggered: menu.editor.selectAll()
   }
 }

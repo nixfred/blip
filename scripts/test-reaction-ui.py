@@ -70,6 +70,8 @@ Rectangle {
         when: windowShown
         function init() {
             menu.close()
+            // (as declared above: a case that stops half way must not leave its rows off for the next)
+            menu.canQuote = true; menu.canCopy = true; menu.canUnsend = false; menu.unsendBusy = false
             picker.visible = true
             picker.showClassics = true
             picker.busy = false
@@ -531,6 +533,37 @@ Rectangle {
             search.forceActiveFocus(); keyClick(Qt.Key_Return)
             compare(glyph.count, 1)
             compare(glyph.signalArguments[0][0], "🚀")
+        }
+        function test_a_row_shown_but_not_offered_is_drawn_dimmed() {
+            // A text message's rows are shown whether or not they can be used. The
+            // menu's palette gives every row the theme's text colour, the disabled
+            // ones too, so a row that is not offered has to say so itself.
+            picker.visible = false
+            menu.canQuote = false
+            menu.canCopy = false
+            menu.canUnsend = true
+            menu.unsendBusy = true
+            menu.popup(root, 20, 120)
+            tryVerify(function() { return menu.opened })
+            var rows = {}
+            for (var i = 0; i < menu.count; i++) {
+                var it = menu.itemAt(i)
+                if (it && it.text !== undefined && it.visible) rows[it.text] = it
+            }
+            var off = ["Quote and reply", "Copy message", "Undo Send"]
+            for (var k = 0; k < off.length; k++) {
+                verify(rows[off[k]] !== undefined, off[k] + " is shown")
+                compare(rows[off[k]].enabled, false)
+                verify(rows[off[k]].opacity <= 0.5, off[k] + " is drawn at " + rows[off[k]].opacity)
+            }
+            menu.canQuote = true
+            menu.canCopy = true
+            menu.unsendBusy = false
+            for (k = 0; k < off.length; k++) {
+                compare(rows[off[k]].enabled, true)
+                compare(rows[off[k]].opacity, 1)
+            }
+            menu.close()
         }
         function test_menu_expansion_remains_in_window() {
             picker.visible = false
