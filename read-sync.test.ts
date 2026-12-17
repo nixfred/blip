@@ -24,6 +24,30 @@ describe("read sync state machine", () => {
     expect(parseReadSnapshot({ version: 1, chats: [] })).toEqual({});
     expect(parseReadIntents({ [chat]: { unread: false, seen: old, attempts: -1, retryAt: 0 } })).toEqual({});
   });
+  test("contradictory rows, invalid dates and ambiguous aliases reject the entire snapshot", () => {
+    const row = snapshot().chats[0]!;
+    const alias = "alias@example.test";
+    const other = { ...row, chat: "+15557654321" };
+    for (const chats of [
+      [row, ...snapshot(0).chats],
+      [{ ...row, oldest: recent }],
+      [{ ...row, latest: "2026-02-30T10:00:00Z" }],
+      [{ ...row, latest: "2026-11-02T25:00:00Z" }],
+      [{ ...row, chat: "bad\u0085id" }],
+      [{ ...row, aliases: ["bad\u202eid"] }],
+      [{ ...row, aliases: [other.chat] }, other],
+      [other, { ...row, aliases: [other.chat] }],
+      [{ ...row, aliases: [alias] }, { ...other, aliases: [alias] }],
+    ]) expect(parseReadSnapshot({ version: 1, chats })).toBeNull();
+    const valid = parseReadSnapshot({ version: 1, chats: [{ ...row, aliases: [alias] }, other] });
+    expect(valid?.[chat]?.aliases).toEqual([alias]);
+    expect(reconcileReadIntents(queueReadIntent({}, alias, true), valid!)).toEqual({});
+  });
+  test("invalid persisted timestamps cannot grant an unbounded read", () => {
+    const intent = { unread: false, seen: "tomorrow", attempts: 1, retryAt: 0 };
+    expect(parseReadIntents({ [chat]: intent, "*": { ...intent, seen: "" } })).toEqual({});
+    expect(parseReadAction({ ...intent, chat, token: "attempt", startedAt: 1 })).toBeNull();
+  });
   test("failed action survives identical polls and uses bounded backoff", () => {
     const pending = queueReadIntent({}, chat, false, old);
     pending[chat] = retryReadIntent(pending[chat]!, 1000);
@@ -55,6 +79,12 @@ describe("read sync state machine", () => {
     const pending = queueReadIntent(queueReadIntent({}, "*", false), chat, true);
     expect(reconcileReadIntents(pending, parseReadSnapshot(snapshot(1))!)).toEqual(pending);
     expect(reconcileReadIntents(pending, parseReadSnapshot(snapshot(0))!)).toEqual({ [chat]: pending[chat]! });
+  });
+  test("a failed mark-all still precedes an unread and a new mark-all supersedes it", () => {
+    const pending = queueReadIntent(queueReadIntent({}, "*", false, recent), chat, true);
+    pending["*"] = retryReadIntent(pending["*"]!, 1000);
+    expect(reconcileReadIntents(pending, parseReadSnapshot(snapshot(1))!)).toEqual(pending);
+    expect(Object.keys(queueReadIntent(pending, "*", false, recent))).toEqual(["*"]);
   });
   test("coalescing preserves read-unread-read order", () => {
     const read = { readChat: chat, seen: old, deep: false, markRead: false, unreadChat: "", act: "" };
@@ -256,6 +286,28 @@ describe("policy and ordering integration", () => {
     expect(f.run().unread).toBe(1);
     expect(f.actions()).toHaveLength(0);
   });
+  test("one manual unread counts once across phone and email aliases", () => {
+    const f = fixture(0);
+    const alias = "alias@example.test";
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\n");
+    f.put("remote.json", { version: 1, chats: [{ ...snapshot(0).chats[0]!, aliases: [alias] }] });
+    expect(f.run("--mark-unread", chat).unreadCounts).toEqual({ [chat]: 1 });
+    expect(f.run().unreadCounts).toEqual({ [chat]: 1 });
+    f.put("remote.json", { version: 1, chats: [{ ...snapshot(2).chats[0]!, aliases: [alias] }] });
+    expect(f.run().unreadCounts).toEqual({ [chat]: 2 });
+    expect(f.actions()).toHaveLength(0);
+  });
+  test("a delayed view cannot move a local read mark backward", () => {
+    const f = fixture();
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\n");
+    f.run();
+    f.put("remote.json", snapshot(1, recent));
+    f.put("control.json", { latest: recent });
+    expect(f.run("--read", chat, "--seen", recent).unread).toBe(0);
+    expect(f.run("--read", chat, "--seen", old).unread).toBe(0);
+    expect(f.state().readMarks[chat]).toBe(recent);
+    expect(f.run("--mark-unread", chat).unread).toBe(1);
+  });
   test("gesture-only policy keeps a local read of an old message across polls", () => {
     const f = fixture();
     writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=all\n");
@@ -428,6 +480,34 @@ describe("failed mark-all recovery", () => {
     expect(f2.actions()).toEqual([]);
     expect(f2.state().pendingReads).toEqual({});
     expect(out2.unreadCounts[other]).toBe(1);
+  });
+
+  test("a row newer by the time mark-all fetches its first snapshot stays unread", () => {
+    const other = "+15557654321";
+    const later = new Date(Date.now() + 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    for (const policy of ["all", "thread"]) {
+      const f = fixture(); f.run();
+      writeFileSync(join(f.home, ".config/blip/bridge.conf"), `push_read=${policy}\n`);
+      f.put("remote.json", { version: 1, chats: [
+        ...snapshot().chats, { chat: other, unread: 1, oldest: later, latest: later },
+      ] });
+      const out = f.run("--mark-read");
+      expect(out.unreadCounts).toEqual({ [other]: 1 });
+      expect(f.actions()).toEqual(policy === "thread" ? [["--chat", chat, "--through", old]] : []);
+    }
+  });
+
+  test("no complete snapshot means an offline mark-all must wait instead of running blindly", () => {
+    const f = fixture(); f.run();
+    f.put("control.json", { offline: true });
+    f.run("--mark-read");
+    f.put("control.json", { snapshot_fail: true });
+    f.run();
+    expect(f.actions()).toEqual([]);
+    expect(f.state().pendingReads["*"].attempts).toBe(0);
+    f.put("control.json", {});
+    f.run();
+    expect(f.actions()).toEqual([["--all"]]);
   });
 
   test("remoteReads never wipes re-keyed group aliases cached in chatAliases", () => {
@@ -691,6 +771,31 @@ describe("the read action runs off the poll path (#125 item 2)", () => {
     expect(f.actions()).toEqual([["--all"]]);
     expect(f.state().pendingReads).toEqual({});
   }, 20000);
+
+  for (const bulk of [false, true]) {
+    test(`an unread queued during a slow ${bulk ? "mark-all" : "read"} survives the stale snapshot`, async () => {
+      const f = fixture(); f.run();
+      f.extraEnv.BLIP_READ_GRACE_MS = "0";
+      f.put("control.json", { hang: true });
+      const first = bulk ? ["--mark-read"] : ["--read", chat, "--seen", old];
+      f.run(...first);
+      let queued;
+      try {
+        f.run("--mark-unread", chat);
+        f.run();
+        queued = f.state().pendingReads[chat];
+      } finally {
+        f.put("control.json", {});
+      }
+      await finished(f.home);
+      expect(queued?.unread).toBe(true);
+      delete f.extraEnv.BLIP_READ_GRACE_MS;
+      expect(f.run().unread).toBe(1);
+      expect(f.actions()).toEqual([bulk ? ["--all"] : ["--chat", chat, "--through", old], ["--unread", chat]]);
+      expect(f.run().unread).toBe(1);
+      expect(f.state().pendingReads).toEqual({});
+    }, 20000);
+  }
 
   test("a worker that died is noticed on the next poll, not after the deadline", async () => {
     const f = fixture(); f.run();

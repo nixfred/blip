@@ -85,17 +85,41 @@ export function classifyReadSync(opts: {
   return { error: "", notice: null };
 }
 
+/** The Mac compares UTC seconds as strings. Reject invalid calendar dates
+ * (including dates Date.parse would normalize) before trusting that order. */
+export function validReadStamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value.slice(0, -1) + ".000Z";
+}
+
+/** Match the bridge's valid_chat_id, also reserving the bulk action key. */
+function validReadId(value: unknown): value is string {
+  return typeof value === "string" && value !== "*" && value.length > 0 && value.length <= 512 &&
+    !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value);
+}
+
+function validReadBound(chat: string, unread: boolean, seen: string): boolean {
+  if (chat === "*") return !unread && validReadStamp(seen);
+  return validReadId(chat) && (seen === "" || validReadStamp(seen));
+}
+
 export function parseReadSnapshot(value: unknown): ReadSnapshot | null {
   const v = value as { version?: number; chats?: unknown[] };
   if (!v || v.version !== 1 || !Array.isArray(v.chats)) return null;
   const out: ReadSnapshot = Object.create(null);
-  const stamp = (s: unknown) => typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s);
+  // Each handle can belong to only one row. Overwriting a previous row or
+  // accepting conflicting aliases could acknowledge the wrong conversation.
+  const ids = new Set<string>();
   for (const raw of v.chats) {
     const r = raw as RemoteRead & { chat: string };
-    if (!r || typeof r.chat !== "string" || !r.chat || r.chat.length > 512 ||
-        /[\x00-\x1f\x7f]/.test(r.chat) || !Number.isSafeInteger(r.unread) || r.unread < 0 ||
-        !stamp(r.latest) || (r.unread > 0 ? !stamp(r.oldest) : r.oldest !== "")) return null;
-    if (r.aliases !== undefined && (!Array.isArray(r.aliases) || r.aliases.some(a => typeof a !== "string" || !a || a.length > 512))) return null;
+    if (!r || !Number.isSafeInteger(r.unread) || r.unread < 0 || !validReadStamp(r.latest) ||
+        (r.unread > 0 ? !validReadStamp(r.oldest) || r.oldest > r.latest : r.oldest !== "") ||
+        (r.aliases !== undefined && !Array.isArray(r.aliases))) return null;
+    for (const id of [r.chat, ...(r.aliases ?? [])]) {
+      if (!validReadId(id) || ids.has(id)) return null;
+      ids.add(id);
+    }
     out[r.chat] = { unread: r.unread, oldest: r.oldest, latest: r.latest, aliases: r.aliases ?? [] };
   }
   return out;
@@ -106,13 +130,13 @@ export function parseReadIntents(value: unknown): ReadIntents {
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
   for (const [chat, raw] of Object.entries(value)) {
     const r = raw as ReadIntent;
-    if (!r || typeof r.unread !== "boolean" || typeof r.seen !== "string" ||
+    if (!r || typeof r.unread !== "boolean" || !validReadBound(chat, r.unread, r.seen) ||
         !Number.isSafeInteger(r.attempts) || r.attempts < 0 ||
         !Number.isFinite(r.retryAt) || r.retryAt < 0) continue;
     if (chat !== "*" && !/^\+?[0-9]{3,15}$/.test(chat) && !/^[^@\s]+@[^@\s]+$/.test(chat)
         && !/^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(chat)) continue;
     if (r.chats !== undefined && (chat !== "*" || !Array.isArray(r.chats) || r.chats.length > 32768 ||
-        r.chats.some(id => typeof id !== "string" || !id || id.length > 512 || /[\x00-\x1f\x7f]/.test(id)))) continue;
+        r.chats.some(id => !validReadId(id)))) continue;
     out[chat] = { unread: r.unread, seen: r.seen, attempts: r.attempts, retryAt: r.retryAt,
       ...(r.chats ? { chats: r.chats } : {}),
       ...(typeof r.error === "string" ? { error: r.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " ") } : {}) };
@@ -123,7 +147,9 @@ export function parseReadIntents(value: unknown): ReadIntents {
 /** Latest user intent wins; identical polls never reset a failed action's backoff. */
 export function queueReadIntent(pending: ReadIntents, chat: string, unread: boolean, seen = ""): ReadIntents {
   const old = pending[chat];
-  if (old && old.unread === unread && (unread || old.seen >= seen)) return pending;
+  // Two clicks can share a UTC second. A fresh mark-all must still supersede
+  // per-chat gestures queued since the previous click, even within that second.
+  if (chat !== "*" && old && old.unread === unread && (unread || old.seen >= seen)) return pending;
   const next = chat === "*" ? {} : { ...pending };
   next[chat] = { unread, seen, attempts: 0, retryAt: 0 };
   return next;
@@ -138,15 +164,26 @@ export function retryReadIntent(intent: ReadIntent, now: number, error = ""): Re
  * is not covered by --seen and must never be marked read by an old retry. */
 export function reconcileReadIntents(pending: ReadIntents, snapshot: ReadSnapshot): ReadIntents {
   const next = { ...pending };
+  const bulk = next["*"];
+  if (bulk) {
+    const scope = bulk.chats ? new Set(bulk.chats) : null;
+    const remains = Object.entries(snapshot).some(([id, r]) =>
+      (!scope || scope.has(id)) && (!bulk.seen || r.latest <= bulk.seen) && r.unread > 0);
+    if (!remains) delete next["*"];
+    // A still-pending --all will erase an already-unread chat. Only the
+    // snapshot AFTER it lands can confirm a later mark-unread gesture.
+    else if (!scope) return next;
+  }
+  let aliases: Map<string, RemoteRead> | undefined;
   for (const [chat, intent] of Object.entries(next)) {
-    if (chat === "*") {
-      const covered = Object.entries(snapshot).filter(([id, r]) =>
-        (!intent.chats || intent.chats.includes(id)) && (!intent.seen || r.latest <= intent.seen)).map(([, r]) => r);
-      if (covered.every(r => r.unread === 0)) delete next[chat];
-      continue;
+    if (chat === "*") continue;
+    if (!snapshot[chat] && !aliases) {
+      aliases = new Map();
+      for (const row of Object.values(snapshot)) {
+        for (const id of row.aliases ?? []) aliases.set(id, row);
+      }
     }
-    if (next["*"]?.attempts === 0) continue; // an unattempted mark-all precedes this gesture
-    const remote = snapshot[chat] ?? Object.values(snapshot).find(r => r.aliases?.includes(chat));
+    const remote = snapshot[chat] ?? aliases?.get(chat);
     if (remote && ((remote.unread > 0) === intent.unread ||
         (!intent.unread && intent.seen && remote.latest > intent.seen))) delete next[chat];
   }
@@ -174,8 +211,7 @@ export function enqueueRefresh<T extends { markRead: boolean; unreadChat: string
 
 export function parseReadAction(value: unknown): ReadAction | null {
   const v = value as ReadAction;
-  if (!v || typeof v !== "object" || typeof v.chat !== "string" || !v.chat || v.chat.length > 512 ||
-      typeof v.unread !== "boolean" || typeof v.seen !== "string" ||
+  if (!v || typeof v !== "object" || typeof v.unread !== "boolean" || !validReadBound(v.chat, v.unread, v.seen) ||
       !Number.isSafeInteger(v.attempts) || v.attempts < 0 ||
       typeof v.token !== "string" || !/^[a-z0-9-]{1,64}$/.test(v.token) || // it names a file
       !Number.isFinite(v.startedAt) || v.startedAt < 0) return null;

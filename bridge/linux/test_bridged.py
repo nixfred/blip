@@ -113,6 +113,8 @@ class FakeProc:
 
     def _die(self, status: int) -> None:
         self.status = status
+        self._peer_in.close()
+        self._peer_out.close()
         self.dead.set()
 
     def poll(self):
@@ -126,11 +128,6 @@ class FakeProc:
     def kill(self) -> None:
         self.signals.append("kill")
         self._die(-9)
-        for f in (self._peer_in, self._peer_out):
-            try:
-                f.close()
-            except OSError:
-                pass
 
     def wait(self, timeout=None):
         if not self.dead.wait(5 if timeout is None else timeout):
@@ -187,6 +184,7 @@ class Deadlines(unittest.TestCase):
     def test_the_next_request_reconnects(self):
         spawn = Spawner("stall", "serve")
         ch = bridged.Channel(popen=spawn)
+        self.addCleanup(ch.kill)
         with self.assertRaises(bridged.ChannelTimeout):
             ch.request(payload(), conf(), time.monotonic() + 0.2)
         reply = ch.request(payload(), conf(), time.monotonic() + 5)
@@ -218,9 +216,38 @@ class Deadlines(unittest.TestCase):
             ch.request(payload(), conf(), time.monotonic() + 5)
         self.assertTrue(spawn.procs[0].dead.is_set())
 
+    def test_only_one_complete_reply_can_be_consumed_per_request(self):
+        for meta, body in (
+            ({"len": 0}, b""),
+            ({"status": True, "len": 0}, b""),
+            ({"status": -1, "len": 0}, b""),
+            ({"status": 256, "len": 0}, b""),
+            ({"status": 0, "len": False}, b""),
+            ({"status": 0, "len": "2"}, b"[]"),
+            ({"status": 0, "len": 2.5}, b"[]"),
+            ({"status": 0, "len": 2}, b"[]extra"),
+        ):
+            with self.subTest(meta=meta):
+                spawn = Spawner("stall")
+                ch = bridged.Channel(popen=spawn)
+                self.addCleanup(ch.kill)
+                ch._spawn(conf(), time.monotonic() + 2)
+                ch.buf.extend(json.dumps(meta).encode() + b"\n" + body)
+                with self.assertRaises(bridged.ChannelError):
+                    ch.request(payload(), conf(), time.monotonic() + 2)
+                self.assertIsNone(ch.proc)
+                self.assertEqual(ch.buf, b"")
+
+    def test_header_limit_applies_when_newline_arrives_in_the_same_read(self):
+        ch = bridged.Channel(popen=Spawner("stall"))
+        ch.buf.extend(b"123456789\n")
+        with self.assertRaises(bridged.ChannelError):
+            ch._read_line(time.monotonic() + 2, limit=8)
+
     def test_an_edited_bridge_conf_respawns_the_channel(self):
         spawn = Spawner("serve", "serve")
         ch = bridged.Channel(popen=spawn)
+        self.addCleanup(ch.kill)
         ch.request(payload(), conf(), time.monotonic() + 5)
         ch.request(payload(), conf(host="other@your-mac"), time.monotonic() + 5)
         self.assertEqual(len(spawn.procs), 2)
@@ -419,8 +446,9 @@ class ItsOwnLifetime(unittest.TestCase):
 class PoolLimits(unittest.TestCase):
     def pool(self, *modes, max_queued=0):
         spawn = Spawner(*modes)
-        return bridged.Pool(size=2, max_queued=max_queued,
-                            channel=lambda: bridged.Channel(popen=spawn)), spawn
+        pool = bridged.Pool(size=2, max_queued=max_queued, channel=lambda: bridged.Channel(popen=spawn))
+        self.addCleanup(pool.shutdown)
+        return pool, spawn
 
     def stuck_pair(self, pool, hold: float):
         threads = [threading.Thread(target=bridged.answer,
@@ -511,6 +539,7 @@ class FilterParity(unittest.TestCase):
                 fh.write("host=you@your-mac\n")
             spawn = Spawner("serve")
             pool = bridged.Pool(size=1, channel=lambda: bridged.Channel(popen=spawn))
+            self.addCleanup(pool.shutdown)
             src = lambda: bridged.read_conf(env)
             bridged.answer(b'{"argv":["--json","chats","300"]}', pool, src)
             with open(path, "a") as fh:
@@ -743,6 +772,7 @@ class SocketTrust(unittest.TestCase):
         b.sendall(b'{"argv":["--json","recent","5"]}\n')
         spawn = Spawner("serve")
         pool = bridged.Pool(size=1, channel=lambda: bridged.Channel(popen=spawn))
+        self.addCleanup(pool.shutdown)
         saved = bridged.read_conf
         bridged.read_conf = lambda env=None: conf()
         try:

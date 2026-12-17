@@ -380,12 +380,12 @@ class Channel:
     def _read_line(self, deadline: float, limit: int = 1 << 16) -> bytes:
         while True:
             i = self.buf.find(b"\n")
+            if i > limit or (i < 0 and len(self.buf) > limit):
+                raise ChannelError("serve channel header too long")
             if i >= 0:
                 line = bytes(self.buf[:i + 1])
                 del self.buf[:i + 1]
                 return line
-            if len(self.buf) > limit:
-                raise ChannelError("no line break from serve channel")
             self._fill(deadline)
 
     def _read_exact(self, n: int, deadline: float) -> bytes:
@@ -467,10 +467,18 @@ class Channel:
             self._write_all(payload, deadline)
             header = self._read_line(deadline)
             meta = json.loads(header)
-            want = int(meta["len"])
-            if not 0 <= want <= MAX_BODY:
+            if (not isinstance(meta, dict) or type(meta.get("status")) is not int
+                    or not 0 <= meta["status"] <= 255):
+                raise ChannelError("invalid reply status")
+            want = meta.get("len")
+            if type(want) is not int or not 0 <= want <= MAX_BODY:
                 raise ChannelError("implausible reply length")
-            return header + self._read_exact(want, deadline)
+            body = self._read_exact(want, deadline)
+            # One request owns this channel exclusively. There cannot be a
+            # legitimate next reply buffered before the next request.
+            if self.buf:
+                raise ChannelError("unexpected bytes after reply")
+            return header + body
         except ChannelError:
             self.kill()
             raise

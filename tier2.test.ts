@@ -1313,6 +1313,20 @@ describe("the accelerator socket is trusted only when it is provably ours", () =
     expect(parseBridgeFrame(Buffer.from("not json\n"))).toBeNull();
     expect(parseBridgeFrame(frame({ status: "0", len: 2 }, "[]"))).toBeNull();
   });
+
+  test("a single bridge reply has a byte-exact body, bounded integer status and valid UTF-8", () => {
+    const frame = (head: object, body = Buffer.from("[]")) =>
+      Buffer.concat([Buffer.from(JSON.stringify(head) + "\n"), body]);
+    for (const status of [-1, 0.5, 256, false]) {
+      expect(parseBridgeFrame(frame({ status, len: 2 }))).toBeNull();
+    }
+    for (const len of [0, 1, 1.5, "2"]) {
+      expect(parseBridgeFrame(frame({ status: 0, len }))).toBeNull();
+    }
+    expect(parseBridgeFrame(frame({ status: 0, len: 2 }, Buffer.from([0xc3, 0x28])))).toBeNull();
+    expect(parseBridgeFrame(frame({ status: 0, len: 2 }, Buffer.from("é")))?.stdout).toBe("é");
+    expect(parseBridgeFrame(frame({ status: 0, len: 2, extra: "x".repeat(65536) }))).toBeNull();
+  });
 });
 
 describe("bridgeRun keeps source routing", () => {

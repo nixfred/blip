@@ -26,7 +26,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { mergeStickers, type StickerOverlay } from "./stickers";
-import { parseReadSnapshot, parseReadIntents, queueReadIntent, retryReadIntent, reconcileReadIntents,
+import { parseReadSnapshot, parseReadIntents, validReadStamp, queueReadIntent, retryReadIntent, reconcileReadIntents,
   classifyReadSync, parseReadAction, settleReadAction, type ReadAction,
   type ReadSnapshot, type ReadIntents, type ReadSyncNotice } from "./read-sync";
 import { BLOCKLIST_PATH, buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
@@ -1619,16 +1619,18 @@ export function trustedBridgeSocket(
  */
 export function parseBridgeFrame(buf: Buffer): { status: number; stdout: string; stderr: string } | null {
   const nl = buf.indexOf(0x0a);
-  if (nl < 0) return null;
+  if (nl < 0 || nl > 65536) return null;
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let meta: { status?: unknown; len?: unknown; fallback?: unknown };
-  try { meta = JSON.parse(buf.subarray(0, nl).toString("utf8")); } catch { return null; }
+  try { meta = JSON.parse(utf8.decode(buf.subarray(0, nl))); } catch { return null; }
   if (!meta || typeof meta !== "object" || meta.fallback === true) return null;
-  if (typeof meta.len !== "number" || typeof meta.status !== "number") return null;
+  if (typeof meta.status !== "number" || !Number.isInteger(meta.status) || meta.status < 0 || meta.status > 255) return null;
   const body = buf.subarray(nl + 1);
-  // A short frame means the channel desynchronised: take the slow path
-  // rather than hand a caller half a JSON document.
-  if (meta.len < 0 || body.length < meta.len) return null;
-  const out = body.subarray(0, meta.len).toString("utf8");
+  // Exactly one response per socket. A short or overlong frame means the
+  // channel desynchronised. A malformed UTF-8 sequence is not a message.
+  if (body.length !== meta.len || body.length > (256 << 20)) return null;
+  let out: string;
+  try { out = utf8.decode(body); } catch { return null; }
   return meta.status === 0
     ? { status: 0, stdout: out, stderr: "" }
     : { status: meta.status, stdout: "", stderr: out };
@@ -2687,8 +2689,9 @@ export function expandFailedMarkAll(pending: ReadIntents, snapshot: ReadSnapshot
   const next = { ...pending };
   delete next["*"];
   const unaddressable: string[] = [];
+  const scope = all.chats ? new Set(all.chats) : null;
   for (const [chat, row] of Object.entries(snapshot)) {
-    if ((all.chats && !all.chats.includes(chat)) || !row.unread || row.latest > all.seen ||
+    if ((scope && !scope.has(chat)) || !row.unread || row.latest > all.seen ||
         [chat, ...(row.aliases ?? [])].some(id => next[id])) continue;
     if (!canPushChat(chat)) {
       // Business/service identifiers cannot be opened by --chat. Keep the
@@ -2703,10 +2706,12 @@ export function expandFailedMarkAll(pending: ReadIntents, snapshot: ReadSnapshot
 }
 
 export function collect(deep: boolean, markRead = false, readChat = "", seenTs = "", unreadChat = "", explicitRead = false): BlipOutput {
+  if (seenTs && !validReadStamp(seenTs)) throw new Error("invalid read timestamp");
   // When this POLL ran — the output's own metadata, not a message stamp.
   // Distinct from nowTs() below, which is the clock message stamps are
   // measured against and therefore has to be in the wire format.
   const producedAt = new Date().toISOString();
+  const markThrough = markRead ? nowTs() : "";
   const state = loadState();
   const readPush = pushReadPolicy();
   let pendingReads = readPush === "off" ? {} : { ...state.pendingReads };
@@ -2715,7 +2720,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   if (readPush !== "off") {
     // Stamp the click. Attempt --all once; failed/interrupted attempts become
     // timestamp-bounded per-chat retries, so newer arrivals stay unread.
-    if (markRead) pendingReads = queueReadIntent(pendingReads, "*", false, nowTs());
+    if (markRead) pendingReads = queueReadIntent(pendingReads, "*", false, markThrough);
     if (unreadChat && pushUnreadArgs(unreadChat)) pendingReads = queueReadIntent(pendingReads, unreadChat, true);
     if ((explicitRead || (readPush === "thread" && (state.unreadCounts[readChat] ?? 0) > 0)) && readChat && readChat !== unreadChat && canPushChat(readChat)) pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
   }
@@ -2752,15 +2757,17 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
   // which the watcher brings within a second (a read on the Mac writes chat.db)
   const macUnread = macUnreadCount(remoteReads, hidesSenders());
-  if (remoteReads) {
+  // A snapshot taken while a worker is running can reflect the state BEFORE
+  // that action. It cannot acknowledge a later, opposite gesture. Keep polling
+  // the inbox, but wait for a post-action snapshot to reconcile the queue.
+  if (remoteReads && !outstanding) {
     // Per-chat expansion opens each conversation on the Mac (--chat brings
     // Messages forward). Only push_read=thread promises that; under `all` a
     // failed mark-all stays one bounded --all (and drops if newer mail arrived
     // so an unbounded --all never wipes post-click unreads).
-    // A mark-all still running has attempts > 0 but has not failed.
     const bulk = pendingReads["*"];
-    if (bulk && outstanding?.chat !== "*") {
-      const newer = !markRead && hasNewerUnread(remoteReads, bulk.seen);
+    if (bulk) {
+      const newer = hasNewerUnread(remoteReads, bulk.seen);
       if (readPush === "thread" && (bulk.attempts > 0 || newer)) {
         pendingReads = expandFailedMarkAll(pendingReads, remoteReads, newer);
       } else if (readPush === "all" && newer) {
@@ -2852,7 +2859,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
 
   // Badge counts against readMark (what the user has seen); toasts fire against
   // watermark (what the collector has seen). See BlipState.
-  const readMark = markRead ? (highest <= now ? highest : now) : state.readMark;
+  const readMark = markRead ? (highest <= markThrough ? highest : markThrough) : state.readMark;
   // Opening one conversation clears only that thread's dot — marked with
   // THAT chat's newest ts, never the global max.
   // Under thread sync, confirmed Mac state replaces historical local marks for
@@ -2877,7 +2884,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   if (markRead) {
     for (const [c, ts] of Object.entries(chatMax)) {
-      readMarks[c] = ts > now ? ts : now;
+      // A row arriving during this fetch must survive the next poll too.
+      if (remoteReads && ts > markThrough) continue;
+      readMarks[c] = ts > markThrough ? ts : markThrough;
     }
     for (const c of Object.keys(unreadSince)) delete unreadSince[c];
   }
@@ -2898,10 +2907,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     const mark = seenTs !== "" ? seenTs : (own > now ? own : now);
     for (const a of cluster) {
       delete unreadSince[a];
-      readMarks[a] = mark;
+      if (mark > (readMarks[a] ?? "")) readMarks[a] = mark;
     }
   }
-  const readSeen = canonReadChat && canonReadChat !== canonUnreadChat ? readMarks[canonReadChat]! : "";
   // Group metadata is ~1000 rows; refresh it only on a deep (panel) fetch and
   // keep the last good copy if the lookup fails.
   const groups = (deep ? fetchGroups() : null) ?? state.groups;
@@ -2956,10 +2964,6 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   // Per-chat counts were already calculated through --seen above. Do not
   // zero them wholesale: that would hide arrivals newer than the rendered view.
-  if (canonUnreadChat && (exactCounts[canonUnreadChat] ?? 0) === 0) {
-    exactCounts[canonUnreadChat] = 1;
-    if (!exactOldest[canonUnreadChat]) exactOldest[canonUnreadChat] = unreadSince[canonUnreadChat] || now;
-  }
   // Prune per-thread marks the global mark (or confirmed Mac read) has overtaken:
   // they no longer affect any count and would otherwise accumulate forever.
   for (const [chat, ts] of Object.entries(readMarks)) {
@@ -2985,28 +2989,6 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   for (const pChat of Object.keys(pins)) {
     if (isBlockedChatId(pChat, blocked, chatAliases)) delete pins[pChat];
   }
-  if (canonReadChat && canonReadChat !== canonUnreadChat) {
-    for (const a of aliasesOf(chatAliases, canonReadChat)) {
-      if (remoteReads || readSeen > readMark) readMarks[a] = readSeen;   // same prune rule as the canonical
-      delete unreadSince[a];
-      const remaining = unreadCounts(msgs, state.readMark, readMarks, selfChats, unreadSince);
-      const oldestRemaining = unreadOldest(msgs, state.readMark, readMarks, selfChats, unreadSince);
-      if (remaining[a]) {
-        exactCounts[a] = remaining[a]!;
-        exactOldest[a] = oldestRemaining[a]!;
-      } else {
-        delete exactCounts[a];
-        delete exactOldest[a];
-      }
-    }
-  }
-  if (canonUnreadChat) {
-    for (const a of [canonUnreadChat, ...aliasesOf(chatAliases, canonUnreadChat)]) {
-      unreadSince[a] = unreadSince[canonUnreadChat]!;
-      delete readMarks[a];
-      if ((exactCounts[a] ?? 0) === 0) exactCounts[a] = 1;
-    }
-  }
   // Purge blocked chats from pendingReads and unreadSince so blocked threads
   // never retry on the Mac forever.
   for (const key of Object.keys(pendingReads)) {
@@ -3028,6 +3010,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   if (remoteReads) {
     exactCounts = {};
     exactOldest = {};
+    const bulk = pendingReads["*"];
+    const bulkScope = bulk?.chats ? new Set(bulk.chats) : null;
     for (const [chat, row] of Object.entries(remoteReads)) {
       if (selfChats.includes(chat) || muted.includes(chat) || mute.includes(chat)
           || isBlockedChatId(chat, blocked, chatAliases)) continue;
@@ -3044,12 +3028,11 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       if (reading && readPush === "thread" && row.unread > 0 && seenTs && row.latest <= seenTs && canPushChat(canonReadChat)) {
         pendingReads = queueReadIntent(pendingReads, canonReadChat, false, seenTs);
       }
-      const bulk = pendingReads["*"];
       const intent = pendingReads[canonical] ?? pendingReads[chat] ??
-        (bulk && (!bulk.chats || bulk.chats.includes(chat)) ? bulk : undefined);
+        (bulk && (!bulkScope || bulkScope.has(chat)) ? bulk : undefined);
       const localMark = readMarks[chat] || readMarks[canonical] || "";
       const forcedUnread = Boolean(unreadSince[chat] || unreadSince[canonical] || intent?.unread);
-      if (markRead || (reading && seenTs && row.latest <= seenTs) ||
+      if ((markRead && row.latest <= markThrough) || (reading && seenTs && row.latest <= seenTs) ||
           // Outside per-thread sync, the global mark is what mark-all and the
           // first-run adoption write. It covers chats the recent window never
           // fetched, including when the Mac push failed or push_read is off.
@@ -3070,19 +3053,23 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       pendingReads = queueReadIntent(pendingReads, canonReadChat, false, seenTs);
     }
   }
-  if (readPush === "off" || (readPush === "all" && !remoteReads)) {
-    for (const [chat, since] of Object.entries(unreadSince)) {
-      if (isBlockedChatId(chat, blocked, chatAliases)) continue;
-      exactCounts[chat] = Math.max(1, exactCounts[chat] ?? 0);
-      exactOldest[chat] ||= since;
-    }
-  }
-  for (const [chat, intent] of Object.entries(pendingReads)) {
-    if (isBlockedChatId(chat, blocked, chatAliases)) continue;
-    if (intent.unread) { exactCounts[chat] = Math.max(1, exactCounts[chat] ?? 0); exactOldest[chat] ||= unreadSince[chat] || now; }
-  }
   exactCounts = foldChatRecord(exactCounts, chatAliases, (a, b) => a + b);
   exactOldest = foldChatRecord(exactOldest, chatAliases, (a, b) => (a < b ? a : b));
+  // A manual unread is a floor on the conversation total, not an extra
+  // inbound message per phone number or email address in that conversation.
+  const ensureUnread = (chat: string, since: string) => {
+    const canonical = chatAliases[chat] ?? chat;
+    if (mutedSet.has(canonical) || mute.includes(canonical) || selfChats.includes(canonical)) return;
+    exactCounts[canonical] = Math.max(1, exactCounts[canonical] ?? 0);
+    exactOldest[canonical] ||= since || now;
+  };
+  if (!remoteReads && canonUnreadChat) ensureUnread(canonUnreadChat, unreadSince[canonUnreadChat]!);
+  if (readPush === "off" || (readPush === "all" && !remoteReads)) {
+    for (const [chat, since] of Object.entries(unreadSince)) ensureUnread(chat, since);
+  }
+  for (const [chat, intent] of Object.entries(pendingReads)) {
+    if (intent.unread) ensureUnread(chat, unreadSince[chat] || now);
+  }
   for (const chat of Object.keys(exactCounts)) {
     if (isBlockedChatId(chat, blocked, chatAliases)) {
       delete exactCounts[chat];
@@ -3121,7 +3108,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     watermark: highestNow,
     // First ever run: adopt the current high-water rather than reporting the
     // whole preview window as unread the moment the plugin is installed.
-    readMark: state.readMark === "" ? highestNow : readMark,
+    readMark: !markRead && state.readMark === "" ? highestNow : readMark,
     unreadCounts: exactCounts,
     unreadOldest: exactOldest,
     unreadInitialized: true,
@@ -3144,7 +3131,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // state.json: it persists the attempt BEFORE the action starts and folds the
   // result in when it is done, here or on a later poll. One action at a time.
   if (persisted && readPush !== "off") {
-    if (!settle(nextState)) {
+    if (!settle(nextState) && !outstanding) {
       // An attempted bulk action needs a complete snapshot before it can be
       // expanded (push_read=thread) or retried safely (push_read=all, only
       // when no unread newer than all.seen has arrived). Never repeat an
@@ -3152,12 +3139,12 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       const all = pendingReads["*"];
       const canRunBulk = Boolean(
         all && !all.chats && (
-          all.attempts === 0 ||
+          (all.attempts === 0 && (markRead || remoteReads)) ||
           (readPush === "all" && remoteReads && !hasNewerUnread(remoteReads, all.seen))
         ),
       );
       const candidates = canRunBulk ? [["*", all!] as const]
-        : Object.entries(pendingReads).filter(([chat]) => chat !== "*");
+        : all && !all.chats ? [] : Object.entries(pendingReads).filter(([chat]) => chat !== "*");
       const due = candidates.filter(([, r]) => r.retryAt <= Date.now())
         .sort((a, b) => a[1].retryAt - b[1].retryAt)[0];
       if (due) {
