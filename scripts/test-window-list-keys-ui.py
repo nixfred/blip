@@ -39,7 +39,7 @@ import tempfile
 FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "sendTargetFor", "isGroupId", "markUnread",
-             "toggleRead", "markContextRead", "isDmChat",
+             "toggleRead", "markContextRead", "isDmChat", "macAddressable",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
              "startSearch", "exitSearch", "startNew", "exitNew")
 PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId")
@@ -338,6 +338,34 @@ Item {
       compare(root.peeking, false)
       verify(navCatcher.activeFocus)
       compare(composeField.text, "")
+    }
+    function test_u_on_a_group_marks_the_group_unread_and_read_under_its_own_id_data() {
+      return [{tag: "32 hex", group: "0123456789abcdef0123456789abcdef"}, {tag: "chat digits", group: "chat900000000000000001"}]
+    }
+    function test_u_on_a_group_marks_the_group_unread_and_read_under_its_own_id(data) {
+      // Off for a group until 2026-12-16. The Mac selects a group by the id it has: `b`, its last
+      // speaker, is named in nothing.
+      root.threads = [rows()[0], {chat: data.group, handle: b, name: "B & C", last_ts: "2026-12-08T12:05:00Z"}, rows()[2]]
+      peekAt(1)
+      keyClick("u")
+      compare(root.unreads, [data.group])
+      compare(root.threads[1].unread, 1)
+      keyClick("u")
+      compare(root.reads, [data.group])
+      compare(root.acts, ["read"])           // the Mac is told, as for a direct message
+      compare(root.threads[1].unread, 0)
+    }
+    function test_u_on_a_sender_that_is_a_name_marks_nothing_unread() {
+      // no link selects it on the Mac, so the menu shows the row off and the key does nothing
+      root.threads = [rows()[0], {chat: "TRAILBANK", handle: "TRAILBANK", name: "Trail Bank", last_ts: "2026-12-08T12:05:00Z"}, rows()[2]]
+      peekAt(1)
+      keyClick("u")
+      compare(root.unreads.length, 0)
+      compare(root.reads.length, 0)
+      root.setUnread("TRAILBANK", 1)
+      keyClick("u")                          // read here, with nothing for the Mac to do
+      compare(root.reads, ["TRAILBANK"])
+      compare(root.acts, [""])
     }
     function test_u_again_marks_it_unread_and_it_is_a_peek_again() {
       root.setUnread(b, 2)

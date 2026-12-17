@@ -315,10 +315,11 @@ what it is handed. Keep it that way.
   a palette is the disabled rows' colour too (measured: a disabled row's text read the same `#d8dee9` as
   a live one), so the style's own grey is gone; the icons are SVGs with their own fill, which no palette
   reaches at all. Qt never puts the highlight on a disabled row and a click on one does nothing. So on a
-  group, where Pin, Mark as Unread and Hide Alerts are off (they address one person), the highlight sat
+  group, where Pin, Mark as Unread and Hide Alerts were off at the time, the highlight sat
   on Review contact while the pointer was over three rows that looked live: "this menu seems to freeze
-  the mouse" (Jon, 2026-12-16; the rows had been drawn that way since 2026-09-26). Opacity dims text
-  and icon together, under any style. A row that is `enabled: visible` needs nothing: it is hidden when
+  the mouse" (Jon, 2026-12-16; the rows had been drawn that way since 2026-09-26). A group has those
+  three rows now; a sender that is a name, which the Mac has no link to select, is what still shows
+  them off. Opacity dims text and icon together, under any style. A row that is `enabled: visible` needs nothing: it is hidden when
   it is off. `ui.test.ts` holds every other `enabled:` line in the conversation menu and the message
   menu to it, `scripts/test-conversation-menu-ui.py` opens the shipping conversation menu and compares
   what is drawn, and `scripts/test-reaction-ui.py` has the message menu's rows.
@@ -453,7 +454,9 @@ what it is handed. Keep it that way.
   Under `push_read=thread`, confirmed Mac state replaces historical local
   read marks for DMs and for groups (Messages' groupid link). A pending intent
   alone overrides it; a later Mac read clears a previously marked-unread Blip
-  dot. Pin, mute, and mark-unread stay on direct messages.
+  dot. Pin, mute, and mark-unread reach every conversation the Mac can select
+  by its own id, a group included (`canPushChat`; "Pin, Hide Alerts and Mark as
+  Unread on a GROUP" below).
   Compare remote unread against the rendered `--seen` BEFORE updating local
   marks. A stale read must not clear a newer inbound; recheck with `--through`
   on the Mac. Newer explicit gestures replace old same-chat pending intents.
@@ -689,6 +692,16 @@ what it is handed. Keep it that way.
   seconds late. 27 has no Show Alerts: one Hide Alerts item TOGGLES, so
   `--mute`/`--unmute` read the state first and click nothing when it is
   unknown — a toggle clicked in the wrong state does the opposite.
+  **A GROUP is in that list under its `group_id`, never its chat identifier**
+  (27.2.1, 2026-12-16; `original_group_id` held the same value on both groups
+  measured, a UUID for the iMessage group and a longer id for the RCS one).
+  One Hide Alerts added three entries, that id and two that no chat row holds,
+  and the next click removed exactly those three. `dnd_chat_ids` turns the
+  list's keys into chat identifiers, and both readers go through it:
+  `muted_conversations` for the chat list and `chat_muted` for `imsg-read`.
+  Matched by chat identifier alone, a group's mute had worked and read as
+  failed, `--unmute` then saw "not muted" and clicked nothing, and the group
+  stayed muted with Blip showing it unmuted.
 - **On macOS 27, Pin and Unpin are sidebar actions, not menu items.** The
   Conversation menu has neither; the selected conversation's entry in the
   sidebar (the `Conversations` group) carries `Pin <short name>` on a row and
@@ -711,6 +724,26 @@ what it is handed. Keep it that way.
   action still returns success. After a pin that did not land, `pin_refusal()`
   reads that sheet and reports its words; it presses OK only on a ONE-button
   sheet about pinning, and any other alert is read out and left open.
+- **Nothing is clicked on the Mac until Messages says the conversation asked for is the one selected.**
+  Every item `imsg-read` clicks acts on the SELECTED conversation (Mark as Read, Mark as Unread, Pin,
+  Hide Alerts, Block Person), and `open` exits 0 whether or not Messages acted on the link. For a group
+  Messages has not loaded since it started, the FIRST `imessage:open?groupid=` selects nothing (27.2.1,
+  2026-12-16: not in 12 s, and not later either) and the second selects it in 0.3 s. `select_chat` went
+  on after the first, so Pin pinned the conversation that had been open before, a different group, and
+  the tool said only that the one named was not pinned. The referee is Messages' own record:
+  `CKLastSelectedItemIdentifier` in `com.apple.MobileSMS`, `list-<chat guid>` for a row and
+  `pinned-<chat guid>` for a pinned tile, where a guid ends in `;<chat identifier>`. `defaults read`
+  asks cfprefsd, which had the new value 0.1 to 0.3 s after a link took effect. `select_chat` opens the
+  link up to `SELECT_OPENS` times, two seconds apart, until that record names the conversation or
+  another identifier of the same cluster (`selection_ids`: Messages may name a merged 1:1 by its other
+  handle), looks once more after the window is rebuilt, and otherwise returns `NOT_SELECTED` with
+  nothing clicked and no window touched. A record that cannot be read is UNKNOWN, and the tool goes on
+  as it did before the record was read: a Messages that does not write the key must not lose its read
+  pushes, so do not turn unknown into a refusal without measuring that macOS first. The sidebar helper
+  still acts on the one row Messages reports `AXSelected`; a stale one is exactly what it pressed.
+  A live test of a Mac action therefore uses a conversation that has NOT been opened since Messages
+  started, and reads the whole pin and mute lists back, not only the conversation asked for: the
+  first group tests all passed on two groups that happened to be loaded.
 - **`chat:null` exists.** Use `chatKey()`; never `String(m.chat)`. A row with
   neither chat nor handle is a leftover of a deleted conversation (iCloud keeps
   the row, the chat and the join are gone); `fetchMessages` drops it
@@ -1055,8 +1088,6 @@ to whatever has focus otherwise.
   (SIP on, the same grant `imsg-read` already holds) is reported there.
   Nothing from that issue is in-tree; do not treat the menu-item note
   above as a claim that outbound tapbacks ship.
-- Pin, mute, and mark-unread on a GROUP. Those menu items address a
-  handle. A group read already uses Messages' `imessage:open?groupid=` link.
 - Edit, and outbound typing indicators. Undo Send is separate and opt-in
   (`unsend=on`): `imsg-unsend` presses Messages' bubble action (`Undo Send`,
   measured on macOS 27.0.1) and checks `chat.db`. Incoming typing indicators
@@ -1116,6 +1147,30 @@ to whatever has focus otherwise.
   - The menu item is disabled when nothing is unread, and the per-conversation
     item is NAMED for what it will do ("Mark as Read" only appears while the
     chat is unread) — treat an absent item as success, not an error.
+
+- **Pin, Hide Alerts and Mark as Unread on a GROUP** (2026-12-16, macOS 27.2.1).
+  The old note said these were impossible because "those menu items address a
+  handle". They address the SELECTED conversation, and
+  `imessage:open?groupid=<id>` selects a group: the link a group read already
+  used. Measured on an iMessage group (32 hex) and an RCS group
+  (`chat<digits>`), each read back from Messages' own records and then put
+  back: Pin and Unpin through the sidebar action (a row far down the list is
+  paged to, as for a DM), Hide Alerts both ways, Mark as Unread and Mark as
+  Read. With eight pinned, the ninth pin landed and the tenth was refused with
+  Messages' own alert, which `pin_refusal()` quoted and dismissed.
+  Nothing refuses a group any more, in any of the three places that did: the
+  view (`macAddressable`), the collector (`canPushChat`, the one rule for what
+  the Mac can select; `ui.test.ts` holds the view's pattern to it) and
+  `imsg-read`. Four things to keep. The id in every command is the group's own,
+  never the last speaker's handle (the first invariant); `read-sync.test.ts`
+  and the menu harness check that the speaker reaches nothing. A conversation
+  that is neither a person nor a group (a sender that is a name) has no link
+  that selects it and keeps the three rows off, dimmed. Block is a person's:
+  `conversationAct` and `imsg-read --block` refuse a group. And a group's mute
+  is listed under its `group_id` (the mute invariant above), so a change to how
+  the list is read is tested on a group as well as a DM.
+  Not measured: macOS 26, where Pin and Unpin are Conversation-menu items and
+  the mute is `ignoreAlertsFlag`. The code path is the DM's.
 
 ## Things that ARE possible (verified 2026-08-31)
 

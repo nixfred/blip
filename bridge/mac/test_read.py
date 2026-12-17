@@ -132,6 +132,76 @@ class ReadTests(unittest.TestCase):
             self.assertIn("no accessible window", read.select_chat("chat12345"))
         self.assertEqual(osa.call_count, 1)
 
+    # ---- the selection is confirmed before anything is clicked
+    def opens(self, run):
+        return [c for c in run.call_args_list if c[0][0][:1] == ["open"]]
+
+    def test_messages_record_of_the_selection_is_read_by_identifier(self):
+        cases = ((b"list-any;+;chat12345\n", "chat12345"),          # a row
+                 (b"pinned-any;-;+15550100001\n", "+15550100001"),  # a pinned tile
+                 (b"list-iMessage;-;pat@example.com\n", "pat@example.com"),
+                 (b"\n", None))
+        for stdout, want in cases:
+            with self.subTest(stdout=stdout), \
+                 patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0, stdout=stdout)) as run:
+                self.assertEqual(read.selected_identifier(), want)
+                self.assertEqual(run.call_args[0][0][:2], ["defaults", "read"])
+        # a Messages that never wrote the key, or a `defaults` that cannot run: unknown
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 1, stdout=b"")):
+            self.assertIsNone(read.selected_identifier())
+        with patch.object(read.subprocess, "run", side_effect=OSError("no defaults")):
+            self.assertIsNone(read.selected_identifier())
+
+    def test_a_link_messages_ignored_is_opened_again_until_it_is_the_selection(self):
+        """27.2.1, 2026-12-16: the first open of a group Messages had not loaded
+        selected nothing, the second selected it. Pin had gone ahead after the
+        first and pinned the conversation that was open before."""
+        looks = iter(["chat999"] * read.SELECT_LOOKS + ["chat12345", "chat12345"])
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), "")
+        self.assertEqual(len(self.opens(run)), 2)
+
+    def test_a_conversation_messages_never_opens_is_refused_before_any_window_is_touched(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value="chat999"), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa") as osa:
+            why = read.select_chat("chat12345")
+        self.assertEqual(why, read.NOT_SELECTED)
+        self.assertIn("nothing was clicked", why)
+        self.assertEqual(len(self.opens(run)), read.SELECT_OPENS)
+        osa.assert_not_called()
+
+    def test_a_selection_that_cannot_be_read_goes_on_as_before(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value=None), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), "")
+        self.assertEqual(len(self.opens(run)), 1)
+
+    def test_the_other_handle_of_a_merged_conversation_is_the_selection_too(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", return_value="Pat@Example.com"), \
+             patch.object(read, "selection_ids", return_value={"+15550100001", "pat@example.com"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("+15550100001"), "")
+        self.assertEqual(len(self.opens(run)), 1)
+
+    def test_a_selection_that_moved_away_before_the_click_is_refused(self):
+        looks = iter(["chat12345", "chat999"])     # selected, then somebody clicked elsewhere
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
+             patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
+             patch.object(read, "selection_ids", return_value={"chat12345"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("chat12345"), read.NOT_SELECTED)
+
+    def test_the_identifiers_of_a_conversation_survive_an_unreadable_database(self):
+        with patch.object(read, "open_db", side_effect=sqlite3.OperationalError("no chat.db")):
+            self.assertEqual(read.selection_ids("Chat12345"), {"chat12345"})
+
     def test_windowless_messages_names_a_locked_screen(self):
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
              patch.object(read, "osa", return_value=(0, "0")), \
@@ -498,13 +568,17 @@ class ConversationActions(unittest.TestCase):
             self.assertIsNone(read.settle_flag(lambda: None, False, tries=3))
             self.assertIs(read.settle_flag(lambda: True, False, tries=3), True)
 
-    def test_groups_are_refused_before_anything_opens(self):
-        for group in ("chat12345", "a" * 32):
-            with self.subTest(group=group):
-                code, _, err, calls = self.run_action("--pin", handle=group)
-                self.assertEqual(code, 64)
-                self.assertIn("group", err)
-                self.assertFalse([c for c in calls if c.startswith(("select:", "click:", "frontmost"))])
+    def test_a_group_takes_every_action_under_its_own_id(self):
+        """Refused until 2026-12-16. The items act on the SELECTED conversation,
+        and a group is selected by its own id (chat_url), never by a member."""
+        for flag in self.FLAGS:
+            for group in ("chat12345", "a" * 32):
+                with self.subTest(flag=flag, group=group):
+                    code, out, err, calls = self.run_action(flag, handle=group)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual(out.strip(), self.FLAGS[flag][3])
+                    self.assertIn(f"select:{group}", calls)
+                    self.assertFalse([c for c in calls if c.startswith("select:") and c != f"select:{group}"])
 
     def test_pin_or_mute_puts_back_an_unread_that_opening_it_read(self):
         """Selecting shows the DM and Messages reads what it shows. A pin is
@@ -1089,6 +1163,58 @@ class ActionProbes(unittest.TestCase):
         self.assertIs(read.chat_muted("+15550100002"), False)
         self.dnd = mod.dnd_ids(self.macos27_list({}))             # Show Alerts removed it
         self.assertIs(read.chat_muted("+15550100001"), False)
+
+    GROUP = "chat900000000000000001"
+    GROUP_ID = "1B4E28BA-2FA1-11D2-883F-0016D3CCA427"
+
+    def add_group(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO chat (ROWID, chat_identifier, guid, display_name, style, group_id, original_group_id) "
+                    "VALUES (4, ?, 'any;+;' || ?, 'Trail Crew', 43, ?, ?)",
+                    (self.GROUP, self.GROUP, self.GROUP_ID, self.GROUP_ID))
+        con.commit()
+        con.close()
+        read.imsg_module()._COLS = None
+
+    def test_a_groups_mute_is_listed_under_its_group_id(self):
+        """macOS 27.2.1, 2026-12-16: one Hide Alerts on a group added the row's
+        group_id to the list, beside two ids no chat row holds, and never the
+        chat_identifier. Read by chat_identifier alone, the mute had worked and
+        the verifier said it had not."""
+        self.add_group()
+        mod = read.imsg_module()
+        self.dnd = mod.dnd_ids(self.macos27_list({}))
+        self.assertIs(read.chat_muted(self.GROUP), False)
+        listed = {self.GROUP_ID: self.DISTANT_FUTURE, "0" * 40: self.DISTANT_FUTURE,
+                  "9F1C2D3E-0000-4000-8000-000000000000": self.DISTANT_FUTURE}
+        self.dnd = mod.dnd_ids(self.macos27_list(listed))
+        self.assertIs(read.chat_muted(self.GROUP), True)
+        self.assertIs(read.chat_muted("+15550100002"), False)     # those ids mute nobody else
+        self.dnd = mod.dnd_ids(self.macos27_list({self.GROUP_ID: 1.0}))   # an expiry in the past
+        self.assertIs(read.chat_muted(self.GROUP), False)
+
+    def test_the_chat_list_shows_a_muted_group(self):
+        """`imsg chats` reads the same list the same way, from the file."""
+        self.add_group()
+        mod = read.imsg_module()
+        with open(self.dnd_file, "wb") as fh:
+            plistlib.dump(self.macos27_list({self.GROUP_ID: self.DISTANT_FUTURE, "0" * 40: self.DISTANT_FUTURE}), fh)
+        con = read.open_db()
+        try:
+            clusters = mod._group_cluster_map(con)
+            muted = mod.muted_conversations(con, clusters)
+        finally:
+            con.close()
+        self.assertIn(clusters.get(self.GROUP, self.GROUP), muted)
+        self.assertNotIn("+15550100001", muted)
+        self.assertNotIn("+15550100002", muted)
+
+    def test_a_dm_listed_under_its_own_identifier_still_reads_as_before(self):
+        self.add_group()
+        mod = read.imsg_module()
+        self.dnd = mod.dnd_ids(self.macos27_list({"+15550100002": self.DISTANT_FUTURE}))
+        self.assertIs(read.chat_muted("+15550100002"), True)
+        self.assertIs(read.chat_muted(self.GROUP), False)
 
     def test_an_unreadable_dnd_list_is_unknown_unless_the_flag_says_muted(self):
         self.dnd = None

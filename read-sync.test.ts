@@ -9,7 +9,7 @@ import { classifyReadSync, enqueueRefresh, isScreenLockedError, parseReadSnapsho
 const chat = "+15551234567";
 const old = "2026-09-01T10:00:00Z";
 const recent = "2026-09-01T11:00:00Z";
-const snapshot = (unread = 1, latest = old) => ({ version: 1, chats: [{ chat, unread, oldest: unread ? old : "", latest }] });
+const snapshot = (unread = 1, latest = old, id = chat) => ({ version: 1, chats: [{ chat: id, unread, oldest: unread ? old : "", latest }] });
 
 describe("read sync state machine", () => {
   test("a group id is a durable read intent", () => {
@@ -97,14 +97,15 @@ describe("read sync state machine", () => {
 
 /** A complete collector process with an isolated HOME and synthetic bridge.
  * Nothing here calls the real Mac or reads the user's state. */
-function fixture(unread = 1) {
+/** A Mac with one conversation: `id`, whose last message came from `handle` (a group's id is not its sender). */
+function fixture(unread = 1, id = chat, handle = id) {
   const home = mkdtempSync(join(tmpdir(), "blip-sync-"));
   mkdirSync(join(home, "bin"));
   mkdirSync(join(home, ".config/blip"), { recursive: true });
   mkdirSync(join(home, ".local/state/blip"), { recursive: true });
   writeFileSync(join(home, ".config/blip/bridge.conf"), "push_read=thread\n");
   const put = (file: string, v: unknown) => writeFileSync(join(home, file), JSON.stringify(v));
-  put("remote.json", snapshot(unread));
+  put("remote.json", snapshot(unread, old, id));
   put("control.json", {});
   const bridge = `#!/usr/bin/env python3
 import json,os,sys
@@ -115,9 +116,9 @@ if 'read-state' in args:
  if ctl.get('snapshot_fail'): sys.exit(64)
  print(open(home+'/remote.json').read())
 elif 'groups' in args: print('[]')
-elif 'chats' in args: print(json.dumps([{'id':'${chat}','last':'${old}','last_text':'fixture','last_from_me':False}]))
+elif 'chats' in args: print(json.dumps([{'id':'${id}','last':'${old}','last_text':'fixture','last_from_me':False}]))
 else:
- print(json.dumps([{'id':1,'chat':'${chat}','handle':'${chat}','name':None,'service':'iMessage','ts':ctl.get('latest','${old}'),'from_me':False,'text':'fixture','read':False}]))
+ print(json.dumps([{'id':1,'chat':'${id}','handle':'${handle}','name':None,'service':'iMessage','ts':ctl.get('latest','${old}'),'from_me':False,'text':'fixture','read':False}]))
 `;
   writeFileSync(join(home, "bin/imsg"), bridge, { mode: 0o755 });
   writeFileSync(join(home, "bin/imsg-read"), `#!/usr/bin/env python3
@@ -245,6 +246,20 @@ describe("collector read sync lifecycle", () => {
     f.put("remote.json", snapshot(0));
     expect(f.run().unread).toBe(0);
     expect(f.state().unreadSince).toEqual({});
+  });
+  test("a group is marked unread, pinned and muted on the Mac under its own id, never its last speaker's", () => {
+    // Refused for a group until 2026-12-16. Messages takes each on the conversation it has
+    // selected, and a group is selected by the id it has; `speaker` must reach no command.
+    const group = "chat900000000000000001", speaker = "+15550100002";
+    const f = fixture(0, group, speaker);
+    expect(f.run("--mark-unread", group).unread).toBe(1);
+    expect(f.actions()).toEqual([["--unread", group]]);
+    expect(f.run().unread).toBe(1);                       // the Mac says unread now: the dot is the Mac's
+    expect(f.state().pendingReads).toEqual({});
+    expect(f.run("--act", "pin", "--target", group).error).toBe("");
+    expect(f.run("--act", "mute", "--target", group).error).toBe("");
+    expect(f.actions().slice(1)).toEqual([["--pin", group], ["--mute", group]]);
+    expect(JSON.stringify(f.actions())).not.toContain(speaker);
   });
   test("new inbound beyond --seen remains unread and cancels an old retry", () => {
     const f = fixture(); f.run();

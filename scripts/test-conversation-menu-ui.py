@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Open the shipping conversation menu under QtTest and read what it draws.
 
-A row that is not offered must look it. For a group, Pin, Mark as Unread and
-Hide Alerts are disabled (those actions address one person), and they were
-drawn exactly like the rows that work: the menu gives every row the theme's
-text colour, the disabled ones too, so the style's own grey was gone. The
-highlight never lands on a disabled row and a click on one does nothing, so
-with the pointer over three live-looking rows the menu seemed to hold the
-mouse still.
+A row that is not offered must look it. Pin, Mark as Unread and Hide Alerts are
+Messages' own actions on a conversation the Mac can select by its own id: a
+direct message or a group. For any other conversation (a sender that is a
+name) they are disabled, and they were drawn exactly like the rows that work:
+the menu gives every row the theme's text colour, the disabled ones too, so
+the style's own grey was gone. The highlight never lands on a disabled row and
+a click on one does nothing, so with the pointer over three live-looking rows
+the menu seemed to hold the mouse still. That was found on a group, which had
+the three off until 2026-12-16; a group has them now, and its cases are here.
 
 What runs here is cut out of BlipView.qml: the Menu itself, every row of it,
-and the functions its rows ask (isDmChat, blipNotificationsAllowed, menuIcon).
+and the functions its rows ask (isDmChat, macAddressable, blipNotificationsAllowed, menuIcon).
 The view around it is stand-ins that record what a row asked for. Hover
 effects are switched on, as on a desktop (the offscreen platform has none),
 because where the highlight goes is half of what is checked.
@@ -26,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("isDmChat", "blipNotificationsAllowed", "menuIcon")
+FUNCTIONS = ("isDmChat", "macAddressable", "blipNotificationsAllowed", "menuIcon")
 
 
 def function(source, name):
@@ -40,7 +42,7 @@ def function(source, name):
 def harness(source):
     start = source.index("  Menu {\n    id: contactMenu")
     menu = source[start:source.index("\n  }\n", start) + len("\n  }\n")]
-    for line in ('text: "Review contact"', "enabled: root.isDmChat(root.contactContext)", "popupType: Popup.Item"):
+    for line in ('text: "Review contact"', "enabled: root.macAddressable(root.contactContext)", "popupType: Popup.Item"):
         if line not in menu:
             sys.exit(f"the conversation menu no longer says: {line}")
     menu = menu.replace("Commons.Color.background", "root.background")
@@ -65,13 +67,16 @@ Rectangle {
   // what a row asked the rest of the view to do
   property var asked: []
   function note(what) { asked = asked.concat([what]) }
+  // and which conversation it named
+  property var named: []
+  function name(chat) { named = named.concat([String(chat)]) }
   property QtObject hostWidget: QtObject {
     property string toastAllowlistAction: ""
-    function conversationAct(kind, chat) { root.note(kind) }
+    function conversationAct(kind, chat) { root.note(kind); root.name(chat) }
     function setToastAllowed(chat, handle, allowed) { root.note(allowed ? "allow" : "stop") }
   }
   QtObject { id: contactReview; function review(t) { root.note("review") } }
-  function markUnread(t) { note("unread") }
+  function markUnread(t) { note("unread"); name(t.chat) }
   function markContextRead(t) { note("read") }
   function requestBlock(t) { note("block") }
 @FUNCTIONS@
@@ -79,11 +84,16 @@ Rectangle {
   TestCase {
     name: "BlipConversationMenu"
     when: windowShown
-    readonly property var group: ({chat: "any;+;0123456789abcdef0123456789abcdef", name: "A, B & C", unread: 0})
+    // a group under the id a thread carries for it, in both shapes that id comes in
+    readonly property var group: ({chat: "0123456789abcdef0123456789abcdef", handle: "+15550100002", name: "A, B & C", unread: 0})
+    readonly property var textGroup: ({chat: "chat900000000000000001", handle: "+15550100003", name: "D & E", unread: 0})
     readonly property var person: ({chat: "+15550100001", handle: "+15550100001", name: "A", unread: 0})
+    // a sender that is a name: the Mac has no link that selects it
+    readonly property var sender: ({chat: "TRAILBANK", handle: "TRAILBANK", name: "Trail Bank", unread: 0})
 
     function init() {
       root.asked = []
+      root.named = []
       root.toastAllowlistReady = true
       root.toastAllowlistLoaded = true
       root.toastAllowlistBusy = false
@@ -128,8 +138,41 @@ Rectangle {
       return most
     }
 
-    function test_a_group_is_offered_one_row_and_the_rest_look_it() {
-      open(group)
+    function test_a_group_is_offered_pin_mark_as_unread_and_hide_alerts() {
+      var groups = [group, textGroup]
+      for (var g = 0; g < groups.length; g++) {
+        open(groups[g])
+        // what is a person's (Blip's own toasts, Block) is not a group's
+        compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts"])
+        var rows = shown()
+        for (var i = 0; i < rows.length; i++) {
+          compare(row(rows[i]).enabled, true, rows[i])
+          compare(row(rows[i]).opacity, 1, rows[i])
+        }
+        contactMenu.close()
+        tryVerify(function() { return !contactMenu.visible })
+      }
+    }
+    function test_a_groups_rows_name_the_group_never_its_last_speaker() {
+      var picks = ["Pin", "Mark as Unread", "Hide Alerts"]
+      for (var i = 0; i < picks.length; i++) {
+        open(group)
+        over(row(picks[i]))
+        compare(row(picks[i]).highlighted, true, picks[i])
+        mouseClick(row(picks[i]))
+        tryVerify(function() { return !contactMenu.visible })
+      }
+      compare(root.asked, ["pin", "unread", "mute"])
+      compare(root.named, [group.chat, group.chat, group.chat])
+      open({chat: textGroup.chat, handle: textGroup.handle, name: textGroup.name, unread: 0, pinned: true, muted: true})
+      compare(shown(), ["Review contact", "Unpin", "Mark as Unread", "Show Alerts"])
+      mouseClick(row("Unpin"))
+      tryVerify(function() { return !contactMenu.visible })
+      compare(root.asked, ["pin", "unread", "mute", "unpin"])
+      compare(root.named[3], textGroup.chat)
+    }
+    function test_a_sender_that_is_a_name_is_offered_one_row_and_the_rest_look_it() {
+      open(sender)
       compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts"])
       compare(row("Review contact").enabled, true)
       compare(row("Review contact").opacity, 1)
@@ -140,7 +183,7 @@ Rectangle {
       }
     }
     function test_a_row_not_offered_is_drawn_dimmer_than_one_that_is() {
-      open(group)
+      open(sender)
       waitForRendering(root)
       var image = grabImage(root.Window.window.contentItem)
       // the picture holds the menu: just inside its corner is the menu's colour, not the panel's
@@ -176,7 +219,7 @@ Rectangle {
     function test_the_highlight_never_lands_on_a_row_not_offered() {
       // Qt's own rule, and why such a row has to look it: the highlight stays
       // where it was while the pointer is over a row that cannot be picked
-      open(group)
+      open(sender)
       over(row("Review contact"))
       compare(row("Review contact").highlighted, true)
       var off = ["Pin", "Mark as Unread", "Hide Alerts"]
@@ -187,14 +230,14 @@ Rectangle {
       }
     }
     function test_a_click_on_a_row_not_offered_does_nothing() {
-      open(group)
+      open(sender)
       mouseClick(row("Pin"))
       wait(50)
       compare(root.asked, [])
       compare(contactMenu.opened, true)
     }
     function test_a_click_on_a_row_that_is_offered_does_it() {
-      open(group)
+      open(sender)
       mouseClick(row("Review contact"))
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["review"])

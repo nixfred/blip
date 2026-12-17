@@ -1366,11 +1366,13 @@ export function pushReadArgs(
   return ["--chat", chat];
 }
 
-/** Explicit "mark as unread" always tells the Mac (unless push_read=off).
- *  Groups have no imessage:// form, same as per-thread mark-read. */
+/** Explicit "mark as unread" always tells the Mac (unless push_read=off), for
+ *  every conversation the Mac can select: a phone number, an email, or a
+ *  group's own id (`canPushChat`, the rule a read push already used). A group
+ *  was refused here until 2026-12-16; never its last speaker's handle. */
 export function pushUnreadArgs(chat: string): string[] | null {
   const id = prettyHandle(String(chat || ""));
-  if (!/^\+?[0-9]{3,15}$/.test(id) && !/^[^@\s]+@[^@\s]+$/.test(id)) return null;
+  if (!canPushChat(id)) return null;
   return ["--unread", id];
 }
 
@@ -1378,7 +1380,7 @@ export function pushUnreadArgs(chat: string): string[] | null {
  *  failures while Blip showed a local dot. */
 export function markUnreadOnMac(chat: string, home = HOME, runner = spawnSync): { ok: boolean; error: string } {
   const args = pushUnreadArgs(chat);
-  if (!args) return { ok: false, error: "groups cannot be marked unread on the Mac" };
+  if (!args) return { ok: false, error: "this conversation cannot be marked unread on the Mac" };
   try {
     const r = runner(shimPath("imsg-read", home), args, { encoding: "utf8", timeout: 60000 });
     if ((r.status ?? 1) === 0) return { ok: true, error: "" };
@@ -1402,12 +1404,14 @@ const CONVERSATION_ACTS: Record<string, string> = {
   read: "--chat", unread: "--unread", block: "--block",
 };
 
-/** Pin / mute / read / unread / block through Messages' Conversation menu. DMs only. */
+/** Pin / mute / read / unread / block through Messages' Conversation menu, for a conversation the
+ *  Mac can select by its own id: a direct message or a group. Block is a person's, so a DM's only. */
 export function conversationAct(act: string, chat: string, home = HOME, runner = spawnSync): { ok: boolean; error: string } {
   const flag = CONVERSATION_ACTS[act];
   if (!flag) return { ok: false, error: "unknown action" };
   const target = prettyHandle(chat);
-  if (!pushUnreadArgs(target)) return { ok: false, error: "groups cannot use this action from here" };
+  if (!canPushChat(target)) return { ok: false, error: "this conversation cannot use this action from here" };
+  if (act === "block" && isGroupChat(target)) return { ok: false, error: "a group cannot be blocked" };
   try {
     const r = runner(shimPath("imsg-read", home), [flag, target], { encoding: "utf8", timeout: 60000 });
     if ((r.status ?? 1) === 0) return { ok: true, error: "" };

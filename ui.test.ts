@@ -344,7 +344,8 @@ describe("QML safety invariants", () => {
   test("a menu row that is shown but not offered is drawn dimmed", () => {
     // Each menu's palette gives every row the theme's text colour, the disabled ones too, so the
     // style no longer greys a disabled row, and no palette reaches an icon's own fill. The row says
-    // it itself. On a group, three rows of the conversation menu looked live and were not.
+    // it itself. On a group, three rows of the conversation menu looked live and were not (they
+    // were off for a group then; today it is a sender that is a name that has them off).
     const at = panel.indexOf("id: contactMenu");
     const menus = [
       panel.slice(at, panel.indexOf("ContactReview {", at)),
@@ -362,6 +363,29 @@ describe("QML safety invariants", () => {
       });
     }
     expect(rows).toBe(8);
+  });
+
+  test("pin, mark as unread and hide alerts are offered for every conversation the Mac can select", () => {
+    // A group is selected on the Mac by its own id, so it has the three as a direct message has.
+    // The view's rule and the collector's are one pattern, and the rows, the key and the
+    // explicit read all ask the view's.
+    const collector = readFileSync(new URL("./collector.ts", import.meta.url), "utf8");
+    const groupId = "/^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/";
+    expect(qmlFunction("macAddressable")).toContain(`return isDmChat(t) || ${groupId}.test(c)`);
+    expect(collector.slice(collector.indexOf("export function canPushChat"), collector.indexOf("const CONVERSATION_ACTS"))).toContain(`|| ${groupId}.test(id);`);
+    const at = panel.indexOf("id: contactMenu");
+    const menu = panel.slice(at, panel.indexOf("ContactReview {", at));
+    expect(menu.match(/enabled: root\.macAddressable\(root\.contactContext\)/g)!.length).toBe(3);
+    for (const label of ['? "Unpin" : "Pin"', 'text: "Mark as Unread"', '? "Show Alerts" : "Hide Alerts"']) {
+      const row = menu.slice(menu.indexOf(label));
+      expect(row.slice(0, row.indexOf("onTriggered"))).toContain("enabled: root.macAddressable(root.contactContext)");
+    }
+    expect(menu).not.toContain("enabled: root.isDmChat(");
+    expect(qmlFunction("markUnread")).toContain("if (!t || !root.hostWidget || !macAddressable(t)) return");
+    expect(qmlFunction("markContextRead")).toContain('macAddressable(t) ? "read" : ""');
+    // what is a person's stays a direct message's: Blip's own toasts and Block
+    expect(menu.match(/visible: root\.isDmChat\(root\.contactContext\)/g)!.length).toBe(4);
+    expect(qmlFunction("requestBlock")).toContain("if (!t || !isDmChat(t)) return");
   });
 
   test("mark as unread is a list action, not a compose jump that eats the letter u", () => {

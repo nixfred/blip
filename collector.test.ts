@@ -1816,11 +1816,14 @@ describe("pushing read state back to the Mac", () => {
     expect(pushReadArgs("thread", { markRead: false, readChat: "" })).toBeNull();
   });
 
-  test("mark-unread pushes --unread for DMs only", () => {
+  test("mark-unread pushes --unread for a DM or a group, by its own id", () => {
     expect(pushUnreadArgs("+15550100011")).toEqual(["--unread", "+15550100011"]);
     expect(pushUnreadArgs("them@example.com")).toEqual(["--unread", "them@example.com"]);
-    expect(pushUnreadArgs("ce5a593a78af408282d61461ade89135")).toBeNull();
-    expect(pushUnreadArgs("chat900000000000000001")).toBeNull();
+    // a group, in both shapes its id comes in: refused until 2026-12-16
+    expect(pushUnreadArgs("ce5a593a78af408282d61461ade89135")).toEqual(["--unread", "ce5a593a78af408282d61461ade89135"]);
+    expect(pushUnreadArgs("chat900000000000000001")).toEqual(["--unread", "chat900000000000000001"]);
+    // a sender that is a name is neither: the Mac has no link that selects it
+    expect(pushUnreadArgs("TRAILBANK")).toBeNull();
     expect(pushUnreadArgs("")).toBeNull();
   });
 
@@ -1829,10 +1832,11 @@ describe("pushing read state back to the Mac", () => {
     expect(markUnreadOnMac("+15550100011", "/home/u", ok)).toEqual({ ok: true, error: "" });
     const no = () => ({ status: 77, stdout: "", stderr: "imsg-read: Accessibility is not granted.\n" }) as never;
     expect(markUnreadOnMac("+15550100011", "/home/u", no).ok).toBe(false);
-    expect(markUnreadOnMac("ce5a593a78af408282d61461ade89135").error).toContain("groups");
+    expect(markUnreadOnMac("ce5a593a78af408282d61461ade89135", "/home/u", ok)).toEqual({ ok: true, error: "" });
+    expect(markUnreadOnMac("TRAILBANK", "/home/u", ok).error).toContain("cannot be marked unread");
   });
 
-  test("conversationAct maps pin/mute onto imsg-read and refuses groups", () => {
+  test("conversationAct maps pin/mute onto imsg-read, for a group under its own id", () => {
     const calls: string[][] = [];
     const runner = (_bin: string, args: string[]) => {
       calls.push(args);
@@ -1840,7 +1844,19 @@ describe("pushing read state back to the Mac", () => {
     };
     expect(conversationAct("pin", "+15550100011", "/home/u", runner).ok).toBe(true);
     expect(calls[0]).toEqual(["--pin", "+15550100011"]);
-    expect(conversationAct("mute", "ce5a593a78af408282d61461ade89135").ok).toBe(false);
+    for (const [act, flag] of [["pin", "--pin"], ["unpin", "--unpin"], ["mute", "--mute"], ["unmute", "--unmute"]]) {
+      for (const group of ["ce5a593a78af408282d61461ade89135", "chat900000000000000001"]) {
+        calls.length = 0;
+        expect(conversationAct(act!, group, "/home/u", runner)).toEqual({ ok: true, error: "" });
+        expect(calls).toEqual([[flag!, group]]);
+      }
+    }
+    // never a sender the Mac cannot select, and a group is never blocked: Block is a person's
+    calls.length = 0;
+    expect(conversationAct("mute", "TRAILBANK", "/home/u", runner).ok).toBe(false);
+    expect(conversationAct("block", "chat900000000000000001", "/home/u", runner).ok).toBe(false);
+    expect(conversationAct("block", "ce5a593a78af408282d61461ade89135", "/home/u", runner).ok).toBe(false);
+    expect(calls).toEqual([]);
   });
 });
 
