@@ -36,7 +36,8 @@ including failed attempts. **Paused** rows never change focus and show
 first time, let it finish loading; a later lookup can try again after the cooldown.
 
 The accessibility layout was verified on macOS 27.2. This first version
-recognizes English distance/age labels and unambiguous `City, ST` places with
+recognizes English distance/age labels (a distance in numbers, or Find My's
+`Nearby` for somebody too close to give one) and unambiguous `City, ST` places with
 two-letter state codes, plus `City Province Canada` (displayed as `City, Province`).
 Older layouts, other languages, named places such as Home, street addresses,
 and unavailable locations produce no city. No private Apple API, cache

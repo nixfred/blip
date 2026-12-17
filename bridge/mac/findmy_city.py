@@ -70,11 +70,17 @@ def row_identity(description: object) -> str:
     return description.split("·", 1)[0].strip()
 
 
+# Where a row's distance stands: a number and a unit, or Find My's word for
+# somebody too close to give one. "Nearby" stood on four of seven located rows
+# in one read on macOS 27.2.1 (2026-12-16). A reader that knew only numbers gave
+# no city for any of them: the people who are where the Mac is.
+_DISTANCE = re.compile(r"(?:[0-9]+(?:[,.][0-9]+)*\s+(?:mi|ft|km|m)|Nearby)")
+
 # macOS 27.2 writes a People row with commas where 27.0 and 27.1 used dots:
 # "Name, 1 mi, Boston, MA · Now" for "Name · 1 mi · Boston, MA · Now"
 # (measured on the gateway 2026-11-11, row text never printed). The distance is
 # the anchor, so a comma inside a name cannot move the split.
-_COMMA_ROW = re.compile(r"(.+?), ([0-9]+(?:[,.][0-9]+)*\s+(?:mi|ft|km|m)), (.+)")
+_COMMA_ROW = re.compile(r"(.+?), (" + _DISTANCE.pattern + r"), (.+)")
 
 
 def legacy_row(description: object) -> object:
@@ -113,7 +119,7 @@ def parse_row(description: object, now: datetime) -> dict | None:
     parts = [part.strip() for part in description.split("·")]
     if len(parts) != 4:
         return None
-    if not re.fullmatch(r"[0-9]+(?:[,.][0-9]+)*\s+(?:mi|ft|km|m)", parts[1]):
+    if not _DISTANCE.fullmatch(parts[1]):
         return None
     city = parts[2]
     canadian = re.fullmatch(r"(.{2,120}) (AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT) Canada", city)
