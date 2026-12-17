@@ -21,6 +21,17 @@ function qmlFunction(name: string) {
 }
 
 describe("QML safety invariants", () => {
+  test("both new-message buttons are recognizable without a fullwidth glyph", () => {
+    const buttons = [...panel.matchAll(/PanelActionButton \{([^{}]*onClicked: root\.startNew\(\)[^{}]*)\}/g)];
+    expect(buttons).toHaveLength(2);
+    for (const [, button] of buttons) {
+      expect(button).toContain('iconText: "+"');
+      expect(button).toContain("Accessible.role: Accessible.Button");
+      expect(button).toContain('Accessible.name: "New message"');
+      expect(button).toContain("Accessible.onPressAction: clicked()");
+    }
+  });
+
   // Qt's default is Text.AutoText, which sniffs the string and renders it as
   // rich text if it looks like markup — so an unannotated sink is one upstream
   // filter away from parsing HTML out of a message. Nothing reaches these
@@ -28,10 +39,8 @@ describe("QML safety invariants", () => {
   // exclude <>"'), and 45 of the 46 annotated sinks already say PlainText.
   // This keeps the sink safe by construction rather than by the filter staying
   // correct, and makes the house rule checkable instead of aspirational.
-  // BlipView mirrors collector.isGroupChat() by hand ("Same rule as ...").
-  // Four copies of one rule drifted apart once already: widening only the TS
-  // side would make a short code a DM in the collector and a group in the
-  // panel, i.e. read-only with no way to reply. Pin the shape, both files.
+  // The send path shares the classifier. Pin the remaining hand-written
+  // phone rules in the contact menu and service selection too.
   test("the QML phone-shape rule matches the collector's", () => {
     const collector = readFileSync(new URL("./collector.ts", import.meta.url), "utf8");
     const shapes = (src: string) =>
@@ -70,9 +79,14 @@ describe("QML safety invariants", () => {
     expect(offenders).toEqual([]);
   });
 
-  test("group sends use the cached AppleScript GUID", () => {
-    expect(panel).toContain('["--chat-id", String(root.active.guid)]');
-    expect(panel).toContain('["--to", chat]');
+  test("text, retry and FaceTime all use the checked target without a handle fallback", () => {
+    expect(qmlFunction("sendTargetFor")).toContain('SendState.resolveSendTarget(t.chat, t.guid || "", service || "", t.aliases)');
+    for (const name of ["send", "retryFailedBubble", "startOrStopFaceTime"]) {
+      const body = qmlFunction(name);
+      expect(body).toContain("root.sendTargetFor(root.active, root.sendServiceFor(chat)).args");
+      expect(body).not.toMatch(/"--(?:chat-id|to)"/);
+    }
+    expect(qmlFunction("pumpSend")).toContain('root.sendChat !== ""');
   });
 
   test("thread results are accepted only for the active chat", () => {
@@ -125,7 +139,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("var completedStamp = root.sendStamp");
     // the field clears as Enter is pressed; a failure puts the words back
     // only when nothing newer has been typed
-    expect(panel).toContain("if (composeField.text === \"\" && belongsHere) {");
+    expect(panel).toContain('if (failure.restore && composeField.text === "" && !root.replyTarget && !root.attachCount) {');
+    expect(panel).toContain("sendProc.settle(code, status)");
   });
 
   test("a send shows its bubble at once and reloads carry the in-flight ledger on stdin", () => {
@@ -854,8 +869,8 @@ describe("media renders at its intended scale", () => {
     expect(panel).not.toContain("linkColor:");
   });
 
-  test("isGroupId matches collector.isGroupChat on leading @", () => {
-    expect(panel).toContain("c.indexOf(\"@\") <= 0");
+  test("group classification comes from the same module as the collector", () => {
+    expect(panel).toContain('function isGroupId(c) { return SendState.isGroupChat(String(c || "")) }');
   });
 
   test("empty search field focus/blur does not trap searching mode", () => {
@@ -871,9 +886,10 @@ describe("media renders at its intended scale", () => {
     expect(panel).toContain("root.hostWidget.recordFileSendFailure(root.fileSendChat");
   });
 
-  test("failed text bubbles offer Try again via SendState.canRetryFailedSend", () => {
+  test("failed text bubbles check the same retry conditions at render and at click", () => {
     expect(panel).toContain("function retryFailedBubble(b)");
-    expect(panel).toContain("SendState.canRetryFailedSend(modelData)");
+    expect(panel).toContain("SendState.retryCandidate(modelData, String(root.active.chat), root.bubbles, root.pendingSends)");
+    expect(panel).toContain("SendState.retryCandidate(b, chat, root.bubbles, root.pendingSends)");
     expect(panel).toContain('text: "Try again"');
   });
 
@@ -1152,7 +1168,7 @@ describe("per-conversation drafts", () => {
   });
 
   test("every edit is kept under the open chat and restored on open", () => {
-    expect(panel).toContain("onTextChanged: if (root.active) root.drafts[String(root.active.chat)] = text");
+    expect(panel).toMatch(/onTextChanged:\s*\{\s*root\.restoredSendId = ""\s*if \(root\.active\) root\.drafts\[String\(root\.active\.chat\)\] = text/);
     expect(panel).toContain('composeField.text = drafts[String(t.chat)] || ""');
   });
 
@@ -1318,18 +1334,19 @@ describe("a message can carry several files (multi-file drafts)", () => {
     // multi-file batch finishes shipping in the background to its pinned chat
     const clear = source("clearAttachments", "/** Ship the next queued file");
     expect(clear).toContain("root.attachDrafts = []");
-    expect(clear).toContain("if (!fileSendProc.running && !fileSendProc.continueBatch) root.fileQueue = []");
+    expect(clear).toContain('if (root.fileSendChat === "") root.fileQueue = []');
   });
 
   test("multi-file send isolates fileSendChat/fileSendText and pumps next part onExited", () => {
-    const fproc = panel.slice(panel.indexOf("id: fileSendProc"), panel.indexOf("id: contactProc"));
+    const fproc = panel.slice(panel.indexOf("function finishFileSend("), panel.indexOf("id: contactProc"));
     // Never share sendChat/sendText with text sendProc
     expect(fproc).toContain("root.fileSendChat");
     expect(fproc).toContain("root.fileSendText");
     expect(fproc).not.toContain("root.sendChat");
     expect(fproc).not.toContain("root.sendText");
     // Next part pumps from onExited via Qt.callLater, never synchronously while running
-    expect(fproc).toContain("fileSendProc.continueBatch = true");
+    expect(fproc).toContain("part !== fileSendProc.part");
+    expect(fproc).toContain("Qt.callLater(root.finishFileSend, fileSendProc.part)");
     expect(fproc).toContain("onExited:");
     expect(fproc).toContain("Qt.callLater(root.pumpFileSend)");
     expect(fproc).toContain("onRunningChanged:");
@@ -1408,6 +1425,7 @@ describe("a multi-part send is pinned to the thread it started in", () => {
     // different service from the first (war room #2).
     expect(panel).toContain("property string sendService");
     expect(panel).toContain('root.sendService !== "" ? ["--service", root.sendService] : []');
+    expect(panel).toContain('root.sendGroupGuid !== "" ? ["--group-guid", root.sendGroupGuid] : []');
     const pump = panel.slice(panel.indexOf("function pumpFileSend"), panel.indexOf("function copyText"));
     expect(pump).not.toContain("root.active.service");
   });

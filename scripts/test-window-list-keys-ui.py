@@ -38,11 +38,11 @@ import tempfile
 
 FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
-             "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "isGroupId", "markUnread",
+             "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "sendTargetFor", "isGroupId", "markUnread",
              "toggleRead", "markContextRead", "isDmChat",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
              "startSearch", "exitSearch", "startNew", "exitNew")
-PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing")
+PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId")
 FIELD_LINES = ("onActiveFocusChanged", "onTextChanged", "readOnly", "Keys.onEscapePressed")
 
 
@@ -67,10 +67,16 @@ def harness(source, window):
     field = source[start:source.index("Keys.onPressed", start)]
     field_lines = []
     for name in FIELD_LINES:
-        found = re.search(rf"^\s+{re.escape(name)}: .*$", field, re.M)
+        found = re.search(rf"^( +){re.escape(name)}: .*$", field, re.M)
         if not found:
             sys.exit(f"the draft field no longer sets {name}")
-        field_lines.append(found.group(0).strip())
+        # A handler can span several lines. Copy through its closing brace
+        # at the declaration's indentation, including any nested blocks.
+        end = found.end()
+        if found.group(0).rstrip().endswith("{"):
+            closing = "\n" + found.group(1) + "}"
+            end = field.index(closing, end) + len(closing)
+        field_lines.append(field[found.start():end].strip())
 
     # The window's key handling: everything from the FocusScope to the view it
     # wraps. The view is replaced by the stand-in below, the handlers are not.

@@ -45,6 +45,7 @@ Item {
   property bool inThread: true
   property bool peeking: false
   property var bubbles: []
+  property string bubblesJson: ""
   property int bubbleCursor: -1
   property string bubbleCursorGuid: ""
   /** The bubble a selection is being dragged in; a rebuild clears it first (3.0.0). */
@@ -159,6 +160,16 @@ Item {
       compare(root.bubbleFocused, false)
     }
     function second() { return bubbleRepeater.itemAt(1) }
+    function test_a_failed_reload_cannot_leave_a_blank_thread_when_the_same_rows_return() {
+      var previous = JSON.stringify(root.bubbles)
+      root.bubblesJson = previous
+      root.bubbles = []
+      verify(root.bubblesJson !== previous)
+      root.bubbles = rows("")
+      root.bubblesJson = previous
+      root.bubbles = root.bubbles.concat([{text:"queued", pending:true}])
+      verify(root.bubblesJson !== previous)
+    }
     /** Right-click the second bubble and wait for its menu. */
     function menuOn() {
       mouseClick(second(), 40, 20, Qt.RightButton)

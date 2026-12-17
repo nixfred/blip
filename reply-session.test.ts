@@ -18,6 +18,7 @@ test("bar-owned replies retain uncertain results and context after the view disa
   const job={chat:"synthetic",text:"invented reply",localId:"1",stamp:"2026-11-10T00:00:00Z",reply:{guid:"GUID",text:"quoted target"}};
   root.queueReply(job,{...job,ts:job.stamp,replyText:job.reply.text});
   expect(proc.command).not.toContain(job.text); expect(writes).toEqual([job.text]);
+  expect(proc.command.slice(-2)).toEqual(["--text-stdin-bytes", String(Buffer.byteLength(job.text))]);
   root.reconcileReplies("synthetic", []); expect(root.replyPending).toHaveLength(1);
   // No view owns these objects or receives the result.
   root.finishReply(76);
@@ -28,6 +29,30 @@ test("bar-owned replies retain uncertain results and context after the view disa
 });
 
 import { withPendingSends } from "./thread";
+test("a queued reply cannot overwrite the reply whose exit is deferred", () => {
+  const later: Array<() => void> = [], events: string[] = [], writes: string[] = [];
+  const root: any = {replyPending:[], replyQueue:[], replyJob:null, binDir:"/synthetic",
+    replyExited:(job:any) => events.push(job.localId)};
+  const proc: any = {running:false, lastErr:"", write:(value:string) => writes.push(value)};
+  const names = ["queueReply","pumpReply","finishReply"];
+  Object.assign(root, new Function("root","replyProc","SourceId","SendState","Qt",
+    names.map(extract).join("\n") + ";return {" + names.join(",") + "};")(
+    root, proc, {bridgeArgv:()=>["/synthetic/imsg-reply"]}, SendState, {callLater:(fn:()=>void) => later.push(fn)}));
+  function enqueue(id:string) {
+    const job = {chat:"chat" + id, text:"fixture " + id, localId:id, reply:{guid:"G" + id}};
+    root.queueReply(job, job);
+  }
+  enqueue("1");
+  proc.running = false;
+  root.finishReply(0, true);
+  enqueue("2");
+  expect(writes).toEqual(["fixture 1"]);
+  while (later.length) later.shift()!();
+  expect(events).toEqual(["1"]);
+  expect(writes).toEqual(["fixture 1", "fixture 2"]);
+  expect(root.replyJob.localId).toBe("2");
+});
+
 test("queued and running replies survive a thread refresh after the age limit", () => {
   const pending:any={chat:"synthetic",text:"queued words",ts:"2026-11-10T00:00:00Z",localId:"slow",inFlight:true};
   expect(withPendingSends([], [pending], "2026-11-10", undefined, Date.parse(pending.ts)+300000).pending).toEqual([pending]);

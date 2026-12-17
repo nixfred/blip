@@ -20,6 +20,7 @@ def harness(source):
 
     binding = next(line for line in source.splitlines()
                    if "property string threadsJson:" in line)
+    goto = next(line for line in source.splitlines() if 'return root.show(chat) ? "shown"' in line)
     start = source.index("            var j = JSON.stringify(list)")
     end = source.index("            root.healthy", start)
     return '''import QtQuick
@@ -32,6 +33,13 @@ Item {
     property var localBlocks: ({})
     property int unread: 0
     property int generation: 0
+    property bool automationOn: false
+    property string automationOff: "disabled"
+    function show(chat) { return chat === "A" }
+    QtObject {
+        id: ipc
+        @GOTO@
+    }
     @BINDING@
     function refresh() {}
     function anySurfaceOpen() { return false }
@@ -54,6 +62,14 @@ Item {
             root.localUnreads = ({})
             root.localBlocks = ({})
             root.unread = 0
+        }
+        function test_goto_keeps_its_public_name_and_automation_gate() {
+            root.automationOn = false
+            compare(ipc["goto"]("A"), "disabled")
+            root.automationOn = true
+            compare(ipc["goto"]("A"), "shown")
+            compare(ipc["goto"](""), "not a conversation id")
+            root.automationOn = false
         }
         function test_expired_read_then_identical_poll() {
             var original = rows()
@@ -100,7 +116,7 @@ Item {
 '''.replace("@BINDING@", binding).replace("@FUNCTIONS@", "\n".join(
         function(name) for name in ("unreadChatCount", "noteLocalRead", "applyLocalReads",
                                     "markThreadRead", "markAllRead")
-    )).replace("@UPDATE@", source[start:end])
+    )).replace("@UPDATE@", source[start:end]).replace("@GOTO@", goto)
 
 
 def main():

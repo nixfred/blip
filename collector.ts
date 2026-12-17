@@ -19,6 +19,8 @@
  */
 
 import { bridgeFor, shimPath } from "./shim-path";
+import { isGroupChat } from "./send-state";
+export { isGroupChat };
 import { openSync, writeSync, fsyncSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
@@ -475,16 +477,6 @@ export function messagePreview(
   if (mime.startsWith("audio/") || /\.(?:aac|m4a|mp3|wav)$/.test(name)) return "Audio message";
   if (mime === "text/vcard" || /\.vcf$/.test(name)) return "Contact card";
   return "Attachment";
-}
-
-/**
- * Group chat ids (chat.style=43) are either 32 hex chars or "chat<digits>";
- * DMs are a phone or email. Anything that is not a phone/email is treated as
- * a group so an unknown id shape can never be mistaken for a DM target.
- */
-export function isGroupChat(chat: string): boolean {
-  if (/^\+?[0-9]{3,15}$/.test(chat) || chat.indexOf("@") > 0) return false;
-  return /^[0-9a-f]{32}$/i.test(chat) || /^chat[0-9]+$/i.test(chat) || chat !== "";
 }
 
 /**

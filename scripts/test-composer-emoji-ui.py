@@ -60,6 +60,7 @@ Item {
   property bool splitView: true
   property var active: ({chat:"synthetic"})
   property var drafts: ({})
+  property string restoredSendId: ""
   property int attachCount: 0
   property string shareUrl: ""
   property int bubbleCursor: -1
@@ -87,10 +88,18 @@ Item {
   onEmojiSuggestWantedChanged: { @WANTED@ }
   QtObject {
     id: style
+    readonly property var spacing: ({ controlPaddingX: 8, inputPaddingY: 4 })
     function space(n) { return n }
     function selectionFillFor(a,b) { return b }
   }
-  QtObject { id: borderStyle; function controlSpec(a,b,c) { return {} } }
+  QtObject {
+    id: borderStyle
+    function controlSpec(a,b,c) { return {} }
+    function left(spec) { return 0 }
+    function right(spec) { return 0 }
+    function top(spec) { return 0 }
+    function bottom(spec) { return 0 }
+  }
   Item {
     id: composeSlot
     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom

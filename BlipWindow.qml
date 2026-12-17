@@ -225,7 +225,7 @@ FloatingWindow {
       if (d && d.width >= win.minimumSize.width && d.height >= win.minimumSize.height) { implicitWidth = d.width; implicitHeight = d.height }
       if (d && typeof d.workspace === "string") savedWorkspace = d.workspace
       if (d && d.visible === true) { prepareRestore.sawExit = false; prepareRestore.running = true; return }
-    } catch (e) { /* first run */ }
+    } catch (e) {} // No saved window state on first run.
     Qt.callLater(function() { win.restoring = false; win.restoreReady = true; if (win.explicitShow) win.visible = true })
   }
   // (land: the cursor starts on the newest received message's conversation,

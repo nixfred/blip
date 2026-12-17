@@ -54,9 +54,17 @@ Item {
   // not `style`: a Text has a property of that name
   QtObject { id: tokens; function space(n) { return n } }
   property color dim: "#aaaaaa"
+  property color foreground: "#eeeeee"
   property color urgent: "#ff5555"
+  property color accent: "#0a84ff"
+  property bool online: true
+  property bool macSignedOut: false
+  property var active: ({chat: "+15551234567"})
+  property var pendingSends: []
+  function isLiveSendable(t) { return !!t && t.chat === active.chat }
   property string fontFamily: "sans-serif"
   property int fontCaption: 10
+  property int fontBodySmall: 12
   property string timeFormat: "h:mm AP"
   property var bubbles: []
   @HELD@
@@ -132,6 +140,7 @@ Item {
     }
     function row(i) { return rows.itemAt(i) }
     function meta(i) { return findChild(row(i), "blipBubbleMeta") }
+    function retry(i) { return findChild(row(i), "blipRetry") }
     function receipt(i) { return findChild(row(i), "blipReceipt") }
     // where a row is in the VIEW, which is what the eye follows
     function at(i) { return Math.round(row(i).mapToItem(view, 0, 0).y) }
@@ -221,6 +230,29 @@ Item {
       compare(receipt(1).text, "Read 9:41 AM")     // its time went to the run: no separator before nothing
       compare(meta(2).text, "⚠ Not Delivered · Mac unreachable")
       verify(!receipt(2).visible)
+    }
+
+    function test_retry_only_on_confirmed_failure_and_fits_a_panel() {
+      var refused = bubble({ guid: "failed", failed: true, failureReason: "Messages is unavailable. Open it on the Mac and try again." })
+      var uncertain = bubble({ guid: "lost", failed: true, failureReason: SendState.UNCONFIRMED })
+      for (var width of [520, 300, 180]) {
+        view.width = width
+        show([])
+        show([them, refused, uncertain])
+        verify(retry(1).visible)
+        compare(retry(1).text, "Try again")
+        verify(!retry(2).visible)
+        compare(meta(2).text, "⚠ Delivery unconfirmed · Check Messages before sending again")
+        verify(row(1).implicitWidth <= width + 0.5, "retry line exceeds " + width + ": " + row(1).implicitWidth)
+        verify(retry(1).mapToItem(content, retry(1).width, 0).x <= width)
+        verify(meta(2).mapToItem(content, meta(2).width, meta(2).height).y <= content.height + 1)
+      }
+      root.macSignedOut = true
+      verify(retry(1).visible)
+      root.online = false
+      verify(!retry(1).visible)
+      root.online = true
+      root.macSignedOut = false
     }
 
     function test_a_receipt_without_a_time_is_still_shown() {

@@ -239,12 +239,15 @@ BarWidget {
     root.replyPending = root.replyPending.filter(function(p) { return p.inFlight === true || p.chat !== chat || ids.indexOf(p.localId) >= 0 })
   }
   function pumpReply() {
-    if (replyProc.running || root.replyQueue.length === 0) return
+    // The exit handler defers settlement so the stderr collector can finish.
+    if (replyProc.running || root.replyJob || root.replyQueue.length === 0) return
     root.replyJob = root.replyQueue[0]
     root.replyQueue = root.replyQueue.slice(1)
     replyProc.lastErr = ""
     replyProc.sawExit = false
-    replyProc.command = SourceId.bridgeArgv(root.replyJob.chat, "imsg-reply", root.binDir).concat(["--guid", root.replyJob.reply.guid, "--yes", "--text-stdin"])
+    replyProc.command = SourceId.bridgeArgv(root.replyJob.chat, "imsg-reply", root.binDir)
+      .concat(["--guid", root.replyJob.reply.guid, "--yes", "--text-stdin",
+               "--text-stdin-bytes", String(SendState.messageBytes(root.replyJob.text))])
     replyProc.stdinEnabled = true
     replyProc.running = true
     replyProc.write(root.replyJob.text)
@@ -256,7 +259,7 @@ BarWidget {
     var job = root.replyJob
     if (!job) return
     root.replyJob = null
-    root.replyPending = root.replyPending.map(function(p) { return p.localId === job.localId ? Object.assign({}, p, {inFlight: false}) : p })
+    root.replyPending = SendState.finishSend(root.replyPending, job.localId)
     var reason = code === 0 ? "" : SendState.replyFailure(code, replyProc.lastErr)
     if (code !== 0) root.replyPending = SendState.markSendFailed(root.replyPending, job.localId, reason)
     root.replyExited(job, code, reason)
@@ -1868,7 +1871,9 @@ BarWidget {
     function openon(screen: string): void { root.openOn(screen) }
     function notified(chat: string): string { return root.openNotified(chat) }
     function smslink(number: string): string { return root.openSmsLink(number) }
-    function goto(chat: string): string { if (!root.automationOn) return root.automationOff; return root.show(chat) ? "shown" : "not a conversation id" }
+    // Qt 6.8 reserves the token "goto". Escape the first o so Quickshell
+    // keeps exporting the original IPC name on every supported parser.
+    function g\u006fto(chat: string): string { if (!root.automationOn) return root.automationOff; return root.show(chat) ? "shown" : "not a conversation id" }
     function copycode(): string { if (!root.automationOn) return root.automationOff; return root.copyCode() }
     function typecode(): string { if (!root.automationOn) return root.automationOff; return root.typeCode() }
     function share(url: string): string { if (!root.automationOn) return root.automationOff; root.open(); return panelLoader.item ? panelLoader.item.shareLink(url) : "no panel" }
