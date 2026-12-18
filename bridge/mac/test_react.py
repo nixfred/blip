@@ -1027,6 +1027,27 @@ class NativeEmojiPickerTests(unittest.TestCase):
             self.assertEqual(self.run_picker(ax, q)["ok"], change == "valid")
             self.assertEqual(ax.pressed, [cell] if change == "valid" else [])
 
+    def test_single_link_target_label_as_macos_27_2_1_draws_it(self):
+        for change in ("valid", "label"):
+            ax, q, cell, picker, labels, more, _ = self.scene(recent=True)
+            q.pop("emoji"); q["action"] = "Heart"
+            cell["AXDescription"] = "Heart"
+            link = dict(labels[0], AXRole="AXLink")
+            if change == "label": link["AXDescription"] = "Message, other"
+            container = next(p for el, p in ax.walk(ax.app) if el is picker)
+            container["AXChildren"] = [picker, more, link]
+            self.assertEqual(self.run_picker(ax, q)["ok"], change == "valid")
+            self.assertEqual(ax.pressed, [cell] if change == "valid" else [])
+
+    def test_link_sibling_needs_a_message_label_even_for_a_link_target(self):
+        ax, q, _, picker, labels, more, _ = self.scene(recent=True)
+        q["link"] = {"hosts": ["example.com"], "title": ""}
+        container = next(p for el, p in ax.walk(ax.app) if el is picker)
+        link = dict(labels[0], AXRole="AXLink", AXIdentifier="Sticker", AXDescription="Attached app")
+        container["AXChildren"] = [picker, more, link]
+        self.assertEqual(self.run_picker(ax, q), {"ok": False, "error": "picker-elsewhere"})
+        self.assertFalse(ax.pressed)
+
     def test_recent_identity_with_matching_duplicate_target_labels(self):
         ax, q, cell, *_ = self.scene(recent=True)
         self.assertEqual(self.run_picker(ax, q), {"ok": True})

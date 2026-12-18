@@ -1084,7 +1084,10 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
             labels = []
             has_attached_app = False
             for sibling in ax.children(container):
-                if ax.attr(sibling, "AXRole") != "AXGroup" or ax.attr(sibling, "AXIdentifier") == "TapbackPickerCollectionView":
+                # 27.2 draws the target as two AXGroup copies; 27.2.1 as one AXLink.
+                role = ax.attr(sibling, "AXRole")
+                if (role not in ("AXGroup", "AXLink")
+                        or ax.attr(sibling, "AXIdentifier") == "TapbackPickerCollectionView"):
                     continue
                 label = ax.attr(sibling, "AXDescription") or ""
                 if label.startswith("Message, "):
@@ -1092,7 +1095,8 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                     if text.startswith("Reply…, "):
                         text = text[8:]
                     labels.append(text)
-                elif label == "Attached app":
+                elif role == "AXGroup" and label == "Attached app":
+                    # Only the legacy link-card group identifies a target without message text.
                     has_attached_app = True
             if q.get("link") and has_attached_app and not labels:
                 return True
