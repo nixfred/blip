@@ -69,6 +69,15 @@ const se = Application("System Events");
 const proc = se.processes.byName("Messages");
 const REACTED = new RegExp(REACTED_SOURCE);
 function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+// The conversation window, not whatever Messages put in front of it: after
+// a macOS update a "Sign in to iMessage" dialog came first (27.3), and its 12
+// elements held no transcript. With exactly one SceneWindow, that is the one;
+// otherwise the first window, as before.
+function conversationWindow() {
+  const scenes = (safe(() => proc.windows(), []) || [])
+    .filter(w => safe(() => w.attributes.byName("AXIdentifier").value(), "") === "SceneWindow");
+  return scenes.length === 1 ? scenes[0] : proc.windows[0];
+}
 function norm(s) { return String(s || "").replace(/￼/g, "").replace(/\s+/g, " ").trim(); }
 function focused() { return safe(() => proc.attributes.byName("AXFocusedUIElement").value(), null); }
 function attr(el, name) { return safe(() => el.attributes.byName(name).value(), null); }
@@ -92,7 +101,7 @@ function bodyIs(body, want) {
 }
 // The reply view opens over the conversation, with its own transcript of the thread.
 function viewNames(q) {
-  const all = safe(() => proc.windows[0].entireContents(), []);
+  const all = safe(() => conversationWindow().entireContents(), []);
   const paths = all.map(e => Automation.getDisplayString(e));
   const at = all.findIndex(e => String(safe(() => e.description(), "")) === "Reply transcript");
   if (at < 0) return false;
@@ -106,7 +115,7 @@ function viewNames(q) {
 function composer() {
   let el = focused(), i = info(el);
   if (i.id === "messageBodyField") return i;
-  for (const e of safe(() => proc.windows[0].entireContents(), [])) {
+  for (const e of safe(() => conversationWindow().entireContents(), [])) {
     if (!/\.textFields\.at\(\d+\)$/.test(Automation.getDisplayString(e))) continue;
     i = info(e);
     if (i.id === "messageBodyField") return i;
@@ -119,7 +128,7 @@ function phoneKey(s) {
   return d.length >= 7 ? d : "";
 }
 function identity(q) {
-  const w = safe(() => proc.windows[0], null);
+  const w = safe(() => conversationWindow(), null);
   if (!w || safe(() => w.sheets.length, 1) !== 0) return false;
   const title = norm(safe(() => w.name(), ""));
   const titlePhone = phoneKey(title);

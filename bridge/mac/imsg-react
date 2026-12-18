@@ -562,7 +562,15 @@ ObjC.import("Foundation");
 const se = Application("System Events");
 const proc = se.processes.byName("Messages");
 function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
-function win() { return proc.windows[0]; }
+// The conversation window, not whatever Messages put in front of it: after
+// a macOS update a "Sign in to iMessage" dialog came first (27.3), and its 12
+// elements held no transcript. With exactly one SceneWindow, that is the one;
+// otherwise the first window, as before.
+function win() {
+  const scenes = (safe(() => proc.windows(), []) || [])
+    .filter(w => safe(() => w.attributes.byName("AXIdentifier").value(), "") === "SceneWindow");
+  return scenes.length === 1 ? scenes[0] : proc.windows[0];
+}
 function norm(s) { return String(s || "").replace(/￼/g, "").replace(/\s+/g, " ").trim(); }
 function actionNames(el) { return (safe(() => el.actions.description(), []) || []).map(String); }
 function frame(el) {

@@ -38,5 +38,35 @@ console.log("ok");
         result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_conversation_window_skips_a_dialog_in_front(self):
+        """After the 27.3 update a sign-in dialog was windows[0]; the transcript is the SceneWindow."""
+        import importlib.machinery, importlib.util, re
+        loader = importlib.machinery.SourceFileLoader("imsg_react_jxa", str(Path(__file__).with_name("imsg-react")))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        react = importlib.util.module_from_spec(spec); loader.exec_module(react)
+        for source, name in ((react.JXA, "win"), (tool.JXA, "conversationWindow")):
+            start = source.index("function %s() {" % name)
+            helper = source[start:source.index("\n}\n", start) + 3]
+            checks = r"""
+function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+const w = (label, id) => ({label, attributes: {byName: () => ({value: () => id})}});
+let list;
+const proc = {get windows() { const f = () => list; Object.assign(f, list); return f; }};
+const cases = [
+  [[w("dialog", ""), w("scene", "SceneWindow")], "scene"],
+  [[w("scene", "SceneWindow")], "scene"],
+  [[w("first", ""), w("second", "")], "first"],
+  [[w("a", "SceneWindow"), w("b", "SceneWindow")], "a"],
+];
+for (const [ws, want] of cases) {
+  list = ws;
+  const got = NAME().label;
+  if (got !== want) throw Error(JSON.stringify(ws.map(x => x.label)) + " gave " + got);
+}
+console.log("ok");
+""".replace("NAME", name)
+            result = subprocess.run(["node", "-e", helper + checks], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, name + ": " + result.stderr)
+
 if __name__ == "__main__":
     unittest.main()
