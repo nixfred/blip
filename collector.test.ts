@@ -2651,6 +2651,27 @@ describe("blip-setup with a synthetic home and no network", () => {
       expect(existsSync(join(r.home, ".blip"))).toBe(false);
     }
   });
+
+  test("the Mac Python check reports every import even when one exits early", () => {
+    const root = mkdtempSync(join(tmpdir(), "blip-mac-python-"));
+    const mac = join(root, "bridge", "mac");
+    mkdirSync(mac, { recursive: true });
+    mkdirSync(join(root, "scripts"));
+    const checker = join(root, "scripts", "check-mac-python.py");
+    writeFileSync(checker, readFileSync(join(import.meta.dir, "scripts", "check-mac-python.py")));
+    writeFileSync(join(mac, "install.sh"), 'test "$1" = --list || exit 64\necho direct later.py env-tool install.sh\n');
+    writeFileSync(join(mac, "direct"), "#!/usr/bin/python3\nraise SystemExit(0)\n");
+    writeFileSync(join(mac, "later.py"), 'raise ValueError("fixture")\n');
+    writeFileSync(join(mac, "env-tool"), "#!/usr/bin/env -S python3 -I\npass\n");
+
+    const result = spawnSync("python3", ["-B", checker], { encoding: "utf8", timeout: 5000 });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("FAIL direct: SystemExit: 0");
+    expect(result.stdout).toContain("FAIL later.py: ValueError: fixture");
+    expect(result.stdout).toContain("ok   env-tool");
+    expect(result.stdout).toContain("1 of 3 load");
+  });
+
   test("the smoke check validates one metadata object and never prints bridge output", () => {
     for (const [sample, ok] of [[JSON.stringify({version:1,chats:[]}),true], ["{}",false],
       ["bad metadata",false], ["",false], ['{"version":1,"chats":[]}\n{}',false]] as const) {
