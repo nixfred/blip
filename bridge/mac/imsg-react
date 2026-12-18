@@ -90,6 +90,8 @@ exception is named) · 75 unverified (not-rendered, ambiguous, unsettled,
 moved, no-row, stray, unexpected row, timeout, osascript, busy) · 77
 Accessibility or, over ssh, Automation → System Events not granted yet.
 """
+from __future__ import annotations
+
 import argparse
 import contextlib
 import datetime as dt
