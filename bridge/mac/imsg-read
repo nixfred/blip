@@ -377,6 +377,28 @@ def click(item: str) -> tuple[bool, str]:
 GROUP_ID = re.compile(r"chat[0-9]{1,40}|[a-fA-F0-9]{32}")
 
 
+
+def menu_item_exists(item: str) -> bool:
+    """True when the Conversation menu carries this item at all. A missing
+    item (-1728) is not a disabled menu: some Messages builds ship without
+    Mark All as Read while the per-conversation item is present."""
+    code, _ = osa(
+        f'tell application "System Events" to tell process "Messages" to '
+        f'name of menu item "{item}" of {MENU}')
+    return code == 0
+
+
+def unread_chat_ids() -> list:
+    """Chat ids chat.db still counts as unread, for the per-chat fallback."""
+    con = open_db()
+    try:
+        st = read_state(con)
+    finally:
+        con.close()
+    rows = st["chats"] if isinstance(st, dict) else st
+    return [c["chat"] for c in rows if c.get("unread")]
+
+
 def open_db():
     con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
     # imsg's cluster queries read their columns by name.
@@ -1301,6 +1323,26 @@ def main() -> None:
         if err:
             sys.stderr.write(f"imsg-read: {err}\n")
             sys.exit(1)
+        if not ok and not err and before and not menu_item_exists("Mark All as Read"):
+            # This Messages build carries no Conversation ▸ Mark All as Read
+            # (absent, -1728, measured on macOS 14.8.9 while the per-conversation
+            # "Mark as Read" is present): mark each unread conversation through
+            # the per-conversation item instead of giving up.
+            prev = frontmost()
+            try:
+                for h in unread_chat_ids():
+                    if select_chat(h):
+                        continue
+                    ok, err = click_selected(h, "Mark as Read")
+                    if not ok and not err:
+                        wake_messages()
+                        ok, err = click_selected(h, "Mark as Read")
+                    if err:
+                        break
+            finally:
+                restore_front(prev)
+            if not err:
+                ok = unread_on_mac() == 0
         report(before, settle(before) if ok else before, ok, "Mark All as Read")
         return
 

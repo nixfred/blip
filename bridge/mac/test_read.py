@@ -316,6 +316,33 @@ class ReadTests(unittest.TestCase):
 
 
 
+
+    def test_all_falls_back_to_per_chat_marks_when_mark_all_is_absent(self):
+        """macOS 14.8.9's Conversation menu has no "Mark All as Read" (-1728);
+        --all must mark each unread conversation through the per-chat item."""
+        clicked = []
+        out = io.StringIO()
+        with patch.object(read.sys, "argv", ["imsg-read", "--all"]), \
+             patch.object(read, "ensure_messages", return_value=""), \
+             patch.object(read, "accessibility", return_value=""), \
+             patch.object(read, "unread_on_mac", side_effect=[4, 0]), \
+             patch.object(read, "click", return_value=(False, "")), \
+             patch.object(read, "window_state", return_value="visible"), \
+             patch.object(read, "wake_messages", return_value="Safari"), \
+             patch.object(read, "frontmost", return_value="Safari"), \
+             patch.object(read, "restore_front"), \
+             patch.object(read, "menu_item_exists", return_value=False), \
+             patch.object(read, "unread_chat_ids", return_value=["+15550000001", "+15550000002"]), \
+             patch.object(read, "select_chat", return_value=""), \
+             patch.object(read, "click_selected",
+                          side_effect=lambda h, item: clicked.append((h, item)) or (True, "")), \
+             patch.object(read, "settle", return_value=0), \
+             contextlib.redirect_stdout(out):
+            read.main()
+        self.assertEqual(clicked, [("+15550000001", "Mark as Read"),
+                                   ("+15550000002", "Mark as Read")])
+        self.assertIn("marked (0 unread)", out.getvalue())
+
 class ClusterScopedUnread(unittest.TestCase):
     """The push's referee must count the whole conversation, not one chat row.
 
@@ -987,8 +1014,6 @@ globalThis.$ = Object.assign(s => s, {
   },
 });
 """
-
-
 class SidebarScroll(unittest.TestCase):
     """The real SIDEBAR_JS, run under bun or node against a fake sidebar.
     On macOS 27 `open imessage:` selects a far-down chat without bringing its
