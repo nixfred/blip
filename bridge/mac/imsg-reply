@@ -69,6 +69,15 @@ const se = Application("System Events");
 const proc = se.processes.byName("Messages");
 const REACTED = new RegExp(REACTED_SOURCE);
 function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+// The conversation window, not whatever Messages put in front of it: after
+// a macOS update a "Sign in to iMessage" dialog came first (27.3), and its 12
+// elements held no transcript. With exactly one SceneWindow, that is the one;
+// otherwise the first window, as before.
+function conversationWindow() {
+  const scenes = (safe(() => proc.windows(), []) || [])
+    .filter(w => safe(() => w.attributes.byName("AXIdentifier").value(), "") === "SceneWindow");
+  return scenes.length === 1 ? scenes[0] : proc.windows[0];
+}
 function norm(s) { return String(s || "").replace(/￼/g, "").replace(/\s+/g, " ").trim(); }
 function focused() { return safe(() => proc.attributes.byName("AXFocusedUIElement").value(), null); }
 function attr(el, name) { return safe(() => el.attributes.byName(name).value(), null); }
@@ -91,8 +100,7 @@ function bodyIs(body, want) {
   return body.startsWith(want + ", ") && REACTED.test(body.slice(want.length + 2));
 }
 // The reply view opens over the conversation, with its own transcript of the thread.
-function viewNames(q) {
-  const all = safe(() => proc.windows[0].entireContents(), []);
+function viewNames(q, all) {
   const paths = all.map(e => Automation.getDisplayString(e));
   const at = all.findIndex(e => String(safe(() => e.description(), "")) === "Reply transcript");
   if (at < 0) return false;
@@ -103,23 +111,29 @@ function viewNames(q) {
     return !!label && label.time === q.hhmm && bodyIs(label.body, q.text);
   });
 }
+function singleWindow() { return safe(() => proc.windows.length, 0) === 1; }
+function bodyFields(all) {
+  return all.filter(e => /\.textFields\.at\(\d+\)$/.test(Automation.getDisplayString(e)) &&
+                         attr(e, "AXIdentifier") === "messageBodyField");
+}
+function focusedReply(all) {
+  return bodyFields(all).find(e => attr(e, "AXFocused") === true && attr(e, "AXPlaceholderValue") === "Reply");
+}
 function composer() {
-  let el = focused(), i = info(el);
-  if (i.id === "messageBodyField") return i;
-  for (const e of safe(() => proc.windows[0].entireContents(), [])) {
-    if (!/\.textFields\.at\(\d+\)$/.test(Automation.getDisplayString(e))) continue;
-    i = info(e);
+  if (singleWindow()) {
+    const i = info(focused());
     if (i.id === "messageBodyField") return i;
   }
-  return null;
+  const fields = bodyFields(safe(() => conversationWindow().entireContents(), []));
+  const el = fields.find(e => attr(e, "AXFocused") === true) || fields[0];
+  return el ? info(el) : null;
 }
 function phoneKey(s) {
   const d = String(s || "").replace(/\D/g, "");
   if (d.length === 11 && d[0] === "1") return d.slice(1);
   return d.length >= 7 ? d : "";
 }
-function identity(q) {
-  const w = safe(() => proc.windows[0], null);
+function identity(q, w) {
   if (!w || safe(() => w.sheets.length, 1) !== 0) return false;
   const title = norm(safe(() => w.name(), ""));
   const titlePhone = phoneKey(title);
@@ -129,6 +143,18 @@ function identity(q) {
     const candPhone = phoneKey(candidate);
     return !!titlePhone && !!candPhone && titlePhone === candPhone;
   });
+}
+function replyContext(q, el) {
+  const single = singleWindow();
+  const w = safe(() => conversationWindow(), null);
+  if (!identity(q, w)) return { ok: false, error: "wrong-conversation" };
+  const all = safe(() => w.entireContents(), []);
+  if (!viewNames(q, all)) return { ok: false, error: "reply-elsewhere" };
+  // AXFocusedUIElement is app-wide. With multiple windows the field must
+  // belong to the same window whose title and reply transcript we checked.
+  const field = single && singleWindow() ? el : focusedReply(all);
+  if (!field) return { ok: false, error: "focus-moved" };
+  return { ok: true, field };
 }
 function send(q) {
   let el = null, i = null;
@@ -141,14 +167,18 @@ function send(q) {
   if (!i) return { ok: false, error: "no-reply-view" };
   if (!front()) return { ok: false, error: "not-front" };
   if (i.length > 0) return { ok: false, error: "draft" };
-  if (!identity(q)) return { ok: false, error: "wrong-conversation" };
-  if (!viewNames(q)) return { ok: false, error: "reply-elsewhere" };
+  const before = replyContext(q, el);
+  if (!before.ok) return before;
+  el = before.field;
+  if (safe(() => el.value() || "", null) !== "") return { ok: false, error: "draft" };
   try { el.value = q.body; } catch (e) { return { ok: false, error: "fill-failed" }; }
   delay(0.3);
   if (String(safe(() => el.value(), "")) !== q.body) { safe(() => { el.value = ""; }); return { ok: false, error: "fill-failed" }; }
+  const check = replyContext(q, focused());
   const now = info(focused());
-  if (!identity(q) || !viewNames(q) || !front() || now.id !== "messageBodyField" || now.placeholder !== "Reply" || String(safe(() => focused().value(), "")) !== q.body) {
-    safe(() => { el.value = ""; });
+  if (!check.ok || !front() || now.id !== "messageBodyField" || now.placeholder !== "Reply" ||
+      safe(() => check.field.value(), null) !== q.body || safe(() => focused().value(), null) !== q.body) {
+    safe(() => { if (el.value() === q.body) el.value = ""; });
     return { ok: false, error: "focus-moved" };
   }
   se.keyCode(36);
@@ -166,7 +196,8 @@ function run() {
   }
   if (q.mode === "send") return JSON.stringify(send(q));
   if (q.mode === "close") {
-    const i = info(focused());
+    const el = singleWindow() ? focused() : focusedReply(safe(() => conversationWindow().entireContents(), []));
+    const i = info(el);
     if (front() && i.id === "messageBodyField" && i.placeholder === "Reply") { se.keyCode(53); return JSON.stringify({ ok: true, closed: true }); }
     return JSON.stringify({ ok: true, closed: false });
   }

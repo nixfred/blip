@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Execute shipped JXA guards in Node with a synthetic accessibility tree."""
-import json
 import subprocess
 import unittest
-from pathlib import Path
 from test_reply import tool
 
 class GuardTests(unittest.TestCase):
@@ -37,6 +35,90 @@ console.log("ok");
         harness = harness.replace('const proc=', 'const fakeProc=').replace('const se=', 'const fakeSe=').replace('()=>proc}', '()=>fakeProc}').replace('()=>se, Automation','()=>fakeSe, Automation')
         result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reply_requires_focus_in_the_verified_window(self):
+        script = tool.JXA[:tool.JXA.index("function run(")]
+        harness = r"""
+const ObjC = {import(){}}, Automation = {getDisplayString: e => e.path};
+let scenario, active, writes, returns;
+function editor(path) {
+  return {
+    path, text: "",
+    attributes: {byName: name => ({value: () => {
+      if (name === "AXFocused") return active.path === path;
+      if (name === "AXIdentifier") return "messageBodyField";
+      if (name === "AXPlaceholderValue") return "Reply";
+    }})},
+    get value() { return () => this.text; },
+    set value(text) { writes++; this.text = text; }
+  };
+}
+const here = editor("scene.textFields.at(0)"), other = editor("first.textFields.at(0)");
+const transcript = {path: "scene.reply", description: () => "Reply transcript"};
+const target = {path: "scene.reply.message", description: () => "Me, target, 09:15"};
+const first = {
+  name: () => "Other", sheets: [], entireContents: () => [other],
+  attributes: {byName: () => ({value: () => { throw Error("unavailable"); }})}
+};
+const scene = {
+  name: () => "Synthetic", sheets: [], entireContents: () => [transcript, target, here],
+  attributes: {byName: () => ({value: () => "SceneWindow"})}
+};
+const windows = Object.assign(() => [first, scene], [first, scene]);
+const fake = {windows, frontmost: () => true, attributes: {byName: () => ({value: () => active})}};
+const Application = () => ({
+  processes: {byName: () => fake},
+  keyCode: code => { if (code === 36) { returns++; active.text = ""; } }
+});
+function delay() {
+  if (scenario === "moved" && writes) active = other;
+}
+"""
+        checks = r"""
+active = other;
+here.text = "draft";
+if (composer().length !== here.text.length) throw Error("missed a draft in the selected window");
+for (scenario of ["elsewhere", "moved", "valid"]) {
+  writes = returns = 0;
+  active = scenario === "elsewhere" ? other : here;
+  here.text = "";
+  other.text = scenario === "moved" ? "synthetic reply" : "";
+  const r = send({polls: 1, body: "synthetic reply", chatNames: ["Synthetic"], text: "target", hhmm: "09:15"});
+  if (scenario === "elsewhere" && writes) throw Error("edited a different window");
+  if (scenario === "moved" && (r.error !== "focus-moved" || here.text || other.text !== "synthetic reply"))
+    throw Error("lost focus or cleared someone else's draft");
+  if (r.ok !== (scenario === "valid") || returns !== (scenario === "valid" ? 1 : 0))
+    throw Error(scenario + " pressed Return " + returns + " times");
+}
+"""
+        result = subprocess.run(["node"], input=harness + script + checks, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_conversation_window_skips_a_dialog_in_front(self):
+        """After the 27.3 update a sign-in dialog was windows[0]; the transcript is the SceneWindow."""
+        for source, name in ((tool.rx.JXA, "win"), (tool.JXA, "conversationWindow")):
+            start = source.index("function %s() {" % name)
+            helper = source[start:source.index("\n}\n", start) + 3]
+            checks = r"""
+function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+const w = (label, id) => ({label, attributes: {byName: () => ({value: () => id})}});
+let list;
+const proc = {get windows() { const f = () => list; Object.assign(f, list); return f; }};
+const cases = [
+  [[w("dialog", ""), w("scene", "SceneWindow")], "scene"],
+  [[w("scene", "SceneWindow")], "scene"],
+  [[w("first", ""), w("second", "")], "first"],
+  [[w("a", "SceneWindow"), w("b", "SceneWindow")], "a"],
+];
+for (const [ws, want] of cases) {
+  list = ws;
+  const got = NAME().label;
+  if (got !== want) throw Error(JSON.stringify(ws.map(x => x.label)) + " gave " + got);
+}
+console.log("ok");
+""".replace("NAME", name)
+            result = subprocess.run(["node", "-e", helper + checks], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, name + ": " + result.stderr)
 
 if __name__ == "__main__":
     unittest.main()
