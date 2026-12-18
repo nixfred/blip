@@ -41,6 +41,8 @@ Output: newline-delimited JSON on stdout; a reason on stderr when it fails.
 Exit: 0 done · 64 usage · 69 FaceTime unavailable / screen locked · 70 bug ·
       75 tempfail / timeout / busy · 77 Accessibility or Automation not granted.
 """
+from __future__ import annotations
+
 import argparse
 import contextlib
 import datetime as dt
