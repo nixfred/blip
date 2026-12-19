@@ -43,11 +43,71 @@ function mapLinks(html) {
   }
   return out;
 }
+function mapWindowWanted(value) {
+  return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");
+}
+var MAP_RULE = "blip-map";
+var MAP_RULE_OFF = `hl.window_rule({ name = "${MAP_RULE}", enabled = false })`;
+function mapClassStem(stem) {
+  return typeof stem === "string" && /^[A-Za-z0-9._~!*'()%-]{1,2400}$/.test(stem) ? stem : "";
+}
+function mapCarries(cls, stem) {
+  const s = mapClassStem(stem);
+  if (s === "" || typeof cls !== "string")
+    return false;
+  const first = cls.indexOf("-"), last = cls.lastIndexOf("-");
+  return first > 0 && last > first + 1 && cls.slice(first + 1, last) === s.replace(/\*/g, "_");
+}
+function mapAvoidLine(monitor, rect) {
+  const r = rect;
+  if (typeof monitor !== "string" || monitor === "" || monitor.length > 100 || !r)
+    return "";
+  const n = [r.x, r.y, r.width, r.height].map(Number);
+  if (!n.every((k) => isFinite(k) && Math.abs(k) < 1e5) || n[2] <= 0 || n[3] <= 0)
+    return "";
+  return JSON.stringify({ monitor, avoid: { x: Math.round(n[0]), y: Math.round(n[1]), w: Math.round(n[2]), h: Math.round(n[3]) } });
+}
+function mapPlace(at) {
+  if (!Array.isArray(at) || at.length !== 2 || typeof at[0] !== "number" || typeof at[1] !== "number")
+    return null;
+  if (!isFinite(at[0]) || !isFinite(at[1]) || Math.abs(at[0]) > 1e5 || Math.abs(at[1]) > 1e5)
+    return null;
+  return { x: Math.round(at[0]), y: Math.round(at[1]) };
+}
+function mapWindowEvent(state, name, data) {
+  const fields = (typeof data === "string" ? data : "").split(",");
+  const address = (fields[0] || "").trim().toLowerCase().replace(/^0x/, "");
+  if (!/^[0-9a-f]{1,16}$/.test(address))
+    return null;
+  if (name === "openwindow") {
+    if (fields.length < 3 || !mapCarries(fields[2], state.awaited))
+      return null;
+    return {
+      awaited: "",
+      address,
+      place: null,
+      close: state.address !== address ? state.address : "",
+      focus: address,
+      move: mapPlace(state.place ? [state.place.x, state.place.y] : null)
+    };
+  }
+  if (name === "closewindow" && state.address !== "" && address === state.address)
+    return { awaited: state.awaited, address: "", place: state.place || null, close: "", focus: "", move: null };
+  return null;
+}
 export {
+  mapWindowWanted,
+  mapWindowEvent,
   mapWebUrl,
   mapQuery,
+  mapPlace,
   mapLinks,
   mapHref,
+  mapClassStem,
+  mapCarries,
+  mapAvoidLine,
   isMapLink,
-  MAX_QUERY
+  MAX_QUERY,
+  MAP_RULE_OFF,
+  MAP_RULE
 };

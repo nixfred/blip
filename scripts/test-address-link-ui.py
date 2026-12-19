@@ -2,12 +2,14 @@
 """Click a street address in the shipping message bubble, and run what the click runs.
 
 Three parts. The first is QtTest: the bubble Rectangle with its TextEdit and pointer handlers,
-richMessageHtml, openLink, openMap, openBubble, openShare and allUrls are the real source cut out of
+richMessageHtml, openLink, openMap and what it calls, openBubble, openShare and allUrls are the real source cut out of
 BlipView.qml, AddressLinks.mjs and FaceTimeActions.mjs are the real files, and each message's markup is
 made by the real linkify (thread.ts, through bun). It checks that an address is one link on both of its
 lines, that a click, a right-click and Enter reach it, and that a web link still goes the way it went.
-Only theme tokens and the host's other actions are stand-ins; the one thing replaced in the cut source
-is Quickshell.execDetached, by a recorder.
+Only theme tokens, the host and the process object the map's helper runs in are stand-ins; the one
+thing replaced in the cut source is Quickshell.execDetached, by a recorder. With a host that wants the
+map in a window of its own, a click hands the address to map-window.ts on stdin and runs nothing else;
+when that helper cannot open a window, the map opens the desktop's way, which is what the rest checks.
 
 The second takes the commands the first recorded and runs them, with real sh, sed, tr and jq and with
 stand-ins for xdg-mime, xdg-open, gio, xdg-settings and hyprctl, on desktops whose map is a web map
@@ -114,6 +116,39 @@ Item {
   property string fetchingId: ""
   property var fetchQueue: []
   property var hostWidget: null
+  // a host that wants the map in a window of its own (the default), and what it was told. It waits for
+  // one launch at a time, as BarWidget does (scripts/test-map-window-ui.py runs the real one).
+  QtObject {
+    id: windowHost
+    property bool mapWindow: true
+    property int mapLaunch: 0
+    property int launches: 0
+    readonly property bool mapBusy: mapLaunch !== 0
+    property var opening: []
+    property var ended: []
+    function mapBegin() { if (mapLaunch !== 0) return 0; launches += 1; mapLaunch = launches; return mapLaunch }
+    function mapOpening(launch, stem, at) { opening = opening.concat([[launch, String(stem)]]) }
+    function mapEnd(launch) { ended = ended.concat([launch]); if (launch === mapLaunch) mapLaunch = 0 }
+  }
+  QtObject { id: hostWithoutTheKey }
+  QtObject {
+    id: browserHost; property bool mapWindow: false
+    function mapBegin() { root.ran(["a host with the window off was asked for a launch"]); return 1 }
+    function mapOpening(launch, stem) { root.ran(["a host with the window off was told", stem]) }
+  }
+  // the helper's process (Quickshell.Io), as far as openMap drives it
+  property string fetchScript: "/blip/fetch.ts"
+  QtObject {
+    id: mapWindowProc
+    property string link: ""
+    property int launch: 0
+    property bool sawExit: false
+    property bool running: false
+    property var command: []
+    property bool stdinEnabled: false
+    property var written: []
+    function write(text) { written = written.concat([{ text: String(text), open: stdinEnabled && running }]) }
+  }
   // what a click asked the machine to run, and what it asked the view for
   property var runs: []
   function ran(argv) { runs = runs.concat([argv]) }
@@ -175,7 +210,12 @@ Item {
     when: windowShown
     readonly property string geo: "@GEO@"
     readonly property string web: "@WEB@"
-    function init() { root.runs = []; root.menus = []; root.sheets = [] }
+    function init() {
+      root.runs = []; root.menus = []; root.sheets = []
+      root.hostWidget = null; windowHost.opening = []; windowHost.ended = []; windowHost.mapLaunch = 0; windowHost.launches = 0
+      root.mapHeld = ""; root.mapSent = ""; root.mapSentLaunch = 0; mapWindowProc.launch = 0
+      mapWindowProc.link = ""; mapWindowProc.running = false; mapWindowProc.command = []; mapWindowProc.written = []; mapWindowProc.stdinEnabled = false
+    }
     function row(i) { return rows.itemAt(i) }
     /** The middle of the second letter of `word`, in the text item's own coordinates. */
     function at(item, word) {
@@ -234,6 +274,161 @@ Item {
       // and a selection the reader made is theirs: nothing clears it but a click
       row(2).textItem.select(0, 3)
       compare(row(2).textItem.selectedText, "See")
+    }
+    function test_with_the_window_a_click_hands_the_address_to_the_helper_and_runs_nothing_else() {
+      root.hostWidget = windowHost
+      click(0, "Juniper")
+      compare(root.runs.length, 0)
+      compare(mapWindowProc.command, ["bun", "/blip/map-window.ts"])
+      compare(mapWindowProc.running, true)
+      // the address is on stdin, one line, written while stdin was open and closed after
+      compare(mapWindowProc.written, [{ text: "418 W Juniper Hl, Eau Claire, WI 54701\n", open: true }])
+      compare(mapWindowProc.stdinEnabled, false)
+      compare(mapWindowProc.link, geo)
+      compare(mapWindowProc.launch, 1)                // the host gave it its number first
+      compare(windowHost.mapLaunch, 1)
+      compare(windowHost.opening, [])
+      // the same click again while the browser is being started is not a second map
+      click(0, "Claire")
+      compare(mapWindowProc.written.length, 1)
+      compare(root.mapHeld, "")
+      compare(root.runs.length, 0)
+    }
+    function test_a_window_up_before_its_helper_exits_holds_the_next_click_until_it_does() {
+      // the helper lives as long as the launcher, up to a second; a running browser has the window up sooner
+      root.hostWidget = windowHost
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 1)
+      windowHost.mapEnd(1)                            // its window appeared: the host waits no more
+      click(3, "Hare")
+      compare(root.mapHeld.indexOf("Hare") > 0, true) // held: the helper is still running
+      wait(50)
+      compare(mapWindowProc.written.length, 1)        // and not started while it runs
+      compare(windowHost.mapLaunch, 0)                // nor given a launch nobody would answer
+      mapWindowProc.running = false
+      root.mapWindowDone(0)
+      tryVerify(function() { return mapWindowProc.written.length === 2 })
+      verify(mapWindowProc.written[1].text.indexOf("10000 W O'Hare Ave") === 0)
+      compare(mapWindowProc.launch, 2)
+      compare(root.mapHeld, "")
+    }
+    function test_the_address_on_its_way_clicked_again_is_the_same_click() {
+      root.hostWidget = windowHost
+      click(0, "Juniper")
+      mapWindowProc.running = false
+      root.mapWindowDone(0)                           // the browser started; the host waits for its window
+      click(0, "Claire")
+      wait(50)
+      compare(mapWindowProc.written.length, 1)
+      compare(root.mapHeld, "")
+      // a click on another address and then on this one again: the newest is the one on its way
+      click(3, "Hare")
+      verify(root.mapHeld !== "")
+      click(0, "Juniper")
+      compare(root.mapHeld, "")
+      windowHost.mapEnd(1)
+      wait(50)
+      compare(mapWindowProc.written.length, 1)
+      // once its window is up, the same address again is a new map (it replaces the one open)
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 2)
+      compare(mapWindowProc.launch, 2)
+    }
+    function test_a_click_while_another_map_is_on_its_way_is_held_and_goes_when_the_host_stops_waiting() {
+      root.hostWidget = windowHost
+      var other = windowHost.mapBegin()               // another view's map, on its way
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 0)        // nothing started: two waited for at once cannot be told apart
+      compare(root.mapHeld, geo)
+      // the newest click is the one held
+      click(3, "Hare")
+      compare(mapWindowProc.written.length, 0)
+      verify(root.mapHeld.indexOf("Hare") > 0)
+      // the other map's window appeared: the held click goes, a turn later, with a launch of its own
+      windowHost.mapEnd(other)
+      compare(mapWindowProc.written.length, 0)
+      tryVerify(function() { return mapWindowProc.written.length === 1 })
+      compare(root.mapHeld, "")
+      compare(windowHost.mapBusy, true)               // the host knows it waits again
+      verify(mapWindowProc.written[0].text.indexOf("10000 W O'Hare Ave") === 0)
+      compare(mapWindowProc.launch, 2)
+      compare(root.runs.length, 0)
+      // and while this view's own map is on its way, a click on another address waits the same way
+      mapWindowProc.running = false
+      root.mapWindowDone(0)
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 1)
+      compare(root.mapHeld, geo)
+      windowHost.mapEnd(2)
+      tryVerify(function() { return mapWindowProc.written.length === 2 })
+      compare(mapWindowProc.launch, 3)
+      compare(windowHost.mapBusy, true)
+    }
+    function test_from_the_popout_the_helper_is_also_told_where_the_card_is() {
+      // the popout is a layer over every window: the helper puts the map clear of its card
+      root.hostWidget = windowHost
+      root.mapAvoid = '{"monitor":"DP-5","avoid":{"x":2246,"y":33,"w":500,"h":1382}}'
+      click(0, "Juniper")
+      compare(mapWindowProc.written, [{ text: "418 W Juniper Hl, Eau Claire, WI 54701\n"
+        + '{"monitor":"DP-5","avoid":{"x":2246,"y":33,"w":500,"h":1382}}\n', open: true }])
+      compare(mapWindowProc.stdinEnabled, false)
+      compare(root.runs.length, 0)
+      root.mapAvoid = ""
+    }
+    function test_the_helpers_line_tells_the_host_what_the_window_is_called() {
+      root.hostWidget = windowHost
+      click(0, "Juniper")
+      root.mapWindowSaid('{"class":"www.google.com__maps_search_418%20W"}')
+      compare(windowHost.opening, [[1, "www.google.com__maps_search_418%20W"]])   // for its own launch
+      root.mapWindowSaid("not json"); root.mapWindowSaid("{}"); root.mapWindowSaid('{"class":""}'); root.mapWindowSaid("")
+      compare(windowHost.opening, [[1, "www.google.com__maps_search_418%20W"]])
+      // the browser started: nothing more is run, and the host waits for its window
+      mapWindowProc.running = false
+      root.mapWindowDone(0)
+      compare(root.runs.length, 0)
+      compare(mapWindowProc.link, "")
+      compare(windowHost.ended, [])
+      // once it has it, the next click is a new map
+      windowHost.mapEnd(1)
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 2)
+      compare(mapWindowProc.launch, 2)
+    }
+    function test_a_helper_that_cannot_open_the_window_leaves_the_map_to_the_desktop() {
+      root.hostWidget = windowHost
+      click(0, "Juniper")
+      root.mapWindowSaid('{"class":"www.google.com__maps_search_418%20W"}')
+      mapWindowProc.running = false
+      root.mapWindowDone(3)
+      // the launch is waited for no more, and the map opens as it did before
+      compare(windowHost.ended, [1])
+      compare(windowHost.mapBusy, false)
+      compare(root.runs.length, 1)
+      compare(root.runs[0][4], geo)
+      compare(root.runs[0][6], web)
+      verify(root.runs[0][2].indexOf('gio open "$1" || xdg-open "$1"') >= 0)
+      // an exit that is reported twice (the process stopping, then its status) opens one map
+      root.mapWindowDone(-1)
+      compare(root.runs.length, 1)
+      // a helper that could not be started at all: the same
+      click(0, "Juniper")
+      mapWindowProc.running = false
+      root.mapWindowDone(-1)
+      compare(windowHost.ended, [1, 2])
+      compare(root.runs.length, 2)
+      compare(root.runs[1][4], geo)
+    }
+    function test_with_the_window_off_the_map_opens_the_desktops_way() {
+      root.hostWidget = browserHost
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 0)
+      compare(root.runs.length, 1)
+      compare(root.runs[0][4], geo)
+      // and a host that says nothing about a window (an older one) is the same
+      root.hostWidget = hostWithoutTheKey
+      click(0, "Juniper")
+      compare(mapWindowProc.written.length, 0)
+      compare(root.runs.length, 2)
     }
     function test_a_click_on_its_second_line_opens_it_too() {
       click(0, "Claire")
