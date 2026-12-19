@@ -46,8 +46,17 @@ function mapLinks(html) {
 function mapWindowWanted(value) {
   return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");
 }
-function mapClassPart(part) {
-  return typeof part === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(part) ? part : "";
+var MAP_RULE = "blip-map";
+var MAP_RULE_OFF = `hl.window_rule({ name = "${MAP_RULE}", enabled = false })`;
+function mapClassStem(stem) {
+  return typeof stem === "string" && /^[A-Za-z0-9._~!*'()%-]{1,2400}$/.test(stem) ? stem : "";
+}
+function mapCarries(cls, stem) {
+  const s = mapClassStem(stem);
+  if (s === "" || typeof cls !== "string")
+    return false;
+  const first = cls.indexOf("-"), last = cls.lastIndexOf("-");
+  return first > 0 && last > first + 1 && cls.slice(first + 1, last) === s.replace(/\*/g, "_");
 }
 function mapAvoidLine(monitor, rect) {
   const r = rect;
@@ -71,8 +80,7 @@ function mapWindowEvent(state, name, data) {
   if (!/^[0-9a-f]{1,16}$/.test(address))
     return null;
   if (name === "openwindow") {
-    const part = mapClassPart(state.awaited);
-    if (part === "" || fields.length < 3 || fields[2].indexOf(part) < 0)
+    if (fields.length < 3 || !mapCarries(fields[2], state.awaited))
       return null;
     return {
       awaited: "",
@@ -95,8 +103,11 @@ export {
   mapPlace,
   mapLinks,
   mapHref,
-  mapClassPart,
+  mapClassStem,
+  mapCarries,
   mapAvoidLine,
   isMapLink,
-  MAX_QUERY
+  MAX_QUERY,
+  MAP_RULE_OFF,
+  MAP_RULE
 };

@@ -35,12 +35,17 @@
 //
 // The class is the browser's: `chrome-<host>_<path with / as _>-<profile>`, the query left out. For
 // Google's template the address is in the PATH, so it is in the class (`chrome-www.google.com__maps_
-// search_418%20W…-Default`); the rule names only the part before it. Nothing here prints, logs or keeps
-// the address: it arrives on stdin and leaves once, in the page's address on the browser's argv, which is
-// the documented exception for a link the reader clicked.
+// search_418%20W…-Default`). The rule names only the part before it (classPart), which every map of
+// that page shares. The line printed for the shell names the whole of it (classStem), because that is
+// what tells the window this launch opens from a map of another address; for a page with the address
+// in its query (OpenStreetMap's) the two are the same, and the shell's rule that one launch is waited
+// for at a time is what keeps two of Blip's apart (address-links.ts). The address reaches no command
+// but the browser's, in the page's address on its argv, the documented exception for a link the
+// reader clicked; the line goes to the view over a pipe and is held in memory until the window
+// appears. Nothing here logs or keeps it.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
-import { MAX_QUERY, mapHref } from "./address-links";
+import { MAP_RULE, MAX_QUERY, mapHref } from "./address-links";
 
 /** Of the display's width, and of its height: a quarter of the screen, in the screen's own shape. */
 export const FRACTION = 0.5;
@@ -48,7 +53,7 @@ export const FRACTION = 0.5;
 export const MIN_WIDTH = 960;
 /** Never more of the display than this, each way. */
 export const MOST = 0.9;
-export const RULE_NAME = "blip-map";
+export const RULE_NAME = MAP_RULE;
 /** Where an address opens when the desktop has no map set up: OpenStreetMap's search (mapWebUrl's page). */
 export const OSM_TEMPLATE = "https://www.openstreetmap.org/search?query=<Q>";
 export const OPENED = 0;
@@ -96,6 +101,17 @@ export function classPart(template: string): string {
   const path = rest.slice(slash).split(/[?#]/)[0]!;
   const part = host + "_" + path.replace(/\//g, "_");
   return /^[A-Za-z0-9._-]+$/.test(part) ? part : "";
+}
+
+/** What the class of the app window for this very page carries: host, `_`, and the whole path with `_`
+ *  for each `/`, the address included where the page has it in its path (measured with Chromium 159:
+ *  the class was exactly this for addresses with accents, CJK, "#", "&", ";", "/" and 190 characters,
+ *  but for an asterisk, written as "_", which mapCarries allows for). "" for a page it cannot name. */
+export function classStem(page: string): string {
+  const m = /^https:\/\/([A-Za-z0-9.-]+)(\/[^?#]*)/.exec(page);
+  if (!m) return "";
+  const stem = m[1]!.toLowerCase() + "_" + m[2]!.replace(/\//g, "_");
+  return /^[A-Za-z0-9._~!*'()%-]{1,2400}$/.test(stem) ? stem : "";
 }
 
 export interface Box { w: number; h: number }
@@ -190,13 +206,15 @@ export function placeWindow(area: Rect, box: Box, avoid: Rect | null): Place {
   return { w, h, x: leftRoom >= rightRoom ? card.x - w : card.x + card.w, y: area.y + Math.round((area.h - h) / 2) };
 }
 
-/** The rule, as the Lua `hyprctl eval` runs. Only a dot of the class needs escaping (classPart). */
+/** The rule, as the Lua `hyprctl eval` runs. Only a dot of the class needs escaping (classPart). It says
+ *  `enabled = true` because the shell switches it off when the window it was for has appeared
+ *  (MAP_RULE_OFF), and a rule declared again does not otherwise say it is on. */
 export function ruleLua(part: string, place: Place): string {
   const pattern = "^.*" + part.replace(/\./g, "\\\\.") + ".*$";
   const where = place.x === undefined || place.y === undefined
     ? `center = true, size = { ${place.w}, ${place.h} }`
     : `center = false, size = { ${place.w}, ${place.h} }, move = { ${place.x}, ${place.y} }`;
-  return `hl.window_rule({ name = "${RULE_NAME}", match = { class = "${pattern}" }, float = true, ${where} })`;
+  return `hl.window_rule({ name = "${RULE_NAME}", enabled = true, match = { class = "${pattern}" }, float = true, ${where} })`;
 }
 
 /** The handler's own entry, from the folders a desktop entry is looked for in, nearest first. */
@@ -216,12 +234,13 @@ export interface Desktop {
 }
 
 /** Open `address` in the map's own window. Resolves to OPENED with the class part, or NOT_HERE.
- *  `announce` is told the class part once the window's place is set and before the browser starts, and
- *  with it where the window was put when that is not the centre (its corner in the layout's pixels):
- *  the host puts it there again when it appears, because the rule alone did not always (address-links.ts).
+ *  `announce` is told what this launch's window will carry in its class (classStem) once the window's
+ *  place is set and before the browser starts, and with it where the window was put when that is not
+ *  the centre (its corner in the layout's pixels): the host puts it there again when it appears,
+ *  because the rule alone did not always (address-links.ts).
  *  `card` is what the popout said about its card (`avoidFor`), which the window keeps clear of. */
 export async function openMapWindow(address: string, d: Desktop,
-                                    announce: (part: string, at: [number, number] | null) => void = () => {},
+                                    announce: (stem: string, at: [number, number] | null) => void = () => {},
                                     card: unknown = null): Promise<{ status: number; part: string }> {
   const no = { status: NOT_HERE, part: "" };
   if (mapHref(address) === "") return no;
@@ -234,8 +253,8 @@ export async function openMapWindow(address: string, d: Desktop,
     const entry = entryPaths(handler, d.env).map((p) => d.read(p)).find((text) => text !== null);
     template = entry ? queryTemplate(entry) : "";
   }
-  const url = pageUrl(template, address), part = classPart(template);
-  if (url === "" || part === "") return no;
+  const url = pageUrl(template, address), part = classPart(template), stem = classStem(url);
+  if (url === "" || part === "" || stem === "") return no;
   const monitors = d.ask("hyprctl", ["monitors", "-j"]);
   let box: Box | null = null, area: Rect | null = null, avoid: Rect | null = null, origin = { x: 0, y: 0 };
   try {
@@ -247,7 +266,7 @@ export async function openMapWindow(address: string, d: Desktop,
   const at: [number, number] | null = place.x === undefined || place.y === undefined ? null : [origin.x + place.x, origin.y + place.y];
   const rule = d.ask("hyprctl", ["eval", ruleLua(part, place)]);
   if (rule.status !== 0 || rule.stdout.trim() !== "ok") return no;
-  announce(part, at);
+  announce(stem, at);
   return (await d.start("omarchy-launch-webapp", [url])) ? { status: OPENED, part } : no;
 }
 
@@ -284,7 +303,7 @@ if (import.meta.main) {
     let card: unknown = null;
     try { card = lines[1] && lines[1].trim() !== "" ? JSON.parse(lines[1]) : null; } catch (_) { card = null; }
     const out = await openMapWindow(address, real,
-      (part, at) => { writeSync(1, JSON.stringify(at ? { class: part, at } : { class: part }) + "\n"); }, card);
+      (stem, at) => { writeSync(1, JSON.stringify(at ? { class: stem, at } : { class: stem }) + "\n"); }, card);
     process.exit(out.status);
   })().catch(() => process.exit(NOT_HERE));
 }

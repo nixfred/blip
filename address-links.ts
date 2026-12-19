@@ -75,9 +75,33 @@ export function mapWindowWanted(value: unknown): boolean {
   return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");
 }
 
-/** What a map window's class may hold: the page's host and path, as map-window.ts's classPart makes it. */
-export function mapClassPart(part: unknown): string {
-  return typeof part === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(part) ? part : "";
+/** The one window rule the map's helper sets (map-window.ts), by name. */
+export const MAP_RULE = "blip-map";
+/** That rule, switched off: what the host runs when no map is waited for any more, so the rule floats
+ *  nothing after the window it was set for (it names only the page's part, so while a launch waits it
+ *  also floats a window of that page that something else opens). A named rule declared again with
+ *  `enabled = false` stops applying,
+ *  a window it placed keeps its float, size and place, and declaring off a rule nobody set answers "ok"
+ *  (measured in a private Hyprland 0.57.2). */
+export const MAP_RULE_OFF = `hl.window_rule({ name = "${MAP_RULE}", enabled = false })`;
+
+/** What the class of the window one launch opens carries, as the helper works it out (map-window.ts,
+ *  classStem): the page's host and path, the address included where the page has it in its path. ""
+ *  for anything else. It is only ever compared (mapCarries), never put in a command. */
+export function mapClassStem(stem: unknown): string {
+  return typeof stem === "string" && /^[A-Za-z0-9._~!*'()%-]{1,2400}$/.test(stem) ? stem : "";
+}
+
+/** Whether a window's class is the one a launch's page gives it. A Chromium-family browser calls an app
+ *  window `<browser>-<host>_<path with _ for />-<profile>`, and of what a page's address can hold here it
+ *  writes only an asterisk differently, as "_" (measured with Chromium 159: letters, digits, "%", "-",
+ *  ".", "!", "~", "(" and ")" kept). So the stem must be the whole of what lies between the browser's
+ *  name and the profile's: the page for "1 Main St" is not the page for "1 Main St-B" or "1 Main Street". */
+export function mapCarries(cls: unknown, stem: unknown): boolean {
+  const s = mapClassStem(stem);
+  if (s === "" || typeof cls !== "string") return false;
+  const first = cls.indexOf("-"), last = cls.lastIndexOf("-");
+  return first > 0 && last > first + 1 && cls.slice(first + 1, last) === s.replace(/\*/g, "_");
 }
 
 /** What the popout tells the map's helper to keep clear of: its card on its display, as one line of
@@ -100,7 +124,8 @@ export function mapPlace(at: unknown): { x: number; y: number } | null {
 }
 
 export interface MapWindow {
-  /** What the class of the window being waited for holds, "" when none was asked for. */
+  /** What the class of the window being waited for carries (mapClassStem), "" when none is. One launch
+   *  is waited for at a time (the host's mapBegin), so there is never a second to give a window to. */
   awaited: string;
   /** Hyprland's address of the map window that is open, bare hex, "" when there is none. */
   address: string;
@@ -119,15 +144,16 @@ export interface MapWindowStep extends MapWindow {
 }
 
 /** What one Hyprland event (`openwindow>>address,workspace,class,title`, `closewindow>>address`) makes of
- *  the map window, or null when it changes nothing. A window is the map only while one is waited for and
- *  only by its class, so no window Blip did not ask for is ever closed, focused or stepped aside for. */
+ *  the map window, or null when it changes nothing. A window is the map only while a launch waits for it
+ *  and only when its class is that launch's page (mapCarries), so Blip never closes, moves, focuses or
+ *  steps aside for a window it did not open, and the map that is closed when another opens is always one
+ *  Blip opened. */
 export function mapWindowEvent(state: MapWindow, name: unknown, data: unknown): MapWindowStep | null {
   const fields = (typeof data === "string" ? data : "").split(",");
   const address = (fields[0] || "").trim().toLowerCase().replace(/^0x/, "");
   if (!/^[0-9a-f]{1,16}$/.test(address)) return null;
   if (name === "openwindow") {
-    const part = mapClassPart(state.awaited);
-    if (part === "" || fields.length < 3 || fields[2]!.indexOf(part) < 0) return null;
+    if (fields.length < 3 || !mapCarries(fields[2], state.awaited)) return null;
     return { awaited: "", address, place: null, close: state.address !== address ? state.address : "", focus: address,
       move: mapPlace(state.place ? [state.place.x, state.place.y] : null) };
   }

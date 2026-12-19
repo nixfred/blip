@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   FRACTION, GAP, MIN_WIDTH, MOST, NARROWEST, NOT_HERE, OPENED, OSM_TEMPLATE, RULE_NAME,
-  avoidFor, avoidRect, classPart, entryPaths, handlerKind, openMapWindow, pageUrl, placeWindow, queryTemplate, ruleLua, windowBox, workArea,
+  avoidFor, avoidRect, classPart, classStem, entryPaths, handlerKind, openMapWindow, pageUrl, placeWindow, queryTemplate, ruleLua, windowBox, workArea,
   type Desktop,
 } from "./map-window";
-import { mapAvoidLine, mapClassPart, mapHref, mapPlace, mapQuery, mapWebUrl, mapWindowEvent, mapWindowWanted } from "./address-links";
+import { MAP_RULE, MAP_RULE_OFF, mapAvoidLine, mapCarries, mapClassStem, mapHref, mapPlace, mapQuery, mapWebUrl, mapWindowEvent, mapWindowWanted } from "./address-links";
 
 // The Exec lines kguiaddons ships (read from /usr/share/applications, 2026-12-16).
 const GOOGLE = 'Exec=kde-geo-uri-handler --coordinate-template "https://www.google.com/maps/@<LAT>,<LON>,<Z>z" --query-template "https://www.google.com/maps/search/<Q>" --fallback "https://www.google.com/maps/" %u';
@@ -13,6 +13,9 @@ const WHEELMAP = 'Exec=kde-geo-uri-handler --coordinate-template "https://wheelm
 const CARTES = 'Exec=kde-geo-uri-handler --coordinate-template "https://cartes.app/?geo=<URI>" --query-template "https://cartes.app/?geo=<URI>" --fallback "https://cartes.app" %u';
 const entry = (exec: string) => `[Desktop Entry]\nName=Map\n${exec}\nType=Application\nMimeType=x-scheme-handler/geo;\n`;
 const ADDRESS = "418 W Juniper Hl, Eau Claire, WI 54701";
+/** What the class of the window for ADDRESS carries, on Google's page and on OpenStreetMap's. */
+const GOOGLE_STEM = "www.google.com__maps_search_418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701";
+const OSM_STEM = "www.openstreetmap.org__search";
 
 describe("which map the desktop has", () => {
   test("none, a web map, or a map application", () => {
@@ -88,6 +91,22 @@ describe("the page and what its window is called", () => {
     expect(classPart("https://maps.example/a%20b/<Q>")).toBe("");
     expect(classPart("not a page")).toBe("");
   });
+
+  test("what the window for one launch carries: the whole path, the address too where the page has it there", () => {
+    expect(classStem(pageUrl("https://www.google.com/maps/search/<Q>", ADDRESS))).toBe(GOOGLE_STEM);
+    expect(`chrome-${GOOGLE_STEM}-Default`).toBe("chrome-www.google.com__maps_search_418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701-Default");
+    // a page with the address in its query: the query is no part of a class, so every map of it has this one
+    expect(classStem(pageUrl(OSM_TEMPLATE, ADDRESS))).toBe(OSM_STEM);
+    expect(classStem(pageUrl(OSM_TEMPLATE, "1 Other St, Troy, NY 12180"))).toBe(OSM_STEM);
+    expect(classStem(pageUrl("https://wheelmap.org/search?q=<Q>", ADDRESS))).toBe("wheelmap.org__search");
+    // the rule's part is where every launch's stem starts
+    for (const t of ["https://www.google.com/maps/search/<Q>", OSM_TEMPLATE]) expect(classStem(pageUrl(t, ADDRESS))).toStartWith(classPart(t));
+    // a slash in the address is encoded, so it never makes a "_" of its own
+    expect(classStem(pageUrl("https://www.google.com/maps/search/<Q>", "1 A St/B Ave"))).toBe("www.google.com__maps_search_1%20A%20St%2FB%20Ave");
+    expect(classStem(pageUrl("https://www.google.com/maps/search/<Q>", "東京都千代田区1-1")))
+      .toBe("www.google.com__maps_search_%E6%9D%B1%E4%BA%AC%E9%83%BD%E5%8D%83%E4%BB%A3%E7%94%B0%E5%8C%BA1-1");
+    for (const bad of ["", "not a page", "http://www.google.com/maps/search/x", "https://www.google.com", "https://a b/x"]) expect(classStem(bad)).toBe("");
+  });
 });
 
 describe("where the window goes", () => {
@@ -124,7 +143,7 @@ describe("where the window goes", () => {
 
   test("the rule names the page's part of the class and nothing of the address", () => {
     const lua = ruleLua("www.google.com__maps_search_", { w: 1536, h: 864 });
-    expect(lua).toBe(`hl.window_rule({ name = "${RULE_NAME}", match = { class = "^.*www\\\\.google\\\\.com__maps_search_.*$" }, `
+    expect(lua).toBe(`hl.window_rule({ name = "${RULE_NAME}", enabled = true, match = { class = "^.*www\\\\.google\\\\.com__maps_search_.*$" }, `
       + "float = true, center = true, size = { 1536, 864 } })");
     // a rule's class is matched against the WHOLE class: without both ends open it never applied (measured)
     expect(lua).toContain('class = "^.*');
@@ -177,7 +196,7 @@ describe("keeping clear of the popout's card", () => {
     expect(overlaps(place, area, card)).toBe(false);
     expect(overlaps(box, area, card)).toBe(true);                                          // what it was
     expect(ruleLua("www.google.com__maps_search_", place))
-      .toBe(`hl.window_rule({ name = "${RULE_NAME}", match = { class = "^.*www\\\\.google\\\\.com__maps_search_.*$" }, `
+      .toBe(`hl.window_rule({ name = "${RULE_NAME}", enabled = true, match = { class = "^.*www\\\\.google\\\\.com__maps_search_.*$" }, `
         + "float = true, center = false, size = { 1536, 864 }, move = { 694, 445 } })");
     // a card on the other side: the map goes right of it
     const left = placeWindow(area, box, { x: 330, y: 33, w: 500, h: 1382 });
@@ -296,7 +315,7 @@ describe("opening it", () => {
     const told: [string, number, number][] = [];
     const out = await openMapWindow(ADDRESS, d, (part) => told.push([part, calls.asked.length, calls.started.length]));
     expect(out).toEqual({ status: OPENED, part: "www.google.com__maps_search_" });
-    expect(told).toEqual([["www.google.com__maps_search_", 3, 0]]);
+    expect(told).toEqual([[GOOGLE_STEM, 3, 0]]);
     expect(calls.started).toEqual([["omarchy-launch-webapp", "https://www.google.com/maps/search/418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701"]]);
     const order = calls.asked.map((c) => c.slice(0, 2).join(" "));
     expect(order).toEqual(["xdg-mime query", "hyprctl monitors", "hyprctl eval"]);
@@ -312,7 +331,7 @@ describe("opening it", () => {
     expect((await openMapWindow(ADDRESS, d, (part, at) => { said.push(part, at); }, { monitor: "DP-5", avoid: { x: 2246, y: 33, w: 500, h: 1382 } })).status).toBe(OPENED);
     expect(calls.asked[2]![2]).toContain("center = false, size = { 1536, 864 }, move = { 694, 445 } })");
     // and says where that is, for the host to put the window there again when it appears
-    expect(said).toEqual(["www.google.com__maps_search_", [694, 445]]);
+    expect(said).toEqual([GOOGLE_STEM, [694, 445]]);
     // on a display that is not the layout's first, the rule counts from the display and the host from the layout
     const second = desktop({ monitors: JSON.stringify([{ name: "DP-5", x: 3072, y: -200, width: 6144, height: 3456, scale: 2, transform: 0, focused: true, reserved: [0, 26, 0, 0] }]) });
     const there: unknown[] = [];
@@ -382,7 +401,7 @@ describe("opening it", () => {
     const failed = desktop({ start: false });
     const told: string[] = [];
     expect((await openMapWindow(ADDRESS, failed.d, (part) => told.push(part))).status).toBe(NOT_HERE);
-    expect(told).toEqual(["www.google.com__maps_search_"]);
+    expect(told).toEqual([GOOGLE_STEM]);
     // and what is not an address asks nothing at all
     const junk = desktop();
     expect((await openMapWindow("", junk.d)).status).toBe(NOT_HERE);
@@ -416,7 +435,7 @@ describe("opening it", () => {
         env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, HOME: dir, XDG_DATA_HOME: `${dir}/none`, XDG_DATA_DIRS: `${dir}/share` },
       });
       expect(r.exitCode).toBe(OPENED);
-      expect(r.stdout.toString()).toBe('{"class":"www.google.com__maps_search_"}\n');
+      expect(r.stdout.toString()).toBe(`{"class":"${GOOGLE_STEM}"}\n`);
       expect(readFileSync(`${dir}/launched`, "utf8")).toBe("https://www.google.com/maps/search/418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701\n");
       const asked = readFileSync(`${dir}/hyprctl.log`, "utf8");
       expect(asked).toContain("monitors -j");
@@ -432,7 +451,7 @@ describe("opening it", () => {
       expect(beside.exitCode).toBe(OPENED);
       expect(readFileSync(`${dir}/hyprctl.log`, "utf8")).toContain("center = false, size = { 1280, 720 }, move = { 404, 360 } })");
       // and its line says where, for the host to put the window there again when it appears
-      expect(beside.stdout.toString()).toBe('{"class":"www.google.com__maps_search_","at":[404,360]}\n');
+      expect(beside.stdout.toString()).toBe(`{"class":"${GOOGLE_STEM}","at":[404,360]}\n`);
       // the same card on a display the map does not open on: centred
       writeFileSync(`${dir}/hyprctl.log`, "");
       expect(helper(ADDRESS + '\n{"monitor":"DP-2","avoid":{"x":1700,"y":7,"w":500,"h":1300}}\n').exitCode).toBe(OPENED);
@@ -455,42 +474,103 @@ describe("opening it", () => {
 });
 
 describe("what the shell makes of it (AddressLinks.mjs)", () => {
-  const PART = "www.google.com__maps_search_";
-  const CLASS = "chrome-www.google.com__maps_search_418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701-Default";
+  const STEM = GOOGLE_STEM;
+  const CLASS = `chrome-${GOOGLE_STEM}-Default`;
   const none = { awaited: "", address: "" };
+  /** A page on the local port the measurements used, which no map is: what its window's class would carry. */
+  const local = (address: string) => classStem(pageUrl("https://127.0.0.1/maps/search/<Q>", address));
 
   test("the window is the default, and only a value that says no turns it off", () => {
     for (const on of ["", "on", "window", "yes", "ON", "anything else", undefined, null, 7]) expect(mapWindowWanted(on)).toBe(true);
     for (const off of ["off", "OFF", " off ", "browser", "Browser", "no", "false", "0"]) expect(mapWindowWanted(off)).toBe(false);
   });
 
-  test("the class part the helper prints is taken only as the helper makes it", () => {
-    expect(mapClassPart(PART)).toBe(PART);
-    expect(mapClassPart("www.openstreetmap.org__search")).toBe("www.openstreetmap.org__search");
-    for (const bad of ["", " ", "a b", 'x" })', "a,b", "x".repeat(201), null, {}, 3]) expect(mapClassPart(bad)).toBe("");
+  test("the stem the helper prints is taken only as the helper makes it", () => {
+    expect(mapClassStem(STEM)).toBe(STEM);
+    expect(mapClassStem(OSM_STEM)).toBe(OSM_STEM);
+    expect(mapClassStem(local("1 Rue de l'Église!*~()"))).toBe(local("1 Rue de l'Église!*~()"));
+    expect(mapClassStem(local("9 Long Rd " + "x".repeat(190)))).not.toBe("");
+    expect(mapClassStem(local("東".repeat(200)))).not.toBe("");                // the longest address there can be
+    for (const bad of ["", " ", "a b", 'x" })', "a,b", "a\nb", "x".repeat(2401), null, {}, 3]) expect(mapClassStem(bad)).toBe("");
+  });
+
+  test("a window is a launch's map only when its class is that launch's page", () => {
+    // the classes Chromium 159 gave app windows in a private Hyprland, 2026-12-19, for pages on a local
+    // port: the host and path exactly, but an asterisk, written as "_"
+    const measured: [string, string][] = [
+      ["418 W Juniper Hl, Eau Claire, WI 54701", "chrome-127.0.0.1__maps_search_418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701-Default"],
+      ["1 Rue de l'Église!*~()", "chrome-127.0.0.1__maps_search_1%20Rue%20de%20l%27%C3%89glise!_~()-Default"],
+      ["12 Main St #4 & Co; Suite 5", "chrome-127.0.0.1__maps_search_12%20Main%20St%20%234%20%26%20Co%3B%20Suite%205-Default"],
+      ["東京都千代田区1-1", "chrome-127.0.0.1__maps_search_%E6%9D%B1%E4%BA%AC%E9%83%BD%E5%8D%83%E4%BB%A3%E7%94%B0%E5%8C%BA1-1-Default"],
+      ["1 A St/B Ave", "chrome-127.0.0.1__maps_search_1%20A%20St%2FB%20Ave-Default"],
+    ];
+    for (const [address, cls] of measured) {
+      expect([address, mapCarries(cls, local(address))]).toEqual([address, true]);
+      for (const [other] of measured) if (other !== address) expect([address, other, mapCarries(cls, local(other))]).toEqual([address, other, false]);
+    }
+    // an address that is another one and a little more is another page
+    for (const [mine, theirs] of [["1 Main St", "1 Main Street"], ["1 Main St", "1 Main St-B"], ["1 Main St", "1 Main St."], ["1 Main St", "1 Main St (rear)"]]) {
+      expect([mine, theirs, mapCarries(`chrome-${local(theirs)}-Default`, local(mine))]).toEqual([mine, theirs, false]);
+      expect([theirs, mine, mapCarries(`chrome-${local(mine)}-Default`, local(theirs))]).toEqual([theirs, mine, false]);
+    }
+    // any Chromium-family browser, any profile
+    expect(mapCarries(`brave-${STEM}-Default`, STEM)).toBe(true);
+    expect(mapCarries(`chrome-${STEM}-Profile 1`, STEM)).toBe(true);
+    // the page's part, which every map of the page shares, is not a launch's page where the address is in the path
+    expect(mapCarries(CLASS, "www.google.com__maps_search_")).toBe(false);
+    // where it is in the query, every map of the page has the one class (the host waits for one launch at a time)
+    expect(mapCarries("chrome-www.openstreetmap.org__search-Default", OSM_STEM)).toBe(true);
+    expect(mapCarries("chrome-www.openstreetmap.org__search_more-Default", OSM_STEM)).toBe(false);
+    expect(mapCarries("www.openstreetmap.org__search", OSM_STEM)).toBe(false);
+    for (const [cls, stem] of [[CLASS, ""], [CLASS, 'x" })'], [null, STEM], [3, STEM], ["chrome--Default", STEM], ["", STEM]] as [unknown, unknown][])
+      expect(mapCarries(cls, stem)).toBe(false);
+  });
+
+  test("the rule the helper sets is the one the host switches off", () => {
+    expect(RULE_NAME).toBe(MAP_RULE);
+    expect(MAP_RULE_OFF).toBe('hl.window_rule({ name = "blip-map", enabled = false })');
+    expect(ruleLua(classPart(OSM_TEMPLATE), { w: 960, h: 675 })).toStartWith(`hl.window_rule({ name = "${MAP_RULE}", enabled = true, `);
   });
 
   test("the window that was asked for is the map, and it gets the keyboard", () => {
-    const waiting = { awaited: PART, address: "" };
+    const waiting = { awaited: STEM, address: "" };
     expect(mapWindowEvent(waiting, "openwindow", `55d0c0a0b0c0,2,${CLASS},418 W Juniper Hl - Google Maps`))
       .toEqual({ awaited: "", address: "55d0c0a0b0c0", place: null, close: "", focus: "55d0c0a0b0c0", move: null });
     // a comma in the title is the title's
     expect(mapWindowEvent(waiting, "openwindow", `0x55D0C0A0B0C0,2,${CLASS},Eau Claire, WI - Google Maps`)!.address).toBe("55d0c0a0b0c0");
   });
 
+  test("two maps opening together: a map of another address is never taken for this launch's", () => {
+    // Blip waits for this launch's window; a map of another address opens first (somebody else's, or
+    // a launch that is no longer waited for). It is not the map: not focused, not moved, and not the
+    // window closed when the next map opens.
+    const other = `chrome-${classStem(pageUrl("https://www.google.com/maps/search/<Q>", "1 Other St, Troy, NY 12180"))}-Default`;
+    const waiting = { awaited: STEM, address: "", place: { x: 694, y: 445 } };
+    expect(mapWindowEvent(waiting, "openwindow", `aaaa1111,2,${other},Maps`)).toBeNull();
+    const mine = mapWindowEvent(waiting, "openwindow", `bbbb2222,2,${CLASS},Maps`)!;
+    expect(mine).toEqual({ awaited: "", address: "bbbb2222", place: null, close: "", focus: "bbbb2222", move: { x: 694, y: 445 } });
+    // the next launch's window closes this one, the one Blip opened, and not the other
+    const next = `chrome-${classStem(pageUrl("https://www.google.com/maps/search/<Q>", "2 Next St, Troy, NY 12180"))}-Default`;
+    const after = mapWindowEvent({ awaited: classStem(pageUrl("https://www.google.com/maps/search/<Q>", "2 Next St, Troy, NY 12180")), address: mine.address }, "openwindow", `cccc3333,2,${next},Maps`)!;
+    expect(after.close).toBe("bbbb2222");
+    expect(after.focus).toBe("cccc3333");
+    // and the other one closing is nothing to Blip
+    expect(mapWindowEvent({ awaited: "", address: "cccc3333" }, "closewindow", "aaaa1111")).toBeNull();
+  });
+
   test("a map put beside the card is put there again when it appears, once", () => {
     // the helper's rule has placed it; in a private Hyprland the rule's position was ignored in about
     // half the sessions (a terminal and a browser alike) and the window opened centred, under the card
-    const waiting = { awaited: PART, address: "", place: { x: 694, y: 445 } };
+    const waiting = { awaited: STEM, address: "", place: { x: 694, y: 445 } };
     const step = mapWindowEvent(waiting, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)!;
     expect(step.move).toEqual({ x: 694, y: 445 });
     expect(step.focus).toBe("55d0c0a0b0c0");
     expect(step.place).toBeNull();                                   // used: the next window is not moved by it
     expect(mapWindowEvent({ awaited: step.awaited, address: step.address, place: step.place }, "openwindow", `66e0c0a0b0c0,2,${CLASS},Maps`)).toBeNull();
     // a centred map has no place and is not moved
-    expect(mapWindowEvent({ awaited: PART, address: "", place: null }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)!.move).toBeNull();
+    expect(mapWindowEvent({ awaited: STEM, address: "", place: null }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)!.move).toBeNull();
     // the first map closing while the second is waited for does not lose the second's place
-    const next = mapWindowEvent({ awaited: PART, address: "aaaa1111", place: { x: 10, y: 20 } }, "closewindow", "aaaa1111")!;
+    const next = mapWindowEvent({ awaited: STEM, address: "aaaa1111", place: { x: 10, y: 20 } }, "closewindow", "aaaa1111")!;
     expect(next.place).toEqual({ x: 10, y: 20 });
     expect(next.move).toBeNull();
     // somebody else's window is never moved
@@ -505,15 +585,16 @@ describe("what the shell makes of it (AddressLinks.mjs)", () => {
       { x: 1, y: 2 }, ['1 }) os.exit(', 2]])
       expect(mapPlace(bad)).toBeNull();
     // and a place that is not numbers never reaches the step
-    expect(mapWindowEvent({ awaited: PART, address: "", place: { x: "1 })" as any, y: 2 } }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)!.move).toBeNull();
+    expect(mapWindowEvent({ awaited: STEM, address: "", place: { x: "1 })" as any, y: 2 } }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)!.move).toBeNull();
   });
 
   test("no window Blip did not ask for is the map", () => {
     // nothing waited for: the same class is somebody else's window
     expect(mapWindowEvent(none, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`)).toBeNull();
-    const waiting = { awaited: PART, address: "" };
-    expect(mapWindowEvent(waiting, "openwindow", "55d0c0a0b0c0,2,google-chrome,www.google.com__maps_search_ in a title")).toBeNull();
+    const waiting = { awaited: STEM, address: "" };
+    expect(mapWindowEvent(waiting, "openwindow", `55d0c0a0b0c0,2,google-chrome,${STEM} in a title`)).toBeNull();
     expect(mapWindowEvent(waiting, "openwindow", "55d0c0a0b0c0,2,chrome-maps.google.com__-Default,Google Maps")).toBeNull();
+    expect(mapWindowEvent(waiting, "openwindow", "55d0c0a0b0c0,2,chrome-www.google.com__maps_search_-Default,Google Maps")).toBeNull();
     expect(mapWindowEvent(waiting, "openwindow", "55d0c0a0b0c0,2")).toBeNull();
     expect(mapWindowEvent(waiting, "openwindow", `not-hex,2,${CLASS},Maps`)).toBeNull();
     expect(mapWindowEvent(waiting, "openwindow", `55d0" }) os.exit(,2,${CLASS},Maps`)).toBeNull();
@@ -523,7 +604,7 @@ describe("what the shell makes of it (AddressLinks.mjs)", () => {
   });
 
   test("a second address takes the place of the first map: one window, not a pile", () => {
-    const open = { awaited: PART, address: "aaaa1111" };
+    const open = { awaited: STEM, address: "aaaa1111" };
     expect(mapWindowEvent(open, "openwindow", `bbbb2222,2,${CLASS},Maps`))
       .toEqual({ awaited: "", address: "bbbb2222", place: null, close: "aaaa1111", focus: "bbbb2222", move: null });
     // the first one closing afterwards is not the map closing
@@ -533,18 +614,23 @@ describe("what the shell makes of it (AddressLinks.mjs)", () => {
   test("the map closing is noticed, and waiting for the next one is not ended by it", () => {
     expect(mapWindowEvent({ awaited: "", address: "bbbb2222" }, "closewindow", "bbbb2222")).toEqual({ awaited: "", address: "", place: null, close: "", focus: "", move: null });
     expect(mapWindowEvent({ awaited: "", address: "bbbb2222" }, "closewindow", "0xBBBB2222\n".trim())).not.toBeNull();
-    expect(mapWindowEvent({ awaited: PART, address: "bbbb2222" }, "closewindow", "bbbb2222")).toEqual({ awaited: PART, address: "", place: null, close: "", focus: "", move: null });
+    expect(mapWindowEvent({ awaited: STEM, address: "bbbb2222" }, "closewindow", "bbbb2222")).toEqual({ awaited: STEM, address: "", place: null, close: "", focus: "", move: null });
     expect(mapWindowEvent(none, "closewindow", "bbbb2222")).toBeNull();
     expect(mapWindowEvent(none, "closewindow", "")).toBeNull();
   });
 
-  test("the built module says the same, and the helper's class part is one it takes", async () => {
+  test("the built module says the same, and the helper's stem is one it takes", async () => {
     const built = await import("./AddressLinks.mjs");
     expect(built.mapWindowWanted("browser")).toBe(false);
     expect(built.mapWindowWanted("")).toBe(true);
+    expect(built.MAP_RULE_OFF).toBe(MAP_RULE_OFF);
     for (const template of ["https://www.google.com/maps/search/<Q>", OSM_TEMPLATE, "https://wheelmap.org/search?q=<Q>"])
-      expect(built.mapClassPart(classPart(template))).toBe(classPart(template));
-    expect(built.mapWindowEvent({ awaited: PART, address: "" }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`))
-      .toEqual(mapWindowEvent({ awaited: PART, address: "" }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`));
+      for (const address of [ADDRESS, "1 Rue de l'Église!*~()", "東".repeat(200)]) {
+        const stem = classStem(pageUrl(template, address));
+        expect(built.mapClassStem(stem)).toBe(stem);
+        expect(built.mapCarries(`chrome-${stem.replace(/\*/g, "_")}-Default`, stem)).toBe(true);
+      }
+    expect(built.mapWindowEvent({ awaited: STEM, address: "" }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`))
+      .toEqual(mapWindowEvent({ awaited: STEM, address: "" }, "openwindow", `55d0c0a0b0c0,2,${CLASS},Maps`));
   });
 });

@@ -1446,25 +1446,42 @@ test("an address opens the map in a window of its own, and the desktop's way is 
   expect(panel).toContain('property string mapAvoid: ""');
   expect(open.indexOf("mapWindowProc.stdinEnabled = true")).toBeLessThan(open.indexOf("mapWindowProc.write("));
   expect(open.indexOf("mapWindowProc.write(")).toBeLessThan(open.indexOf("mapWindowProc.stdinEnabled = false"));
-  // one click is one map
-  expect(open.indexOf("if (mapWindowProc.running) return")).toBeLessThan(open.indexOf("mapWindowProc.command ="));
-  // a helper that could not open the window (any exit but 0) takes its announcement back and leaves the
+  // one click is one map: the same address again while it is on its way is the same click
+  expect(open.indexOf("if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {"))
+    .toBeLessThan(open.indexOf("mapWindowProc.command ="));
+  // a running helper is not started again: a click on another address waits for it to exit
+  expect(open.indexOf("if (mapWindowProc.running) { root.mapHeld = link; return }")).toBeLessThan(open.indexOf("var launch = root.hostWidget.mapBegin()"));
+  expect(qmlFunction("mapHeldGo")).toContain('if (root.mapHeld === "" || !root.hostWidget || root.hostWidget.mapBusy || mapWindowProc.running) return');
+  expect(qmlFunction("mapWindowDone")).toContain('if (root.mapHeld !== "") Qt.callLater(root.mapHeldGo)');
+  // and one map is on its way at a time, for every view: the host gives the launch its number before the
+  // helper starts, and a click on another address meanwhile is held and started when the host stops waiting
+  expect(open.indexOf("var launch = root.hostWidget.mapBegin()")).toBeLessThan(open.indexOf("mapWindowProc.command ="));
+  expect(open).toContain("if (!(launch > 0)) { root.mapHeld = link; return }");
+  expect(panel).toContain('function onMapBusyChanged() { if (root.mapHeld !== "" && !root.hostWidget.mapBusy) Qt.callLater(root.mapHeldGo) }');
+  expect(widget).toContain("readonly property bool mapBusy: root.mapLaunch !== 0");
+  // a helper that could not open the window (any exit but 0) ends its launch's wait and leaves the
   // map to the desktop; one that could not even be started is the same
   const done = qmlFunction("mapWindowDone");
   expect(done).toContain('if (link === "" || code === 0) return');
-  expect(done).toContain('root.hostWidget.mapOpening("")');
+  expect(done).toContain("root.hostWidget.mapEnd(launch)");
   expect(done).toContain("openMapDesktop(link)");
   expect(panel).toContain("if (!mapWindowProc.sawExit && !mapWindowProc.running) root.mapWindowDone(-1)");
   // which window is the map is decided in one tested place, and an address in a Lua string is hex only
   expect(widget).toContain("var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))");
   expect(widget.match(/Hyprland\.dispatch\('hl\.dsp\.(?:window\.close|focus)\(\{ window = "address:0x' \+ step\.(?:close|focus) \+ '" \}\)'\)/g)).toHaveLength(2);
+  // a launch whose window appeared is waited for no more, and every end of a wait switches the rule off,
+  // with a command that holds nothing but the rule's name
+  expect(widget).toContain('if (step.focus !== "") root.mapEnd(root.mapLaunch)');
+  expect(widget).toContain('Quickshell.execDetached(["hyprctl", "eval", AddressLinks.MAP_RULE_OFF])');
+  expect(widget).toContain("onTriggered: root.mapEnd(root.mapLaunch)");
   // a map put beside the popout's card is put there again when it appears (the rule alone did not always),
   // with two numbers the tested place made, before it is given the keyboard
   expect(widget).toContain("root.mapPlace = root.mapAwaited !== \"\" ? AddressLinks.mapPlace(at) : null");
+  expect(widget).toContain("if (launch === 0 || launch !== root.mapLaunch) return");
   const moved = "if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = \"address:0x' + step.focus + '\" })')";
   expect(widget).toContain(moved);
   expect(widget.indexOf(moved)).toBeLessThan(widget.indexOf("if (step.focus !== \"\") Hyprland.dispatch("));
-  expect(qmlFunction("mapWindowSaid")).toContain("root.hostWidget.mapOpening(part, at)");
+  expect(qmlFunction("mapWindowSaid")).toContain("root.hostWidget.mapOpening(mapWindowProc.launch, stem, at)");
   // the popout steps aside through Omarchy's `yielding`, set from script only: a `yielding:` binding
   // would stop Panel.qml loading on an Omarchy whose panel has no such property
   const popout = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");

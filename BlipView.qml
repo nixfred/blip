@@ -1466,7 +1466,13 @@ FocusScope {
    *  handler it cannot read, no Hyprland, no browser for an app window. Then the address opens the
    *  desktop's way (`openMapDesktop`), as it did before there was a window, and as it always does
    *  with `map_window=off`. The address goes to the helper on stdin. One click is one map: a click
-   *  while the helper is still starting the browser is the same click again. */
+   *  on the address already on its way (its helper running, or the host waiting for its window) is
+   *  the same click again. And one map is on its way at a time, for every view (the host's
+   *  `mapBegin`), because two launches waited for together cannot be told apart: a click on another
+   *  address meanwhile is held here, the newest one, and started when the host stops waiting and this
+   *  view's helper has exited (`mapHeld`). The helper lives as long as the launcher, up to a second,
+   *  and the window can be up before then, so the host being free is not enough: a Process that is
+   *  still running does not start again. */
   readonly property string mapWindowScript: fetchScript.replace(/fetch\.ts$/, "map-window.ts")
   /** What the map keeps clear of, as the popout says it (`AddressLinks.mapAvoidLine`: its card on its
    *  display). The popout is a layer and is drawn over every window, so a map that reached under the
@@ -1474,12 +1480,27 @@ FocusScope {
    *  the blip window", Jon, 2026-12-16). So the helper puts the map beside the card when the centre
    *  is under it. "" in the window, which the map simply opens over. */
   property string mapAvoid: ""
+  /** The map link of a click held while another map was on its way, "" when none is. */
+  property string mapHeld: ""
+  /** The map link this view started last, and the host's number for that launch. */
+  property string mapSent: ""
+  property int mapSentLaunch: 0
   function openMap(u) {
     var query = AddressLinks.mapQuery(u)
     if (query === "") return
     if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
-    if (mapWindowProc.running) return
-    mapWindowProc.link = AddressLinks.mapHref(query)
+    var link = AddressLinks.mapHref(query)
+    if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {
+      root.mapHeld = ""                               // the newest click is the one on its way
+      return
+    }
+    if (mapWindowProc.running) { root.mapHeld = link; return }
+    var launch = root.hostWidget.mapBegin()
+    if (!(launch > 0)) { root.mapHeld = link; return }
+    root.mapSent = link
+    root.mapSentLaunch = launch
+    mapWindowProc.launch = launch
+    mapWindowProc.link = link
     mapWindowProc.sawExit = false
     mapWindowProc.command = ["bun", root.mapWindowScript]
     mapWindowProc.stdinEnabled = true
@@ -1488,16 +1509,34 @@ FocusScope {
     mapWindowProc.stdinEnabled = false
   }
   function mapWindowSaid(line) {
-    var part = "", at = null
-    try { var said = JSON.parse(String(line)); part = String(said["class"] || ""); at = said["at"] } catch (e) { part = "" }
-    if (root.hostWidget && part !== "") root.hostWidget.mapOpening(part, at)
+    var stem = "", at = null
+    try { var said = JSON.parse(String(line)); stem = String(said["class"] || ""); at = said["at"] } catch (e) { stem = "" }
+    if (root.hostWidget && stem !== "") root.hostWidget.mapOpening(mapWindowProc.launch, stem, at)
   }
   function mapWindowDone(code) {
-    var link = mapWindowProc.link
+    var link = mapWindowProc.link, launch = mapWindowProc.launch
     mapWindowProc.link = ""
+    mapWindowProc.launch = 0
+    if (root.mapHeld !== "") Qt.callLater(root.mapHeldGo)
     if (link === "" || code === 0) return
-    if (root.hostWidget) root.hostWidget.mapOpening("")
+    if (root.hostWidget) root.hostWidget.mapEnd(launch)
     openMapDesktop(link)
+  }
+  // The host stopped waiting for a map: a click held meanwhile is started, a turn later, once this
+  // view's helper has exited too (mapWindowDone asks again then). Started in the handler it would
+  // change `mapBusy` while that change is still being told, which Qt refuses as a binding loop and
+  // leaves `mapBusy` false with a launch waited for. Every view hears it, and the first to ask the
+  // host for a launch has it; another one keeps its click held.
+  Connections {
+    target: root.hostWidget
+    ignoreUnknownSignals: true
+    function onMapBusyChanged() { if (root.mapHeld !== "" && !root.hostWidget.mapBusy) Qt.callLater(root.mapHeldGo) }
+  }
+  function mapHeldGo() {
+    if (root.mapHeld === "" || !root.hostWidget || root.hostWidget.mapBusy || mapWindowProc.running) return
+    var link = root.mapHeld
+    root.mapHeld = ""
+    root.openMap(link)
   }
 
 
@@ -1533,6 +1572,7 @@ FocusScope {
   Process {
     id: mapWindowProc
     property string link: ""        // the map link being opened, "" when none is
+    property int launch: 0          // its number from the host (mapBegin), 0 when none
     property bool sawExit: false
     stdout: SplitParser { onRead: function(line) { root.mapWindowSaid(line) } }
     // a helper that could not be started at all never says it exited

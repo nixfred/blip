@@ -70,23 +70,56 @@ BarWidget {
    *  the default; `map_window=off` in bridge.conf opens the map the way the desktop opens any `geo:`
    *  link instead, which for a web map is a tab in the browser. */
   property bool mapWindow: true
-  /** The one map window Blip keeps track of. `mapAwaited` is what the class of the window being
-   *  waited for holds, told by the helper before it starts the browser; `mapAddress` is Hyprland's
-   *  address of the map that is open, "" when there is none. The popout steps aside for that window
-   *  (Panel.qml), and a second address takes its place: one map, not a pile of them in the centre
-   *  of the screen. `mapWindowEvent` (address-links.ts) is the whole rule; this only carries it out. */
+  /** The map window Blip keeps track of, and the launch waited for. A launch is one click on an
+   *  address: the view asks `mapBegin()` for its number before it starts the helper, and the helper
+   *  says what the class of the window that launch opens will carry (`mapOpening`: the page's host and
+   *  path, the address included where the page has it in its path). ONE launch is waited for at a
+   *  time, for every view: a browser opened the windows of two launches handed to it at once in either
+   *  order (one time in six, measured with Chromium 159), and a page with the address in its query
+   *  gives every map the same class, so two launches waited for together could not be told apart. A
+   *  click on another address meanwhile is held by its view and started when `mapBusy` falls
+   *  (BlipView.openMap). The wait ends when that launch's window appears, when the helper says the
+   *  browser did not start, or after 20 s, and the helper's rule is switched off then (`mapEnd`), so
+   *  it floats nothing after the window it was set for. `mapAddress` is Hyprland's address of the map that is
+   *  open, "" when there is none. The popout steps aside for that window (Panel.qml), and the next
+   *  launch's window takes its place: one map, not a pile of them in the centre of the screen, and the
+   *  one closed is always one Blip opened. `mapWindowEvent` (address-links.ts) is the whole rule for
+   *  which window is the map; this only carries it out. */
+  property int mapLaunch: 0
+  property int mapLaunches: 0
+  readonly property bool mapBusy: root.mapLaunch !== 0
   property string mapAwaited: ""
   property string mapAddress: ""
   /** Where the awaited map belongs when the helper put it beside the popout's card, else null. */
   property var mapPlace: null
-  function mapOpening(part, at) {
-    root.mapAwaited = AddressLinks.mapClassPart(part)
+  /** A number for a new launch, or 0 while another is waited for. */
+  function mapBegin() {
+    if (root.mapLaunch !== 0) return 0
+    root.mapLaunches += 1
+    root.mapLaunch = root.mapLaunches
+    root.mapAwaited = ""
+    root.mapPlace = null
+    mapAwaitTimer.restart()
+    return root.mapLaunch
+  }
+  /** The helper's line for `launch`: what its window's class will carry, and where it was put. */
+  function mapOpening(launch, stem, at) {
+    if (launch === 0 || launch !== root.mapLaunch) return
+    root.mapAwaited = AddressLinks.mapClassStem(stem)
     root.mapPlace = root.mapAwaited !== "" ? AddressLinks.mapPlace(at) : null
-    if (root.mapAwaited !== "") mapAwaitTimer.restart()
-    else mapAwaitTimer.stop()
+    mapAwaitTimer.restart()
+  }
+  /** The wait for `launch` is over: its window appeared, its browser did not start, or it took too long. */
+  function mapEnd(launch) {
+    if (launch === 0 || launch !== root.mapLaunch) return
+    root.mapLaunch = 0
+    root.mapAwaited = ""
+    root.mapPlace = null
+    mapAwaitTimer.stop()
+    Quickshell.execDetached(["hyprctl", "eval", AddressLinks.MAP_RULE_OFF])
   }
   // A browser that never put a window up: stop waiting, so no later window is taken for the map.
-  Timer { id: mapAwaitTimer; interval: 20000; onTriggered: { root.mapAwaited = ""; root.mapPlace = null } }
+  Timer { id: mapAwaitTimer; interval: 20000; onTriggered: root.mapEnd(root.mapLaunch) }
   Connections {
     target: Hyprland
     enabled: root.mapAwaited !== "" || root.mapAddress !== ""
@@ -95,10 +128,9 @@ BarWidget {
       if (name !== "openwindow" && name !== "closewindow") return
       var step = AddressLinks.mapWindowEvent({ awaited: root.mapAwaited, address: root.mapAddress, place: root.mapPlace }, name, String(event.data))
       if (!step) return
-      root.mapAwaited = step.awaited
       root.mapAddress = step.address
-      root.mapPlace = step.place
-      if (step.awaited === "") mapAwaitTimer.stop()
+      // the launch has its window: the wait is over, and a click held meanwhile may go
+      if (step.focus !== "") root.mapEnd(root.mapLaunch)
       // An address is hex and nothing else (mapWindowEvent), so it is safe inside the Lua string.
       if (step.close !== "") Hyprland.dispatch('hl.dsp.window.close({ window = "address:0x' + step.close + '" })')
       if (step.move) Hyprland.dispatch('hl.dsp.window.move({ x = ' + step.move.x + ', y = ' + step.move.y + ', window = "address:0x' + step.focus + '" })')

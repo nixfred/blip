@@ -653,7 +653,7 @@ what it is handed. Keep it that way.
   half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
   than nine tenths), centred. `map_window=off` in bridge.conf, a map application, a handler entry it cannot
   fill in (cartes.app's takes the whole link), no Hyprland and no browser for an app window all end in
-  `openMapDesktop`, as before there was a window. Eight things to keep. The window is placed by a Hyprland
+  `openMapDesktop`, as before there was a window. Nine things to keep. The window is placed by a Hyprland
   RULE set before the browser starts (`hyprctl eval 'hl.window_rule({ name = "blip-map", match = { class = … },
   float = true, center = true, size = { w, h } })'`), never floated after it appears: a running browser opens
   the page in a window of its own process, so nothing can be tied to the pid that was started, and a window
@@ -662,17 +662,39 @@ what it is handed. Keep it that way.
   (one that matched only its start never applied), and a size in percent was not understood (1050x880 for
   "50%" of 1280x900), so the size is worked out from `hyprctl monitors -j` in layout pixels. The class is
   the browser's, `chrome-<host>_<path with _ for />-<profile>`; Google's template has the address in the
-  path, so it is in the class. The rule, and everything Blip keeps, names only the part before it
-  (`classPart`), and nothing prints, logs or stores the address: stdin in, and out once, in the page's
-  address on the browser's argv (the exception for a link the reader clicked). The helper prints
-  `{"class": …}` BEFORE it starts the browser, and BarWidget waits for a window of that class
-  (`mapAwaited`, 20 s): a running browser had the window up 0.4 s after the click, sooner than a line
-  printed after the launcher returned would be read. The exit status then says whether the browser
-  started, and anything but 0 takes the announcement back and opens the desktop's way. `mapWindowEvent`
-  (address-links.ts) is the whole rule for which window is the map: only while one is waited for, only by
-  its class, from Hyprland's `openwindow`. No window Blip did not ask for is ever closed, focused or stepped
-  aside for. A second address closes the first map when its own opens: one map, not a pile of them in the
-  centre of the screen. The popout is a layer over the whole screen, so a map under it could be seen and not
+  path, so it is in the class. The rule names only the part before it (`classPart`), which every map of that
+  page shares. The address reaches no command but the browser's: stdin in, and out once, in the page's address
+  on the browser's argv (the exception for a link the reader clicked). The helper prints `{"class": …}`
+  BEFORE it starts the browser, the whole of what this launch's window will carry (`classStem`: the page's
+  host and path, the address included where the page has it in its path), over the pipe to the view, held in
+  memory until the window appears and never logged: a running browser had the window up 0.4 s after the
+  click, sooner than a line printed after the launcher returned would be read. The exit status then says
+  whether the browser started, and anything but 0 ends the wait and opens the desktop's way.
+  **Window management belongs to one launch** (Fred's review of #200, 2026-12-18: two maps of one browser
+  class, and Blip took the first and closed it on the next launch). A launch is a click: the view asks
+  BarWidget's `mapBegin()` for its number before it starts the helper, and the helper's line is taken only
+  for that number (`mapOpening`). ONE launch is waited for at a time, for both views. Two at once cannot be
+  told apart: Chromium 159 opened the windows of two launches handed to it together in the other order one
+  time in six, and OpenStreetMap's page has the address in its query, so every map of it has one class.
+  A click on another address meanwhile is held by its view (`mapHeld`, the newest) and started a turn after
+  `mapBusy` falls AND that view's helper has exited: the helper lives as long as the launcher, up to a
+  second, the window can be up sooner, and a Process that is still running does not start again (started in
+  the `mapBusy` handler itself, it changed `mapBusy` while that change was being told, which Qt refuses as a
+  binding loop and left `mapBusy` false with a launch waited for). The address already on its way (its
+  helper running, or its window waited for) clicked again is the same click. `mapWindowEvent` (address-links.ts) is the whole rule for which window
+  is the map: only while a launch waits, only when the window's class is that launch's page (`mapCarries`:
+  exactly what lies between the browser's name and the profile's, an asterisk written as "_", as Chromium
+  writes it), from Hyprland's `openwindow`. The wait ends when that window appears, when the helper says the
+  browser did not start, or after 20 s (`mapEnd`), and then the rule is switched off (`MAP_RULE_OFF`,
+  `enabled = false`; the helper declares it with `enabled = true`); a window it placed keeps its float and
+  place (measured). Blip never closes, moves, focuses or steps aside for a window it did not open. The rule
+  names only the page's part, so a window of that page that something else opens while a launch waits is
+  floated and placed by it too, and is then a window like any other. A second address closes the first map
+  when its own opens: one map, not a pile of them in the centre of the screen, and the map closed is always
+  one Blip opened. What is left: a window opened by something else, of the very page a launch waits for
+  (the same address, or any address on a page that has it in its query), in the second or so before that
+  launch's own, would be taken for it; nothing Hyprland reports tells them apart (the pid is the running
+  browser's). The popout is a layer over the whole screen, so a map under it could be seen and not
   used (a click outside the card closes the popout). While `Panel.mapAside`, the panel is Omarchy's
   `KeyboardPanel.yielding`: the card stays on show, only it takes clicks, and the keyboard goes to the
   windows, the map first. That ends when the map closes, when the popout closes (the map is then a window
@@ -703,9 +725,11 @@ what it is handed. Keep it that way.
   with a browser alone in one session and call it measured: six runs agreed before the seventh did not. And no
   test runs the real `omarchy-launch-webapp`: it hands the page to the reader's running browser, or starts
   one through `uwsm-app`, which is the real session whatever the test's environment says. `map-window.test.ts`
-  runs the helper with stand-in tools, `scripts/test-address-link-ui.py` takes a click to the helper and
-  back to the desktop's way, and `scripts/test-map-window-ui.py` takes the shipping BarWidget and Panel code
-  from the helper's line to a window and back each of the three ways. The whole chain was run in a
+  runs the helper with stand-in tools and holds `mapCarries` to the classes Chromium 159 gave real app
+  windows, `scripts/test-address-link-ui.py` takes a click to the helper and back to the desktop's way and
+  holds a click made while another map is on its way, and `scripts/test-map-window-ui.py` takes the shipping
+  BarWidget and Panel code from the helper's line to a window and back each of the three ways, with two maps
+  opening together and the rule switched off at every end of a wait. The whole chain was run in a
   private compositor, Omarchy's real KeyboardPanel and a browser on a throwaway profile: the window was
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
   and came back when the map closed; and with the card at the display's left, four runs of four put the
