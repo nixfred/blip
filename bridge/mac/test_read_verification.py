@@ -219,5 +219,162 @@ class MinimizedWindow(unittest.TestCase):
                 self.assertIn(words, out.getvalue())
 
 
+ENABLED = "enabled of menu item"
+LISTING = "name of every menu item"
+CONVERSATION_MENU = "Mark as Unread, Pin, missing value, Delete Conversation\u2026"
+
+
+class MarkAllAbsent(unittest.TestCase):
+    """macOS 14.8.9 has no Conversation > Mark All as Read. That is neither a disabled
+    menu (75, wake and retry) nor an Accessibility failure (77/1): it is unsupported (76),
+    reported without waking Messages, touching a window or opening a conversation."""
+
+    def mark_all(self, lookup, listing=(0, CONVERSATION_MENU), unread=(3, 3)):
+        scripts = []
+
+        def osa(script):
+            scripts.append(script)
+            return listing if LISTING in script else lookup
+
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        seen = {name: patch.object(read, name, return_value=ret) for name, ret in (
+            ("wake_messages", "Previous app"), ("select_chat", ""), ("click_selected", (True, "")),
+            ("bring_window_back", ""), ("frontmost", "Previous app"))}
+        mocks = {name: p.start() for name, p in seen.items()}
+        try:
+            with patch.object(read.sys, "argv", ["imsg-read", "--all"]), \
+                    patch.object(read, "ensure_messages", return_value=""), \
+                    patch.object(read, "accessibility", return_value=""), \
+                    patch.object(read, "unread_on_mac", side_effect=list(unread)), \
+                    patch.object(read, "osa", side_effect=osa), \
+                    patch.object(read, "restore_front"), \
+                    patch.object(read.time, "sleep"), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    read.main()
+                except SystemExit as exc:
+                    code = exc.code
+        finally:
+            for p in seen.values():
+                p.stop()
+        return code, out.getvalue(), err.getvalue(), scripts, mocks
+
+    def test_an_absent_item_is_unsupported_and_touches_nothing(self):
+        code, out, err, scripts, mocks = self.mark_all((1, "execution error: Can't get menu item (-1728)"))
+        self.assertEqual(code, read.EXIT_UNSUPPORTED)
+        self.assertEqual(read.EXIT_UNSUPPORTED, 76)
+        self.assertIn("unsupported", err)
+        self.assertIn("nothing was clicked or selected", err)
+        for name, mock in mocks.items():
+            mock.assert_not_called()        # no wake, no selection, no window, no fallback
+        # two System Events reads, no menu click and no second try
+        self.assertEqual(len(scripts), 2)
+        self.assertFalse(any("click menu item" in s for s in scripts))
+        self.assertLess(len(err), 240)      # the collector keeps the last 240 characters
+
+    def test_a_disabled_item_still_wakes_once_and_is_a_retry_not_unsupported(self):
+        code, _, err, scripts, mocks = self.mark_all((0, "false"))
+        self.assertEqual(code, 75)
+        self.assertNotIn("unsupported", err)
+        self.assertEqual(mocks["wake_messages"].call_count, 1)
+        mocks["select_chat"].assert_not_called()
+        self.assertFalse(any(LISTING in s for s in scripts))   # present: never asked what is missing
+
+    def test_a_lone_1728_is_not_proof_when_the_menu_cannot_be_listed(self):
+        for listing in ((1, "execution error (-1728)"), (0, ""), (0, "Pin"), (0, "missing value, missing value")):
+            with self.subTest(listing=listing):
+                code, _, err, _, mocks = self.mark_all((1, "Can't get menu item (-1728)"), listing=listing)
+                self.assertEqual(code, 75)
+                self.assertNotIn("unsupported", err)
+                self.assertEqual(mocks["wake_messages"].call_count, 1)
+
+    def test_a_menu_that_lists_the_item_is_not_unsupported(self):
+        code, _, err, _, _ = self.mark_all((1, "(-1728)"), listing=(0, "Mark All as Read, Pin"))
+        self.assertEqual(code, 75)
+        self.assertNotIn("unsupported", err)
+
+    def test_an_accessibility_failure_is_not_unsupported(self):
+        code, _, err, scripts, mocks = self.mark_all((1, "osascript is not allowed assistive access (-25211)"))
+        self.assertEqual(code, 1)
+        self.assertIn("assistive", err)
+        self.assertNotIn("unsupported", err)
+        self.assertFalse(any(LISTING in s for s in scripts))
+        mocks["wake_messages"].assert_not_called()
+
+    def test_nothing_unread_never_looks_at_the_menu(self):
+        code, out, _, scripts, _ = self.mark_all((1, "(-1728)"), unread=(0,))
+        self.assertEqual(code, 0)
+        self.assertIn("nothing unread", out)
+        self.assertEqual(scripts, [])
+
+    def test_status_says_unsupported_not_dormant(self):
+        out = io.StringIO()
+        osa = lambda s: (0, CONVERSATION_MENU) if LISTING in s else (1, "Can't get menu item (-1728)")
+        with patch.object(read.sys, "argv", ["imsg-read", "--status"]), \
+                patch.object(read, "ensure_messages", return_value=""), \
+                patch.object(read, "accessibility", return_value=""), \
+                patch.object(read, "unread_on_mac", return_value=2), \
+                patch.object(read, "osa", side_effect=osa), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as ctx:
+                read.main()
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn("unsupported", out.getvalue())
+        self.assertNotIn("dormant", out.getvalue())
+
+
+class MarkAllReadDelaysAndArrivals(unittest.TestCase):
+    """Verification when chat.db lags the click, when mail arrives meanwhile, and when two
+    desktops push the same read. The Mac's own count is the only referee."""
+
+    def run_all(self, counts, click=(True, "")):
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with patch.object(read.sys, "argv", ["imsg-read", "--all"]), \
+                patch.object(read, "ensure_messages", return_value=""), \
+                patch.object(read, "accessibility", return_value=""), \
+                patch.object(read, "unread_on_mac", side_effect=list(counts)), \
+                patch.object(read, "click", return_value=click) as clicked, \
+                patch.object(read.time, "sleep"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                read.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue(), clicked
+
+    def test_a_database_that_lags_the_click_is_75_then_the_retry_finds_nothing_to_do(self):
+        # settle() polls 8 times: a write that lands later than that is NOT success...
+        code, out, err, clicked = self.run_all([4] + [4] * 8)
+        self.assertEqual(code, 75)
+        self.assertIn("4 still unread", err)
+        self.assertEqual(out, "")
+        # ...and the retry (the collector keeps the intent) finds it written: no second click.
+        code, out, _, clicked = self.run_all([0])
+        self.assertEqual(code, 0)
+        self.assertIn("nothing unread", out)
+        clicked.assert_not_called()
+
+    def test_a_database_that_catches_up_inside_the_wait_is_success(self):
+        code, out, _, _ = self.run_all([4, 4, 4, 4, 4, 4, 0])
+        self.assertEqual(code, 0)
+        self.assertIn("marked (0 unread)", out)
+
+    def test_mail_arriving_during_the_wait_is_never_called_read(self):
+        code, out, err, _ = self.run_all([3, 3, 1, 1, 1, 1, 1, 1, 1])
+        self.assertEqual(code, 75)
+        self.assertIn("1 still unread", err)
+        self.assertEqual(out, "")
+
+    def test_two_desktops_pushing_the_same_read_converge(self):
+        code, out, _, first = self.run_all([2, 0])               # desktop A marks both
+        self.assertEqual((code, first.call_count), (0, 1))
+        self.assertIn("marked (0 unread)", out)
+        code, out, _, second = self.run_all([0])                 # desktop B finds the Mac already read
+        self.assertEqual(code, 0)
+        self.assertIn("nothing unread", out)
+        second.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,11 @@ Exit 0 only after the database confirms the requested state. A disabled menu
 alone is not success. --chat accepts --through <UTC stamp> to reject a stale
 read when a newer inbound has arrived.
 
+Exit 76 means --all is UNSUPPORTED here: this Messages build has no Conversation
+menu item "Mark All as Read" at all (macOS 14.8.9), which is not the same as the
+item being disabled (75) or Accessibility failing (77, 1). Nothing was clicked,
+woken or selected. The default never falls back to opening each chat.
+
 Needs Accessibility for whatever runs it. Over Blip's ssh key that is
 /usr/libexec/sshd-keygen-wrapper, the same binary that already needs Full Disk
 Access; `blip-check` reports it. Without the grant this exits 77 and says so,
@@ -350,6 +355,18 @@ def accessibility() -> str:
     return accessibility_why()[1]
 
 
+# Exit status for "this Messages build has no Conversation > Mark All as Read".
+# Not 75 (a retry can never fix it), not 77 (Accessibility is fine), not 78
+# (blip-shim uses that for a refused bridge.conf). Linux reads it as UNSUPPORTED.
+EXIT_UNSUPPORTED = 76
+
+# Menu items click() found ABSENT (-1728) the last time it looked. click() still
+# answers (False, "") for a missing item, as it must for the per-conversation
+# entries; this is how --all tells "absent" from "disabled" without a second
+# System Events call before the first click.
+ABSENT: set = set()
+
+
 def click(item: str) -> tuple[bool, str]:
     """Click one Conversation-menu item. Returns (did_something, error).
 
@@ -358,13 +375,18 @@ def click(item: str) -> tuple[bool, str]:
       * the item is ABSENT (-1728) — the per-conversation entry is named for
         what it would do, so a chat that is already read offers only
         "Mark as Unread" and the lookup for "Mark as Read" fails.
+    ABSENT remembers which of the two it was; only --all reads it.
     """
     code, out = osa(
         f'tell application "System Events" to tell process "Messages" to '
         f'enabled of menu item "{item}" of {MENU}'
     )
     if code != 0:
-        return (False, "") if "-1728" in out else (False, out)
+        if "-1728" in out:
+            ABSENT.add(item)
+            return False, ""
+        return False, out
+    ABSENT.discard(item)
     if out != "true":
         return False, ""
     code, out = osa(
@@ -375,6 +397,19 @@ def click(item: str) -> tuple[bool, str]:
 
 
 GROUP_ID = re.compile(r"chat[0-9]{1,40}|[a-fA-F0-9]{32}")
+
+
+def menu_lacks(item: str) -> bool:
+    """True only when the Conversation menu is readable, lists other items, and
+    does not list this one. A -1728 alone can also be a menu that is mid-rebuild
+    or not up yet, so a lone -1728 never proves absence: the menu has to answer
+    with its other entries. Anything else (error, empty, one name) is "unknown"."""
+    code, out = osa(f'tell application "System Events" to tell process "Messages" to '
+                    f'name of every menu item of {MENU}')
+    if code != 0:
+        return False
+    names = [n.strip() for n in out.split(", ") if n.strip() and n.strip() != "missing value"]
+    return len(names) >= 2 and item not in names
 
 
 def open_db():
@@ -1254,6 +1289,10 @@ def main() -> None:
         code, out = osa(f'tell application "System Events" to tell process "Messages" to '
                         f'enabled of menu item "Mark All as Read" of {MENU}')
         menu = "enabled" if (code == 0 and out == "true") else "disabled"
+        if code != 0 and "-1728" in out and n and menu_lacks("Mark All as Read"):
+            print(f"ready but unsupported: {n} unread on the Mac and this Messages has no "
+                  "Conversation > Mark All as Read - push_read=thread marks per conversation")
+            sys.exit(0)
         if n is None:
             print("ready (chat.db not readable here, so a push cannot be verified)")
         elif n and menu == "disabled":
@@ -1281,7 +1320,22 @@ def main() -> None:
         if before == 0:
             print("nothing unread")
             return
+        ABSENT.discard("Mark All as Read")
         ok, err = click("Mark All as Read")
+        if not ok and not err and before and "Mark All as Read" in ABSENT and menu_lacks("Mark All as Read"):
+            # Not disabled: not there. Some Messages builds (measured on macOS 14.8.9)
+            # ship no Conversation > Mark All as Read while the per-conversation
+            # item is present. Waking Messages cannot add a menu item, so no wake,
+            # no window change, and above all no per-conversation fallback here:
+            # that has to open each chat, which moves Messages' selection and is
+            # push_read=thread's promise, never the default's. Say so, once, and
+            # let the Linux side decide (it retries rarely, and in thread mode
+            # marks timestamp-bounded per-chat reads itself). An error from the
+            # lookup (Accessibility, locked screen) never reaches here: it is
+            # `err`, exit 1 below, or already refused by accessibility().
+            sys.stderr.write("imsg-read: unsupported: this Messages has no Conversation > Mark All as Read; "
+                             "nothing was clicked or selected (push_read=thread marks per conversation)\n")
+            sys.exit(EXIT_UNSUPPORTED)
         if not ok and not err and before:
             # Disabled, yet chat.db says unread: the menu is dormant, not empty.
             # A minimized or missing window keeps it dormant even while active (#164).

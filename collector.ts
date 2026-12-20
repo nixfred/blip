@@ -29,7 +29,7 @@ import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileS
 import { basename, dirname, join } from "node:path";
 import { mergeStickers, type StickerOverlay } from "./stickers";
 import { parseReadSnapshot, parseReadIntents, validReadStamp, queueReadIntent, retryReadIntent, reconcileReadIntents,
-  classifyReadSync, parseReadAction, settleReadAction, type ReadAction,
+  classifyReadSync, parseReadAction, settleReadAction, READ_UNSUPPORTED_EXIT, type ReadAction,
   type ReadSnapshot, type RemoteRead, type ReadIntents, type ReadSyncNotice } from "./read-sync";
 import { BLOCKLIST_PATH, buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
 
@@ -2467,10 +2467,12 @@ export function fetchGroups(runner = spawnSync): Record<string, GroupInfo> | nul
 
 // ---------------------------------------------------------------- main
 
-export function runReadAction(args: string[], runner = spawnSync): { ok: boolean; error: string } {
+export function runReadAction(args: string[], runner = spawnSync): { ok: boolean; error: string; unsupported?: boolean } {
   try {
     const r = runner(shimPath("imsg-read"), args, { encoding: "utf8", timeout: 180000 });
     const ok = r.status === 0;
+    // Only `--all` can be unsupported (no Mark All as Read menu item on that Messages).
+    const unsupported = !ok && args[0] === "--all" && r.status === READ_UNSUPPORTED_EXIT;
     try {
       const log = pushReadLogPath();
       mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
@@ -2479,7 +2481,8 @@ export function runReadAction(args: string[], runner = spawnSync): { ok: boolean
       if (lines.length > 65536) writeFileSync(log, lines.split("\n").slice(-101).join("\n"), { mode: 0o600 });
     } catch { /* read intent remains durable even if diagnostics cannot be saved */ }
     // Status only: no message contents. Keep errors visible until retry succeeds.
-    return { ok, error: ok ? "" : String(r.stderr || r.stdout || "Mac read action failed").trim().slice(-240) };
+    return { ok, error: ok ? "" : String(r.stderr || r.stdout || "Mac read action failed").trim().slice(-240),
+      ...(unsupported ? { unsupported: true } : {}) };
   } catch { return { ok: false, error: "Mac read action could not start" }; }
 }
 
@@ -2578,7 +2581,8 @@ export function runReadWorker(token: string, args: string[]): number {
   const result = runReadAction(args);
   // A marker that was replaced or cleared while this ran belongs to someone else.
   if (loadReadAction()?.token === token) {
-    writeAtomic(donePath(READ_ACTION_PATH, token), { ok: result.ok, error: result.error, at: Date.now() });
+    writeAtomic(donePath(READ_ACTION_PATH, token), { ok: result.ok, error: result.error, at: Date.now(),
+      ...(result.unsupported ? { unsupported: true } : {}) });
   }
   return 0;
 }
@@ -2723,7 +2727,11 @@ export function expandFailedMarkAll(
       unaddressable.push(canon);
       continue;
     }
-    next[canon] = { ...base, seen: cluster.latest };
+    // A missing menu only affects bulk reads. Each addressable cluster
+    // gets its own bounded --through retry without the bulk cooldown.
+    next[canon] = all.unsupported
+      ? { unread: all.unread, seen: cluster.latest, attempts: 0, retryAt: 0 }
+      : { ...base, seen: cluster.latest };
   }
   if (unaddressable.length) {
     next["*"] = { unread: false, seen: all.seen, attempts: all.attempts, retryAt: 0, chats: unaddressable };

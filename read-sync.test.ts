@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyReadSync, enqueueRefresh, isScreenLockedError, parseReadSnapshot, parseReadIntents, queueReadIntent, reconcileReadIntents, retryReadIntent, settleReadAction, parseReadAction, READ_ACTION_DEADLINE_MS } from "./read-sync";
+import { classifyReadSync, enqueueRefresh, isScreenLockedError, parseReadSnapshot, parseReadIntents, queueReadIntent, reconcileReadIntents, retryReadIntent, settleReadAction, parseReadAction, READ_ACTION_DEADLINE_MS, UNSUPPORTED_RETRY_MS } from "./read-sync";
 
 const chat = "+15551234567";
 const old = "2026-09-01T10:00:00Z";
@@ -133,6 +133,10 @@ if ctl.get('locked'):
  print("imsg-read: the Mac's screen is locked, so System Events can reach no window; unlock it",file=sys.stderr); sys.exit(77)
 if ctl.get('fail'):
  print('imsg-read: Accessibility is not granted',file=sys.stderr); sys.exit(77)
+if ctl.get('unsupported') and '--all' in args:
+ print('imsg-read: unsupported: this Messages has no Conversation > Mark All as Read; nothing was clicked or selected',file=sys.stderr); sys.exit(76)
+if ctl.get('lag'):
+ print('imsg-read: Mark All as Read was clicked but 1 still unread',file=sys.stderr); sys.exit(75)
 data=json.load(open(home+'/remote.json'))
 for r in data['chats']:
  if '--all' in args or r['chat']==args[1]:
@@ -963,6 +967,148 @@ describe("settleReadAction", () => {
     // Once read on the Mac (remoteReads unread=0), unreadSince retires cleanly
     f.put("remote.json", snapshot(0, old));
     expect(f.run().unread).toBe(0);
+  });
+});
+
+describe("an unsupported Mark All as Read (no menu item on that Messages)", () => {
+  const all = (extra = {}) => ({ "*": { unread: false, seen: recent, attempts: 1, retryAt: 3000, ...extra } });
+  const action = { chat: "*", unread: false, seen: recent, attempts: 1, token: "t9", startedAt: 1000 };
+  const verdict = "imsg-read: unsupported: this Messages has no Conversation > Mark All as Read";
+
+  test("the verdict waits hours, not seconds, and says so", () => {
+    const r = settleReadAction(all(), { ...action, done: { ok: false, error: verdict, at: 5000, unsupported: true } }, 6000);
+    expect(r.error).toContain("unsupported");
+    expect(r.pending["*"]).toMatchObject({ attempts: 1, unsupported: true });
+    expect(r.pending["*"]!.retryAt).toBe(5000 + UNSUPPORTED_RETRY_MS);
+    expect(classifyReadSync({ persisted: true, remoteReads: {}, pendingReads: r.pending, syncError: "" }).error).toContain("unsupported");
+  });
+  test("any other failure afterwards forgets the verdict and backs off the usual way", () => {
+    const before = all({ unsupported: true, retryAt: 5000 + UNSUPPORTED_RETRY_MS, error: verdict });
+    const r = settleReadAction(before, { ...action, done: { ok: false, error: "imsg-read: screen is locked", at: 9000 } }, 9500);
+    expect(r.pending["*"]!.unsupported).toBeUndefined();
+    expect(r.pending["*"]!.retryAt).toBeGreaterThanOrEqual(5000 + UNSUPPORTED_RETRY_MS); // never earlier than it was
+    const gone = settleReadAction(all({ unsupported: true }), { ...action, done: { ok: false, error: "", at: 0 } }, 9500);
+    expect(gone.pending["*"]!.unsupported).toBeUndefined();
+  });
+  test("a fresh click is one new attempt and starts clean", () => {
+    const next = queueReadIntent(all({ unsupported: true }), "*", false, "2026-09-01T12:00:00Z");
+    expect(next["*"]).toEqual({ unread: false, seen: "2026-09-01T12:00:00Z", attempts: 0, retryAt: 0 });
+  });
+  test("only a boolean on the bulk key survives the disk; the done record keeps it too", () => {
+    expect(parseReadIntents(all({ unsupported: true }))["*"]!.unsupported).toBe(true);
+    expect(parseReadIntents(all({ unsupported: "yes" }))["*"]!.unsupported).toBeUndefined();
+    expect(parseReadIntents({ [chat]: { unread: false, seen: old, attempts: 1, retryAt: 0, unsupported: true } })[chat]!.unsupported).toBeUndefined();
+    expect(parseReadAction({ ...action, done: { ok: false, error: "x", at: 1, unsupported: true } })!.done!.unsupported).toBe(true);
+    expect(parseReadAction({ ...action, done: { ok: false, error: "x", at: 1 } })!.done!.unsupported).toBeUndefined();
+    expect(parseReadAction({ ...action, done: { ok: false, error: "x", at: 1, unsupported: "yes" } })).toBeNull();
+  });
+  test("thread mode turns it into fresh, timestamp-bounded per-chat reads and nothing newer", () => {
+    const newer = "chat12345";
+    const pending = all({ unsupported: true, error: verdict, retryAt: 5000 + UNSUPPORTED_RETRY_MS });
+    const expanded = expandFailedMarkAll(pending, {
+      [chat]: { unread: 2, oldest: old, latest: old },
+      [newer]: { unread: 1, oldest: "2026-09-01T12:00:00Z", latest: "2026-09-01T12:00:00Z" },
+    });
+    expect(expanded).toEqual({ [chat]: { unread: false, seen: old, attempts: 0, retryAt: 0 } });
+  });
+  test("mail that arrives after the click retires the verdict instead of being swept up by it", () => {
+    const pending = all({ unsupported: true, error: verdict, retryAt: 5000 + UNSUPPORTED_RETRY_MS });
+    const arrived = { [chat]: { unread: 1, oldest: "2026-09-01T12:00:00Z", latest: "2026-09-01T12:00:00Z" } };
+    expect(reconcileReadIntents(pending, arrived)).toEqual({});
+  });
+  test("two desktops with their own queues converge on the one snapshot", () => {
+    const a = queueReadIntent({}, "*", false, "2026-09-01T11:00:00Z");
+    const b = queueReadIntent({}, "*", false, "2026-09-01T11:00:05Z");
+    const read = parseReadSnapshot(snapshot(0))!;
+    expect(reconcileReadIntents(a, read)).toEqual({});
+    expect(reconcileReadIntents(b, read)).toEqual({});
+    const stillUnread = parseReadSnapshot(snapshot(1))!;
+    expect(Object.keys(reconcileReadIntents(a, stillUnread))).toEqual(["*"]);
+  });
+
+  const lines = (f: ReturnType<typeof fixture>) => f.actions();
+  const allMode = (f: ReturnType<typeof fixture>) => writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=all\n");
+
+  test("default bulk mode reports it once, never opens a chat, and does not loop", () => {
+    const f = fixture(); allMode(f);
+    f.put("control.json", { unsupported: true });
+    const first = f.run("--mark-read");
+    expect(first.error).toContain("unsupported");
+    expect(lines(f)).toEqual([["--all"]]);
+    const kept = f.state().pendingReads["*"];
+    expect(kept).toMatchObject({ unsupported: true, attempts: 1 });
+    expect(kept.retryAt).toBeGreaterThan(Date.now() + UNSUPPORTED_RETRY_MS - 60_000);
+    for (let i = 0; i < 3; i++) expect(f.run().error).toContain("unsupported");   // the banner stays until it is true no more
+    expect(lines(f)).toEqual([["--all"]]);                                        // no retry, no --chat, no wake loop
+    // a deliberate second click is exactly one more look
+    f.run("--mark-read");
+    expect(lines(f)).toEqual([["--all"], ["--all"]]);
+    // read some other way (the phone): the verdict retires on its own
+    f.put("remote.json", snapshot(0));
+    const done = f.run();
+    expect(done.error).toBe("");
+    expect(f.state().pendingReads["*"]).toBeUndefined();
+    expect(lines(f)).toHaveLength(2);
+  });
+  test("default bulk mode drops it when newer mail arrives, with no chat ever selected", () => {
+    const f = fixture(); allMode(f);
+    f.put("control.json", { unsupported: true });
+    f.run("--mark-read");
+    f.put("remote.json", { version: 1, chats: [{ chat, unread: 1, oldest: "2999-01-01T00:00:00Z", latest: "2999-01-01T00:00:00Z" }] });
+    expect(f.run().error).toBe("");
+    expect(f.state().pendingReads["*"]).toBeUndefined();
+    expect(lines(f)).toEqual([["--all"]]);
+  });
+  test("thread mode falls back to the existing --through retry, once", () => {
+    const f = fixture();                                    // push_read=thread
+    f.put("control.json", { unsupported: true });
+    f.run("--mark-read");
+    expect(lines(f)).toEqual([["--all"]]);
+    f.run();                                                // expands, runs the bounded per-chat read
+    expect(lines(f)).toEqual([["--all"], ["--chat", chat, "--through", old]]);
+    const done = f.run();
+    expect(done.unread).toBe(0);
+    expect(done.error).toBe("");
+    expect(f.state().pendingReads).toEqual({});
+    expect(lines(f)).toHaveLength(2);
+  });
+  test("a database that lags the click keeps the intent, retries on the short backoff, and may never need to", () => {
+    const f = fixture(); allMode(f);
+    f.put("control.json", { lag: true });
+    expect(f.run("--mark-read").error).toContain("still unread");
+    const kept = f.state().pendingReads["*"];
+    expect(kept.unsupported).toBeUndefined();
+    expect(kept.retryAt - Date.now()).toBeLessThan(61_000);
+    // the write lands: the next snapshot says read, and that alone retires the intent
+    f.put("remote.json", snapshot(0));
+    f.put("control.json", {});
+    expect(f.run().error).toBe("");
+    expect(f.state().pendingReads["*"]).toBeUndefined();
+    expect(lines(f)).toEqual([["--all"]]);
+  });
+  test("a lagging database that is still behind on the retry is retried, then acknowledged", () => {
+    const f = fixture(); allMode(f);
+    f.put("control.json", { lag: true });
+    f.run("--mark-read");
+    f.put("control.json", {});
+    const st = f.state(); st.pendingReads["*"].retryAt = 0; f.save(st);
+    f.run();
+    expect(lines(f)).toEqual([["--all"], ["--all"]]);
+    expect(f.run().unread).toBe(0);
+    expect(f.state().pendingReads["*"]).toBeUndefined();
+  });
+  test("two desktops: the one that loses the race does nothing once the Mac shows the read", () => {
+    const a = fixture(), b = fixture();
+    allMode(a); allMode(b);
+    b.put("control.json", { fail: true });
+    b.run("--mark-read");                                   // b clicked too, its push failed and is queued
+    a.run("--mark-read");                                   // a's push lands on the (shared) Mac
+    b.put("remote.json", JSON.parse(readFileSync(join(a.home, "remote.json"), "utf8")));
+    b.put("control.json", {});
+    const st = b.state(); st.pendingReads["*"].retryAt = 0; b.save(st);
+    expect(b.run().error).toBe("");
+    expect(b.state().pendingReads["*"]).toBeUndefined();
+    expect(b.actions()).toEqual([["--all"]]);               // no second push from b
   });
 });
 

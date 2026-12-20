@@ -2,7 +2,10 @@
 /** Read synchronization metadata. No message bodies or contact names. */
 export interface RemoteRead { unread: number; oldest: string; latest: string; aliases?: string[] }
 export type ReadSnapshot = Record<string, RemoteRead>;
-export interface ReadIntent { unread: boolean; seen: string; attempts: number; retryAt: number; error?: string; chats?: string[] }
+export interface ReadIntent { unread: boolean; seen: string; attempts: number; retryAt: number; error?: string; chats?: string[];
+  /** The Mac said imsg-read cannot do this at all (exit 76: no Mark All as Read menu item).
+   *  Not a failure to retry on the usual backoff; see UNSUPPORTED_RETRY_MS. */
+  unsupported?: boolean }
 export type ReadIntents = Record<string, ReadIntent>;
 /** The one read action that may be running (or just finished) outside the poll.
  *  Two files, one writer each: the collector writes the marker, the worker writes
@@ -15,10 +18,15 @@ export interface ReadAction {
   /** Filled in by the loader, never stored in the marker: is that process still
    *  running (undefined = unknown), and what did it report? */
   alive?: boolean;
-  done?: { ok: boolean; error: string; at: number };
+  done?: { ok: boolean; error: string; at: number; unsupported?: boolean };
 }
 /** imsg-read's own timeout is 180 s; a worker still silent after this has died. */
 export const READ_ACTION_DEADLINE_MS = 190_000;
+/** imsg-read exits 76 when this Messages has no Conversation > Mark All as Read. */
+export const READ_UNSUPPORTED_EXIT = 76;
+/** An unsupported mark-all will not start working by itself, so it is asked again
+ *  rarely (a Messages update could add the item), never on the 2 to 60 s backoff. */
+export const UNSUPPORTED_RETRY_MS = 6 * 3600_000;
 export interface ReadSyncNotice { pending: number; reason: "locked" | "pending"; label: string; detail: string }
 export interface ReadSyncStatus { error: string; notice: ReadSyncNotice | null }
 
@@ -145,6 +153,7 @@ export function parseReadIntents(value: unknown): ReadIntents {
         r.chats.some(id => !validReadId(id)))) continue;
     out[chat] = { unread: r.unread, seen: r.seen, attempts: r.attempts, retryAt: r.retryAt,
       ...(r.chats ? { chats: r.chats } : {}),
+      ...(r.unsupported === true && chat === "*" ? { unsupported: true } : {}),
       ...(typeof r.error === "string" ? { error: r.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " ") } : {}) };
   }
   return out;
@@ -246,12 +255,14 @@ export function parseReadAction(value: unknown): ReadAction | null {
       typeof v.token !== "string" || !/^[a-z0-9-]{1,64}$/.test(v.token) || // it names a file
       !Number.isFinite(v.startedAt) || v.startedAt < 0) return null;
   const d = v.done;
-  if (d !== undefined && (!d || typeof d.ok !== "boolean" || typeof d.error !== "string" || !Number.isFinite(d.at))) return null;
+  if (d !== undefined && (!d || typeof d.ok !== "boolean" || typeof d.error !== "string" || !Number.isFinite(d.at) ||
+      (d.unsupported !== undefined && typeof d.unsupported !== "boolean"))) return null;
   const worker = Number.isSafeInteger(v.pid) && v.pid! > 1 && typeof v.pidStart === "string" && v.pidStart
     ? { pid: v.pid, pidStart: v.pidStart } : {};
   return { chat: v.chat, unread: v.unread, seen: v.seen, attempts: v.attempts, token: v.token, startedAt: v.startedAt,
     ...worker,
-    ...(d ? { done: { ok: d.ok, error: d.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " "), at: d.at } } : {}) };
+    ...(d ? { done: { ok: d.ok, error: d.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " "), at: d.at,
+      ...(d.unsupported === true ? { unsupported: true } : {}) } } : {}) };
 }
 
 /** Fold a finished read action back into the queue. The caller (the collector,
@@ -269,7 +280,7 @@ export function settleReadAction(pending: ReadIntents, action: ReadAction, now: 
   { pending: ReadIntents; settled: boolean; error: string } {
   const running = action.alive ?? Math.abs(now - action.startedAt) <= READ_ACTION_DEADLINE_MS;
   if (!action.done && running) return { pending, settled: false, error: "" };
-  const result = action.done ?? { ok: false, error: "imsg-read did not finish; will retry", at: now };
+  const result: NonNullable<ReadAction["done"]> = action.done ?? { ok: false, error: "imsg-read did not finish; will retry", at: now };
   const cur = pending[action.chat];
   // The attempt count tells an identical gesture queued again apart from the one that ran.
   if (!cur || cur.unread !== action.unread || cur.seen !== action.seen || cur.attempts !== action.attempts) {
@@ -278,7 +289,10 @@ export function settleReadAction(pending: ReadIntents, action: ReadAction, now: 
   const next = { ...pending };
   if (result.ok) { delete next[action.chat]; return { pending: next, settled: true, error: "" }; }
   const backoff = Math.max(0, cur.retryAt - action.startedAt);
-  next[action.chat] = { ...cur, error: result.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " "),
-    retryAt: Math.max(cur.retryAt, result.at + backoff) };
+  const { unsupported: _was, ...rest } = cur;   // this result decides the flag, not the last one
+  const error = result.error.slice(0, 240).replace(/[\x00-\x1f\x7f]/g, " ");
+  next[action.chat] = result.unsupported && action.chat === "*"
+    ? { ...rest, error, unsupported: true, retryAt: Math.max(cur.retryAt, result.at + UNSUPPORTED_RETRY_MS) }
+    : { ...rest, error, retryAt: Math.max(cur.retryAt, result.at + backoff) };
   return { pending: next, settled: true, error: result.error };
 }
