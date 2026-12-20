@@ -1935,7 +1935,7 @@ describe("QML lifecycle hardening and interface polish", () => {
   test("share sheet blocks PanelKeyCatcher and peeking is never broken by send/emoji focus", () => {
     expect(popout).toContain('blocked: view.editorActive || view.shareUrl !== ""');
     expect(panel).toContain("if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()");
-    expect(panel).toContain("if (picker) root.keysHome()");
+    expect(panel).toContain('if (typeof root.keysHome === "function") root.keysHome()');
     expect(panel).toContain("onReadActiveChanged:");
   });
 
