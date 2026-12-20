@@ -482,7 +482,8 @@ FocusScope {
       sendShareProc.write(u)
       sendShareProc.stdinEnabled = false
     }
-    setNote("sent to LocalSend", true, 1800)
+    note = "sent to LocalSend"
+    noteTimer.restart()
   }
   Process {
     id: qrProc
@@ -523,21 +524,17 @@ FocusScope {
   property bool rendered: false
   property string seenTs: ""
   property string note: ""           // transient status line (send result, errors)
-  property bool noteCalm: false
   property int threadLimit: 80
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
-  function setNote(msg, isCalm, autoClearMs) {
-    note = String(msg || "")
-    noteCalm = isCalm === true
-    if (autoClearMs && autoClearMs > 0) {
-      noteTimer.interval = autoClearMs
+  onNoteChanged: {
+    if (note === "copied" || note === "sent to LocalSend" || note === "saved"
+        || note.indexOf("Saved ") === 0 || note === "Opened audio externally"
+        || note.indexOf("Replied message is older") === 0
+        || note === "Send the first message before adding attachments") {
       noteTimer.restart()
-    } else {
-      noteTimer.stop()
     }
   }
-  onNoteChanged: if (note === "") noteCalm = false
   function composePlaceholder() {
     if (!root.isSendable(root.active)) return "Read-only — group id unknown"
     if (root.activeIsGroup || !root.active) return "iMessage"
@@ -1109,7 +1106,6 @@ FocusScope {
     threadLimit = 80
     earlierAnchorH = -1
     note = ""
-    noteCalm = false
     // a tapback that failed while you were elsewhere, or with Blip closed, is said where it was sent
     var failed = hostWidget ? hostWidget.takeTapbackFailure(String(t.chat)) : ""
     if (failed !== "") note = failed
@@ -1123,7 +1119,7 @@ FocusScope {
     clearAttachments()   // a queued file must never survive into another thread
     if (NewConversation.isDraftChat(t.chat)) {
       loading = false
-      setNote("Send the first message to create this group", true, 0)
+      note = "Send the first message to create this group"
     } else requestThreadLoad(String(t.chat))
   }
 
@@ -1387,7 +1383,6 @@ FocusScope {
     if (!hostWidget || root.unsendBusy || !root.canUnsendTo(message)) return
     var chat = String(root.active.chat)
     var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
-    root.noteCalm = true
     root.note = "Undoing send…"
     if (!hostWidget.runUnsend(chat, argv)) root.note = ""
   }
@@ -1753,7 +1748,8 @@ FocusScope {
     // Closed: drop the rows scrolling built, so the next open is cheap again.
     else rowBudget = rowBatch
     // windowgoto can call openThread before win.visible flips true; recover if the first load was dropped.
-    if (surfaceOpen && root.inThread && !root.rendered && !root.loading && root.active && !NewConversation.isDraftChat(root.active.chat))
+    if (surfaceOpen && root.inThread && !root.rendered && !root.loading && root.active
+        && (typeof NewConversation === "undefined" || !NewConversation.isDraftChat(root.active.chat)))
       root.requestThreadLoad(String(root.active.chat))
     // (and a landing nobody acted on: a closed list has no cursor to keep)
     if (!surfaceOpen) root.endLanding()
@@ -1869,7 +1865,7 @@ FocusScope {
         root.audioPlaying = true
       } else if (metadata && metadata.externalDemuxer) {
         root.playExternalAudio(metadata.externalDemuxer, String(root.attFiles[id]))
-        root.setNote("Opened audio externally", true, 2500)
+        root.note = "Opened audio externally"
       } else root.note = "Audio preview unavailable — right-click to save the file"
     } else if (!ok && belongsHere) {
       // Play can attach to an automatic fetch whose action remains empty.
@@ -2591,11 +2587,11 @@ FocusScope {
       flashGuidTimer.restart()
       return
     }
-    root.setNote("Replied message is older — load earlier messages to view", true, 3000)
+    root.note = "Replied message is older — load earlier messages to view"
   }
 
   function sendNewGroup(text) {
-    if (groupSendBusy) { setNote("Creating group…", true, 0); return }
+    if (groupSendBusy) { note = "Creating group…"; return }
     if (groupSendUncertain) { note = "Check Messages on the Mac before trying again"; return }
     var chat = String(active.chat)
     var stamp = wireStamp()
@@ -2608,7 +2604,7 @@ FocusScope {
     bubbles = appendPendingBubble(bubbles, text, stamp, localId)
     pinToBottom = true
     composeField.text = ""
-    setNote("Creating group…", true, 0)
+    note = "Creating group…"
     groupSendBusy = true
     groupSendProc.command = ["bun", groupSendScript]
     groupSendProc.stdinEnabled = true
@@ -2817,7 +2813,14 @@ FocusScope {
     copyProc.write(t)
     copyProc.stdinEnabled = false
   }
-  Timer { id: noteTimer; interval: 1800; onTriggered: if (root.noteCalm || root.note === "copied" || root.note === "sent to LocalSend") root.note = "" }
+  Timer {
+    id: noteTimer
+    interval: 2600
+    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved"
+      || root.note.indexOf("Saved ") === 0 || root.note === "Opened audio externally"
+      || root.note.indexOf("Replied message is older") === 0
+      || root.note === "Send the first message before adding attachments") root.note = ""
+  }
   Process {
     id: pickAttachProc
     property string chat: ""
@@ -2832,7 +2835,7 @@ FocusScope {
   function openAttachPicker() {
     if (!root.online || !root.inThread || !root.active || !root.isSendable(root.active)) return
     if (NewConversation.isDraftChat(root.active.chat)) {
-      setNote("Send the first message before adding attachments", true, 2500)
+      note = "Send the first message before adding attachments"
       return
     }
     if (pickAttachProc.running) return
@@ -3190,10 +3193,9 @@ FocusScope {
       onStreamFinished: {
         try {
           var r = JSON.parse(text.trim())
-          if (r.ok === true) root.setNote(String(r.detail || "saved"), true, 3500)
-          else root.setNote("save failed — " + String(r.error || "unknown error"), false, 0)
+          root.note = r.ok === true ? String(r.detail || "saved") : "save failed — " + String(r.error || "unknown error")
         } catch (e) {
-          root.setNote("save failed", false, 0)
+          root.note = "save failed"
         }
       }
     }
@@ -6585,9 +6587,14 @@ FocusScope {
           Layout.fillWidth: true
           text: root.note
           textFormat: Text.PlainText
-          readonly property bool calm: root.noteCalm || root.note === "copied" || root.note.indexOf("sending…") === 0
+          readonly property bool calm: root.note === "copied" || root.note.indexOf("sending…") === 0
             || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
-            || root.note.indexOf("files attached") > 0
+            || root.note.indexOf("files attached") > 0 || root.note === "saved"
+            || root.note.indexOf("Saved ") === 0 || root.note === "Creating group…"
+            || root.note === "Undoing send…" || root.note === "Opened audio externally"
+            || root.note === "Send the first message to create this group"
+            || root.note === "Send the first message before adding attachments"
+            || root.note.indexOf("Replied message is older") === 0
           color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
           font.pixelSize: root.fontBodySmall
