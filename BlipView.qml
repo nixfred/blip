@@ -2458,9 +2458,9 @@ FocusScope {
       if (p.indexOf("~/") === 0) p = root.home + p.slice(1)
       addAttachment(p)
       composeField.text = ""
-      setNote(root.attachCount > 1
+      note = root.attachCount > 1
         ? root.attachCount + " files attached — caption, or Enter to send"
-        : "attached — type a caption or press Enter to send", true, 0)
+        : "attached — type a caption or press Enter to send"
       return
     }
 
@@ -2744,7 +2744,7 @@ FocusScope {
     root.sendDraftPath = path
     var left = root.fileQueue.length
     if (root.inThread && String(root.active.chat) === root.fileSendChat) {
-      root.setNote(left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…", true, 0)
+      root.note = left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…"
     }
     // The file helper checks this batch's group against the latest cache.
     fileSendProc.part++
@@ -6395,7 +6395,8 @@ FocusScope {
                 readOnly: !root.online || !root.isSendable(root.active)
                 placeholderText: root.attachCount > 0
                   ? "caption (optional) — Enter sends the file"
-                  : root.composePlaceholder()
+                  : typeof root.composePlaceholder === "function" ? root.composePlaceholder()
+                  : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
                 color: root.foreground
                 placeholderTextColor: root.dim
                 selectionColor: Style.selectionFillFor(root.foreground, root.mineFill)
@@ -6553,8 +6554,9 @@ FocusScope {
           Layout.fillWidth: true
           text: root.note
           textFormat: Text.PlainText
-          readonly property bool calm: root.noteCalm || root.note === "copied" || root.note === "sending…"
+          readonly property bool calm: root.noteCalm || root.note === "copied" || root.note.indexOf("sending…") === 0
             || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
+            || root.note.indexOf("files attached") > 0
           color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
           font.pixelSize: root.fontBodySmall
@@ -6733,7 +6735,10 @@ FocusScope {
       // Only the full picker held the keyboard, so only it hands it back.
       // The matches never took it: forcing it here would also re-enter
       // emojiSuggestWanted when the window itself lost the keyboard.
-      if (picker) root.keysHome()
+      if (picker) {
+        if (typeof root.keysHome === "function") root.keysHome()
+        else if (root.inThread) composeField.forceActiveFocus()
+      }
     }
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle {
