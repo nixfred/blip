@@ -15,11 +15,14 @@ export class Frames {
     this.buffer = Buffer.concat([this.buffer, chunk.subarray(start)]);
   }
 }
-if (import.meta.main) {
+export function runOtpAutofill(
+  pythonBin = "/usr/bin/python3",
+  scriptPath = join(import.meta.dir, "otp-desktop.py"),
+) {
   const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
   for (const key of ["HOME", "XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_ID", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "LANG"])
     if (process.env[key]) env[key] = process.env[key];
-  const desktop = spawn("/usr/bin/python3", ["-I", join(import.meta.dir, "otp-desktop.py")], { env, stdio: ["pipe", "pipe", "ignore"] });
+  const desktop = spawn(pythonBin, ["-I", scriptPath], { env, stdio: ["pipe", "pipe", "ignore"] });
   let stopping = false;
   const emit = (e: any) => {
     if (process.stdout.writableLength > 16384) return stop();
@@ -29,10 +32,14 @@ if (import.meta.main) {
   const timer = setInterval(() => state.tick(), 200);
   const stop = () => {
     if (stopping) return; stopping = true;
-    clearInterval(timer); state.clear(); desktop.stdin.end();
-    if (desktop.exitCode !== null || desktop.signalCode !== null) process.exit(0);
-    desktop.kill("SIGTERM");
-    const kill = setTimeout(() => desktop.kill("SIGKILL"), 1000);
+    clearInterval(timer); state.clear();
+    try { desktop.stdin.end(); } catch {}
+    if (!desktop.pid || desktop.exitCode !== null || desktop.signalCode !== null) process.exit(0);
+    try { desktop.kill("SIGTERM"); } catch {}
+    const kill = setTimeout(() => {
+      try { desktop.kill("SIGKILL"); } catch {}
+      process.exit(0);
+    }, 1000);
     desktop.once("exit", () => { clearTimeout(kill); process.exit(0); });
   };
   const input = new Frames(), output = new Frames();
@@ -52,3 +59,4 @@ if (import.meta.main) {
   process.stdin.on("end", stop); process.stdout.on("error", stop);
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }
+if (import.meta.main) runOtpAutofill();

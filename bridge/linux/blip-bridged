@@ -87,10 +87,10 @@ import time
 # Same allowlists the shim applies (audit #7): bridge.conf is DATA, and
 # python/remote_bin are interpolated into a remote shell command when the
 # dedicated key is absent. A hostile value would execute on the Mac.
-_HOST_RE = re.compile(r"^([A-Za-z0-9._-]+@)?[A-Za-z0-9._:-]+$")
-_PYTHON_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-_REMOTE_BIN_RE = re.compile(r"^[A-Za-z0-9._/\$-]+$")
-_KEY_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+_HOST_RE = re.compile(r"\A([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._:-]*\Z")
+_PYTHON_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
+_REMOTE_BIN_RE = re.compile(r"\A(\$HOME/|/)[A-Za-z0-9._/-]+\Z")
+_KEY_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
 
 EX_CONFIG = 78                  # the shim's exit for a refused bridge.conf
 POOL_SIZE = 2

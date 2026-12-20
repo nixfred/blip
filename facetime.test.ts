@@ -170,3 +170,131 @@ describe("QML wiring: FaceTime button, banner, and incoming link handler", () =>
     expect(view).not.toContain("iconSource:");
   });
 });
+
+describe("facetime-launch --start: browser exit handling", () => {
+  const launcher = new URL("./facetime-launch.ts", import.meta.url).pathname;
+
+  function makeFakeEnv(browserScript: string) {
+    const dir = mkdtempSync(join(tmpdir(), "blip-ft-launch-"));
+    const writeExe = (name: string, content: string) => {
+      const p = join(dir, name);
+      writeFileSync(p, content);
+      chmodSync(p, 0o755);
+    };
+    writeExe(
+      "imsg-facetime",
+      `#!/bin/sh
+if [ "$1" = "create" ]; then
+  printf '{"url":"%s"}\\n' '${SAMPLE_URL}'
+  exit 0
+fi
+if [ "$1" = "host" ]; then
+  IFS= read -r _url_line || true
+  printf '{"event":"joined"}\\n'
+  while IFS= read -r line; do
+    case "$line" in
+      *leave*) exit 0 ;;
+    esac
+  done
+  exit 0
+fi
+exit 1
+`,
+    );
+    writeExe("imsg-send", "#!/bin/sh\ncat >/dev/null\nexit 0\n");
+    writeExe("chromium", browserScript);
+    return dir;
+  }
+
+  test("reports non-zero browser crash on stderr and exits non-zero", async () => {
+    const dir = makeFakeEnv("#!/bin/sh\nexit 42\n");
+    try {
+      const proc = Bun.spawn([process.execPath, launcher, "--start"], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          PATH: `${dir}:/usr/bin:/bin`,
+          HOME: dir,
+          XDG_CACHE_HOME: join(dir, "cache"),
+        },
+      });
+      proc.stdin.write(
+        JSON.stringify({
+          chat: "+15551234567",
+          targetArgs: ["--to", "+15551234567"],
+          binDir: dir,
+        }) + "\n",
+      );
+      proc.stdin.flush();
+      // Keep stdin open so EOF does not trigger an intentional leave.
+      const code = await Promise.race([
+        proc.exited,
+        Bun.sleep(5000).then(() => -999),
+      ]);
+      try { proc.stdin.end(); } catch {}
+      if (code === -999) {
+        proc.kill("SIGKILL");
+        await proc.exited;
+      }
+      const stderr = await new Response(proc.stderr).text();
+      expect(code).toBe(42);
+      expect(stderr).toContain("facetime: browser exited with code 42");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("intentional leave suppresses browser non-zero exit error and exits 0", async () => {
+    const dir = makeFakeEnv("#!/bin/sh\nsleep 30\n");
+    try {
+      const proc = Bun.spawn([process.execPath, launcher, "--start"], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          PATH: `${dir}:/usr/bin:/bin`,
+          HOME: dir,
+          XDG_CACHE_HOME: join(dir, "cache"),
+        },
+      });
+      proc.stdin.write(
+        JSON.stringify({
+          chat: "+15551234567",
+          targetArgs: ["--to", "+15551234567"],
+          binDir: dir,
+        }) + "\n",
+      );
+      proc.stdin.flush();
+
+      // Wait until the browser is opened, then send an intentional leave.
+      const decoder = new TextDecoder();
+      let stdoutText = "";
+      const reader = proc.stdout.getReader();
+      let sentLeave = false;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) {
+          stdoutText += decoder.decode(value, { stream: true });
+          if (!sentLeave && stdoutText.includes('"event":"opening"')) {
+            sentLeave = true;
+            proc.stdin.write("leave\n");
+            proc.stdin.flush();
+          }
+        }
+        if (done) break;
+      }
+      const code = await Promise.race([
+        proc.exited,
+        Bun.sleep(5000).then(() => -999),
+      ]);
+      try { proc.stdin.end(); } catch {}
+      const stderr = await new Response(proc.stderr).text();
+      expect(code).toBe(0);
+      expect(stderr).not.toContain("browser exited with code");
+      expect(stdoutText).toContain('"event":"ended"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

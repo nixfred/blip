@@ -417,6 +417,7 @@ async function runStart(): Promise<number> {
   ]);
 
   if (firstDone.who === "browser") {
+    const wasEnding = ending;
     await stopAll(false);
     // Give the Mac up to 10 s to press leaveButton cleanly.
     const hostDone = await Promise.race([
@@ -430,7 +431,7 @@ async function runStart(): Promise<number> {
     }
     if (killTimer) clearTimeout(killTimer);
     await Promise.allSettled([hostStdoutTask, hostStderrTask]);
-    if (firstDone.code !== 0 && !ending) {
+    if (firstDone.code !== 0 && !wasEnding) {
       process.stderr.write(`facetime: browser exited with code ${firstDone.code}\n`);
       return firstDone.code;
     }

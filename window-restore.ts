@@ -19,7 +19,9 @@ export function isLiveBlipTitle(title: unknown): boolean {
 }
 
 export function windowAddress(value: unknown): string | null {
-  return typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value) ? value : null;
+  return typeof value === "string" && /^(?:0x)?[0-9a-fA-F]{1,16}$/.test(value)
+    ? "0x" + value.replace(/^0x/i, "")
+    : null;
 }
 
 export type WorkspaceReason = "move" | "map" | "report" | "monitor";
@@ -149,13 +151,14 @@ if (import.meta.main) {
 
   const asked = action === "prepare" ? process.argv[3] : action;
   // A home that no longer exists is not a home. Opening here beats creating it.
-  const workspace = workspaceSelector(asked) && !workspaceLives(asked, liveWorkspaces()) ? "" : asked;
+  const deadHome = Boolean(workspaceSelector(asked) && !workspaceLives(asked, liveWorkspaces()));
+  const workspace = deadHome ? "" : asked;
   const title = `Blip-restore-${randomUUID()}`;
   if (!hyprEval(restoreRule(workspace, title))) {
     console.error("Blip could not prepare quiet window restoration");
     process.exit(1);
   }
-  if (workspaceSelector(workspace) && !hyprEval(homeRule(workspace))) {
+  if ((workspaceSelector(workspace) || deadHome) && !hyprEval(homeRule(workspace))) {
     console.error("Blip could not keep the window on its workspace");
     process.exit(1);
   }

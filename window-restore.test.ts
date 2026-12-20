@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   hasRealMonitor,
   moveIsSafe,
@@ -65,11 +69,19 @@ test("a remap or monitor churn returns home; a user move is the new home", () =>
 
 test("silent return requires a real address and a real workspace", () => {
   expect(windowAddress("0xabcDEF")).toBe("0xabcDEF");
-  expect(windowAddress("abc")).toBeNull();
+  expect(windowAddress("abc")).toBe("0xabc");
+  expect(windowAddress("55a1234abcd0")).toBe("0x55a1234abcd0");
+  expect(windowAddress("0x")).toBeNull();
+  expect(windowAddress("")).toBeNull();
+  expect(windowAddress("xyz")).toBeNull();
+  expect(windowAddress("a".repeat(17))).toBeNull();
+  expect(windowAddress("0x" + "a".repeat(17))).toBeNull();
   const lua = silentMove("2", "0x1234abcd");
   expect(lua).toContain(`workspace = ${luaString("2")}`);
   expect(lua).toContain("follow = false");
   expect(lua).toContain(`window = ${luaString("address:0x1234abcd")}`);
+  const bareLua = silentMove("2", "1234abcd");
+  expect(bareLua).toContain(`window = ${luaString("address:0x1234abcd")}`);
   expect(silentMove("2", "not-an-address")).toBeNull();
   expect(silentMove("", "0x1234abcd")).toBeNull();
 });
@@ -112,4 +124,59 @@ test("a floating move waits until the target workspace has a live monitor", () =
   expect(moveIsSafe("1", [{ name: "FALLBACK", width: 1920, height: 1080 }], orphaned)).toBe(false);
   expect(moveIsSafe("1", dp1, null)).toBe(false);
   expect(moveIsSafe("", dp1, homed)).toBe(false);
+});
+
+describe("prepare clears stale blip-session-home rule when saved workspace is dead", () => {
+  const script = new URL("./window-restore.ts", import.meta.url).pathname;
+
+  function runPrepare(asked: string, liveWorkspacesJson: string) {
+    const dir = mkdtempSync(join(tmpdir(), "blip-wr-test-"));
+    try {
+      const logPath = join(dir, "hyprctl.log");
+      writeFileSync(
+        join(dir, "hyprctl"),
+        `#!/bin/sh
+if [ "$1" = "workspaces" ] && [ "$2" = "-j" ]; then
+  printf '%s\\n' '${liveWorkspacesJson}'
+  exit 0
+fi
+if [ "$1" = "eval" ]; then
+  printf '%s\\n' "$2" >> "${logPath}"
+  printf 'ok\\n'
+  exit 0
+fi
+exit 1
+`,
+      );
+      chmodSync(join(dir, "hyprctl"), 0o755);
+      const res = spawnSync(process.execPath, [script, "prepare", asked], {
+        encoding: "utf8",
+        env: { PATH: `${dir}:/usr/bin:/bin` },
+      });
+      const evals = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean);
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, evals };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("dead saved workspace clears blip-session-home instead of leaving stale pin", () => {
+    const r = runPrepare("6", '[{"id":1,"name":"1"},{"id":4,"name":"4"}]');
+    expect(r.status).toBe(0);
+    expect(r.evals.length).toBe(2);
+    expect(r.evals[0]).toContain('name = "blip-session-restore"');
+    expect(r.evals[0]).not.toContain("workspace =");
+    expect(r.evals[1]).toContain('name = "blip-session-home"');
+    expect(r.evals[1]).not.toContain("workspace =");
+  });
+
+  test("live saved workspace still pins both restore and home rules", () => {
+    const r = runPrepare("4", '[{"id":1,"name":"1"},{"id":4,"name":"4"}]');
+    expect(r.status).toBe(0);
+    expect(r.evals.length).toBe(2);
+    expect(r.evals[0]).toContain('name = "blip-session-restore"');
+    expect(r.evals[0]).toContain(`workspace = ${luaString("4 silent")}`);
+    expect(r.evals[1]).toContain('name = "blip-session-home"');
+    expect(r.evals[1]).toContain(`workspace = ${luaString("4 silent")}`);
+  });
 });

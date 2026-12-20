@@ -13,7 +13,20 @@
  */
 
 import { shimPath } from "./shim-path";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -203,15 +216,70 @@ function slimContact(c: RawContact): RawContact {
   return { name: c.name, org: c.org, nick: c.nick, phones: c.phones, emails: c.emails };
 }
 
-function loadContacts(runner: typeof spawnSync): RawContact[] | "offline" | string {
-  const cacheDir = join(process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}`, "blip");
-  const cachePath = join(cacheDir, "contacts-dump.json");
+function isTrustedCacheDir(dir: string, uid: number): boolean {
   try {
-    if (Date.now() - statSync(cachePath).mtimeMs < DUMP_TTL_MS) {
-      const parsed = JSON.parse(readFileSync(cachePath, "utf8"));
-      if (Array.isArray(parsed)) return (parsed as RawContact[]).map(slimContact);
+    const st = lstatSync(dir);
+    return st.isDirectory() && st.uid === uid && (st.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function readTrustedCache(cacheDir: string, cachePath: string, uid: number): RawContact[] | null {
+  if (!isTrustedCacheDir(cacheDir, uid)) return null;
+  let fd = -1;
+  try {
+    fd = openSync(cachePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.uid !== uid || (st.mode & 0o077) !== 0) return null;
+    if (Date.now() - st.mtimeMs >= DUMP_TTL_MS) return null;
+    const parsed = JSON.parse(readFileSync(fd, "utf8"));
+    return Array.isArray(parsed) ? (parsed as RawContact[]).map(slimContact) : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
     }
-  } catch { /* miss */ }
+  }
+}
+
+function writeTrustedCache(cacheDir: string, cachePath: string, data: RawContact[], uid: number): void {
+  try {
+    mkdirSync(cacheDir, { mode: 0o700, recursive: true });
+  } catch { /* validated below */ }
+  if (!isTrustedCacheDir(cacheDir, uid)) return;
+  const tmpPath = join(cacheDir, `.contacts-dump.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  let fd = -1;
+  let renamed = false;
+  try {
+    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    writeFileSync(fd, JSON.stringify(data), "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = -1;
+    renameSync(tmpPath, cachePath);
+    renamed = true;
+  } catch {
+    /* cache is optional */
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+    if (!renamed) {
+      try { unlinkSync(tmpPath); } catch { /* ignore */ }
+    }
+  }
+}
+
+function loadContacts(runner: typeof spawnSync): RawContact[] | "offline" | string {
+  const uid = process.getuid?.();
+  const cacheDir = join(process.env.XDG_RUNTIME_DIR ?? `/run/user/${uid ?? 1000}`, "blip");
+  const cachePath = join(cacheDir, "contacts-dump.json");
+  if (typeof uid === "number") {
+    const cached = readTrustedCache(cacheDir, cachePath, uid);
+    if (cached) return cached;
+  }
   const res = runner(shimPath("contacts"), ["--json", "dump"], {
     encoding: "utf8",
     timeout: 15000, maxBuffer: 64 * 1024 * 1024,
@@ -225,10 +293,7 @@ function loadContacts(runner: typeof spawnSync): RawContact[] | "offline" | stri
     const parsed = JSON.parse(res.stdout as string);
     if (!Array.isArray(parsed)) throw new Error("not an array");
     const slim = (parsed as RawContact[]).map(slimContact);
-    try {
-      mkdirSync(cacheDir, { mode: 0o700, recursive: true });
-      writeFileSync(cachePath, JSON.stringify(slim), { mode: 0o600 });
-    } catch { /* cache is optional */ }
+    if (typeof uid === "number") writeTrustedCache(cacheDir, cachePath, slim, uid);
     return slim;
   } catch (e) {
     return `bad JSON from contacts: ${e}`;

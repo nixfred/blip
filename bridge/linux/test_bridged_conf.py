@@ -73,6 +73,36 @@ class ValidateConf(unittest.TestCase):
             bridged.validate_conf(conf(host="you@your-mac; id"))
         self.assertIn("refusing host", str(e.exception))
 
+    def test_trailing_newlines_are_refused(self):
+        # Python's $ anchor matches before a trailing \n; \Z must reject it.
+        for field, bad in (
+            ("host", "mac\n"),
+            ("python", "python3\n"),
+            ("remote_bin", "$HOME/.blip/bin\n"),
+            ("key", "/tmp/key\n"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(bridged.ConfError):
+                    bridged.validate_conf(conf(**{field: bad}))
+
+    def test_leading_dash_in_host_and_env_override_are_refused(self):
+        for bad_host in ("-oProxyCommand=x", "-oProxyCommand", "you@-your-mac", "-you@your-mac"):
+            with self.subTest(host=bad_host):
+                with self.assertRaises(bridged.ConfError):
+                    bridged.validate_conf(conf(host=bad_host))
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad_env in ("mac\n", "-oProxyCommand=x"):
+                with self.subTest(env_host=bad_env):
+                    with self.assertRaises(bridged.ConfError):
+                        bridged.read_conf({"HOME": tmp, "BLIP_BRIDGE_CONF": os.path.join(tmp, "none"),
+                                           "BLIP_MAC_HOST": bad_env})
+
+    def test_remote_bin_rejects_option_injection_and_dollar_expansion(self):
+        for bad in ("-m$IFShttp.server", "$HOME/.blip$IFS/bin", "relative/bin", "$HOME"):
+            with self.subTest(remote_bin=bad):
+                with self.assertRaises(bridged.ConfError):
+                    bridged.validate_conf(conf(remote_bin=bad))
+
     def test_read_conf_validates_the_file_before_returning(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "bridge.conf")
