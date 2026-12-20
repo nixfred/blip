@@ -122,31 +122,32 @@ FocusScope {
       font.family: root.fontFamily; font.pixelSize: root.fontSize
     }
     PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
-    Flickable {
-      Layout.fillWidth: true; Layout.fillHeight: true
-      contentWidth: width; contentHeight: form.implicitHeight
-      clip: true; boundsBehavior: Flickable.StopAtBounds
-      QQC.ScrollBar.vertical: QQC.ScrollBar {}
-      ColumnLayout {
-        id: form
-        width: parent.width
-        spacing: Style.space(8)
-        visible: !root.done
-        enabled: root.ready && !root.busy && !root.uncertain
-        Text {
-          Layout.fillWidth: true; text: root.handle; textFormat: Text.PlainText
-          color: root.foreground; wrapMode: Text.WrapAnywhere
-          font.family: root.fontFamily; font.pixelSize: root.fontSize
-        }
+    ColumnLayout {
+      id: form
+      Layout.fillWidth: true
+      spacing: Style.space(8)
+      visible: !root.done
+      enabled: root.ready && !root.busy && !root.uncertain
+      Text {
+        Layout.fillWidth: true; text: root.handle; textFormat: Text.PlainText
+        color: Qt.alpha(root.foreground, 0.72); wrapMode: Text.WrapAnywhere
+        font.family: root.fontFamily; font.pixelSize: root.fontSize
+      }
+      GridLayout {
+        Layout.fillWidth: true
+        columns: 2
+        columnSpacing: Style.space(8)
+        rowSpacing: Style.space(6)
+        visible: !root.preview
         ColumnLayout {
-          Layout.fillWidth: true
-          visible: !root.preview
+          Layout.fillWidth: true; spacing: Style.space(3)
           Text { textFormat: Text.PlainText; text: "First name"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize }
           QQC.TextField {
             id: firstName
             objectName: "blipSaveFirstName"
             Layout.fillWidth: true; maximumLength: 160; selectByMouse: true
             color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize
+            onAccepted: lastName.forceActiveFocus()
             background: Rectangle {
               color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
               radius: Style.cornerRadius
@@ -155,12 +156,16 @@ FocusScope {
             }
             Accessible.name: "First name"
           }
+        }
+        ColumnLayout {
+          Layout.fillWidth: true; spacing: Style.space(3)
           Text { textFormat: Text.PlainText; text: "Last name"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize }
           QQC.TextField {
             id: lastName
             objectName: "blipSaveLastName"
             Layout.fillWidth: true; maximumLength: 160; selectByMouse: true
             color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize
+            onAccepted: phone.forceActiveFocus()
             background: Rectangle {
               color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
               radius: Style.cornerRadius
@@ -169,12 +174,16 @@ FocusScope {
             }
             Accessible.name: "Last name"
           }
+        }
+        ColumnLayout {
+          Layout.fillWidth: true; spacing: Style.space(3)
           Text { textFormat: Text.PlainText; text: "Phone"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize }
           QQC.TextField {
             id: phone
             objectName: "blipSavePhone"
             Layout.fillWidth: true; maximumLength: 80; selectByMouse: true
             color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize
+            onAccepted: email.forceActiveFocus()
             background: Rectangle {
               color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
               radius: Style.cornerRadius
@@ -183,12 +192,16 @@ FocusScope {
             }
             Accessible.name: "Phone"
           }
+        }
+        ColumnLayout {
+          Layout.fillWidth: true; spacing: Style.space(3)
           Text { textFormat: Text.PlainText; text: "Email"; color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize }
           QQC.TextField {
             id: email
             objectName: "blipSaveEmail"
             Layout.fillWidth: true; maximumLength: 254; selectByMouse: true
             color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontSize
+            onAccepted: if (root.ready && !root.busy) root.request("preview", {handle: root.handle, firstName: firstName.text, lastName: lastName.text, phone: phone.text, email: email.text})
             background: Rectangle {
               color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
               radius: Style.cornerRadius
@@ -198,14 +211,15 @@ FocusScope {
             Accessible.name: "Email"
           }
         }
-        Text {
-          Layout.fillWidth: true; visible: !!root.preview
-          text: root.preview ? root.preview.name + "\n" + root.preview.draft.phone + "\n" + root.preview.draft.email : ""
-          textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; color: root.foreground
-          font.family: root.fontFamily; font.pixelSize: root.fontSize
-        }
+      }
+      Text {
+        Layout.fillWidth: true; visible: !!root.preview
+        text: root.preview ? [root.preview.name, root.preview.draft.phone, root.preview.draft.email].filter(function(s) { return Boolean(s) }).join("\n") : ""
+        textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; color: root.foreground
+        font.family: root.fontFamily; font.pixelSize: root.fontSize
       }
     }
+    Item { Layout.fillHeight: true }
     RowLayout {
       Layout.fillWidth: true
       ContactButton {

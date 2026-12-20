@@ -83,8 +83,8 @@ Item {
     property int attempts: 0
     interval: Math.min(60000, 5000 * Math.pow(2, attempts))
     onTriggered: {
-      if (!root.enabled || helper.running) return
-      attempts = Math.min(attempts + 1, 4)
+      if (helper.running) return
+      if (root.enabled) attempts = Math.min(attempts + 1, 4)
       helper.running = Qt.binding(() => root.enabled)
     }
   }
@@ -129,7 +129,7 @@ Item {
         spacing: 12
         Text {
           text: "󰭹"; textFormat: Text.PlainText
-          color: root.appearance.accent; font.family: root.appearance.fontFamily; font.pixelSize: 24
+          color: root.appearance.accent; font.family: root.appearance.themeFont || root.appearance.fontFamily; font.pixelSize: Style.space(22)
         }
         ColumnLayout {
           spacing: 3
@@ -150,6 +150,7 @@ Item {
         }
         Button {
           text: "×"; fontFamily: root.appearance.fontFamily; fontSize: root.appearance.fontBody; focusable: false
+          foreground: root.appearance.foreground
           tooltipText: "Dismiss this code"; onClicked: root.dismiss()
         }
       }

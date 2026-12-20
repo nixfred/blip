@@ -188,7 +188,7 @@ FocusScope {
       Layout.fillWidth: true
       text: "Matching cards from Mac Contacts."
       textFormat: Text.PlainText; wrapMode: Text.WordWrap
-      color: Qt.darker(root.foreground, 1.4)
+      color: Qt.alpha(root.foreground, 0.66)
       font.family: root.fontFamily; font.pixelSize: root.fontSize
     }
     Text {
@@ -237,7 +237,7 @@ FocusScope {
               }
               Text {
                 Layout.fillWidth: true; text: modelData.detail; textFormat: Text.PlainText
-                wrapMode: Text.WordWrap; color: Qt.darker(root.foreground, 1.3)
+                wrapMode: Text.WordWrap; color: Qt.alpha(root.foreground, 0.66)
                 font.family: root.fontFamily; font.pixelSize: root.fontSize
               }
               RowLayout {

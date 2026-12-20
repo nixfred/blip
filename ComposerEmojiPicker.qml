@@ -112,7 +112,7 @@ Control {
         maximumLength: 160
         selectByMouse: true
         Accessible.name: "Search emoji"
-        Keys.onDownPressed: { grid.currentIndex = 0; grid.forceActiveFocus() }
+        Keys.onDownPressed: if (grid.count > 0) { grid.currentIndex = 0; grid.forceActiveFocus() }
         onAccepted: if (grid.count > 0) picker.choose(grid.model[0].kind)
         onTextChanged: grid.currentIndex = -1
       }
@@ -140,7 +140,9 @@ Control {
         objectName: "reactionEmojiGrid"
         width: parent.width
         // suggestions take only the rows they fill, up to the picker's five
-        height: picker.suggesting ? Math.min(220, Math.max(1, Math.ceil(count / picker.columns)) * cellHeight) : 220
+        height: picker.suggesting
+          ? Math.min(220, Math.max(1, Math.ceil(count / picker.columns)) * cellHeight)
+          : Math.max(84, Math.min(220, picker.height > 0 ? picker.height - search.height - categories.height - 32 : 220))
         clip: true
         cellWidth: width / picker.columns
         cellHeight: 42

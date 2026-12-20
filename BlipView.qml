@@ -126,6 +126,11 @@ FocusScope {
   // The window may be visible but unfocused / on another workspace: it still
   // renders and refreshes, but must not mark conversations read (war room #25).
   property bool readActive: true
+  onReadActiveChanged: {
+    if (readActive && surfaceOpen && inThread && !peeking && !loading && rendered && seenTs !== "" && active) {
+      markRead(String(active.chat), seenTs)
+    }
+  }
   property color foreground: Commons.Color.foreground
   property color urgent: Commons.Color.urgent
   /** The theme's font, injected by whichever surface hosts this view. */
@@ -449,20 +454,43 @@ FocusScope {
   function shareSend() {
     var u = shareUrl; closeShare()
     var f = shareDir + "/share-" + Date.now() + ".txt"
-    sendShareProc.command = ["sh", "-c", 'mkdir -p "$1" && chmod 700 "$1" && umask 077 && cat > "$2" && exec systemd-run --user --quiet --collect localsend --headless send "$2"', "blip", shareDir, f]
-    sendShareProc.stdinEnabled = true
-    sendShareProc.running = true
-    sendShareProc.write(u)
-    sendShareProc.stdinEnabled = false
-    note = "sent to LocalSend"
-    noteTimer.restart()
+    var cmd = ["sh", "-c", 'mkdir -p "$1" && chmod 700 "$1" && umask 077 && cat > "$2" && exec systemd-run --user --quiet --collect localsend --headless send "$2"', "blip", shareDir, f]
+    if (sendShareProc.running) {
+      sendShareProc.queued = { cmd: cmd, text: u }
+    } else {
+      sendShareProc.command = cmd
+      sendShareProc.stdinEnabled = true
+      sendShareProc.running = true
+      sendShareProc.write(u)
+      sendShareProc.stdinEnabled = false
+    }
+    setNote("sent to LocalSend", true, 1800)
   }
   Process {
     id: qrProc
+    property int runId: 0
     property string outFile: ""
-    onExited: function(code) { if (code === 0 && root.shareUrl !== "") root.shareQr = "file://" + outFile }
+    onStarted: runId += 1
+    onExited: function(code) {
+      var id = qrProc.runId
+      var f = qrProc.outFile
+      if (code === 0 && id === qrProc.runId && root.shareUrl !== "" && f !== "") root.shareQr = "file://" + f
+    }
   }
-  Process { id: sendShareProc }
+  Process {
+    id: sendShareProc
+    property var queued: null
+    onExited: {
+      if (!sendShareProc.queued) return
+      var next = sendShareProc.queued
+      sendShareProc.queued = null
+      sendShareProc.command = next.cmd
+      sendShareProc.stdinEnabled = true
+      sendShareProc.running = true
+      sendShareProc.write(next.text)
+      sendShareProc.stdinEnabled = false
+    }
+  }
 
   // ---- view state
   property var active: null          // selected thread object, null = list view
@@ -477,6 +505,37 @@ FocusScope {
   property bool rendered: false
   property string seenTs: ""
   property string note: ""           // transient status line (send result, errors)
+  property bool noteCalm: false
+  property int threadLimit: 80
+  property real earlierAnchorH: -1
+  property real earlierAnchorY: 0
+  function setNote(msg, isCalm, autoClearMs) {
+    note = String(msg || "")
+    noteCalm = isCalm === true
+    if (autoClearMs && autoClearMs > 0) {
+      noteTimer.interval = autoClearMs
+      noteTimer.restart()
+    } else {
+      noteTimer.stop()
+    }
+  }
+  onNoteChanged: if (note === "") noteCalm = false
+  function composePlaceholder() {
+    if (!root.isSendable(root.active)) return "Read-only — group id unknown"
+    if (root.activeIsGroup || !root.active) return "iMessage"
+    var svc = root.sendServiceFor(root.active.chat)
+    return svc === "RCS" ? "Text Message · RCS" : svc === "SMS" ? "Text Message · SMS" : "iMessage"
+  }
+  function loadEarlierMessages() {
+    if (!root.inThread || !root.active || root.loading || root.threadLimit >= 1600) return
+    if (NewConversation.isDraftChat(root.active.chat)) return
+    root.earlierAnchorH = flick.contentHeight
+    root.earlierAnchorY = flick.contentY
+    root.pinToBottom = false
+    flick.stick = false
+    root.threadLimit = Math.min(1600, root.threadLimit + 120)
+    root.requestThreadLoad(String(root.active.chat))
+  }
   property int cursor: -1            // keyboard row selection in list view
   // Split view: the thread on screen because the cursor RESTED on its row, not
   // because the reader chose it. Read marks wait until they commit — Enter, a
@@ -1026,7 +1085,10 @@ FocusScope {
     seenTs = ""
     firstLoad = true
     pushPending = false
+    threadLimit = 80
+    earlierAnchorH = -1
     note = ""
+    noteCalm = false
     // a tapback that failed while you were elsewhere, or with Blip closed, is said where it was sent
     var failed = hostWidget ? hostWidget.takeTapbackFailure(String(t.chat)) : ""
     if (failed !== "") note = failed
@@ -1040,24 +1102,25 @@ FocusScope {
     clearAttachments()   // a queued file must never survive into another thread
     if (NewConversation.isDraftChat(t.chat)) {
       loading = false
-      note = "Send the first message to create this group"
+      setNote("Send the first message to create this group", true, 0)
     } else requestThreadLoad(String(t.chat))
   }
 
   function requestThreadLoad(chat) {
     if (NewConversation.isDraftChat(chat)) return
     pendingThreadChat = String(chat || "")
-    if (!threadProc.running) startNextThreadLoad()
+    if (!threadProc.running && root.threadRunningChat === "") startNextThreadLoad()
   }
 
   function startNextThreadLoad() {
-    if (threadProc.running || pendingThreadChat === "") return
+    if (threadProc.running || root.threadRunningChat !== "" || pendingThreadChat === "") return
+    threadProc.runId += 1
     threadRunningChat = pendingThreadChat
     pendingThreadChat = ""
     root.threadPendingRevision = root.pendingRevision
     root.threadTapbackDone = !!(root.pendingTapback && root.pendingTapback.done)
     var pending = root.pendingSends.concat(hostWidget ? hostWidget.replyPending : []).filter(function(p) { return p.chat === threadRunningChat })
-    threadProc.command = ["bun", root.threadScript, threadRunningChat, "80",
+    threadProc.command = ["bun", root.threadScript, threadRunningChat, String(root.threadLimit),
                           "--time-format", root.timeFormat,
                           "--date-format", root.dateFormat,
                           "--date-format-with-year", root.dateFormatWithYear]
@@ -1299,6 +1362,7 @@ FocusScope {
     if (!hostWidget || root.unsendBusy || !root.canUnsendTo(message)) return
     var chat = String(root.active.chat)
     var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
+    root.noteCalm = true
     root.note = "Undoing send…"
     if (!hostWidget.runUnsend(chat, argv)) root.note = ""
   }
@@ -1558,7 +1622,8 @@ FocusScope {
     pumpPreview()
   }
   function pumpPreview() {
-    if (previewProc.running || previewQueue.length === 0) return
+    if (previewProc.running || previewProc.url !== "" || previewQueue.length === 0) return
+    previewProc.runId += 1
     previewProc.url = previewQueue.shift()
     previewProc.reply = ""
     previewProc.sawExit = false
@@ -1583,14 +1648,20 @@ FocusScope {
       mapWindowProc.sawExit = true
       root.mapWindowDone(exitCode)
     }
+    Component.onDestruction: {
+      if (launch > 0 && root.hostWidget && root.hostWidget.mapAwaited === "")
+        root.hostWidget.mapEnd(launch)
+    }
   }
   Process {
     id: previewProc
+    property int runId: 0
     property string url: ""
     property string reply: ""
     property bool sawExit: false
     stdout: StdioCollector { onStreamFinished: previewProc.reply = text }
-    function settle() {
+    function settle(runId) {
+      if (runId !== previewProc.runId || previewProc.running) return
       var u = previewProc.url
       if (u === "") return
       var raw = previewProc.reply
@@ -1607,12 +1678,16 @@ FocusScope {
       root.linkCards = m
       Qt.callLater(root.pumpPreview)
     }
-    onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!previewProc.sawExit && !previewProc.running && previewProc.url !== "") previewProc.settle()
-    })
+    onRunningChanged: if (!running) {
+      var id = previewProc.runId
+      Qt.callLater(function() {
+        if (id === previewProc.runId && !previewProc.sawExit && !previewProc.running && previewProc.url !== "") previewProc.settle(id)
+      })
+    }
     onExited: {
       previewProc.sawExit = true
-      Qt.callLater(previewProc.settle)
+      var id = previewProc.runId
+      Qt.callLater(function() { previewProc.settle(id) })
     }
   }
 
@@ -1657,6 +1732,9 @@ FocusScope {
     if (surfaceOpen) root.retryBareAvatars()
     // Closed: drop the rows scrolling built, so the next open is cheap again.
     else rowBudget = rowBatch
+    // windowgoto can call openThread before win.visible flips true; recover if the first load was dropped.
+    if (surfaceOpen && root.inThread && !root.rendered && !root.loading && root.active && !NewConversation.isDraftChat(root.active.chat))
+      root.requestThreadLoad(String(root.active.chat))
     // (and a landing nobody acted on: a closed list has no cursor to keep)
     if (!surfaceOpen) root.endLanding()
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
@@ -1665,7 +1743,8 @@ FocusScope {
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
-    if (avatarProc.running || avatarQueue.length === 0) return
+    if (avatarProc.running || root.avatarInFlight.length > 0 || avatarQueue.length === 0) return
+    avatarProc.runId += 1
     avatarInFlight = avatarQueue.slice(0, 1024)
     avatarQueue = avatarQueue.slice(avatarInFlight.length)
     // One process answers the whole batch: disk hits first, the Mac only for
@@ -1680,6 +1759,7 @@ FocusScope {
   }
   Process {
     id: avatarProc
+    property int runId: 0
     // One JSON line per handle, as each is answered, so cached photos land
     // while the misses still wait on the Mac. The handle rides in the line.
     stdout: SplitParser {
@@ -1691,18 +1771,22 @@ FocusScope {
         } catch (e) {}
       }
     }
-    onExited: Qt.callLater(function() {
-      // Anything the run never answered (it crashed, bun is missing) becomes
-      // letters, which the next open retries, instead of never being asked again.
-      var m = null
-      for (var i = 0; i < root.avatarInFlight.length; i++) {
-        var h = root.avatarInFlight[i]
-        if (root.avatarFiles[h] === undefined) { m = m || Object.assign({}, root.avatarFiles); m[h] = "" }
-      }
-      if (m) root.putAvatarFiles(m)
-      root.avatarInFlight = []
-      Qt.callLater(root.pumpAvatar)
-    })
+    onExited: {
+      var id = avatarProc.runId
+      Qt.callLater(function() {
+        if (id !== avatarProc.runId || avatarProc.running) return
+        // Anything the run never answered (it crashed, bun is missing) becomes
+        // letters, which the next open retries, instead of never being asked again.
+        var m = null
+        for (var i = 0; i < root.avatarInFlight.length; i++) {
+          var h = root.avatarInFlight[i]
+          if (root.avatarFiles[h] === undefined) { m = m || Object.assign({}, root.avatarFiles); m[h] = "" }
+        }
+        if (m) root.putAvatarFiles(m)
+        root.avatarInFlight = []
+        Qt.callLater(root.pumpAvatar)
+      })
+    }
   }
   // Exactly one inline audio message plays. A paused source keeps its
   // position; leaving the conversation resets every player and pending intent.
@@ -1764,7 +1848,7 @@ FocusScope {
         root.audioPlaying = true
       } else if (metadata && metadata.externalDemuxer) {
         root.playExternalAudio(metadata.externalDemuxer, String(root.attFiles[id]))
-        root.note = "Opened audio externally"
+        root.setNote("Opened audio externally", true, 2500)
       } else root.note = "Audio preview unavailable — right-click to save the file"
     } else if (!ok && belongsHere) {
       // Play can attach to an automatic fetch whose action remains empty.
@@ -1829,8 +1913,9 @@ FocusScope {
   property string fetchJobMime: ""
   property string fetchJobName: ""
   function pumpFetch() {
-    if (fetchProc.running || fetchQueue.length === 0) return
+    if (fetchProc.running || root.fetchingId !== "" || fetchQueue.length === 0) return
     var job = fetchQueue.shift()
+    fetchProc.runId += 1
     fetchingId = job.id
     fetchJobAction = job.action
     fetchJobMime = job.mime
@@ -2373,9 +2458,9 @@ FocusScope {
       if (p.indexOf("~/") === 0) p = root.home + p.slice(1)
       addAttachment(p)
       composeField.text = ""
-      note = root.attachCount > 1
+      setNote(root.attachCount > 1
         ? root.attachCount + " files attached — caption, or Enter to send"
-        : "attached — type a caption or press Enter to send"
+        : "attached — type a caption or press Enter to send", true, 0)
       return
     }
 
@@ -2491,10 +2576,11 @@ FocusScope {
       flashGuidTimer.restart()
       return
     }
+    root.setNote("Replied message is older — load earlier messages to view", true, 3000)
   }
 
   function sendNewGroup(text) {
-    if (groupSendBusy) { note = "Creating group…"; return }
+    if (groupSendBusy) { setNote("Creating group…", true, 0); return }
     if (groupSendUncertain) { note = "Check Messages on the Mac before trying again"; return }
     var chat = String(active.chat)
     var stamp = wireStamp()
@@ -2507,7 +2593,7 @@ FocusScope {
     bubbles = appendPendingBubble(bubbles, text, stamp, localId)
     pinToBottom = true
     composeField.text = ""
-    note = "Creating group…"
+    setNote("Creating group…", true, 0)
     groupSendBusy = true
     groupSendProc.command = ["bun", groupSendScript]
     groupSendProc.stdinEnabled = true
@@ -2559,7 +2645,7 @@ FocusScope {
           if (!root.groupSendUncertain && composeField.text === "") composeField.text = job.text
         }
       }
-      if (belongsHere) composeField.forceActiveFocus()
+      if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()
     }
     onRunningChanged: if (!running) Qt.callLater(function() {
       if (!groupSendProc.sawExit && !groupSendProc.running && groupSendProc.job) groupSendProc.settle(-1, 1)
@@ -2658,7 +2744,7 @@ FocusScope {
     root.sendDraftPath = path
     var left = root.fileQueue.length
     if (root.inThread && String(root.active.chat) === root.fileSendChat) {
-      root.note = left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…"
+      root.setNote(left > 0 ? "sending… (" + (left + 1) + " left)" : "sending…", true, 0)
     }
     // The file helper checks this batch's group against the latest cache.
     fileSendProc.part++
@@ -2676,12 +2762,18 @@ FocusScope {
   }
 
   property string copyFeedback: ""
+  property string copyQueuedText: ""
   Process {
     id: copyProc
     onExited: function(code, status) {
       copyTimeout.stop()
       root.copyFeedback = code === 0 && status === 0 ? "Copied to clipboard" : "Could not copy to clipboard"
       copyFeedbackTimer.restart()
+      if (root.copyQueuedText !== "") {
+        var next = root.copyQueuedText
+        root.copyQueuedText = ""
+        root.copyText(next)
+      }
     }
   }
   Timer {
@@ -2696,6 +2788,10 @@ FocusScope {
   Timer { id: copyFeedbackTimer; interval: 2200; onTriggered: root.copyFeedback = "" }
   function copyText(t) {
     if (t === "") return
+    if (copyProc.running) {
+      copyQueuedText = t
+      return
+    }
     // stdin, not argv: message text can be long and can start with "-".
     copyFeedback = ""
     copyFeedbackTimer.stop()
@@ -2706,7 +2802,29 @@ FocusScope {
     copyProc.write(t)
     copyProc.stdinEnabled = false
   }
-  Timer { id: noteTimer; interval: 1500; onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend") root.note = "" }
+  Timer { id: noteTimer; interval: 1800; onTriggered: if (root.noteCalm || root.note === "copied" || root.note === "sent to LocalSend") root.note = "" }
+  Process {
+    id: pickAttachProc
+    property string chat: ""
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!root.inThread || !root.active || String(root.active.chat) !== pickAttachProc.chat) return
+        var lines = String(text || "").split("\n").map(function(s) { return s.trim() }).filter(function(s) { return s !== "" })
+        if (lines.length > 0) root.addAttachments(lines)
+      }
+    }
+  }
+  function openAttachPicker() {
+    if (!root.online || !root.inThread || !root.active || !root.isSendable(root.active)) return
+    if (NewConversation.isDraftChat(root.active.chat)) {
+      setNote("Send the first message before adding attachments", true, 2500)
+      return
+    }
+    if (pickAttachProc.running) return
+    pickAttachProc.chat = String(root.active.chat)
+    pickAttachProc.command = ["zenity", "--file-selection", "--multiple", "--separator=\n", "--title=Attach files"]
+    pickAttachProc.running = true
+  }
 
   // The same patterns as the bubbles: today the time, older rows the date and
   // the time, with the year once it is not this year.
@@ -2821,7 +2939,9 @@ FocusScope {
         }
       }
     }
-    function finishExit(code) {
+    property int runId: 0
+    function finishExit(code, runId) {
+      if (runId !== threadProc.runId || threadProc.running) return
       var completedChat = root.threadRunningChat
       if (completedChat === "") return
       var belongsHere = root.inThread && String(root.active.chat) === completedChat
@@ -2830,12 +2950,16 @@ FocusScope {
       if (belongsHere && code !== 0) root.note = "thread loader failed (exit " + code + ")"
       if (root.pendingThreadChat !== "") Qt.callLater(root.startNextThreadLoad)
     }
-    onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!threadProc.sawExit && !threadProc.running && root.threadRunningChat !== "") threadProc.finishExit(-1)
-    })
+    onRunningChanged: if (!running) {
+      var id = threadProc.runId
+      Qt.callLater(function() {
+        if (id === threadProc.runId && !threadProc.sawExit && !threadProc.running && root.threadRunningChat !== "") threadProc.finishExit(-1, id)
+      })
+    }
     onExited: function(code, status) {
       threadProc.sawExit = true
-      Qt.callLater(function() { threadProc.finishExit(code) })
+      var id = threadProc.runId
+      Qt.callLater(function() { threadProc.finishExit(code, id) })
     }
   }
 
@@ -2875,7 +2999,7 @@ FocusScope {
           root.note = failure.restore ? "send failed: " + reason : reason
         }
       }
-      if (belongsHere) composeField.forceActiveFocus()
+      if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()
       Qt.callLater(root.pumpSend)
     }
     onRunningChanged: if (!running) Qt.callLater(function() {
@@ -2947,6 +3071,7 @@ FocusScope {
   // Attachment fetcher: one job at a time off root.fetchQueue.
   Process {
     id: fetchProc
+    property int runId: 0
     property bool sawExit: false
     property bool streamDone: false
     stdout: StdioCollector {
@@ -3015,18 +3140,22 @@ FocusScope {
         }
       }
     }
-    function finishFetch() {
-      if (root.fetchingId === "") return
+    function finishFetch(runId) {
+      if (runId !== fetchProc.runId || fetchProc.running || root.fetchingId === "") return
       if (!fetchProc.streamDone) root.settleAudioFetch(root.fetchingId, false, "fetch process ended")
       root.fetchingId = ""
       Qt.callLater(root.pumpFetch)
     }
-    onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!fetchProc.sawExit && !fetchProc.running && root.fetchingId !== "") fetchProc.finishFetch()
-    })
+    onRunningChanged: if (!running) {
+      var id = fetchProc.runId
+      Qt.callLater(function() {
+        if (id === fetchProc.runId && !fetchProc.sawExit && !fetchProc.running && root.fetchingId !== "") fetchProc.finishFetch(id)
+      })
+    }
     onExited: function(code, status) {
       fetchProc.sawExit = true
-      Qt.callLater(fetchProc.finishFetch)
+      var id = fetchProc.runId
+      Qt.callLater(function() { fetchProc.finishFetch(id) })
     }
   }
 
@@ -3037,9 +3166,10 @@ FocusScope {
       onStreamFinished: {
         try {
           var r = JSON.parse(text.trim())
-          root.note = r.ok === true ? String(r.detail || "saved") : "save failed — " + String(r.error || "unknown error")
+          if (r.ok === true) root.setNote(String(r.detail || "saved"), true, 3500)
+          else root.setNote("save failed — " + String(r.error || "unknown error"), false, 0)
         } catch (e) {
-          root.note = "save failed"
+          root.setNote("save failed", false, 0)
         }
       }
     }
@@ -3109,7 +3239,7 @@ FocusScope {
     root.sendGroupGuid = ""
     root.fileSendChat = ""
     root.fileSendText = ""
-    if (belongsHere) composeField.forceActiveFocus()
+    if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()
   }
 
   Process {
@@ -3191,7 +3321,7 @@ FocusScope {
     id: newSearchWatch
     interval: 50
     repeat: true
-    running: root.newMode
+    running: root.newMode && root.surfaceOpen
     property string lastQ: ""
     onRunningChanged: lastQ = ""
     onTriggered: {
@@ -3221,7 +3351,7 @@ FocusScope {
     id: searchWatch
     interval: 50
     repeat: true
-    running: searchField.activeFocus || root.searching
+    running: (searchField.activeFocus || root.searching) && root.surfaceOpen
     property string lastQ: ""
     onRunningChanged: lastQ = ""
     onTriggered: {
@@ -3492,6 +3622,10 @@ FocusScope {
   // Scaled like the text it holds, so names do not start eliding sooner
   // when `omarchy display text size` goes up.
   property int sidebarWidth: Style.space(320)
+  property real userSidebarWidth: 0
+  readonly property real effectiveSidebarWidth: userSidebarWidth > 0
+    ? Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), userSidebarWidth))
+    : sidebarWidth
   readonly property bool listShowing: splitView || !inThread
 
   RowLayout {
@@ -3505,7 +3639,7 @@ FocusScope {
       visible: root.listShowing
       Layout.fillHeight: true
       Layout.fillWidth: !root.splitView
-      Layout.preferredWidth: root.splitView ? root.sidebarWidth : -1
+      Layout.preferredWidth: root.splitView ? root.effectiveSidebarWidth : -1
       ColumnLayout {
         anchors.fill: parent
         // Gutters for the app: the popout's card supplies its own padding,
@@ -3531,7 +3665,7 @@ FocusScope {
             text: (!root.online ? "Mac unreachable — bridge offline"
               : root.unread > 0 ? root.unread + " unread" : "all caught up").toUpperCase()
             textFormat: Text.PlainText
-            color: root.dim
+            color: !root.online ? root.urgent : root.dim
             font.family: root.fontFamily
             font.pixelSize: root.fontCaption
             font.bold: true
@@ -3938,6 +4072,7 @@ FocusScope {
                   anchors.rightMargin: Style.space(8)
                   spacing: Style.space(8)
                   Text {
+                    Layout.maximumWidth: Math.round(contactRow.width * 0.55)
                     text: String(modelData.name || "")
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -3966,6 +4101,7 @@ FocusScope {
               placeholderText: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
               Accessible.name: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
               leftPadding: horizontalPadding + searchGlyph.width + Style.space(7)
+              rightPadding: horizontalPadding + (searchClearBtn.visible ? searchClearBtn.width + Style.space(6) : 0)
               Canvas {
                 id: searchGlyph
                 anchors.left: parent.left
@@ -3989,6 +4125,29 @@ FocusScope {
                   ctx.stroke()
                 }
               }
+              Rectangle {
+                id: searchClearBtn
+                visible: searchField.text !== "" || root.searchChat !== ""
+                anchors.right: parent.right
+                anchors.rightMargin: searchField.horizontalPadding
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(18)
+                height: width
+                radius: width / 2
+                color: searchClearHover.hovered ? Qt.alpha(root.foreground, 0.16) : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: "Clear search"
+                Text {
+                  anchors.centerIn: parent
+                  text: "✕"
+                  textFormat: Text.PlainText
+                  color: searchClearHover.hovered ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontBodySmall
+                }
+                HoverHandler { id: searchClearHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: root.exitSearch() }
+              }
               foreground: root.foreground
               accent: root.accent
               font.family: root.fontFamily
@@ -4011,6 +4170,50 @@ FocusScope {
                 else if (event.key === Qt.Key_Up) { root.moveSearchCursor(-1); event.accepted = true }
                 else if (root.catchPagingKey(event.key)) event.accepted = true
               }
+            }
+
+            RowLayout {
+              Layout.fillWidth: true
+              visible: root.online && root.listShowing && !root.newMode && root.searchChat !== ""
+              spacing: Style.space(6)
+              Rectangle {
+                Layout.maximumWidth: parent.width
+                implicitWidth: Math.min(parent.width, scopeChipRow.implicitWidth + Style.space(14))
+                implicitHeight: scopeChipRow.implicitHeight + Style.space(6)
+                radius: implicitHeight / 2
+                color: scopeChipHover.hovered ? Qt.alpha(root.accent, 0.22) : Qt.alpha(root.accent, 0.14)
+                border.width: 1
+                border.color: Qt.alpha(root.accent, 0.35)
+                Row {
+                  id: scopeChipRow
+                  anchors.centerIn: parent
+                  spacing: Style.space(6)
+                  Text {
+                    text: "in " + root.searchChatName
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                  }
+                  Text {
+                    text: "✕"
+                    textFormat: Text.PlainText
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                  }
+                }
+                HoverHandler { id: scopeChipHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                  onTapped: {
+                    root.searchChat = ""
+                    root.searchChatName = ""
+                    if (root.searchFieldQuery() !== "") root.runSearch()
+                  }
+                }
+              }
+              Item { Layout.fillWidth: true }
             }
 
             // Read-only mirror of Messages' pinned section. These tiles have
@@ -4070,8 +4273,8 @@ FocusScope {
                       // the size from the pane's known width and supply both
                       // implicit size and layout hints before the first open.
                       readonly property real avatarSize: Math.min(Style.space(88), Math.max(Style.space(56),
-                        ((root.splitView ? root.sidebarWidth - Style.space(36) : root.width)
-                          - pinnedGrid.columnSpacing * 2) / 3 * 0.62))
+                        ((root.splitView ? root.effectiveSidebarWidth - Style.space(36) : root.width)
+                          - pinnedGrid.columnSpacing * 2) / 3 * (root.splitView ? 0.62 : 0.56)))
                       implicitWidth: avatarSize
                       implicitHeight: avatarSize
                       Layout.preferredWidth: avatarSize
@@ -4156,6 +4359,25 @@ FocusScope {
                           anchors.centerIn: parent
                           width: Style.space(9); height: width; radius: width / 2
                           color: root.mineFill
+                        }
+                      }
+
+                      // Muted ("Hide Alerts") indicator at bottom-left of pinned avatar.
+                      Rectangle {
+                        visible: modelData.muted === true
+                        width: Style.space(16); height: width; radius: width / 2
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: -Style.space(2)
+                        anchors.bottomMargin: -Style.space(1)
+                        color: Commons.Color.background
+                        Text {
+                          anchors.centerIn: parent
+                          text: "☾"
+                          textFormat: Text.PlainText
+                          color: root.dim
+                          font.family: root.fontFamily
+                          font.pixelSize: Style.space(10)
                         }
                       }
 
@@ -4452,6 +4674,14 @@ FocusScope {
                           font.weight: modelData.unread > 0 ? Font.Bold : Font.DemiBold
                         }
                         Text {
+                          visible: modelData.muted === true
+                          text: "☾"
+                          textFormat: Text.PlainText
+                          color: root.dim
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBodySmall
+                        }
+                        Text {
                           text: root.fmtTime(modelData.last_ts)
                           textFormat: Text.PlainText
                           color: modelData.unread > 0 ? root.mineFill : root.dim
@@ -4502,7 +4732,7 @@ FocusScope {
                         wrapMode: Text.Wrap
                         elide: Text.ElideRight
                         maximumLineCount: 2
-                        color: root.dim
+                        color: modelData.unread > 0 ? Qt.alpha(root.foreground, 0.85) : root.dim
                         font.family: root.fontFamily
                         font.pixelSize: root.fontBodySmall
                         lineHeight: 1.15
@@ -4520,6 +4750,8 @@ FocusScope {
                     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
                     visible: !threadRow.highlighted
                       && chronologicalRows.hoveredRow !== index + 1
+                      && !(root.splitView && root.unpinnedThreads[index + 1]
+                        && root.isShowing(root.unpinnedThreads[index + 1]))
                       && !(root.cursorShown && root.unpinnedThreads[index + 1]
                         && root.cursorChat === String(root.unpinnedThreads[index + 1].chat))
                   }
@@ -4533,11 +4765,38 @@ FocusScope {
       }
     }
 
-    Rectangle {
+    Item {
+      id: splitDivider
       visible: root.splitView
       Layout.preferredWidth: 1
       Layout.fillHeight: true
-      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+      z: 10
+      Rectangle {
+        anchors.fill: parent
+        color: splitDrag.containsMouse || splitDrag.pressed
+          ? Qt.alpha(root.accent, 0.65)
+          : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+      }
+      MouseArea {
+        id: splitDrag
+        x: -Style.space(3)
+        width: Style.space(7)
+        height: parent.height
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        property real startX: 0
+        property real startW: 0
+        onPressed: function(mouse) {
+          startX = mapToItem(root, mouse.x, 0).x
+          startW = root.effectiveSidebarWidth
+        }
+        onPositionChanged: function(mouse) {
+          if (!pressed) return
+          var dx = mapToItem(root, mouse.x, 0).x - startX
+          root.userSidebarWidth = Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), startW + dx))
+        }
+        onDoubleClicked: root.userSidebarWidth = 0
+      }
     }
 
     // ------------------------------------------------- conversation pane
@@ -4575,20 +4834,36 @@ FocusScope {
             id: conversationHero
             Layout.fillWidth: true
             title: root.inThread ? String(root.active.name || root.active.chat) : "Select a conversation"
-            meta: root.inThread
-              ? (root.activeIsGroup
-                  ? (root.isSendable(root.active) ? "group" : "group · read-only (id unknown)")
-                  : (sharedCity.city || sharedCity.stateLabel || String(root.active.handle)))
-              : ""
-            detail: root.inThread && root.loading ? "loading…" : ""
+            meta: {
+              if (!root.inThread) return ""
+              var mutedTag = root.active.muted === true ? " · alerts hidden" : ""
+              if (root.activeIsGroup) {
+                var pc = (root.active.participants || []).length
+                var gbase = pc > 0 ? (pc + " people") : "group"
+                return (root.isSendable(root.active) ? gbase : (gbase + " · read-only (id unknown)")) + mutedTag
+              }
+              var svc = root.sendServiceFor(root.active.chat)
+              var svcTag = (svc === "SMS" || svc === "RCS") ? (" · " + svc) : ""
+              return (sharedCity.city || sharedCity.stateLabel || String(root.active.handle)) + svcTag + mutedTag
+            }
+            detail: root.inThread && root.loading ? "loading…"
+              : (root.splitView && root.peeking && root.inThread && Number(root.active.unread || 0) > 0
+                ? "Preview · Enter or click draft to mark read" : "")
             foreground: root.foreground
             fontFamily: root.fontFamily
+            HoverHandler { enabled: root.inThread && root.activeIsGroup; cursorShape: Qt.PointingHandCursor }
+            TapHandler {
+              enabled: root.inThread && root.activeIsGroup
+              onTapped: if (root.active) contactReview.review(root.active)
+            }
           }
           // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
           // which is absent on older Omarchy shells and breaks BlipView compilation).
           Rectangle {
             id: facetimeButton
             objectName: "blipFaceTimeButton"
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Style.space(6)
             visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isLiveSendable(root.active))
             readonly property real btnSize: Math.round(Math.max(Style.space(22), Style.font.icon + Style.spacing.sm * 2)) | 1
             implicitWidth: btnSize
@@ -4607,6 +4882,7 @@ FocusScope {
             border.color: root.facetimeRunning ? root.urgent : root.accent
             Behavior on color { ColorAnimation { duration: Style.duration(60) } }
             Image {
+              id: facetimeIcon
               anchors.centerIn: parent
               width: Math.round(Style.font.icon * 1.15)
               height: width
@@ -4614,6 +4890,14 @@ FocusScope {
               source: root.facetimeRunning ? root.menuIcon("facetime-active") : root.menuIcon("facetime")
               fillMode: Image.PreserveAspectFit
               smooth: true
+              visible: root.facetimeRunning
+            }
+            MultiEffect {
+              anchors.fill: facetimeIcon
+              source: facetimeIcon
+              visible: !root.facetimeRunning
+              colorization: 1.0
+              colorizationColor: root.foreground
             }
             MouseArea {
               id: facetimeMouse
@@ -4633,6 +4917,8 @@ FocusScope {
           PanelActionButton {
             id: conversationActions
             objectName: "blipConversationActions"
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Style.space(6)
             visible: root.inThread
             iconText: "⋯"
             tooltipText: "Conversation actions"
@@ -4766,6 +5052,12 @@ FocusScope {
           property bool stick: false
           onContentHeightChanged: {
             if (!root.inThread) return
+            if (root.earlierAnchorH >= 0) {
+              var delta = contentHeight - root.earlierAnchorH
+              root.earlierAnchorH = -1
+              if (delta > 0) contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), root.earlierAnchorY + delta))
+              return
+            }
             if (root.pinToBottom) {
               stick = true
               contentY = Math.max(0, contentHeight - height)
@@ -4865,6 +5157,31 @@ FocusScope {
             spacing: root.inThread ? Style.space(2) : Style.space(6)
 
             // ------------------------------------------- CONVERSATION
+            RowLayout {
+              Layout.fillWidth: true
+              visible: root.inThread && !root.loading && root.bubbles.length >= root.threadLimit && root.threadLimit < 1600
+              Item { Layout.fillWidth: true }
+              Rectangle {
+                implicitWidth: loadEarlierText.implicitWidth + Style.space(20)
+                implicitHeight: loadEarlierText.implicitHeight + Style.space(10)
+                radius: implicitHeight / 2
+                color: loadEarlierHover.hovered ? root.hoverFill : Qt.alpha(root.foreground, 0.06)
+                border.width: 1
+                border.color: Qt.alpha(root.foreground, 0.14)
+                Text {
+                  id: loadEarlierText
+                  anchors.centerIn: parent
+                  text: "Load earlier messages"
+                  textFormat: Text.PlainText
+                  color: loadEarlierHover.hovered ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontBodySmall
+                }
+                HoverHandler { id: loadEarlierHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: root.loadEarlierMessages() }
+              }
+              Item { Layout.fillWidth: true }
+            }
             Text {
               Layout.fillWidth: true
               visible: root.inThread && root.loading
@@ -4960,10 +5277,13 @@ FocusScope {
                     Layout.preferredWidth: Math.min(Math.ceil(replySnippet.implicitWidth) + Style.space(18) + thumbSpace, Math.round(content.width * 0.7))
                     Layout.preferredHeight: Math.max(Math.ceil(replySnippet.implicitHeight), thumb !== "" ? Style.space(28) : 0) + Style.space(10)
                     radius: Style.space(12)
-                    color: "transparent"
-                    border.color: root.dim
+                    color: String(modelData.replyGuid || "") !== ""
+                      ? Qt.alpha(root.foreground, replyChipHover.hovered ? 0.12 : 0.05)
+                      : "transparent"
+                    border.color: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? root.accent : root.dim
                     border.width: 1
-                    opacity: 0.75
+                    opacity: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? 0.95 : 0.78
+                    HoverHandler { id: replyChipHover; enabled: String(modelData.replyGuid || "") !== "" }
                     MouseArea {
                       anchors.fill: parent
                       enabled: String(modelData.replyGuid || "") !== ""
@@ -5100,43 +5420,79 @@ FocusScope {
                         root.attFiles = m
                       }
 
-                      Image {
-                        id: attStill
+                      Rectangle {
                         anchors.fill: parent
-                        visible: !attImage.animated
-                        // Only the ACTIVE renderer loads: two sources would
-                        // decode every photo twice.
-                        source: chipRow.showImage && !attImage.animated ? chipRow.fileUrl : ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectFit
-                        // iPhone photos store rotation as an EXIF tag, not in
-                        // the pixels (sips keeps the tag when it converts HEIC);
-                        // Qt ignores it unless asked, so portraits came out on
-                        // their side. implicitWidth/Height follow the transform.
-                        autoTransform: true
-                        // bound the DECODE in BOTH axes, not just the paint — a
-                        // 12MP photo (or a 100×100000 sliver) must not cost
-                        // 50 MB of texture (Codex review points 19 and #3)
-                        sourceSize.width: 800
-                        sourceSize.height: 800
-                        onStatusChanged: if (status === Image.Error) attImage.forget()
+                        radius: Style.space(14)
+                        color: root.theirsFill
+                        visible: attImage.status !== Image.Ready
+                        Text {
+                          anchors.centerIn: parent
+                          text: "Loading image…"
+                          textFormat: Text.PlainText
+                          color: root.dim
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBodySmall
+                        }
                       }
 
-                      AnimatedImage {
-                        id: attAnimated
+                      Item {
+                        id: attImageMedia
                         anchors.fill: parent
-                        visible: attImage.animated
-                        source: chipRow.showImage && attImage.animated ? chipRow.fileUrl : ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectFit
-                        // AnimatedImage honours sourceSize (measured), so the
-                        // same decode ceiling applies to a huge GIF.
-                        sourceSize.width: 800
-                        sourceSize.height: 800
-                        // Nothing animates off-screen: a thread full of GIFs
-                        // would otherwise decode frames nobody is looking at.
-                        playing: visible && root.inThread
-                        onStatusChanged: if (status === Image.Error) attImage.forget()
+                        visible: false
+                        Image {
+                          id: attStill
+                          anchors.fill: parent
+                          visible: !attImage.animated
+                          // Only the ACTIVE renderer loads: two sources would
+                          // decode every photo twice.
+                          source: chipRow.showImage && !attImage.animated ? chipRow.fileUrl : ""
+                          asynchronous: true
+                          fillMode: Image.PreserveAspectFit
+                          // iPhone photos store rotation as an EXIF tag, not in
+                          // the pixels (sips keeps the tag when it converts HEIC);
+                          // Qt ignores it unless asked, so portraits came out on
+                          // their side. implicitWidth/Height follow the transform.
+                          autoTransform: true
+                          // bound the DECODE in BOTH axes, not just the paint — a
+                          // 12MP photo (or a 100×100000 sliver) must not cost
+                          // 50 MB of texture (Codex review points 19 and #3)
+                          sourceSize.width: 800
+                          sourceSize.height: 800
+                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                        }
+
+                        AnimatedImage {
+                          id: attAnimated
+                          anchors.fill: parent
+                          visible: attImage.animated
+                          source: chipRow.showImage && attImage.animated ? chipRow.fileUrl : ""
+                          asynchronous: true
+                          fillMode: Image.PreserveAspectFit
+                          // AnimatedImage honours sourceSize (measured), so the
+                          // same decode ceiling applies to a huge GIF.
+                          sourceSize.width: 800
+                          sourceSize.height: 800
+                          // Nothing animates off-screen or while hidden: a thread full
+                          // of GIFs would otherwise decode frames nobody is looking at.
+                          playing: visible && root.surfaceOpen && root.inThread
+                            && bubbleRow.y + chipRow.y + height >= flick.contentY
+                            && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
+                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                        }
+                      }
+                      Item {
+                        id: attImageMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: true
+                        Rectangle { anchors.fill: parent; radius: Style.space(14) }
+                      }
+                      MultiEffect {
+                        anchors.fill: parent
+                        source: attImageMedia
+                        visible: attImage.status === Image.Ready
+                        maskEnabled: true
+                        maskSource: attImageMask
                       }
 
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -5217,7 +5573,7 @@ FocusScope {
                     Rectangle {
                       TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                       visible: !chipRow.showImage && !chipRow.isSticker && (!chipRow.isAudio || audioPlayback.status === Loader.Error)
-                      Layout.preferredWidth: Math.ceil(chipText.implicitWidth) + Style.space(18)
+                      Layout.preferredWidth: Math.min(Math.ceil(chipText.implicitWidth) + Style.space(18), Math.round(content.width * 0.78))
                       Layout.preferredHeight: Math.ceil(chipText.implicitHeight) + Style.space(12)
                       radius: Style.space(14)
                       color: bubbleRow.mine ? root.mineFill : root.theirsFill
@@ -5225,12 +5581,12 @@ FocusScope {
                       Text {
                         id: chipText
                         anchors.centerIn: parent
+                        width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(18)))
+                        elide: Text.ElideMiddle
                         text: (chipRow.failed ? "⚠ " : "") +
                               (root.fetchingId === chipRow.attId ? "⏳ " : "") +
                               root.attachmentIcon(chipRow.modelData.mime) + " " +
-                              (String(chipRow.modelData.name || "").length > 32
-                                ? String(chipRow.modelData.name).slice(0, 29) + "…"
-                                : String(chipRow.modelData.name || "file"))
+                              String(chipRow.modelData.name || "file")
                         textFormat: Text.PlainText
                         color: bubbleRow.mine ? root.mineText : root.theirsText
                         font.family: root.fontFamily
@@ -5704,6 +6060,48 @@ FocusScope {
               font.pixelSize: root.fontBody
             }
           }
+          // Floating jump-to-latest / new messages pill: sibling of `content`
+          // so it never adds a pixel to the conversation layout.
+          Rectangle {
+            id: jumpBottomPill
+            objectName: "blipJumpLatestPill"
+            z: 20
+            visible: root.inThread && !flick.stick && flick.contentHeight > flick.height + Style.space(120)
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: Style.space(12)
+            anchors.bottomMargin: Style.space(10)
+            width: jumpBottomLabel.implicitWidth + Style.space(18)
+            height: jumpBottomLabel.implicitHeight + Style.space(10)
+            radius: height / 2
+            color: root.pushPending ? root.mineFill : Commons.Color.background
+            border.width: root.pushPending ? 0 : 1
+            border.color: jumpBottomHover.hovered ? root.accent : Qt.alpha(root.foreground, 0.22)
+            Accessible.role: Accessible.Button
+            Accessible.name: root.pushPending ? "Jump to new messages" : "Jump to latest message"
+            Text {
+              id: jumpBottomLabel
+              anchors.centerIn: parent
+              text: root.pushPending ? "↓ New messages" : "↓"
+              textFormat: Text.PlainText
+              color: root.pushPending ? root.mineText : (jumpBottomHover.hovered ? root.foreground : root.dim)
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+              font.bold: root.pushPending
+            }
+            HoverHandler { id: jumpBottomHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler {
+              onTapped: {
+                flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+                flick.stick = true
+              }
+            }
+            PanelToolTip {
+              visible: jumpBottomHover.hovered && !root.pushPending
+              text: "Jump to latest"
+              fontFamily: root.fontFamily
+            }
+          }
         }
         // ------------------------------------------------------ COMPOSE
         PanelSeparator {
@@ -5723,9 +6121,17 @@ FocusScope {
           visible: root.inThread && target !== null
           radius: Style.space(12)
           color: Qt.alpha(root.foreground, 0.08)
+          clip: true
+          Rectangle {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Style.space(3)
+            color: root.accent
+          }
           RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: Style.space(10)
+            anchors.leftMargin: Style.space(12)
             anchors.rightMargin: Style.space(6)
             spacing: Style.space(6)
             Image {
@@ -5750,15 +6156,22 @@ FocusScope {
               font.family: root.fontFamily
               font.pixelSize: root.fontBodySmall
             }
-            Text {
-              text: "✕"
-              textFormat: Text.PlainText
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: root.fontBodySmall
-              leftPadding: Style.space(6); rightPadding: Style.space(6)
+            Rectangle {
+              Layout.preferredWidth: Style.space(22)
+              Layout.preferredHeight: Style.space(22)
+              radius: Style.space(11)
+              color: replyCancelHover.hovered ? Qt.alpha(root.foreground, 0.14) : "transparent"
+              Accessible.role: Accessible.Button
               Accessible.name: "Cancel reply"
-              HoverHandler { cursorShape: Qt.PointingHandCursor }
+              Text {
+                anchors.centerIn: parent
+                text: "✕"
+                textFormat: Text.PlainText
+                color: replyCancelHover.hovered ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: root.fontBodySmall
+              }
+              HoverHandler { id: replyCancelHover; cursorShape: Qt.PointingHandCursor }
               TapHandler { onTapped: { root.replyTarget = null; composeField.forceActiveFocus() } }
             }
           }
@@ -5776,30 +6189,82 @@ FocusScope {
             model: root.attachDrafts
             delegate: RowLayout {
               required property var modelData
+              readonly property string draftPath: String(modelData.path || "")
+              readonly property bool isImg: /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(draftPath)
               Layout.fillWidth: true
               spacing: 0
               Rectangle {
-                // Capped at the compose column: a long filename must not
-                // push the row wider than the panel.
+                clip: true
                 Layout.preferredWidth: Math.min(
-                  Math.ceil(attachChipText.implicitWidth) + Style.space(18),
+                  (isImg ? Style.space(42) : 0) + Math.ceil(attachChipText.implicitWidth) + Style.space(46),
                   attachList.width)
-                Layout.preferredHeight: Math.ceil(attachChipText.implicitHeight) + Style.space(12)
-                radius: Style.space(14)
-                color: root.mineFill
-                opacity: 0.9
-                Text {
-                  id: attachChipText
-                  anchors.centerIn: parent
-                  readonly property string label: String(modelData.label || "file")
-                  text: "📎 " + (label.length > 40 ? label.slice(0, 37) + "…" : label) + "   ✕"
-                  textFormat: Text.PlainText
-                  color: root.mineText
-                  font.family: root.fontFamily
-                  font.pixelSize: root.fontBodySmall
+                Layout.preferredHeight: Math.max(isImg ? Style.space(42) : 0, Math.ceil(attachChipText.implicitHeight) + Style.space(12))
+                radius: Style.space(12)
+                color: Qt.alpha(root.mineFill, 0.9)
+                RowLayout {
+                  anchors.fill: parent
+                  anchors.leftMargin: isImg ? Style.space(4) : Style.space(10)
+                  anchors.rightMargin: Style.space(6)
+                  spacing: Style.space(8)
+                  Item {
+                    visible: isImg
+                    Layout.preferredWidth: Style.space(34)
+                    Layout.preferredHeight: Style.space(34)
+                    Image {
+                      id: stagedThumb
+                      anchors.fill: parent
+                      visible: false
+                      source: isImg ? ("file://" + draftPath) : ""
+                      asynchronous: true
+                      fillMode: Image.PreserveAspectCrop
+                      autoTransform: true
+                      sourceSize.width: 96; sourceSize.height: 96
+                    }
+                    Item {
+                      id: stagedThumbMask
+                      anchors.fill: parent
+                      visible: false
+                      layer.enabled: true
+                      Rectangle { anchors.fill: parent; radius: Style.space(8) }
+                    }
+                    MultiEffect {
+                      anchors.fill: parent
+                      source: stagedThumb
+                      visible: stagedThumb.status === Image.Ready
+                      maskEnabled: true
+                      maskSource: stagedThumbMask
+                    }
+                  }
+                  Text {
+                    id: attachChipText
+                    Layout.fillWidth: true
+                    readonly property string label: String(modelData.label || "file")
+                    text: (isImg ? "" : "📎 ") + label
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: root.mineText
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                  }
+                  Rectangle {
+                    Layout.preferredWidth: Style.space(20)
+                    Layout.preferredHeight: Style.space(20)
+                    radius: Style.space(10)
+                    color: attachRemHover.hovered ? Qt.alpha("#000000", 0.25) : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Remove attachment"
+                    Text {
+                      anchors.centerIn: parent
+                      text: "✕"
+                      textFormat: Text.PlainText
+                      color: root.mineText
+                      font.family: root.fontFamily
+                      font.pixelSize: root.fontBodySmall
+                    }
+                    HoverHandler { id: attachRemHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: root.removeAttachment(modelData.path) }
+                  }
                 }
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.removeAttachment(modelData.path) }
               }
               Item { Layout.fillWidth: true }
             }
@@ -5813,6 +6278,20 @@ FocusScope {
           // Match the popup's bottom inset above the composer as well.
           Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
+
+          Button {
+            text: "+"
+            fontSize: root.fontBody
+            horizontalPadding: 0
+            verticalPadding: 0
+            Layout.preferredWidth: Style.space(28)
+            Layout.preferredHeight: Style.space(28)
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
+            Accessible.name: "Attach files"
+            tooltipText: "Attach files"
+            onClicked: root.openAttachPicker()
+          }
 
           // Width must be assigned by the layout *before* wrap can happen.
           // A bare TextArea's implicitWidth is the unwrapped line, so RowLayout
@@ -5916,7 +6395,7 @@ FocusScope {
                 readOnly: !root.online || !root.isSendable(root.active)
                 placeholderText: root.attachCount > 0
                   ? "caption (optional) — Enter sends the file"
-                  : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
+                  : root.composePlaceholder()
                 color: root.foreground
                 placeholderTextColor: root.dim
                 selectionColor: Style.selectionFillFor(root.foreground, root.mineFill)
@@ -6025,17 +6504,24 @@ FocusScope {
             Layout.preferredWidth: Style.space(28)
             Layout.preferredHeight: Style.space(28)
             Layout.alignment: Qt.AlignBottom
-            enabled: root.online && root.inThread
+            enabled: root.online && root.inThread && root.isSendable(root.active)
             Accessible.name: "Choose emoji"
+            tooltipText: "Choose emoji"
             onClicked: root.openEmojiPicker()
           }
           // send button — the blue arrow circle (lit when text OR a file is queued)
           Rectangle {
             Layout.alignment: Qt.AlignBottom
+            Layout.preferredWidth: Style.space(28)
+            Layout.preferredHeight: Style.space(28)
             readonly property bool armed: root.online && root.isSendable(root.active)
                                          && (composeField.text.trim() !== "" || root.attachCount > 0)
-            width: Style.space(28); height: width; radius: width / 2
-            color: armed ? root.mineFill : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
+            radius: Style.space(14)
+            color: armed
+              ? (sendHover.hovered ? Qt.lighter(root.mineFill, 1.12) : root.mineFill)
+              : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
+            Accessible.role: Accessible.Button
+            Accessible.name: "Send message"
             Text {
               anchors.centerIn: parent
               text: "↑"
@@ -6045,6 +6531,7 @@ FocusScope {
               font.pixelSize: root.fontBody
               font.bold: true
             }
+            HoverHandler { id: sendHover; enabled: parent.armed; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: parent.armed; onTapped: root.send() }
           }
         }
@@ -6066,7 +6553,7 @@ FocusScope {
           Layout.fillWidth: true
           text: root.note
           textFormat: Text.PlainText
-          readonly property bool calm: root.note === "copied" || root.note === "sending…"
+          readonly property bool calm: root.noteCalm || root.note === "copied" || root.note === "sending…"
             || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
           color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
@@ -6246,7 +6733,7 @@ FocusScope {
       // Only the full picker held the keyboard, so only it hands it back.
       // The matches never took it: forcing it here would also re-enter
       // emojiSuggestWanted when the window itself lost the keyboard.
-      if (picker && root.inThread) composeField.forceActiveFocus()
+      if (picker) root.keysHome()
     }
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle {
@@ -6414,6 +6901,7 @@ FocusScope {
     MenuItem {
       text: root.contactContext && root.contactContext.pinned ? "Unpin" : "Pin"
       icon.source: root.menuIcon("pin")
+      icon.color: root.foreground
       enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: {
@@ -6427,6 +6915,7 @@ FocusScope {
       height: visible ? implicitHeight : 0
       text: "Mark as Unread"
       icon.source: root.menuIcon("unread")
+      icon.color: "transparent"
       enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: if (root.contactContext) root.markUnread(root.contactContext)
@@ -6436,11 +6925,13 @@ FocusScope {
       height: visible ? implicitHeight : 0
       text: "Mark as Read"
       icon.source: root.menuIcon("read")
+      icon.color: root.foreground
       onTriggered: if (root.contactContext) root.markContextRead(root.contactContext)
     }
     MenuItem {
       text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"
       icon.source: root.menuIcon("moon")
+      icon.color: root.foreground
       enabled: root.macAddressable(root.contactContext)
       opacity: enabled ? 1 : 0.4
       onTriggered: {
@@ -6481,6 +6972,7 @@ FocusScope {
       opacity: enabled ? 1 : 0.4
       text: "Block…"
       icon.source: root.menuIcon("block")
+      icon.color: root.foreground
       onTriggered: {
         var t = root.contactContext
         if (t && root.isDmChat(t)) root.requestBlock(t)
@@ -6508,8 +7000,8 @@ FocusScope {
     visible: root.copyFeedback !== ""
     z: 1000
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.bottom: parent.bottom
-    anchors.bottomMargin: Style.space(56)
+    anchors.top: parent.top
+    anchors.topMargin: Style.space(12)
     width: Math.max(0, Math.min(parent.width - Style.space(16), copyFeedbackText.implicitWidth + Style.space(24)))
     height: copyFeedbackText.implicitHeight + Style.space(16)
     radius: Style.cornerRadius
@@ -6528,6 +7020,7 @@ FocusScope {
 
     // drag a file from a file manager onto the open conversation → draft chip
     DropArea {
+      id: fileDropArea
       anchors.fill: parent
       enabled: root.inThread
       keys: ["text/uri-list"]
@@ -6544,6 +7037,25 @@ FocusScope {
         if (paths.length === 0) return
         root.addAttachments(paths)
         drop.accept()
+      }
+    }
+    Rectangle {
+      visible: fileDropArea.containsDrag && root.inThread
+      anchors.fill: parent
+      anchors.margins: Style.space(8)
+      z: 450
+      radius: Style.space(14)
+      color: Qt.alpha(root.accent, 0.14)
+      border.width: 2
+      border.color: root.accent
+      Text {
+        anchors.centerIn: parent
+        text: "Drop files to attach"
+        textFormat: Text.PlainText
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: root.fontTitle
+        font.bold: true
       }
     }
 
@@ -6801,7 +7313,8 @@ FocusScope {
       id: shareCard
       anchors.centerIn: parent
       width: Math.min(parent.width - Style.space(32), Style.space(360))
-      height: shareCol.implicitHeight + Style.space(28)
+      height: Math.min(shareCol.implicitHeight + Style.space(28), Math.max(Style.space(180), parent.height - Style.space(20)))
+      clip: true
       radius: Style.cornerRadius
       color: Commons.Color.background
       border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
@@ -6857,7 +7370,8 @@ FocusScope {
         Rectangle {
           Layout.alignment: Qt.AlignHCenter
           Layout.topMargin: Style.space(4)
-          width: Style.space(176); height: width
+          width: Math.max(Style.space(96), Math.min(Style.space(176), root.height - Style.space(250)))
+          height: width
           radius: Style.cornerRadius
           color: "white"
           // shown while a code is being made too; hidden only when qrencode failed

@@ -44,12 +44,13 @@ Item {
   // One helper at a time. Whatever is waiting runs when it exits: a save
   // first (always the whole list as it stands then), the history after.
   function next() {
-    if (!active || proc.running) return
+    if (!active || proc.running || proc.action !== "") return
     if (!loaded) load()
     else if (dirty) save()
     else if (historyDue && online) history()
   }
   function start(action, input) {
+    proc.runId += 1
     proc.action = action
     proc.reply = ""
     proc.sawExit = false
@@ -70,7 +71,8 @@ Item {
     touched = false
     start("history")
   }
-  function finish(code) {
+  function finish(code, runId) {
+    if (runId !== proc.runId || proc.running || proc.action === "") return
     var action = proc.action
     proc.action = ""
     var reply = null
@@ -103,6 +105,7 @@ Item {
   Timer { interval: 86400000; repeat: true; running: store.active; onTriggered: { store.historyDue = true; store.next() } }
   Process {
     id: proc
+    property int runId: 0
     property string action: ""
     property string reply: ""
     property bool sawExit: false
@@ -110,11 +113,15 @@ Item {
     // settle after the collector has delivered the stream
     onExited: function(code, status) {
       proc.sawExit = true
-      Qt.callLater(function() { store.finish(code) })
+      var id = proc.runId
+      Qt.callLater(function() { store.finish(code, id) })
     }
     // a helper that never started sends no exit; one started since is left alone
-    onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!proc.sawExit && !proc.running && proc.action !== "") store.finish(-1)
-    })
+    onRunningChanged: if (!running) {
+      var id = proc.runId
+      Qt.callLater(function() {
+        if (id === proc.runId && !proc.sawExit && !proc.running && proc.action !== "") store.finish(-1, id)
+      })
+    }
   }
 }

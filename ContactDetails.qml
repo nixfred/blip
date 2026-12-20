@@ -105,7 +105,7 @@ FocusScope {
             }
             Text {
               Layout.fillWidth: true; text: modelData.label; textFormat: Text.PlainText
-              wrapMode: Text.WordWrap; color: Qt.darker(root.foreground,1.4)
+              wrapMode: Text.WordWrap; color: Qt.alpha(root.foreground, 0.66)
               font.family: root.fontFamily; font.pixelSize: root.fontSize
             }
             TextEdit {

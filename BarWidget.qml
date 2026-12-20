@@ -216,6 +216,7 @@ BarWidget {
   signal tapbackExited(string chat, bool ok)
   function runTapback(chat, argv, body) {
     if (reactProc.running) return false
+    if (reactProc.pendingFail) return false
     root.tapbackChat = String(chat)
     reactProc.lastErr = ""
     reactProc.command = argv
@@ -355,7 +356,8 @@ BarWidget {
   property var facetimeFailures: ({})
   signal facetimeUpdated(string chat, string phase, bool ok)
   function startFaceTime(chat, targetArgs) {
-    if (facetimeProc.running || !root.facetime) return false
+    if (facetimeProc.running || facetimeProc.pendingFail || !root.facetime) return false
+    facetimeFailTimer.stop()
     var c = String(chat || "")
     if (c === "") return false
     root.takeFaceTimeFailure(c)
@@ -474,7 +476,7 @@ BarWidget {
   readonly property bool unsendRunning: unsendProc.running
   signal unsendExited(string chat, int code, string reason)
   function runUnsend(chat, argv) {
-    if (unsendProc.running) return false
+    if (unsendProc.running || unsendProc.pendingFail || root.unsendChat !== "") return false
     root.unsendChat = String(chat)
     unsendProc.lastErr = ""
     unsendProc.command = argv
@@ -980,9 +982,10 @@ BarWidget {
   // "did nothing"). So the window is RECREATED on every show and destroyed
   // on hide; it persists its own state to ~/.local/state/blip/window.json
   // and restores size + "was open" on creation.
+  property bool windowWanted: true
   Loader {
     id: windowLoader
-    active: root.leader                // created at start so it can self-restore
+    active: root.leader && root.windowWanted // stays bound to root.leader across open/hide
     source: Qt.resolvedUrl("BlipWindow.qml")
     onLoaded: item.hostWidget = root
   }
@@ -990,15 +993,15 @@ BarWidget {
   function hideWindow() {
     if (!windowLoader.item) return
     windowLoader.item.visible = false  // writes visible:false to state
-    windowLoader.active = false
+    root.windowWanted = false
   }
   function ensureWindow() {
     // An existing-but-hidden FloatingWindow is never re-mapped by Quickshell
     // (setting visible=true shows nothing). Recreate it instead — this also
     // covers a window the compositor closed (SUPER+M hide path).
-    if (windowLoader.item && !windowLoader.item.visible) windowLoader.active = false
-    if (!windowLoader.active) {
-      windowLoader.active = true
+    if (windowLoader.item && !windowLoader.item.visible) root.windowWanted = false
+    if (!root.windowWanted) {
+      root.windowWanted = true
       root.refresh(true, false)          // full list, like the panel
     }
     // A fresh BlipWindow honours window.json (which may say hidden) — this
@@ -1439,8 +1442,7 @@ BarWidget {
     // Restore the BINDING, never a bare `true` (see watchRestart): a plain
     // assignment replaces `running: leader && bridgeConfLoaded` for the life of
     // the process, so a daemon restarted after a crash outlived losing leadership.
-    onTriggered: if (root.leader && root.bridgeConfLoaded)
-      bridgeProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded })
+    onTriggered: bridgeProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded })
   }
 
   // ------------------------------------------------- real-time push
@@ -1557,6 +1559,8 @@ BarWidget {
       if (root.leader && root.bridgeConfLoaded && root.typing) {
         root.typingFails = Math.min(root.typingFails + 1, 5)
         typingRestart.restart()
+      } else {
+        typingProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded && root.typing })
       }
     }
   }
@@ -1768,6 +1772,7 @@ BarWidget {
   // held it -- past the five minutes copyCode() enforces, and past the toast
   // that offered it. stdin is read once and closed.
   property string copyValue: ""          // what the NEXT copy hands to wl-copy
+  property string copyQueued: ""
   Process {
     id: codeCopyProc
     command: ["wl-copy"]
@@ -1775,7 +1780,15 @@ BarWidget {
       write(root.copyValue)
       stdinEnabled = false
     }
-    onExited: root.copyValue = ""
+    onExited: {
+      root.copyValue = ""
+      if (root.copyQueued !== "") {
+        root.copyValue = root.copyQueued
+        root.copyQueued = ""
+        codeCopyProc.stdinEnabled = true
+        codeCopyProc.running = true
+      }
+    }
   }
   /** Copy a code. A toast passes the code it DISPLAYED, so clicking an older
    *  toast after a newer code arrived copies what was on the card, not the
@@ -1784,6 +1797,10 @@ BarWidget {
     if (!pendingCode) return "no code pending"
     // An older toast's code is copied only within ITS five minutes (Astra A#9).
     if (code && String(code) !== pendingCode.code && Date.now() - notifyProc.toastCodeAt > 300000) return "code expired"
+    if (codeCopyProc.running) {
+      copyQueued = String(code || pendingCode.code)
+      return "copied"
+    }
     copyValue = String(code || pendingCode.code)
     codeCopyProc.stdinEnabled = true
     codeCopyProc.running = true

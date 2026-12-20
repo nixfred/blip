@@ -51,12 +51,13 @@ Rectangle {
     Accessible.name: root.loading ? "Loading audio message" : root.failed || root.decodeFailed ? "Retry audio message" : root.playing ? "Pause audio message" : "Play audio message"
     Accessible.description: AudioWaveform.durationLabel(root.totalDurationMs)
     Accessible.onPressAction: root.toggleRequested()
-    Rectangle { anchors.fill: parent; radius: width / 2; color: root.textColor; opacity: playButton.activeFocus ? 0.22 : 0.13 }
+    Rectangle { anchors.fill: parent; radius: width / 2; color: root.textColor; opacity: playButton.activeFocus || playHover.hovered ? 0.24 : 0.13 }
     // Draw playback symbols geometrically, independent of emoji/font glyphs.
     Canvas {
       id: playSymbol
       anchors.centerIn: parent; width: 20; height: 22
       visible: !root.playing
+      opacity: root.loading ? 0.45 : 1.0
       onPaint: {
         var c = getContext("2d")
         c.reset(); c.fillStyle = root.textColor
@@ -70,7 +71,7 @@ Rectangle {
       Rectangle { width: 4; height: 17; radius: 1; color: root.textColor }
     }
     TapHandler { onTapped: root.toggleRequested() }
-    HoverHandler { cursorShape: Qt.PointingHandCursor }
+    HoverHandler { id: playHover; cursorShape: Qt.PointingHandCursor }
     Keys.onSpacePressed: root.toggleRequested()
     Keys.onReturnPressed: root.toggleRequested()
     Keys.onEnterPressed: root.toggleRequested()
@@ -142,6 +143,7 @@ Rectangle {
     text: root.loading ? "Loading…" : root.failed || root.decodeFailed ? "Audio unavailable · retry"
       : root.totalDurationMs > 0 ? AudioWaveform.durationLabel(Math.max(0, root.totalDurationMs - root.positionMs)) : "Audio message"
     textFormat: Text.PlainText
+    elide: Text.ElideRight
     color: root.textColor
     opacity: 0.88
     font.family: root.fontFamily

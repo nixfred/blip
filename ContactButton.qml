@@ -23,7 +23,7 @@ QQC.Button {
     wrapMode: Text.WordWrap
     horizontalAlignment: Text.AlignHCenter
     verticalAlignment: Text.AlignVCenter
-    color: root.enabled ? root.foreground : Qt.darker(root.foreground, 1.6)
+    color: root.enabled ? root.foreground : Qt.alpha(root.foreground, 0.4)
   }
   background: Rectangle {
     radius: Style.cornerRadius

@@ -155,8 +155,9 @@ Panel {
       // PanelKeyCatcher runs BEFORE any focused descendant (Keys.BeforeItem).
       // Without this it swallows every letter typed into the compose box.
       // Any focused editor — the compose box or a bubble being selected —
-      // must receive its own keys (Ctrl+C, arrows, Esc).
-      blocked: view.editorActive
+      // must receive its own keys (Ctrl+C, arrows, Esc), and so must the
+      // modal share sheet when opened from the conversation list.
+      blocked: view.editorActive || view.shareUrl !== ""
       onCloseRequested: if (!view.unwind()) root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       // (the catcher sends one or the other: dx for Left, Right, h and l)

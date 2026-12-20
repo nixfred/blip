@@ -1905,3 +1905,49 @@ describe("type ramp", () => {
   });
 });
 
+describe("QML lifecycle hardening and interface polish", () => {
+  const popout = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
+  const windowQml = readFileSync(new URL("./BlipWindow.qml", import.meta.url), "utf8");
+  const emojiRecents = readFileSync(new URL("./EmojiRecents.qml", import.meta.url), "utf8");
+  const contactSave = readFileSync(new URL("./ContactSave.qml", import.meta.url), "utf8");
+  const contactBtn = readFileSync(new URL("./ContactButton.qml", import.meta.url), "utf8");
+
+  test("deferred process exits carry monotonic runIds and block re-entrant starts", () => {
+    expect(panel).toContain('if (!threadProc.running && root.threadRunningChat === "") startNextThreadLoad()');
+    expect(panel).toContain("if (runId !== threadProc.runId || threadProc.running) return");
+    expect(panel).toContain('if (previewProc.running || previewProc.url !== "" || previewQueue.length === 0) return');
+    expect(panel).toContain("if (runId !== previewProc.runId || previewProc.running) return");
+    expect(panel).toContain("if (avatarProc.running || root.avatarInFlight.length > 0 || avatarQueue.length === 0) return");
+    expect(panel).toContain('if (fetchProc.running || root.fetchingId !== "" || fetchQueue.length === 0) return');
+    expect(emojiRecents).toContain('if (!active || proc.running || proc.action !== "") return');
+    expect(emojiRecents).toContain('if (runId !== proc.runId || proc.running || proc.action === "") return');
+  });
+
+  test("windowLoader keeps its declarative leader binding and BlipWindow debounces resize saves", () => {
+    expect(widget).toContain("active: root.leader && root.windowWanted");
+    expect(widget).not.toMatch(/windowLoader\.active\s*=\s*(?:true|false)/);
+    expect(windowQml).toContain("enabled: win.visible || win.restoring");
+    expect(windowQml).toContain("id: saveSizeDebounce");
+    expect(windowQml).toContain("onWidthChanged: if (visible) saveSizeDebounce.restart()");
+    expect(windowQml).toContain("onHeightChanged: if (visible) saveSizeDebounce.restart()");
+  });
+
+  test("share sheet blocks PanelKeyCatcher and peeking is never broken by send/emoji focus", () => {
+    expect(popout).toContain('blocked: view.editorActive || view.shareUrl !== ""');
+    expect(panel).toContain("if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()");
+    expect(panel).toContain("if (picker) root.keysHome()");
+    expect(panel).toContain("onReadActiveChanged:");
+  });
+
+  test("light-theme contrast, Law 17 ContactSave layout, and GIF surfaceOpen guard hold", () => {
+    expect(contactBtn).not.toContain("Qt.darker(");
+    expect(contactSave).not.toContain("Flickable");
+    expect(panel).toContain("icon.color: root.foreground");
+    expect(panel).toContain("playing: visible && root.surfaceOpen && root.inThread");
+    expect(panel).toContain('objectName: "blipJumpLatestPill"');
+    expect(panel).toContain("function loadEarlierMessages()");
+    expect(panel).toContain("function composePlaceholder()");
+  });
+});
+
+

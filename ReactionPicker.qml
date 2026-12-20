@@ -126,6 +126,8 @@ Control {
             visible: picker.keyHints && !classic.more
             anchors.right: parent.right
             anchors.bottom: parent.bottom
+            anchors.rightMargin: 3
+            anchors.bottomMargin: 2
             text: String(classic.index + 1)
             textFormat: Text.PlainText
             font.pixelSize: 9
@@ -159,6 +161,8 @@ Control {
           height: 40
           enabled: !picker.busy
           hoverEnabled: true
+          ToolTip.visible: hovered && !picker.busy
+          ToolTip.text: (selected ? "Remove " : "React with ") + modelData
           Accessible.name: (selected ? "Remove " : "React with ") + modelData
           background: Rectangle {
             radius: 8
@@ -203,7 +207,7 @@ Control {
         maximumLength: 160
         selectByMouse: true
         Accessible.name: "Search emoji"
-        Keys.onDownPressed: { grid.currentIndex = 0; grid.forceActiveFocus() }
+        Keys.onDownPressed: if (grid.count > 0) { grid.currentIndex = 0; grid.forceActiveFocus() }
         // back up to the strip, onto the button that opened this
         Keys.onUpPressed: function(event) {
           if (!picker.showClassics) { event.accepted = false; return }

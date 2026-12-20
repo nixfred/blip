@@ -134,6 +134,7 @@ FloatingWindow {
   }
   Connections {
     target: Hyprland
+    enabled: win.visible || win.restoring
     function onRawEvent(event) {
       var name = event.name
       // New toplevels initially have no IPC metadata (including their PID).
@@ -208,8 +209,15 @@ FloatingWindow {
     blockLoading: true
     printErrors: false
   }
+  Timer {
+    id: saveSizeDebounce
+    interval: 250
+    repeat: false
+    onTriggered: win.saveWinState()
+  }
   function saveWinState() {
     if (restoring) return
+    saveSizeDebounce.stop()
     var j = JSON.stringify({ visible: visible, width: Math.round(width), height: Math.round(height), workspace: savedWorkspace })
     // detached: a Process object drops writes while a previous one is alive,
     // and hideWindow() destroying this window mid-write lost the "hidden" state
@@ -231,8 +239,8 @@ FloatingWindow {
   // (land: the cursor starts on the newest received message's conversation,
   // which the sidebar then shows without marking it read, as any cursor row)
   onVisibleChanged: { saveWinState(); if (visible) { view.land(); Qt.callLater(view.focusDefault) } }
-  onWidthChanged: if (visible) saveWinState()
-  onHeightChanged: if (visible) saveWinState()
+  onWidthChanged: if (visible) saveSizeDebounce.restart()
+  onHeightChanged: if (visible) saveSizeDebounce.restart()
 
   FocusScope {
     id: scope
