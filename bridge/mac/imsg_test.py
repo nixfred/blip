@@ -401,6 +401,30 @@ class AttachmentStoreTests(unittest.TestCase):
             finally:
                 imsg.ATTACHMENTS_ROOT, imsg.STICKER_ROOT, imsg.SENT_ROOT = saved
 
+    def test_outbox_root_is_in_message_store_and_sibling_prefix_is_not(self):
+        saved = (imsg.ATTACHMENTS_ROOT, imsg.STICKER_ROOT, imsg.OUTBOX_ROOT, imsg.SENT_ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            attachments = os.path.join(tmp, "Messages", "Attachments")
+            stickers = os.path.join(tmp, "Messages", "StickerCache")
+            outbox = os.path.join(tmp, "Pictures", ".blip-outbox")
+            sibling = outbox + "-evil"
+            sent = os.path.join(tmp, ".blip", "sent")
+            outside = os.path.join(tmp, "Pictures", "private.png")
+            for d in (attachments, stickers, outbox, sibling, sent):
+                os.makedirs(d)
+                open(os.path.join(d, "file.png"), "w").close()
+            open(outside, "w").close()
+            os.symlink(outside, os.path.join(outbox, "escape.png"))
+            try:
+                imsg.ATTACHMENTS_ROOT, imsg.STICKER_ROOT, imsg.OUTBOX_ROOT, imsg.SENT_ROOT = (
+                    attachments, stickers, outbox, sent)
+                self.assertTrue(imsg._in_message_store(os.path.join(outbox, "file.png")))
+                self.assertFalse(imsg._in_message_store(os.path.join(sibling, "file.png")))
+                self.assertFalse(imsg._in_message_store(os.path.join(outbox, "escape.png")))
+                self.assertFalse(imsg._in_message_store(outside))
+            finally:
+                imsg.ATTACHMENTS_ROOT, imsg.STICKER_ROOT, imsg.OUTBOX_ROOT, imsg.SENT_ROOT = saved
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -120,5 +120,47 @@ console.log("ok");
             result = subprocess.run(["node", "-e", helper + checks], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, name + ": " + result.stderr)
 
+    def test_view_names_strips_includes_picture_when_picture_target(self):
+        script = tool.JXA[:tool.JXA.index("function run(")]
+        harness = r"""
+let pressed = 0;
+const ObjC = {import(){}};
+const field = {
+  text: "",
+  attributes: {byName: n => ({value: () => n === "AXIdentifier" ? "messageBodyField" : "Reply"})},
+  get value() { return () => this.text; },
+  set value(v) { this.text = v; }
+};
+const transcript = {description: () => "Reply transcript", path: "window.reply"};
+const target = {desc: "", description() { return this.desc; }, path: "window.reply.message"};
+const win = {sheets: [], name: () => "Synthetic", entireContents: () => [transcript, target]};
+const fakeProc = {windows: [win], frontmost: () => true, attributes: {byName: () => ({value: () => field})}};
+const fakeSe = {processes: {byName: () => fakeProc}, keyCode: () => { pressed++; field.text = ""; }};
+const Application = () => fakeSe, Automation = {getDisplayString: e => e.path};
+function delay() {}
+"""
+        checks = r"""
+const cases = [
+  ["Me, Includes picture, my caption, 09:15", "my caption", true, true],
+  ["Me, my caption, Includes picture, 09:15", "my caption", true, true],
+  ["Me, my caption, Includes picture, Ann loved this, 09:15", "my caption", true, true],
+  ["Me, Includes picture, 09:15", "Includes picture", true, true],
+  ["Me, Includes picture, my caption, 09:15", "my caption", false, false],
+  ["Me, Includes picture, other caption, 09:15", "my caption", true, false],
+];
+for (const [desc, text, picture, wantOk] of cases) {
+  pressed = 0;
+  field.text = "";
+  target.desc = desc;
+  const r = send({polls: 1, body: "synthetic reply", chatNames: ["Synthetic"], text, hhmm: "09:15", picture});
+  if (r.ok !== wantOk || pressed !== (wantOk ? 1 : 0)) {
+    throw Error(JSON.stringify({desc, text, picture, wantOk, got: r, pressed}));
+  }
+}
+console.log("ok");
+"""
+        result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 if __name__ == "__main__":
     unittest.main()

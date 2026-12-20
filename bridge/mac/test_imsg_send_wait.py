@@ -173,6 +173,54 @@ class FileReceiptTests(unittest.TestCase):
             self.assertEqual(check(staged), (False, 0))
             self.assertEqual(check(copied), (True, 0))
 
+    def test_overlapping_same_name_send_does_not_blind_first_send(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            staged1 = root / "outbox" / "one" / "photo.jpg"
+            staged2 = root / "outbox" / "two" / "photo.jpg"
+            copied1 = root / "store" / "one" / "photo.jpg"
+            copied2 = root / "store" / "two" / "photo.jpg"
+            for path in (staged1, staged2, copied1, copied2):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            database = root / "fixture.db"
+            con = sqlite3.connect(database)
+            self.addCleanup(con.close)
+            con.executescript("""
+                CREATE TABLE chat (chat_identifier);
+                CREATE TABLE message (is_from_me, error);
+                CREATE TABLE attachment (filename, transfer_name);
+                CREATE TABLE message_attachment_join (message_id, attachment_id);
+                CREATE TABLE chat_message_join (message_id, chat_id);
+                INSERT INTO chat VALUES ('chat123');
+                INSERT INTO message VALUES (1, 0);
+                INSERT INTO message VALUES (1, 0);
+                INSERT INTO attachment VALUES (NULL, 'photo.jpg');
+                INSERT INTO attachment VALUES (NULL, 'photo.jpg');
+                INSERT INTO message_attachment_join VALUES (1, 1);
+                INSERT INTO message_attachment_join VALUES (2, 2);
+                INSERT INTO chat_message_join VALUES (1, 1);
+                INSERT INTO chat_message_join VALUES (2, 1);
+            """)
+
+            def check(path1, err1, path2, err2):
+                con.execute("UPDATE attachment SET filename=? WHERE ROWID=1", (str(path1),))
+                con.execute("UPDATE message SET error=? WHERE ROWID=1", (err1,))
+                con.execute("UPDATE attachment SET filename=? WHERE ROWID=2", (str(path2),))
+                con.execute("UPDATE message SET error=? WHERE ROWID=2", (err2,))
+                con.commit()
+                with patch.object(mod, "CHAT_DB", str(database)), patch.object(mod, "OUTBOX", str(root / "outbox")), \
+                     patch("time.monotonic", side_effect=[0, 0, 2]), patch("time.sleep"):
+                    return mod.wait_for_copy(str(staged1), 0, timeout=0.01, chat_ident="chat123")
+
+            # Send #2 at ROWID 2 in another outbox dir must not hide Send #1 at ROWID 1.
+            self.assertEqual(check(staged1, 0, staged2, 0), (False, 0))
+            self.assertEqual(check(staged1, 25, staged2, 0), (False, 25))
+            self.assertEqual(check(copied1, 0, staged2, 25), (True, 0))
+            # If Send #2 already copied while Send #1's exact row is still staged, prefer Send #1's exact row.
+            self.assertEqual(check(staged1, 0, copied2, 0), (False, 0))
+            self.assertEqual(check(staged1, 25, copied2, 0), (False, 25))
+
     def test_missing_receipt_keeps_the_stage_without_sending_the_caption(self):
         for baseline in (None, 0):
             argv = ["imsg-send", "--chat-id", "any;+;chat123", "--file-stdin",

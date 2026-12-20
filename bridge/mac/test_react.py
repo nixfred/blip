@@ -1108,6 +1108,99 @@ class NativeEmojiPickerTests(unittest.TestCase):
         self.assertEqual(self.run_picker(ax, q), {"ok": True})
         self.assertEqual(ax.pressed, [cell])
 
+    def test_perform_and_picker_route_forward_attachment_and_app_card(self):
+        base_target = {
+            "text": "my caption", "link": None, "from_me": True, "hhmm": "10:00", "ordinal": 0,
+            "newest": {"text": "latest", "from_me": False, "hhmm": "10:05"},
+            "attachment": {"names": ["photo.png"], "count": 1, "picture": True, "audio": False},
+            "app_card": True, "picture": True,
+        }
+        seen_perform = []
+        react.perform(base_target, "Heart", run=lambda req: (seen_perform.append(req) or OK))
+        self.assertEqual(seen_perform[0]["attachment"], base_target["attachment"])
+        self.assertIs(seen_perform[0]["app_card"], True)
+
+        seen_route = []
+        def fake_route(req):
+            seen_route.append(req)
+            return OK
+        react.picker_route(base_target, "Heart", fake_route)
+        self.assertEqual(len(seen_route), 2)
+        self.assertEqual(seen_route[0]["mode"], "perform")
+        self.assertEqual(seen_route[0]["attachment"], base_target["attachment"])
+        self.assertIs(seen_route[0]["app_card"], True)
+        self.assertEqual(seen_route[1]["mode"], "picker")
+        self.assertEqual(seen_route[1]["attachment"], base_target["attachment"])
+        self.assertIs(seen_route[1]["app_card"], True)
+
+    def test_picker_context_matches_attachments_link_cards_and_app_cards(self):
+        att = {"names": ["photo.png"], "count": 1, "picture": True, "audio": False}
+        # Uncaptioned attachment: accepts generic and filename labels, rejects unrelated text.
+        for desc, ok in (
+            ("Message, Includes picture", True),
+            ("Message, Includes picture, Ann loved this", True),
+            ("Message, photo.png", True),
+            ("Message, unrelated message", False),
+        ):
+            with self.subTest(case="uncaptioned", desc=desc):
+                ax, q, cell, _, labels, *_ = self.scene(recent=True)
+                q["text"] = ""
+                q["attachment"] = att
+                labels[0]["AXDescription"] = desc
+                labels[1]["AXDescription"] = desc
+                self.assertEqual(self.run_picker(ax, q)["ok"], ok)
+                self.assertEqual(ax.pressed, [cell] if ok else [])
+
+        # Captioned attachment: strips prefix/suffix picture labels, rejects wrong caption.
+        for desc, ok in (
+            ("Message, Includes picture, my caption", True),
+            ("Message, my caption, Includes picture", True),
+            ("Message, my caption, Includes picture, 2 reactions, You laughed at this", True),
+            ("Message, Includes picture, other caption", False),
+            ("Message, Includes picture", False),
+        ):
+            with self.subTest(case="captioned", desc=desc):
+                ax, q, cell, _, labels, *_ = self.scene(recent=True)
+                q["text"] = "my caption"
+                q["attachment"] = att
+                labels[0]["AXDescription"] = desc
+                labels[1]["AXDescription"] = desc
+                self.assertEqual(self.run_picker(ax, q)["ok"], ok)
+                self.assertEqual(ax.pressed, [cell] if ok else [])
+
+        # Link card with "Message, <title>, <host>" (plus optional media/reaction suffix).
+        for desc, ok in (
+            ("Message, Track Title, soundcloud.com", True),
+            ("Message, Track Title, soundcloud.com, 1 image, Ann loved this", True),
+            ("Message, soundcloud.com", True),
+            ("Message, Unrelated Page, other.example", False),
+        ):
+            with self.subTest(case="link-card", desc=desc):
+                ax, q, cell, _, labels, *_ = self.scene(recent=True)
+                q["text"] = "https://on.soundcloud.com/abc"
+                q["link"] = {"hosts": ["soundcloud.com", "on.soundcloud.com"], "title": "Track Title"}
+                labels[0]["AXDescription"] = desc
+                labels[1]["AXDescription"] = desc
+                self.assertEqual(self.run_picker(ax, q)["ok"], ok)
+                self.assertEqual(ax.pressed, [cell] if ok else [])
+
+        # App card: accepts "Attached app", text-matched caption, or non-empty label when text is empty.
+        for text, desc, ok in (
+            ("", "Attached app", True),
+            ("card caption", "Attached app", True),
+            ("card caption", "Message, card caption", True),
+            ("card caption", "Message, unrelated message", False),
+            ("", "Message, Game Card", True),
+        ):
+            with self.subTest(case="app-card", text=text, desc=desc):
+                ax, q, cell, _, labels, *_ = self.scene(recent=True)
+                q["text"] = text
+                q["app_card"] = True
+                labels[0]["AXDescription"] = desc
+                labels[1]["AXDescription"] = desc
+                self.assertEqual(self.run_picker(ax, q)["ok"], ok)
+                self.assertEqual(ax.pressed, [cell] if ok else [])
+
     def test_target_or_foreground_change_during_search_refuses(self):
         for change in ("target", "focus", "same-text-other-window"):
             ax, q, cell, picker, labels, more, _ = self.scene()

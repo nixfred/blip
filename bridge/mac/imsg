@@ -2346,7 +2346,7 @@ def _in_message_store(path: str) -> bool:
     """`path`, symlinks resolved, sits under a directory message media lives in.
     commonpath, not startswith: a sibling sharing the name prefix is outside."""
     path = os.path.realpath(path)
-    roots = (ATTACHMENTS_ROOT, STICKER_ROOT, SENT_ROOT)
+    roots = (ATTACHMENTS_ROOT, STICKER_ROOT, OUTBOX_ROOT, SENT_ROOT)
     return any(os.path.commonpath([path, r]) == r for r in map(os.path.realpath, roots))
 
 

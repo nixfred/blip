@@ -481,7 +481,7 @@ def wait_for_copy(staged: str, baseline: int, timeout: float = 20.0, chat_ident:
     while time.monotonic() < deadline:
         try:
             with closing(sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True)) as con:
-                row = con.execute(
+                rows = con.execute(
                     # Correlated with THIS send's conversation: two overlapping sends
                     # of image.png used to read each other's rows, and one deleted
                     # the other's staged file on a stray error=25 (Astra C#3).
@@ -492,20 +492,32 @@ def wait_for_copy(staged: str, baseline: int, timeout: float = 20.0, chat_ident:
                        JOIN chat c ON c.ROWID = cmj.chat_id
                        WHERE a.transfer_name = ? AND m.is_from_me = 1 AND a.ROWID > ?
                          AND (? IS NULL OR c.chat_identifier = ?)
-                       ORDER BY a.ROWID DESC LIMIT 1""",
+                       ORDER BY a.ROWID DESC LIMIT 16""",
                     (base, baseline, chat_ident, chat_ident),
-                ).fetchone()
-            if row:
+                ).fetchall()
+            exact_rows = []
+            other_rows = []
+            for row in rows:
                 path = os.path.realpath(os.path.expanduser(row[0])) if row[0] else ""
                 # A second same-name send can have a different stage even in
                 # this conversation. Neither its success nor its error is ours.
-                if path == staged_real or not path.startswith(outbox):
-                    err = int(row[1] or 0)
+                if path.startswith(outbox) and path != staged_real:
+                    continue
+                err = int(row[1] or 0)
+                if path == staged_real:
+                    exact_rows.append(err)
+                else:
+                    other_rows.append((path, err))
+            if exact_rows:
+                for err in exact_rows:
                     if err:
                         return (False, err)
-                    if path == staged_real:
-                        saw_stage = True
-                    elif path and os.path.isfile(path):
+                saw_stage = True
+            else:
+                for path, err in other_rows:
+                    if err:
+                        return (False, err)
+                    if path and os.path.isfile(path):
                         return (True, 0)
         except (sqlite3.DatabaseError, OSError, ValueError):
             pass

@@ -99,6 +99,21 @@ function bodyIs(body, want) {
   if (body === want) return true;
   return body.startsWith(want + ", ") && REACTED.test(body.slice(want.length + 2));
 }
+function stripReactionSuffix(body) {
+  for (let i = body.indexOf(", "); i >= 0; i = body.indexOf(", ", i + 2)) {
+    if (bodyIs(body, body.slice(0, i))) return body.slice(0, i);
+  }
+  return body;
+}
+function replyBodyIs(body, q) {
+  if (bodyIs(body, q.text)) return true;
+  if (!q.picture) return false;
+  const clean = stripReactionSuffix(body)
+    .replace(/^Includes (?:picture|image|video|audio), /i, "")
+    .replace(/, (?:Includes (?:picture|image|video|audio)|\d+ (?:images?|videos?|files?|icons?|attachments?))$/i, "")
+    .trim();
+  return bodyIs(clean, q.text);
+}
 // The reply view opens over the conversation, with its own transcript of the thread.
 function viewNames(q, all) {
   const paths = all.map(e => Automation.getDisplayString(e));
@@ -108,7 +123,7 @@ function viewNames(q, all) {
   return all.some((e, i) => {
     if (!paths[i].startsWith(under)) return false;
     const label = parseLabel(String(safe(() => e.description(), "") || ""));
-    return !!label && label.time === q.hhmm && bodyIs(label.body, q.text);
+    return !!label && label.time === q.hhmm && replyBodyIs(label.body, q);
   });
 }
 function singleWindow() { return safe(() => proc.windows.length, 0) === 1; }
@@ -429,7 +444,8 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
         name = imsg.name_for(target["chat"]) if hasattr(imsg, "name_for") else None
         if name: chat_names.append(name)
         try:
-            sent = run({"chatNames": chat_names, "mode": "send", "body": text, "text": target["text"], "hhmm": target["hhmm"], "polls": OPEN_POLLS})
+            sent = run({"chatNames": chat_names, "mode": "send", "body": text, "text": target["text"],
+                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture"))})
         except Exception:
             return confirm_safely(con, imsg, expected, text, since, pause)
         if not sent.get("ok"):

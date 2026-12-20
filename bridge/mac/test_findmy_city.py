@@ -691,31 +691,87 @@ with city.refresh_lock(sys.argv[1]):
                                               reader_factory=lambda: reader), [])
         runner.assert_not_called()
 
-    @unittest.skipUnless(shutil.which("bun"), "Bun executes the shipped AppKit control script with fake APIs")
+    @unittest.skipUnless(shutil.which("bun"), "Bun executes the shipped focus control script with fake APIs")
     def test_shipped_focus_script_preserves_a_new_user_focus_choice(self):
+        self.assertNotIn("NSWorkspace", city._FOCUS_SCRIPT)
+        self.assertNotIn("NSRunningApplication", city._FOCUS_SCRIPT)
         harness = '''
-var ObjC = {import:function(){}};
-var calls=[], front={processIdentifier:10};
-var original={activateWithOptions:function(){calls.push('restore');return true}};
-var target={processIdentifier:20,activateWithOptions:function(){calls.push('activate');front=target;return true}};
-var $={NSApplicationActivateIgnoringOtherApps:2,
- NSWorkspace:{sharedWorkspace:{get frontmostApplication(){return front}}},
- NSRunningApplication:{runningApplicationsWithBundleIdentifier:function(){return {count:1,objectAtIndex:function(){return target}}},
- runningApplicationWithProcessIdentifier:function(pid){if(pid!==10)throw Error('wrong pid');return original}}};
+var calls=[], frontPid=10, seUnavailable=false;
+var currentApp={
+  includeStandardAdditions:false,
+  doShellScript:function(cmd){
+    if(cmd.indexOf('/usr/bin/pgrep -x -U')===0) return '20\\n';
+    if(cmd==='/usr/bin/open -a FindMy'){ calls.push('activate'); frontPid=20; return ''; }
+    throw Error('unexpected shell command: '+cmd);
+  }
+};
+function makeProc(pid){
+  return {
+    unixId:function(){ return pid; },
+    set frontmost(v){ if(v){ calls.push('restore:'+pid); frontPid=pid; } }
+  };
+}
+var seApp={
+  applicationProcesses:{
+    whose:function(filter){
+      if(seUnavailable) throw Error('System Events unavailable');
+      return function(){
+        if(filter.frontmost===true) return frontPid ? [makeProc(frontPid)] : [];
+        if(typeof filter.unixId==='number') return [makeProc(filter.unixId)];
+        return [];
+      };
+    }
+  }
+};
+function Application(name){
+  if(name==='System Events') return seApp;
+  throw Error('unexpected app: '+name);
+}
+Application.currentApplication=function(){ return currentApp; };
 ''' + city._FOCUS_SCRIPT + '''
 var state=JSON.parse(run(['start']));
-if(state.previousPid!==10 || state.findmyPid!==20)throw Error('wrong capture');
+if(state.previousPid!==10 || state.findmyPid!==20)throw Error('wrong capture: '+JSON.stringify(state));
 run(['restore','10','20']);
-if(calls.join(',')!=='activate,restore')throw Error('restore missing');
-calls=[];front={processIdentifier:30};
+if(calls.join(',')!=='activate,restore:10')throw Error('restore missing: '+calls.join(','));
+calls=[];frontPid=30;
 run(['restore','10','20']);
 if(calls.length)throw Error('overrode user choice');
+calls=[];seUnavailable=true;
+var noSe=JSON.parse(run(['start']));
+if(noSe.previousPid!==0 || noSe.findmyPid!==20)throw Error('expected previousPid=0 without System Events');
+if(calls.join(',')!=='activate')throw Error('open -a FindMy missing without System Events');
 console.log('PASS');
 '''
         result = subprocess.run([shutil.which("bun"), "-e", harness], capture_output=True,
                                 text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "PASS")
+
+    def test_failed_refresher_preserves_valid_passive_city(self):
+        for exc in (city.Unavailable(), OSError("lock busy"), subprocess.TimeoutExpired("osascript", 2)):
+            with self.subTest(exc=type(exc).__name__):
+                refresher = mock.Mock(side_effect=exc)
+                result = city.shared_city(
+                    HANDLE, None, enabled=True,
+                    row_reader=lambda **kwargs: [row(age="7 min. ago")],
+                    card_loader=lambda module: [card()],
+                    refresher=refresher, now=NOW)
+                expected = city.parse_row(row(age="7 min. ago"), NOW)
+                self.assertEqual(result["reason"], "available")
+                self.assertEqual(result["city"], expected["city"])
+                self.assertEqual(result["observedAt"], expected["observedAt"])
+                self.assertEqual(result["expiresAt"], expected["expiresAt"])
+                refresher.assert_called_once_with(enabled=True, handle=HANDLE)
+
+    def test_foreground_rows_succeeds_without_restore_when_previous_pid_is_zero(self):
+        runner = mock.Mock(return_value=SimpleNamespace(
+            returncode=0, stdout='{"previousPid":0,"findmyPid":20}'))
+        with tempfile.TemporaryDirectory() as directory:
+            rows = city.foreground_rows(
+                enabled=True, handle=HANDLE, row_reader=lambda **kw: [row()],
+                runner=runner, sleeper=mock.Mock(), lock_directory=directory, reader_factory=FakeAX)
+        self.assertEqual(rows, [row()])
+        runner.assert_called_once()
 
     def test_people_gate_is_rechecked_after_rows(self):
         reader = FakeAX()

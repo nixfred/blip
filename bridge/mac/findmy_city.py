@@ -587,24 +587,46 @@ def read_rows(*, enabled: bool, reader_factory=AccessibilityReader, runner=subpr
 
 
 _FOCUS_SCRIPT = r"""
-ObjC.import('AppKit');
 function run(args) {
-  var workspace = $.NSWorkspace.sharedWorkspace;
-  var front = workspace.frontmostApplication;
+  var cur = Application.currentApplication();
+  cur.includeStandardAdditions = true;
+  function frontmostPid() {
+    try {
+      var se = Application('System Events');
+      var front = se.applicationProcesses.whose({frontmost: true})();
+      if (front && front.length > 0) {
+        var pid = Number(front[0].unixId());
+        if (pid > 0 && pid < 2147483648) return pid;
+      }
+    } catch (e) {}
+    return 0;
+  }
   if (args[0] === 'start') {
-    var apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.findmy');
-    if (Number(apps.count) !== 1 || !front) return '{}';
-    var target = apps.objectAtIndex(0);
-    var previousPid = Number(front.processIdentifier);
-    var findmyPid = Number(target.processIdentifier);
-    if (!target.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)) return '{}';
+    var raw = '';
+    try {
+      raw = String(cur.doShellScript('/usr/bin/pgrep -x -U "$(/usr/bin/id -u)" FindMy') || '').trim();
+    } catch (e) {
+      return '{}';
+    }
+    if (!/^[0-9]{1,10}$/.test(raw)) return '{}';
+    var findmyPid = Number(raw);
+    if (!(findmyPid > 0 && findmyPid < 2147483648)) return '{}';
+    var previousPid = frontmostPid();
+    try {
+      cur.doShellScript('/usr/bin/open -a FindMy');
+    } catch (e) {
+      return '{}';
+    }
     return JSON.stringify({previousPid: previousPid, findmyPid: findmyPid});
   }
   var previous = Number(args[1]), expected = Number(args[2]);
   // A user choosing another app takes precedence over our restoration.
-  if (front && Number(front.processIdentifier) === expected && previous !== expected) {
-    var original = $.NSRunningApplication.runningApplicationWithProcessIdentifier(previous);
-    if (original) original.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+  if (previous > 0 && expected > 0 && previous !== expected && frontmostPid() === expected) {
+    try {
+      var se = Application('System Events');
+      var matches = se.applicationProcesses.whose({unixId: previous})();
+      if (matches && matches.length > 0) matches[0].frontmost = true;
+    } catch (e) {}
   }
   return '{}';
 }
@@ -675,9 +697,11 @@ def foreground_rows(*, enabled: bool, handle: str, row_reader=read_rows, runner=
                     clock=time.time) -> list[str] | None:
     """Refresh a stale target with a brief, explicitly opted-in focus bounce.
 
-    AppKit calls require no Apple Events grant and never change Find My's tab.
-    Restore only while Find My is still frontmost, including on AX failures.
-    None means cooldown: the caller can keep its passive, revalidated snapshot.
+    Uses pgrep + open -a FindMy (no NSWorkspace/NSRunningApplication, which fail
+    over SSH on macOS 27.2) and System Events frontmost capture/restore when
+    available. Never changes Find My's tab; restores only while Find My is still
+    frontmost, including on AX failures. None means cooldown: the caller can
+    keep its passive, revalidated snapshot.
     """
     if not enabled:
         return []
@@ -695,14 +719,16 @@ def foreground_rows(*, enabled: bool, handle: str, row_reader=read_rows, runner=
             raise Unavailable()
         state = json.loads(started.stdout)
         if (not isinstance(state, dict) or set(state) != {"previousPid", "findmyPid"}
-                or any(type(value) is not int or not 0 < value < 2 ** 31 for value in state.values())):
+                or type(state["previousPid"]) is not int or not 0 <= state["previousPid"] < 2 ** 31
+                or type(state["findmyPid"]) is not int or not 0 < state["findmyPid"] < 2 ** 31):
             raise Unavailable()
         try:
             sleeper(2)
             return row_reader(enabled=True)
         finally:
-            runner(command + ["restore", str(state["previousPid"]), str(state["findmyPid"])],
-                   capture_output=True, text=True, timeout=2)
+            if state["previousPid"] > 0:
+                runner(command + ["restore", str(state["previousPid"]), str(state["findmyPid"])],
+                       capture_output=True, text=True, timeout=2)
 
 
 def load_cards(contacts) -> list[dict]:
@@ -813,7 +839,10 @@ def _shared_city_impl(handle: object, contacts, *, enabled: bool, row_reader=rea
         parse_phone = None if direct else phone_parser()
         target = matching_row(canonical, rows, cards, parse_phone)
         if needs_refresh(target, now or datetime.now(timezone.utc)):
-            refreshed = refresher(enabled=True, handle=canonical)
+            try:
+                refreshed = refresher(enabled=True, handle=canonical)
+            except (Unavailable, OSError, subprocess.SubprocessError):
+                refreshed = None
             if refreshed is not None:
                 rows = refreshed
                 if not isinstance(rows, list) or not rows or len(rows) > MAX_ROWS:

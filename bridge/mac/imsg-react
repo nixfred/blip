@@ -1056,6 +1056,71 @@ class NativeAX:
         self.refs.clear()
 
 
+_LINK_MEDIA_SUFFIX_RE = re.compile(r", \d+ (?:images?|videos?|icons?|attachments?)$", re.I)
+_ATTACH_PREFIX_RE = re.compile(r"^Includes (?:picture|image|video|audio), ", re.I)
+_ATTACH_SUFFIX_RE = re.compile(
+    r", (?:Includes (?:picture|image|video|audio)|\d+ (?:images?|videos?|files?|icons?|attachments?))$",
+    re.I,
+)
+_ATTACH_GENERIC_RE = re.compile(
+    r"^(?:includes (?:picture|image|video|audio)|audio message|voice message|sticker|\d+ (?:images?|videos?|files?|icons?|attachments?))$",
+    re.I,
+)
+
+
+def _body_is(body: str, want: str) -> bool:
+    if body == want:
+        return True
+    return bool(want) and body.startswith(want + ", ") and bool(REACTED.fullmatch(body[len(want) + 2:]))
+
+
+def _strip_reaction_suffix(body: str) -> str:
+    idx = body.find(", ")
+    while idx >= 0:
+        if _body_is(body, body[:idx]):
+            return body[:idx]
+        idx = body.find(", ", idx + 2)
+    return body
+
+
+def _link_body_is(body: str, q: dict) -> bool:
+    want = q.get("text") or ""
+    if want and _body_is(body, want):
+        return True
+    clean = _LINK_MEDIA_SUFFIX_RE.sub("", _strip_reaction_suffix(body)).strip()
+    lower = clean.lower()
+    link = q.get("link")
+    title = norm(link.get("title") or "") if isinstance(link, dict) else ""
+    hosts = [str(h).lower() for h in (link.get("hosts") or []) if h] if isinstance(link, dict) else []
+    if title and (clean == title or any(lower == f"{title}, {h}".lower() for h in hosts)):
+        return True
+    return any(lower == h or lower.endswith(", " + h) for h in hosts)
+
+
+def _attachment_body_is(body: str, q: dict) -> bool:
+    clean = _ATTACH_SUFFIX_RE.sub("", _ATTACH_PREFIX_RE.sub("", _strip_reaction_suffix(body))).strip()
+    want = q.get("text") or ""
+    if want:
+        return _body_is(body, want) or _body_is(clean, want)
+    lower = clean.lower()
+    if _ATTACH_GENERIC_RE.fullmatch(clean):
+        return True
+    att = q.get("attachment")
+    names = [str(n) for n in (att.get("names") or []) if n] if isinstance(att, dict) else []
+    return any(lower == n.lower() or n.lower() in lower for n in names)
+
+
+def _picker_matches_target(body: str, q: dict) -> bool:
+    if q.get("link"):
+        return _link_body_is(body, q)
+    if q.get("attachment"):
+        return _attachment_body_is(body, q)
+    if q.get("app_card"):
+        want = q.get("text") or ""
+        return _body_is(body, want) if want else bool(body)
+    return _body_is(body, q.get("text") or "")
+
+
 def native_emoji_picker(q, ax=None, pause=time.sleep):
     """One exact custom reaction in the picker already opened by picker_route.
 
@@ -1104,13 +1169,11 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                         text = text[8:]
                     labels.append(text)
                 elif role == "AXGroup" and label == "Attached app":
-                    # Only the legacy link-card group identifies a target without message text.
+                    # Only the legacy link-card / app-card group identifies a target without message text.
                     has_attached_app = True
-            if q.get("link") and has_attached_app and not labels:
+            if (q.get("link") or q.get("app_card")) and has_attached_app and not labels:
                 return True
-            return bool(labels) and all(label == q["text"] or
-                (label.startswith(q["text"] + ", ") and REACTED.fullmatch(label[len(q["text"]) + 2:]))
-                for label in labels)
+            return bool(labels) and all(_picker_matches_target(label, q) for label in labels)
 
         if not q.get("emoji"):
             hits = [el for el, _ in ax.walk(picker) if ax.attr(el, "AXRole") == "AXButton"
@@ -1232,7 +1295,8 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
     finds it brings it into view ("unsettled"); the press waits for a pass
     that finds it where the last one did. Paging and settling are the only
     things repeated, and they stop at `deadline` (time.monotonic())."""
-    request = {"text": target["text"], "link": target.get("link"), "from_me": target["from_me"], "hhmm": target["hhmm"],
+    request = {"text": target["text"], "link": target.get("link"), "attachment": target.get("attachment"),
+               "app_card": bool(target.get("app_card")), "from_me": target["from_me"], "hhmm": target["hhmm"],
                "ordinal": target["ordinal"], "newest": target["newest"], "actions": ACTIONS + [action],
                "action": action, "frame": "", "mode": "perform", "picture": bool(target.get("picture"))}
     down = up = settles = empty_waits = 0
@@ -1530,7 +1594,8 @@ def picker_route(target: dict, action: str, run, emoji="", name="", remove=False
     if not opened.get("ok"):
         # Nothing was chosen, even if the press landed: only the picker sends.
         return {"ok": False, "error": "no-picker"} if opened.get("error") in MAYBE_PERFORMED else opened
-    request = {"mode": "picker", "text": target["text"], "link": target.get("link"), "action": action}
+    request = {"mode": "picker", "text": target["text"], "link": target.get("link"),
+               "attachment": target.get("attachment"), "app_card": bool(target.get("app_card")), "action": action}
     if emoji:
         request.update(emoji=emoji, name=name, remove=remove)
     if run is jxa:
