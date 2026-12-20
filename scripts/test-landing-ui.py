@@ -64,6 +64,7 @@ Item {
     id: root
     width: 400; height: 600
     property var threads: []
+    readonly property var allThreads: threads
     property int cursor: -1
     property bool splitView: false
     property bool peeking: false

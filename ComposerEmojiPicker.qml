@@ -140,9 +140,7 @@ Control {
         objectName: "reactionEmojiGrid"
         width: parent.width
         // suggestions take only the rows they fill, up to the picker's five
-        height: picker.suggesting
-          ? Math.min(220, Math.max(1, Math.ceil(count / picker.columns)) * cellHeight)
-          : Math.max(84, Math.min(220, picker.height > 0 ? picker.height - search.height - categories.height - 32 : 220))
+        height: picker.suggesting ? Math.min(220, Math.max(1, Math.ceil(count / picker.columns)) * cellHeight) : 220
         clip: true
         cellWidth: width / picker.columns
         cellHeight: 42

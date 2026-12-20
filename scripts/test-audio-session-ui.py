@@ -42,6 +42,10 @@ Item {
   property string pendingAudioId: ""
   property string pendingAudioChat: ""
   property string note: ""
+  property bool noteCalm: false
+  property bool rendered: true
+  property bool historyOpen: false
+  Timer { id: noteTimer; onTriggered: root.note = "" }
   property string fetchingId: ""
   property string fetchJobAction: ""
   property var requests: []
@@ -125,7 +129,7 @@ Item {
     }
   }
 }
-'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['toggleAudio','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
+'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['setNote','toggleAudio','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
 runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-audio-session-') as tmp:
     path=Path(tmp); (path/'tst_audio.qml').write_text(qml)
