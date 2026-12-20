@@ -1432,6 +1432,41 @@ describe("a re-keyed group is ONE conversation", () => {
     const aliasOnly = foldThreadAliases([sms(phone, "2026-09-05T17:24:01Z")], { [phone]: email });
     expect(aliasOnly[0]).toMatchObject({ chat: email, service: "" });
   });
+
+  test("foldThreadAliases keeps the canonical group GUID even when a retired alias appears first", () => {
+    const oldGroup = "chat6703";
+    const newGroup = "chat2244";
+    const withGuid = (c: string, ts: string, guid: string) => ({ ...(thread(c, ts, 1, 0) as object), guid }) as never;
+    const aliasFirst = foldThreadAliases(
+      [
+        withGuid(oldGroup, "2026-08-01T10:00:00Z", "any;+;chat6703"),
+        withGuid(newGroup, "2026-08-09T21:50:59Z", "any;+;chat2244"),
+      ],
+      { [oldGroup]: newGroup },
+    );
+    expect(aliasFirst).toHaveLength(1);
+    expect(aliasFirst[0]!.chat).toBe(newGroup);
+    expect(aliasFirst[0]!.guid).toBe("any;+;chat2244");
+
+    const canonFirst = foldThreadAliases(
+      [
+        withGuid(newGroup, "2026-08-09T21:50:59Z", "any;+;chat2244"),
+        withGuid(oldGroup, "2026-08-01T10:00:00Z", "any;+;chat6703"),
+      ],
+      { [oldGroup]: newGroup },
+    );
+    expect(canonFirst[0]!.guid).toBe("any;+;chat2244");
+
+    // When canonical has no guid in the window, fall back to alias's guid.
+    const noCanonGuid = foldThreadAliases(
+      [
+        withGuid(oldGroup, "2026-08-01T10:00:00Z", "any;+;chat6703"),
+        withGuid(newGroup, "2026-08-09T21:50:59Z", ""),
+      ],
+      { [oldGroup]: newGroup },
+    );
+    expect(noCanonGuid[0]!.guid).toBe("any;+;chat6703");
+  });
 });
 
 describe("complete conversation list (mergeChats)", () => {
@@ -2802,4 +2837,39 @@ test("buildThreads and foldThreadAliases carry activity_ts when a tapback is new
   expect(folded).toHaveLength(1);
   expect(folded[0]!.last_ts).toBe("2026-12-03T10:02:00Z");
   expect(folded[0]!.activity_ts).toBe("2026-12-03T10:06:00Z");
+});
+
+test("canPushChat rejects (filtered) unknown-sender ids while expandFailedMarkAll strips error on passive markers", () => {
+  const { canPushChat, expandFailedMarkAll } = require("./collector") as typeof import("./collector");
+  expect(canPushChat("+15551234567(filtered)")).toBe(false);
+  expect(canPushChat("+15551234567")).toBe(true);
+
+  const oldGroup = "chat6703";
+  const newGroup = "chat2244";
+  const business = "urn:biz:00000000-0000-0000-0000-000000000000";
+  const expanded = expandFailedMarkAll(
+    { "*": { unread: false, seen: "2026-09-01T11:00:00Z", attempts: 2, retryAt: 9999, error: "imsg-read: Accessibility is not granted" } },
+    {
+      [oldGroup]: { unread: 1, oldest: "2026-09-01T10:00:00Z", latest: "2026-09-01T10:00:00Z", aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: "2026-09-01T11:00:00Z", aliases: [] },
+      [business]: { unread: 1, oldest: "2026-09-01T10:00:00Z", latest: "2026-09-01T10:00:00Z", aliases: [] },
+    },
+    false,
+    { [oldGroup]: newGroup },
+  );
+  expect(expanded[newGroup]).toEqual({
+    unread: false,
+    seen: "2026-09-01T11:00:00Z",
+    attempts: 2,
+    retryAt: 9999,
+    error: "imsg-read: Accessibility is not granted",
+  });
+  expect(expanded[oldGroup]).toBeUndefined();
+  expect(expanded["*"]).toEqual({
+    unread: false,
+    seen: "2026-09-01T11:00:00Z",
+    attempts: 2,
+    retryAt: 0,
+    chats: [business],
+  });
 });

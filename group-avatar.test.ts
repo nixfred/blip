@@ -1,4 +1,6 @@
 import {test, expect} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {initials, members} from './group-avatar';
 test('initials use full names and keep unknown handles neutral', () => {
   expect(initials('Sam Smith')).toBe('SS');
@@ -7,6 +9,16 @@ test('initials use full names and keep unknown handles neutral', () => {
   expect(initials('+15551234567')).toBe('#');
   expect(initials('you@example.com')).toBe('#');
   expect(initials(null)).toBe('#');
+});
+test('initials preserve full astral emoji code points without splitting surrogates', async () => {
+  const runtime = await import('./GroupAvatar.mjs');
+  for (const fn of [initials, runtime.initials]) {
+    expect(fn('🚀 Rocket')).toBe('🚀R');
+    expect(fn('Pat 🎉')).toBe('P🎉');
+    expect(fn('🦊')).toBe('🦊');
+    expect(fn('🦊 🐻')).toBe('🦊🐻');
+  }
+  expect(readFileSync(join(import.meta.dir, 'GroupAvatar.mjs'), 'utf8')).not.toContain('Array.from(');
 });
 test('composites select at most four distinct valid participants', () => {
   const people = Array.from({length: 8}, (_,i) => ({handle: `person${i}@example.com`,name: 'Sam Smith'}));

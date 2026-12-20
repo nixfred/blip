@@ -41,14 +41,20 @@ export function classifyReadSync(opts: {
   if (!persisted) return { error: "state write failed; notifications paused", notice: null };
   if (syncError && !isScreenLockedError(syncError)) return { error: syncError, notice: null };
 
-  const intents = Object.values(pendingReads);
+  // Scoped `"*"` entries (`chats.length > 0`) are passive local suppression
+  // markers for unaddressable threads (e.g. business chats) that imsg-read
+  // never retries; exclude them from errors, locked state, and pending counts.
+  const activeEntries = Object.entries(pendingReads).filter(
+    ([k, r]) => !(k === "*" && Boolean(r?.chats?.length)),
+  );
+  const intents = activeEntries.map(([, r]) => r);
   const hardError = intents.find(r => r.error && !isScreenLockedError(r.error))?.error;
   if (hardError) return { error: hardError, notice: null };
 
-  const keys = Object.keys(pendingReads);
+  const keys = activeEntries.map(([k]) => k);
   if (keys.length > 0) {
     const bulk = Boolean(pendingReads["*"] && !pendingReads["*"].chats?.length);
-    const pending = bulk ? keys.length : keys.reduce((n, k) => n + (k === "*" ? (pendingReads[k]?.chats?.length ?? 1) : 1), 0);
+    const pending = keys.length;
     const lockedError = (syncError && isScreenLockedError(syncError) ? syncError : "")
       || intents.find(r => r.error && isScreenLockedError(r.error))?.error
       || "";
@@ -162,30 +168,54 @@ export function retryReadIntent(intent: ReadIntent, now: number, error = ""): Re
 
 /** Only a read snapshot may acknowledge a queued operation. A later inbound
  * is not covered by --seen and must never be marked read by an old retry. */
-export function reconcileReadIntents(pending: ReadIntents, snapshot: ReadSnapshot): ReadIntents {
+export function reconcileReadIntents(
+  pending: ReadIntents,
+  snapshot: ReadSnapshot,
+  chatAliases: Record<string, string> = {},
+): ReadIntents {
   const next = { ...pending };
   const bulk = next["*"];
   if (bulk) {
     const scope = bulk.chats ? new Set(bulk.chats) : null;
     const remains = Object.entries(snapshot).some(([id, r]) =>
-      (!scope || scope.has(id)) && (!bulk.seen || r.latest <= bulk.seen) && r.unread > 0);
+      (!scope || scope.has(id) || scope.has(chatAliases[id] ?? id)) && (!bulk.seen || r.latest <= bulk.seen) && r.unread > 0);
     if (!remains) delete next["*"];
     // A still-pending --all will erase an already-unread chat. Only the
     // snapshot AFTER it lands can confirm a later mark-unread gesture.
     else if (!scope) return next;
   }
   let aliases: Map<string, RemoteRead> | undefined;
-  for (const [chat, intent] of Object.entries(next)) {
-    if (chat === "*") continue;
-    if (!snapshot[chat] && !aliases) {
+  const lookupRow = (id: string): RemoteRead | undefined => {
+    if (snapshot[id]) return snapshot[id];
+    if (!aliases) {
       aliases = new Map();
       for (const row of Object.values(snapshot)) {
-        for (const id of row.aliases ?? []) aliases.set(id, row);
+        for (const a of row.aliases ?? []) aliases.set(a, row);
       }
     }
-    const remote = snapshot[chat] ?? aliases?.get(chat);
-    if (remote && ((remote.unread > 0) === intent.unread ||
-        (!intent.unread && intent.seen && remote.latest > intent.seen))) delete next[chat];
+    return aliases.get(id);
+  };
+  for (const [chat, intent] of Object.entries(next)) {
+    if (chat === "*") continue;
+    const canon = chatAliases[chat] ?? chat;
+    const cluster = new Set<string>([canon, chat]);
+    for (const [alias, target] of Object.entries(chatAliases)) {
+      if (target === canon) cluster.add(alias);
+    }
+    const rows = new Set<RemoteRead>();
+    for (const id of cluster) {
+      const row = lookupRow(id);
+      if (row) rows.add(row);
+    }
+    if (rows.size === 0) continue;
+    let unread = 0;
+    let latest = "";
+    for (const row of rows) {
+      unread += row.unread;
+      if (row.latest > latest) latest = row.latest;
+    }
+    if ((unread > 0) === intent.unread ||
+        (!intent.unread && intent.seen && latest > intent.seen)) delete next[chat];
   }
   return next;
 }

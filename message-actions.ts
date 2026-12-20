@@ -16,8 +16,14 @@ export function quoteText(message: QuotableMessage): string {
 export function quotedDraft(message: QuotableMessage, draft: string): string {
   const text = quoteText(message);
   if (!text) return draft;
-  const points = Array.from(text);
-  const excerpt = points.length > 200 ? points.slice(0, 200).join("") + "…" : text;
+  let i = 0;
+  let count = 0;
+  while (i < text.length && count < 200) {
+    const cp = text.codePointAt(i)!;
+    i += cp > 0xffff ? 2 : 1;
+    count++;
+  }
+  const excerpt = i < text.length ? text.slice(0, i) + "…" : text;
   return "> " + excerpt + "\n\n" + draft;
 }
 

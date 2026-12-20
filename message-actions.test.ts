@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
+import { messageBytes } from "./send-state";
 import { attachmentActions, bubbleIndexByGuid, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
@@ -19,9 +22,23 @@ test("empty and withdrawn messages leave drafts alone", () => {
     expect(quotedDraft(message, "Keep this")).toBe("Keep this");
   }
 });
-test("long quotations show truncation without splitting an emoji", () => {
+test("long quotations show truncation without splitting an emoji", async () => {
   expect(quotedDraft({ text: "🙂".repeat(201) }, "Draft"))
     .toBe("> " + "🙂".repeat(200) + "…\n\nDraft");
+  // Astral emoji straddling UTF-16 boundary 199-200 must stay whole (no lone surrogates)
+  // so messageBytes() accepts the resulting draft in both TS and rebuilt QML .mjs.
+  const runtime = await import("./MessageActions.mjs");
+  const boundaryOverflow = "a".repeat(199) + "🚀" + "b";
+  const boundaryExact = "a".repeat(199) + "🚀";
+  for (const fn of [quotedDraft, runtime.quotedDraft]) {
+    const truncated = fn({ text: boundaryOverflow }, "Draft");
+    expect(truncated).toBe("> " + "a".repeat(199) + "🚀…\n\nDraft");
+    expect(messageBytes(truncated)).toBeGreaterThan(0);
+    const exact = fn({ text: boundaryExact }, "Draft");
+    expect(exact).toBe("> " + "a".repeat(199) + "🚀\n\nDraft");
+    expect(messageBytes(exact)).toBeGreaterThan(0);
+  }
+  expect(readFileSync(join(import.meta.dir, "MessageActions.mjs"), "utf8")).not.toContain("Array.from(");
 });
 
 test("the selected bubble is found again by guid after a reload renumbers the rows", async () => {

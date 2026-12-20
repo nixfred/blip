@@ -1,10 +1,16 @@
 // group-avatar.ts
+function firstCodePoint(word) {
+  if (!word)
+    return "";
+  const cp = word.codePointAt(0);
+  return word.slice(0, cp > 65535 ? 2 : 1);
+}
 function initials(value) {
   const name = typeof value === "string" ? value.slice(0, 160).trim() : "";
   if (!name || /^[+0-9]/.test(name) || name.includes("@"))
     return "#";
   const words = name.split(/\s+/);
-  return (Array.from(words[0])[0] + (words.length > 1 ? Array.from(words[words.length - 1])[0] : "")).toUpperCase();
+  return (firstCodePoint(words[0]) + (words.length > 1 ? firstCodePoint(words[words.length - 1]) : "")).toUpperCase();
 }
 function members(value) {
   if (!Array.isArray(value))
@@ -39,6 +45,6 @@ function members(value) {
   });
 }
 export {
-  members,
-  initials
+  initials,
+  members
 };

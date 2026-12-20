@@ -965,3 +965,169 @@ describe("settleReadAction", () => {
     expect(f.run().unread).toBe(0);
   });
 });
+
+describe("core data engine P1 regressions", () => {
+  test("reconcileReadIntents aggregates re-keyed group aliases from chatAliases", () => {
+    const oldGroup = "chat6703";
+    const newGroup = "chat2244";
+    const chatAliases = { [oldGroup]: newGroup };
+    const intent = { [newGroup]: { unread: false, seen: recent, attempts: 1, retryAt: 0 } };
+    // Retired group row still has unread=1 while live row has unread=0: keep intent.
+    expect(reconcileReadIntents(intent, {
+      [oldGroup]: { unread: 1, oldest: old, latest: old, aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: recent, aliases: [] },
+    }, chatAliases)).toEqual(intent);
+    // Once EVERY row in the cluster reports unread=0, retire the intent.
+    expect(reconcileReadIntents(intent, {
+      [oldGroup]: { unread: 0, oldest: "", latest: old, aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: recent, aliases: [] },
+    }, chatAliases)).toEqual({});
+    // A newer inbound on the retired row cancels a stale read intent.
+    expect(reconcileReadIntents({ [newGroup]: { unread: false, seen: old, attempts: 1, retryAt: 0 } }, {
+      [oldGroup]: { unread: 1, oldest: recent, latest: recent, aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: old, aliases: [] },
+    }, chatAliases)).toEqual({});
+  });
+
+  test("expandFailedMarkAll clusters re-keyed group rows and omits error/retryAt on passive markers", () => {
+    const oldGroup = "chat6703";
+    const newGroup = "chat2244";
+    const business = "urn:biz:00000000-0000-0000-0000-000000000000";
+    const chatAliases = { [oldGroup]: newGroup };
+    const all = retryReadIntent(queueReadIntent({}, "*", false, recent)["*"]!, 1000, "imsg-read: Accessibility is not granted");
+    const expanded = expandFailedMarkAll({ "*": all }, {
+      [oldGroup]: { unread: 1, oldest: old, latest: old, aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: recent, aliases: [] },
+      [business]: { unread: 1, oldest: old, latest: old, aliases: [] },
+    }, false, chatAliases);
+    expect(expanded[newGroup]).toEqual({ ...all, seen: recent });
+    expect(expanded[oldGroup]).toBeUndefined();
+    expect(expanded["*"]).toEqual({ unread: false, seen: recent, attempts: 1, retryAt: 0, chats: [business] });
+    expect(expanded["*"]!.error).toBeUndefined();
+
+    // An explicit unread intent on newGroup protects the whole cluster.
+    const explicit = { "*": all, [newGroup]: { unread: true, seen: "", attempts: 0, retryAt: 0 } };
+    const kept = expandFailedMarkAll(explicit, {
+      [oldGroup]: { unread: 1, oldest: old, latest: old, aliases: [] },
+      [newGroup]: { unread: 0, oldest: "", latest: recent, aliases: [] },
+    }, false, chatAliases);
+    expect(kept).toEqual({ [newGroup]: explicit[newGroup] });
+
+    // Newer activity on newGroup skips the cluster even if oldGroup is <= seen.
+    const newer = "2026-09-01T12:00:00Z";
+    const skipped = expandFailedMarkAll({ "*": all }, {
+      [oldGroup]: { unread: 1, oldest: old, latest: old, aliases: [] },
+      [newGroup]: { unread: 1, oldest: newer, latest: newer, aliases: [] },
+    }, false, chatAliases);
+    expect(skipped).toEqual({});
+  });
+
+  test("readMarks pruning keeps re-keyed group marks until every row in the cluster is read", () => {
+    const f = fixture(0);
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\n");
+    f.run();
+    const oldGroup = "chat6703";
+    const newGroup = "chat2244";
+    f.save({
+      ...f.state(),
+      readMark: old,
+      chatAliases: { [oldGroup]: newGroup },
+      readMarks: { [oldGroup]: recent, [newGroup]: recent },
+    });
+    const shallow = () => {
+      const res = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts")], {
+        encoding: "utf8", env: { ...process.env, HOME: f.home, XDG_RUNTIME_DIR: f.home }, timeout: 10000,
+      });
+      expect(res.status).toBe(0);
+      return JSON.parse(res.stdout);
+    };
+    // live row is read, retired row still has unread=1: neither mark may be pruned.
+    f.put("remote.json", { version: 1, chats: [
+      { chat, unread: 0, oldest: "", latest: old, aliases: [] },
+      { chat: oldGroup, unread: 1, oldest: old, latest: old, aliases: [] },
+      { chat: newGroup, unread: 0, oldest: "", latest: recent, aliases: [] },
+    ] });
+    const first = shallow();
+    expect(first.unreadCounts[newGroup]).toBeUndefined();
+    expect(f.state().readMarks[oldGroup]).toBe(recent);
+    expect(f.state().readMarks[newGroup]).toBe(recent);
+
+    // Once both rows report unread=0 and latest <= ts, both marks prune cleanly.
+    f.put("remote.json", { version: 1, chats: [
+      { chat, unread: 0, oldest: "", latest: old, aliases: [] },
+      { chat: oldGroup, unread: 0, oldest: "", latest: old, aliases: [] },
+      { chat: newGroup, unread: 0, oldest: "", latest: recent, aliases: [] },
+    ] });
+    shallow();
+    expect(f.state().readMarks[oldGroup]).toBeUndefined();
+    expect(f.state().readMarks[newGroup]).toBeUndefined();
+  });
+
+  test("classifyReadSync ignores passive scoped '*' markers for errors, locks and pending counts", () => {
+    const business = "urn:biz:00000000-0000-0000-0000-000000000000";
+    const snap = parseReadSnapshot(snapshot(0))!;
+    // Even a legacy passive marker carrying an error leaks neither banner nor notice.
+    const passiveOnly = classifyReadSync({
+      persisted: true,
+      remoteReads: snap,
+      pendingReads: {
+        "*": { unread: false, seen: old, attempts: 1, retryAt: 5000, error: "imsg-read: Accessibility is not granted", chats: [business] },
+      },
+      syncError: "",
+    });
+    expect(passiveOnly).toEqual({ error: "", notice: null });
+
+    // Alongside a real queued intent, pending counts only the active intent.
+    const withActive = classifyReadSync({
+      persisted: true,
+      remoteReads: snap,
+      pendingReads: {
+        "*": { unread: false, seen: old, attempts: 1, retryAt: 0, chats: [business, "urn:biz:11111111-1111-1111-1111-111111111111"] },
+        [chat]: { unread: false, seen: old, attempts: 0, retryAt: 0 },
+      },
+      syncError: "",
+    });
+    expect(withActive.error).toBe("");
+    expect(withActive.notice).toEqual({
+      pending: 1,
+      reason: "pending",
+      label: "Read sync pending (1)",
+      detail: "1 read update is queued and retrying automatically.",
+    });
+  });
+
+  test("blocking all chats in pendingReads['*'].chats deletes '*' instead of leaving chats: []", () => {
+    const business = "urn:biz:00000000-0000-0000-0000-000000000000";
+    const f = fixture(0);
+    f.run();
+    const data = snapshot(0);
+    data.chats.push({ chat: business, unread: 1, oldest: old, latest: old });
+    f.put("remote.json", data);
+    f.save({
+      ...f.state(),
+      pendingReads: { "*": { unread: false, seen: recent, attempts: 1, retryAt: 0, chats: [business] } },
+    });
+    writeFileSync(join(f.home, ".config/blip/blocklist.json"), JSON.stringify({ block: [business] }));
+    const out = f.run();
+    expect(f.state().pendingReads["*"]).toBeUndefined();
+    expect(f.actions()).toEqual([]);
+    expect(out.error).toBe("");
+    expect(out.readSync).toBeUndefined();
+  });
+
+  test("mark-as-unread on a (filtered) chat stays local-only and never invokes imsg-read", () => {
+    const filtered = "+15551234567(filtered)";
+    const f = fixture(0, filtered, "+15551234567");
+    f.run();
+    const marked = f.run("--mark-unread", filtered);
+    expect(marked.error).toBe("");
+    expect(marked.unread).toBe(1);
+    expect(f.actions()).toEqual([]);
+    expect(f.state().pendingReads).toEqual({});
+    // Survives the next poll locally, then clears when read.
+    expect(f.run().unread).toBe(1);
+    expect(f.actions()).toEqual([]);
+    expect(f.run("--read", filtered, "--seen", old).unread).toBe(0);
+    expect(f.actions()).toEqual([]);
+  });
+});

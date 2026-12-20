@@ -30,7 +30,7 @@ import { basename, dirname, join } from "node:path";
 import { mergeStickers, type StickerOverlay } from "./stickers";
 import { parseReadSnapshot, parseReadIntents, validReadStamp, queueReadIntent, retryReadIntent, reconcileReadIntents,
   classifyReadSync, parseReadAction, settleReadAction, type ReadAction,
-  type ReadSnapshot, type ReadIntents, type ReadSyncNotice } from "./read-sync";
+  type ReadSnapshot, type RemoteRead, type ReadIntents, type ReadSyncNotice } from "./read-sync";
 import { BLOCKLIST_PATH, buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
 
 export { BLOCKLIST_PATH, loadBlocklist };
@@ -2264,9 +2264,13 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
   // With no rows of its own, the service is "", and mergeChats falls back to
   // the list's label.
   const own = new Map<string, string>();
+  const ownGuid = new Map<string, string>();
   for (const t of threads) {
     const canon = aliases[t.chat] ?? t.chat;
-    if (t.chat === canon) own.set(canon, t.service);
+    if (t.chat === canon) {
+      own.set(canon, t.service);
+      if (t.guid) ownGuid.set(canon, t.guid);
+    }
     const seen = at.get(canon);
     if (seen === undefined) {
       at.set(canon, out.length);
@@ -2283,7 +2287,7 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
     out[seen] = {
       ...newer,
       chat: canon,
-      guid: prev.guid || t.guid,
+      guid: ownGuid.get(canon) || prev.guid || t.guid,
       ...(lastIn ? { last_in_ts: lastIn } : {}),
       count: prev.count + t.count,
       unread: prev.unread + t.unread,
@@ -2684,25 +2688,46 @@ export function checkMacSession(runner = spawnSync, path = MAC_SESSION_PATH, now
  * timestamps the original click covered. Later explicit gestures win,
  * including aliases. `force` expands even an unattempted (`attempts === 0`)
  * mark-all when a newer unread arrived before it could run. */
-export function expandFailedMarkAll(pending: ReadIntents, snapshot: ReadSnapshot, force = false): ReadIntents {
+export function expandFailedMarkAll(
+  pending: ReadIntents,
+  snapshot: ReadSnapshot,
+  force = false,
+  chatAliases: Record<string, string> = {},
+): ReadIntents {
   const all = pending["*"];
   if (!all || (!force && all.attempts === 0) || !all.seen) return pending;
   const next = { ...pending };
   delete next["*"];
   const unaddressable: string[] = [];
   const scope = all.chats ? new Set(all.chats) : null;
+  const clusters = new Map<string, { ids: Set<string>; unread: number; latest: string }>();
   for (const [chat, row] of Object.entries(snapshot)) {
-    if ((scope && !scope.has(chat)) || !row.unread || row.latest > all.seen ||
-        [chat, ...(row.aliases ?? [])].some(id => next[id])) continue;
-    if (!canPushChat(chat)) {
+    const canon = chatAliases[chat] ?? chat;
+    let cluster = clusters.get(canon);
+    if (!cluster) {
+      cluster = { ids: new Set([canon, ...aliasesOf(chatAliases, canon)]), unread: 0, latest: "" };
+      clusters.set(canon, cluster);
+    }
+    cluster.ids.add(chat);
+    for (const a of row.aliases ?? []) cluster.ids.add(a);
+    cluster.unread += row.unread;
+    if (row.latest > cluster.latest) cluster.latest = row.latest;
+  }
+  const { chats: _scopedChats, ...base } = all;
+  for (const [canon, cluster] of clusters) {
+    if ((scope && ![...cluster.ids].some(id => scope.has(id))) || cluster.unread === 0 ||
+        cluster.latest > all.seen || [...cluster.ids].some(id => next[id])) continue;
+    if (!canPushChat(canon)) {
       // Business/service identifiers cannot be opened by --chat. Keep the
       // original bounded suppression until the Mac confirms they are read.
-      unaddressable.push(chat);
+      unaddressable.push(canon);
       continue;
     }
-    next[chat] = { ...all, seen: row.latest };
+    next[canon] = { ...base, seen: cluster.latest };
   }
-  if (unaddressable.length) next["*"] = { ...all, chats: unaddressable };
+  if (unaddressable.length) {
+    next["*"] = { unread: false, seen: all.seen, attempts: all.attempts, retryAt: 0, chats: unaddressable };
+  }
   return next;
 }
 
@@ -2722,7 +2747,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     // Stamp the click. Attempt --all once; failed/interrupted attempts become
     // timestamp-bounded per-chat retries, so newer arrivals stay unread.
     if (markRead) pendingReads = queueReadIntent(pendingReads, "*", false, markThrough);
-    if (unreadChat && pushUnreadArgs(unreadChat)) pendingReads = queueReadIntent(pendingReads, unreadChat, true);
+    if (unreadChat && canPushChat(unreadChat)) pendingReads = queueReadIntent(pendingReads, unreadChat, true);
     if ((explicitRead || (readPush === "thread" && (state.unreadCounts[readChat] ?? 0) > 0)) && readChat && readChat !== unreadChat && canPushChat(readChat)) pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
   }
   if (JSON.stringify(pendingReads) !== JSON.stringify(state.pendingReads ?? {}) &&
@@ -2758,30 +2783,6 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
   // which the watcher brings within a second (a read on the Mac writes chat.db)
   const macUnread = macUnreadCount(remoteReads, hidesSenders());
-  // A snapshot taken while a worker is running can reflect the state BEFORE
-  // that action. It cannot acknowledge a later, opposite gesture. Keep polling
-  // the inbox, but wait for a post-action snapshot to reconcile the queue.
-  if (remoteReads && !outstanding) {
-    // Per-chat expansion opens each conversation on the Mac (--chat brings
-    // Messages forward). Only push_read=thread promises that; under `all` a
-    // failed mark-all stays one bounded --all (and drops if newer mail arrived
-    // so an unbounded --all never wipes post-click unreads).
-    const bulk = pendingReads["*"];
-    if (bulk) {
-      const newer = hasNewerUnread(remoteReads, bulk.seen);
-      if (readPush === "thread" && (bulk.attempts > 0 || newer)) {
-        pendingReads = expandFailedMarkAll(pendingReads, remoteReads, newer);
-      } else if (readPush === "all" && newer) {
-        const next = { ...pendingReads };
-        delete next["*"];
-        pendingReads = next;
-      }
-    }
-    pendingReads = reconcileReadIntents(pendingReads, remoteReads);
-    if (settledErrorChat && !(settledErrorChat in pendingReads)) {
-      syncError = "";
-    }
-  }
   // Per-chat catch-up. A single global oldest-unread cutoff made every poll
   // walk the whole history; windowCutoff stays at the watermark and stale
   // chats are fetched on their own below.
@@ -2855,6 +2856,30 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     delete chatAliases[chat];
     for (const alias of row.aliases ?? []) chatAliases[alias] = chat;
   }
+  // A snapshot taken while a worker is running can reflect the state BEFORE
+  // that action. It cannot acknowledge a later, opposite gesture. Keep polling
+  // the inbox, but wait for a post-action snapshot to reconcile the queue.
+  if (remoteReads && !outstanding) {
+    // Per-chat expansion opens each conversation on the Mac (--chat brings
+    // Messages forward). Only push_read=thread promises that; under `all` a
+    // failed mark-all stays one bounded --all (and drops if newer mail arrived
+    // so an unbounded --all never wipes post-click unreads).
+    const bulk = pendingReads["*"];
+    if (bulk) {
+      const newer = hasNewerUnread(remoteReads, bulk.seen);
+      if (readPush === "thread" && (bulk.attempts > 0 || newer)) {
+        pendingReads = expandFailedMarkAll(pendingReads, remoteReads, newer, chatAliases);
+      } else if (readPush === "all" && newer) {
+        const next = { ...pendingReads };
+        delete next["*"];
+        pendingReads = next;
+      }
+    }
+    pendingReads = reconcileReadIntents(pendingReads, remoteReads, chatAliases);
+    if (settledErrorChat && !(settledErrorChat in pendingReads)) {
+      syncError = "";
+    }
+  }
   const canonReadChat = readChat ? (chatAliases[readChat] ?? readChat) : "";
   const canonUnreadChat = unreadChat ? (chatAliases[unreadChat] ?? unreadChat) : "";
 
@@ -2871,14 +2896,14 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     ? Object.fromEntries(Object.entries(state.readMarks).filter(([chat]) => !canPushChat(chat)))
     : { ...state.readMarks };
   const unreadSince: Record<string, string> = remoteReads && readPush === "thread"
-    ? {}
+    ? Object.fromEntries(Object.entries(state.unreadSince).filter(([chat]) => !canPushChat(chat)))
     : { ...state.unreadSince };
   if (remoteReads && readPush === "all") {
     for (const c of Object.keys(unreadSince)) {
       const canon = chatAliases[c] ?? c;
       const pendingUnread = Boolean(pendingReads[c]?.unread || pendingReads[canon]?.unread);
       const row = remoteReads[c] ?? remoteReads[canon];
-      if (!pendingUnread && row && row.unread === 0) {
+      if (!pendingUnread && canPushChat(canon) && row && row.unread === 0) {
         delete unreadSince[c];
       }
     }
@@ -2977,8 +3002,12 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       delete readMarks[chat];
     } else if (remoteReads && readPush !== "thread" && ts <= readMark) {
       delete readMarks[chat];
-    } else if (remoteReads && remoteReads[canon]?.unread === 0 && (remoteReads[canon]?.latest ?? "") <= ts) {
-      delete readMarks[chat];
+    } else if (remoteReads) {
+      const cluster = [...new Set([canon, chat, ...aliasesOf(chatAliases, canon)])];
+      const clusterRows = cluster.map((id) => remoteReads[id]).filter((r): r is RemoteRead => Boolean(r));
+      if (clusterRows.length > 0 && clusterRows.every((r) => r.unread === 0 && r.latest <= ts)) {
+        delete readMarks[chat];
+      }
     }
   }
   const preferImessage = preferImessagePolicy();
@@ -3001,7 +3030,11 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   if (pendingReads["*"]?.chats) {
     const kept = pendingReads["*"].chats.filter((c) => !isBlockedChatId(c, blocked, chatAliases));
-    if (kept.length !== pendingReads["*"].chats.length) {
+    if (kept.length === 0) {
+      const next = { ...pendingReads };
+      delete next["*"];
+      pendingReads = next;
+    } else if (kept.length !== pendingReads["*"].chats.length) {
       pendingReads = { ...pendingReads, "*": { ...pendingReads["*"], chats: kept } };
     }
   }
@@ -3067,6 +3100,10 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   if (!remoteReads && canonUnreadChat) ensureUnread(canonUnreadChat, unreadSince[canonUnreadChat]!);
   if (readPush === "off" || (readPush === "all" && !remoteReads)) {
     for (const [chat, since] of Object.entries(unreadSince)) ensureUnread(chat, since);
+  } else {
+    for (const [chat, since] of Object.entries(unreadSince)) {
+      if (!canPushChat(chatAliases[chat] ?? chat)) ensureUnread(chat, since);
+    }
   }
   for (const [chat, intent] of Object.entries(pendingReads)) {
     if (intent.unread) ensureUnread(chat, unreadSince[chat] || now);
