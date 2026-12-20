@@ -30,6 +30,7 @@ import io
 import json
 import math
 import os
+import platform
 import plistlib
 import re
 import sqlite3
@@ -1816,13 +1817,81 @@ def _search_needles(query: str) -> list[str]:
     return out
 
 
+def search_rows(con, columns, scope, params, query, filters, limit):
+    """Always constrain the chat and block list before paging, even for a GUID."""
+    where = " WHERE 1=1" + scope
+    values = list(params)
+    if filters.get("around"):
+        anchor = con.execute(columns + where + " AND m.guid=? LIMIT 1",
+                             (*values, filters["around"])).fetchone()
+        if not anchor:
+            return []
+        # Include the exact row once, even if many rows share a timestamp.
+        pivot = (anchor["date"], anchor["ROWID"])
+        older = con.execute(columns + where +
+            " AND (m.date,m.ROWID) <= (?,?) ORDER BY m.date DESC,m.ROWID DESC LIMIT 16",
+            (*values, *pivot)).fetchall()
+        newer = con.execute(columns + where +
+            " AND (m.date,m.ROWID) > (?,?) ORDER BY m.date,m.ROWID LIMIT 15",
+            (*values, *pivot)).fetchall()
+        return list(reversed(older)) + newer
+
+    if query:
+        needles = _search_needles(query)
+        blob = " OR ".join("instr(m.attributedBody, CAST(? AS BLOB)) > 0" for _ in needles)
+        where += f" AND (m.text LIKE ? OR (m.attributedBody IS NOT NULL AND ({blob})))"
+        values.extend([f"%{query}%", *needles])
+    if "ids" in filters:
+        ids = filters["ids"]
+        if not isinstance(ids, list) or not ids:
+            return []
+        where += " AND m.guid IN (SELECT value FROM json_each(?))"
+        values.append(json.dumps(ids))
+    for key, op in (("since", ">="), ("until", "<")):
+        if key in filters:
+            where += " AND m.date " + op + " ?"
+            values.append((int(filters[key]) - APPLE_EPOCH * 1000) * 1000000)
+    kind = filters.get("has")
+    if kind == "link":
+        where += (" AND (m.text LIKE '%http%://%' OR instr(m.attributedBody, CAST('http' AS BLOB)) > 0"
+                  " OR m.balloon_bundle_id LIKE '%URLBalloonProvider%')")
+    elif kind in ("photo", "file", "attachment"):
+        where += (" AND EXISTS (SELECT 1 FROM message_attachment_join j JOIN attachment a"
+                  " ON a.ROWID=j.attachment_id WHERE j.message_id=m.ROWID")
+        if kind != "attachment":
+            where += (" AND coalesce(a.mime_type,'') " + ("NOT " if kind == "file" else "") +
+                      "LIKE 'image/%'")
+        where += ")"
+    who = str(filters.get("sender", "")).strip().casefold()
+    if who == "me":
+        where += " AND m.is_from_me=1"
+    elif who:
+        # Resolve once per distinct handle. Filtering after LIMIT hides older hits.
+        ids = [r[0] for r in con.execute("SELECT ROWID,id FROM handle WHERE id IS NOT NULL")
+               if who in r[1].casefold() or who in (name_for(r[1]) or "").casefold()]
+        if not ids:
+            return []
+        where += " AND m.is_from_me=0 AND m.handle_id IN (SELECT value FROM json_each(?))"
+        values.append(json.dumps(ids))
+    return con.execute(columns + where + " ORDER BY m.date DESC,m.ROWID DESC LIMIT ?",
+                       (*values, min(500, max(1, limit)))).fetchall()
+
+
 def cmd_search(con, args):
     if getattr(args, "stdin", False):
         # `search --stdin N`: the positional slot holds N, the query is on stdin.
         if args.query and args.query.isdigit():
             args.n = int(args.query)
         args.query = sys.stdin.read().strip()
-    if not args.query:
+    filters = {}
+    if getattr(args, "filters", False):
+        if not args.stdin:
+            sys.exit("error: search filters require stdin")
+        filters = json.loads(args.query)
+        args.query = filters.get("query", "")
+        if filters.get("around") and not args.chat:
+            sys.exit("error: missing conversation")
+    if not args.query and not any(key in filters for key in ("ids", "sender", "since", "until", "has", "around")):
         sys.exit("error: empty query")
     chat_sql = ""
     chat_params: tuple = ()
@@ -1833,20 +1902,8 @@ def cmd_search(con, args):
         placeholders = ",".join("?" for _ in ids)
         chat_sql = f" AND c.chat_identifier IN ({placeholders})"
         chat_params = tuple(ids)
-    # text column is null for newer messages; also scan attributedBody as bytes
-    needles = _search_needles(args.query)
-    blob_or = " OR ".join("instr(m.attributedBody, CAST(? AS BLOB)) > 0" for _ in needles)
-    rows = con.execute(
-        base_select(con)
-        + f"""
-        WHERE (m.text LIKE ?
-           OR (m.attributedBody IS NOT NULL AND ({blob_or})))
-        """
-        + chat_sql
-        + chat_filter_sql(con, args, already_where=True, has_handle=True)
-        + " ORDER BY m.date DESC LIMIT ?",
-        (f"%{args.query}%", *needles, *chat_params, args.n),
-    ).fetchall()
+    scope = chat_sql + chat_filter_sql(con, args, already_where=True, has_handle=True)
+    rows = search_rows(con, base_select(con), scope, chat_params, args.query, filters, args.n)
     render(reversed(rows) if args.chrono else rows, args.json,
            with_names=not args.no_names, con=con, rich=args.rich)
 
@@ -2988,7 +3045,28 @@ def gui_session_alive():
 
 def cmd_session(con, args):
     """One JSON line: is anyone logged in at the Mac's screen (see gui_session_alive)."""
-    print(json.dumps({"version": 1, "gui": gui_session_alive()}))
+    if not getattr(args, "health", False):
+        print(json.dumps({"version": 1, "gui": gui_session_alive()}))
+        return
+    # No Automation/Accessibility probe here. They can put a prompt on the Mac.
+    folder = os.path.dirname(os.path.abspath(__file__))
+    # A macOS update can replace the system interpreter. Parse the installed
+    # helpers with that interpreter without importing or invoking automation.
+    tools = True
+    for tool in ("imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend",
+                 "imsg-facetime", "imsg-typing", "contacts", "contact-save"):
+        path = os.path.join(folder, tool)
+        try:
+            if not os.access(path, os.X_OK):
+                tools = False
+                break
+            with open(path, "rb") as source:
+                compile(source.read(), tool, "exec")
+        except (OSError, SyntaxError, ValueError):
+            tools = False
+            break
+    print(json.dumps({"version": 1, "gui": gui_session_alive(), "mac": platform.mac_ver()[0],
+                      "bridge": "3.2.0", "protocol": 2, "tools": tools}))
 
 
 def cmd_watch(con, args):
@@ -3319,6 +3397,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("thread",   parents=[common]); s.add_argument("handle", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50); s.add_argument("--chat", default="", help="exact chat_identifier (groups: 32-hex / chat<digits>)"); s.set_defaults(func=cmd_thread)
     s = sub.add_parser("search",   parents=[common]); s.add_argument("query", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50)
     s.add_argument("--stdin", action="store_true", help="read the query from stdin (it is message text: never argv)")
+    s.add_argument("--filters", action="store_true", help="structured filters on stdin")
     s.add_argument("--chat", default="", help="limit search to one chat_identifier"); s.set_defaults(func=cmd_search)
     s = sub.add_parser("contacts", parents=[common]); s.add_argument("n", nargs="?", type=int, default=30); s.set_defaults(func=cmd_contacts)
     s = sub.add_parser("chats",    parents=[common]); s.add_argument("n", nargs="?", type=int, default=30); s.set_defaults(func=cmd_chats)
@@ -3345,6 +3424,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("read-state", parents=[common], help="complete metadata-only unread snapshot")
     s.set_defaults(func=cmd_read_state)
     s = sub.add_parser("session", parents=[common], help="is anyone logged in at the Mac's screen (sends need it)")
+    s.add_argument("--health", action="store_true", help="also check installed helpers without requesting permissions")
     s.set_defaults(func=cmd_session)
     s = sub.add_parser("watch", parents=[common],
                        help="emit a line whenever chat.db changes (push channel)")

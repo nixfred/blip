@@ -1,30 +1,6 @@
 #!/usr/bin/env python3
-"""Click a street address in the shipping message bubble, and run what the click runs.
-
-Three parts. The first is QtTest: the bubble Rectangle with its TextEdit and pointer handlers,
-richMessageHtml, openLink, openMap and what it calls, openBubble, openShare and allUrls are the real source cut out of
-BlipView.qml, AddressLinks.mjs and FaceTimeActions.mjs are the real files, and each message's markup is
-made by the real linkify (thread.ts, through bun). It checks that an address is one link on both of its
-lines, that a click, a right-click and Enter reach it, and that a web link still goes the way it went.
-Only theme tokens, the host and the process object the map's helper runs in are stand-ins; the one
-thing replaced in the cut source is Quickshell.execDetached, by a recorder. With a host that wants the
-map in a window of its own, a click hands the address to map-window.ts on stdin and runs nothing else;
-when that helper cannot open a window, the map opens the desktop's way, which is what the rest checks.
-
-The second takes the commands the first recorded and runs them, with real sh, sed, tr and jq and with
-stand-ins for xdg-mime, xdg-open, gio, xdg-settings and hyprctl, on desktops whose map is a web map
-(with gio, without it, and with a gio that refuses), with no map at all, and with a map application.
-
-The third runs the map's command with the REAL xdg-mime and the real gio, on a desktop whose map
-handler is written the way KDE's are: its map's web address in a quoted argument. It reads what the
-handler was started with. xdg-open's own launcher, the one a desktop without a helper gets (Hyprland
-is one), passed that argument with its quote marks (xdg-utils 1.2.1, measured 2026-12-16), the handler
-made a page that began with a quote mark, and a click opened nothing. Stand-ins there are the handler
-itself, xdg-open, xdg-settings and hyprctl. Nothing is opened in any part.
-
-Requires Qt 6's qmltestrunner with the QtQuick, QtQuick.Layouts and QtTest QML modules, bun, jq, gio
-(glib) and xdg-mime (xdg-utils).
-Every address here is invented.
+"""Click addresses and web links using the real QML and synthetic messages.
+Both map paths keep addresses on stdin. Browser handoff is tested in the Bun suite.
 """
 from pathlib import Path
 import json
@@ -79,7 +55,7 @@ def linkified():
 bubble = block('                  Rectangle {\n                    id: bubble').replace('Style.', 'style.')
 pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.')
 opening = between('  function openLink(u) {', '  // ---------------------------------------------------- contact photos')
-if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 2:
+if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 1:
     sys.exit('openLink and openMap are no longer where this test cuts them from')
 opening = opening.replace('Quickshell.execDetached(', 'root.ran(')
 # its pattern holds a brace of its own, which block() would stop at: the whole function, by its neighbours
@@ -150,6 +126,17 @@ Item {
     function write(text) { written = written.concat([{ text: String(text), open: stdinEnabled && running }]) }
   }
   // what a click asked the machine to run, and what it asked the view for
+  property string note: ""
+  QtObject {
+    id: mapBrowserProc
+    property bool running: false
+    property bool stdinEnabled: false
+    property var command: []
+    function write(text) {
+      if (running && stdinEnabled) root.ran([command, AddressLinks.mapHref(text.trim())])
+      running = false
+    }
+  }
   property var runs: []
   function ran(argv) { runs = runs.concat([argv]) }
   property var menus: []
@@ -249,16 +236,8 @@ Item {
     function test_a_click_on_the_address_opens_the_map() {
       click(0, "Juniper")
       compare(root.runs.length, 1)
-      var argv = root.runs[0]
-      compare(argv.slice(0, 2), ["sh", "-c"])
-      verify(argv[2].indexOf("xdg-mime query default x-scheme-handler/geo") >= 0)
-      verify(argv[2].indexOf('gio open "$1" || xdg-open "$1"') >= 0)
-      // the address rides only where a clicked link rides: an argument the opener is handed
-      verify(argv[2].indexOf("Juniper") < 0)
-      compare(argv[4], geo)
-      compare(argv[6], web)
-      compare(argv.length, 7)
-      console.log("BLIP_RAN map " + JSON.stringify(argv))
+      compare(root.runs[0][0], ["bun", "/blip/map-window.ts", "--browser"])
+      compare(root.runs[0][1], geo)
     }
     function test_a_clicked_link_is_not_left_selected() {
       // Qt marks an activated link by selecting its text, and the selection colours of a sent
@@ -404,9 +383,7 @@ Item {
       compare(windowHost.ended, [1])
       compare(windowHost.mapBusy, false)
       compare(root.runs.length, 1)
-      compare(root.runs[0][4], geo)
-      compare(root.runs[0][6], web)
-      verify(root.runs[0][2].indexOf('gio open "$1" || xdg-open "$1"') >= 0)
+      compare(root.runs[0][1], geo)
       // an exit that is reported twice (the process stopping, then its status) opens one map
       root.mapWindowDone(-1)
       compare(root.runs.length, 1)
@@ -415,15 +392,15 @@ Item {
       mapWindowProc.running = false
       root.mapWindowDone(-1)
       compare(windowHost.ended, [1, 2])
-      compare(root.runs.length, 2)
-      compare(root.runs[1][4], geo)
+      compare(root.runs.length, 1)
+      verify(root.note.indexOf("Copy address") >= 0)
     }
     function test_with_the_window_off_the_map_opens_the_desktops_way() {
       root.hostWidget = browserHost
       click(0, "Juniper")
       compare(mapWindowProc.written.length, 0)
       compare(root.runs.length, 1)
-      compare(root.runs[0][4], geo)
+      compare(root.runs[0][1], geo)
       // and a host that says nothing about a window (an older one) is the same
       root.hostWidget = hostWithoutTheKey
       click(0, "Juniper")
@@ -433,7 +410,7 @@ Item {
     function test_a_click_on_its_second_line_opens_it_too() {
       click(0, "Claire")
       compare(root.runs.length, 1)
-      compare(root.runs[0][4], geo)
+      compare(root.runs[0][1], geo)
     }
     function test_a_click_beside_the_address_opens_nothing() {
       click(0, "We're")
@@ -461,7 +438,7 @@ Item {
     function test_enter_on_the_bubble_opens_the_map_and_a_page_still_gets_the_sheet() {
       root.openBubble(root.messages[0])
       compare(root.runs.length, 1)
-      compare(root.runs[0][4], geo)
+      compare(root.runs[0][1], geo)
       compare(root.sheets, [])
       // a page first: the sheet, and the address in the same message waits for a click
       root.openBubble(root.messages[1])
@@ -479,10 +456,10 @@ Item {
       compare(linkAt(row(3).textItem, "Hare"), want)
       click(3, "Chicago")
       compare(root.runs.length, 1)
-      compare(root.runs[0][4], want)
+      compare(root.runs[0][1], want)
       root.openBubble(root.messages[3])
       compare(root.runs.length, 2)
-      compare(root.runs[1][4], want)
+      compare(root.runs[1][1], want)
     }
     function test_only_a_link_made_here_is_opened() {
       var others = ["geo:44.5,-88.0", "geo:0,0?q=88%20Alder%20Ct&z=1", "geo:0,0?q=88 Alder Ct", "GEO:0,0?q=88%20Alder%20Ct", "geo:0,0?q=88%2C%20Alder",
@@ -548,33 +525,6 @@ def run_recorded(argv, handler, bin, folder, extra):
     return log.read_text().splitlines()
 
 
-def started_with(argv, folder):
-    """The map's command with the real xdg-mime and the real gio, on a desktop whose handler's entry
-    quotes an argument. Returns what the handler was started with, and what else ran."""
-    home = Path(folder, 'real')
-    for d in ('bin', 'config', 'data/applications', 'none'): (home / d).mkdir(parents=True)
-    (home / 'data/applications/test-geo-handler.desktop').write_text(
-        '[Desktop Entry]\nType=Application\nName=Test Map\n'
-        'Exec=map-stand-in --query-template "https://maps.example/search/<Q>" --fallback "https://maps.example/" %u\n'
-        'MimeType=x-scheme-handler/geo;\nNoDisplay=true\n')
-    (home / 'config/mimeapps.list').write_text('[Default Applications]\nx-scheme-handler/geo=test-geo-handler.desktop\n')
-    got, log = home / 'handler.args', home / 'ran.log'
-    log.write_text('')
-    stand_ins = {name: FAKES[name] for name in ('xdg-open', 'xdg-settings', 'hyprctl')}
-    stand_ins['map-stand-in'] = f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "{got}.part" && mv "{got}.part" "{got}"\n'
-    for name, body in stand_ins.items():
-        (home / 'bin' / name).write_text(body)
-        (home / 'bin' / name).chmod(0o755)
-    env = {'PATH': f'{home}/bin:/usr/bin:/bin', 'HOME': str(home), 'FAKE_LOG': str(log),
-           'XDG_CONFIG_HOME': f'{home}/config', 'XDG_DATA_HOME': f'{home}/data',
-           'XDG_CONFIG_DIRS': f'{home}/none', 'XDG_DATA_DIRS': f'{home}/none'}
-    subprocess.run(argv, env=env, check=True, timeout=30)
-    for _ in range(50):            # gio starts the handler and returns; the handler writes a moment later
-        if got.exists(): break
-        time.sleep(0.1)
-    return (got.read_text().splitlines() if got.exists() else None), log.read_text().splitlines()
-
-
 def main():
     for tool in ('bun', 'jq', 'gio', 'xdg-mime', *REAL):
         if not shutil.which(tool): sys.exit(f'{tool} not found: this test needs it')
@@ -598,34 +548,12 @@ def main():
         if result.returncode != 0: return result.returncode
 
         recorded = {kind: json.loads(argv) for kind, argv in re.findall(r'BLIP_RAN (map|page) (\[.*\])', result.stdout + result.stderr)}
-        if set(recorded) != {'map', 'page'}: sys.exit('the clicks did not record what they ran')
-        with_gio, no_gio = desktop(folder, 'bin', True), desktop(folder, 'bin-no-gio', False)
-        browser, maps = 'hyprctl dispatch hl.dsp.focus({ window = "address:0xb0" })', 'hyprctl dispatch hl.dsp.focus({ window = "address:0xa1" })'
-        kde, refuses = 'cartes-geo-handler.desktop', {'FAKE_GIO_REFUSES': '1'}
-        cases = [
-            ('a web map (one of KDE\'s handlers): gio starts it with the geo link, then the browser\'s window', 'map', kde, with_gio, {}, [f'gio open {GEO}', browser]),
-            ('the same where there is no gio: xdg-open, then the browser\'s window', 'map', kde, no_gio, {}, [f'open {GEO}', browser]),
-            ('a gio that refuses the link: xdg-open has its turn', 'map', kde, with_gio, refuses, [f'gio open {GEO}', f'open {GEO}', browser]),
-            ('no map at all: OpenStreetMap in the browser, never the geo link and never gio', 'map', '', with_gio, {}, [f'open {WEB}', browser]),
-            ('a map application: the geo link, then its own window', 'map', 'org.gnome.Maps.desktop', with_gio, {}, [f'gio open {GEO}', maps]),
-            ('a web link: the browser, whatever the map is', 'page', 'org.gnome.Maps.desktop', with_gio, {}, ['open https://example.com', browser]),
-        ]
-        failed = 0
-        for name, kind, handler, bin, extra, want in cases:
-            got = run_recorded(recorded[kind], handler, bin, folder, extra)
-            ok = got == want
-            failed += not ok
-            print(('PASS   : ' if ok else 'FAIL!  : ') + name + ('' if ok else f'\n   got  {got}\n   want {want}'))
-        print(f'Ran the recorded commands on {len(cases)} desktops: {len(cases) - failed} passed, {failed} failed')
-
-        name = 'a handler whose entry quotes an argument is started with the argument, not its quote marks'
-        want = (['--query-template', 'https://maps.example/search/<Q>', '--fallback', 'https://maps.example/', GEO], [browser])
-        got = started_with(recorded['map'], folder)
-        ok = got == want
-        failed += not ok
-        print(('PASS   : ' if ok else 'FAIL!  : ') + name + ('' if ok else f'\n   got  {got}\n   want {want}'))
-        print(f'Ran the map\'s command with the real xdg-mime and gio: {"passed" if ok else "failed"}')
-        return 1 if failed else 0
+        if set(recorded) != {'page'}: sys.exit('the ordinary web click was not recorded')
+        tools = desktop(folder, 'bin', True)
+        browser = 'hyprctl dispatch hl.dsp.focus({ window = "address:0xb0" })'
+        got = run_recorded(recorded['page'], 'org.gnome.Maps.desktop', tools, folder, {})
+        assert got == ['open https://example.com', browser], got
+        return 0
 
 if __name__ == '__main__':
     sys.exit(main())

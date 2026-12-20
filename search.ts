@@ -11,7 +11,8 @@
 
 import { shimPath } from "./shim-path";
 import { homedir } from "node:os";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { savedRows, changeSaved, markDue, validId, type Saved } from "./inbox";
 import { spawnSync } from "node:child_process";
 import { chatKey, dedupeSelfEcho, isBlockedChatId, isGroupChat, loadState, type ImsgMessage } from "./collector";
 import { buildBlockedSet, isBlockedHandle, isGroupIdentifier, loadBlocklist } from "./blocklist";
@@ -20,6 +21,9 @@ import { fuzzyScore } from "./contact-search";
 const HOME = process.env.HOME ?? homedir();
 
 export interface SearchHit {
+  guid?: string;
+  attachments?: ImsgMessage["attachments"];
+  links?: string[];
   chat: string;
   name: string;
   handle: string;
@@ -80,7 +84,7 @@ export function messageMatchScore(query: string, text: string): number {
 /** Whole-word hits first (case-insensitive), then substring hits. Within a
  *  tier, newer MESSAGE time first — not the thread's last_ts. Attachment-only
  *  rows are dropped. Self-thread echo twins collapse to one hit. */
-export function shapeResults(raw: ImsgMessage[], query: string, limit: number): SearchHit[] {
+export function shapeResults(raw: ImsgMessage[], query: string, limit: number, context = ""): SearchHit[] {
   const out: (SearchHit & { score: number })[] = [];
   // Use the thread loader's sender-aware echo rules before discarding empty
   // bodies: an empty outgoing self row can identify its decoded incoming twin.
@@ -88,10 +92,20 @@ export function shapeResults(raw: ImsgMessage[], query: string, limit: number): 
   // message that Messages in iCloud re-synced has SEVERAL incoming copies;
   // dedupeSelfEcho folds a copy only into a row of the opposite direction, so
   // two copies ahead of the sent row left one behind as an incoming hit.
-  const rows = [...raw].sort((a, b) => Number(b.from_me === true) - Number(a.from_me === true));
-  for (const m of dedupeSelfEcho(rows)) {
+  // When two halves of a self echo share the same stamp, keep the exact
+  // GUID the search returned, then put the context back in database order.
+  const rows = [...raw].sort((a,b) => context
+    ? Number(b.guid === context) - Number(a.guid === context)
+    : Number(b.from_me === true) - Number(a.from_me === true));
+  const unique = dedupeSelfEcho(rows);
+  if (context) {
+    const order = new Map(raw.map((m,i) => [m.guid, i]));
+    unique.sort((a,b) => (order.get(a.guid) ?? 0) - (order.get(b.guid) ?? 0));
+  }
+  for (const m of unique) {
     const body = (m.text ?? "").replace(/\uFFFC/g, "").trim();
-    if (body === "") continue;
+    const files = m.retracted ? [] : (m.attachments || []);
+    if (m.retracted || (!body && !files.length && !m.link?.url)) continue;
     out.push({
       chat: chatKey(m),
       name: m.name ?? m.handle ?? chatKey(m),
@@ -99,12 +113,16 @@ export function shapeResults(raw: ImsgMessage[], query: string, limit: number): 
       service: String(m.service || ""),
       ts: m.ts,
       from_me: m.from_me === true,
-      text: snippet(body, query),
+      guid: m.guid || "",
+      attachments: files,
+      ...(m.link?.url && /^https?:\/\//i.test(m.link.url) ? {links:[m.link.url]} : {}),
+      text: context ? (body || m.link?.url || "") : snippet(body || m.link?.url || files[0]?.name || "Attachment", query),
       group: isGroupChat(chatKey(m)),
       kind: "message",
       score: messageMatchScore(query, body),
     });
   }
+  if (context) return out.map(({score, ...hit}) => hit);
   out.sort((a, b) => {
     if (a.score !== b.score) return b.score - a.score;
     if (a.ts === b.ts) return 0;
@@ -158,6 +176,66 @@ export function mergeSearchResults(conversations: SearchHit[], messages: SearchH
     .concat(messages.map((h) => ({ ...h, kind: h.kind ?? "message" })));
 }
 
+const savedDir = HOME + "/.local/state/blip";
+const savedPath = savedDir + "/saved.json";
+function loadSaved() {
+  try {
+    const data = JSON.parse(readFileSync(savedPath, "utf8"));
+    if (!Array.isArray(data)) throw new Error("Invalid saved messages");
+    return savedRows(data);
+  } catch (e: any) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+// The elected bar widget serializes updates from both surfaces. No snippets,
+// names, handles or URLs enter the file or the notification.
+function updateSaved(action: string, guid: string) {
+  const previous = loadSaved();
+  const changed = changeSaved(previous, guid, action, Date.now());
+  const rows = markDue(changed, Date.now());
+  if (JSON.stringify(previous) !== JSON.stringify(rows)) {
+    mkdirSync(savedDir, {recursive:true, mode:0o700});
+    const temp = savedPath + "." + crypto.randomUUID();
+    writeFileSync(temp, JSON.stringify(rows), {mode:0o600, flag:"wx"});
+    renameSync(temp, savedPath);
+  }
+  return {rows, notify:rows.some((row, i) => row !== changed[i])};
+}
+
+export function parseFilters(value: string, saved: Saved[] = []) {
+  const filters: {sender?: string; since?: number; until?: number; has?: string; ids?: string[]; around?: string} = {};
+  let error = "";
+  const query = value.replace(/(?:^|\s)(from|on|after|before|has|is):(?:"([^"]+)"|(\S+))/gi,
+    (whole, key, quoted, word) => {
+      const v = String(quoted || word).trim();
+      switch (key.toLowerCase()) {
+        case "from": filters.sender = v; break;
+        case "has":
+          if (!/^(photo|file|attachment|link)$/.test(v)) return whole;
+          filters.has = v; break;
+        case "is":
+          if (v !== "saved" && v !== "reminder") return whole;
+          filters.ids = saved.filter(r => v === "saved" ? r.starred : r.due > 0).map(r => r.guid);
+          break;
+        default: {
+          const start = new Date(v + "T00:00:00");
+          if (!/^\d{4}-\d\d-\d\d$/.test(v) || !Number.isFinite(+start) || start.getDate() !== Number(v.slice(-2))) {
+            error = "Use YYYY-MM-DD for dates"; break;
+          }
+          const next = new Date(+start);
+          next.setDate(next.getDate() + 1);
+          if (key.toLowerCase() === "on") { filters.since = +start; filters.until = +next; }
+          else if (key.toLowerCase() === "before") filters.until = +start;
+          else filters.since = +next;
+        }
+      }
+      return " ";
+    }).trim();
+  return {query, filters, error};
+}
+
 export function runSearch(
   query: string,
   limit: number,
@@ -165,11 +243,20 @@ export function runSearch(
   threads: Parameters<typeof matchConversations>[0] = [],
   blockedEntries?: string[],
   chat = "",
+  around = "", saved?: Saved[],
 ): SearchOutput {
   const fail = (error: string, online = true): SearchOutput =>
     ({ ok: false, online, error, results: [] });
-  const q = String(query || "").trim();
-  if (q === "") return fail("empty query");
+  const spec = parseFilters(around ? "" : String(query || "").trim(), saved ?? (/\bis:(saved|reminder)\b/i.test(query) ? loadSaved() : []));
+  const {query:q, filters} = spec;
+  if (spec.error) return fail(spec.error);
+  if (around) {
+    if (!validId(around) || !chat) return fail("Invalid message location");
+    filters.around = around;
+  }
+  if (filters.ids && !filters.ids.length) return {ok:true, online:true, error:"", results:[]};
+  const advanced = Object.keys(filters).length > 0;
+  if (!q && !advanced) return fail("empty query");
   const scopedChat = String(chat || "").trim();
   if (scopedChat !== "" && (scopedChat.startsWith("-") || /[\x00-\x1f\x7f]/.test(scopedChat))) {
     return fail("invalid chat filter");
@@ -177,17 +264,18 @@ export function runSearch(
 
   // The query is message text the moment someone pastes a sentence into the
   // box: stdin to the bridge, never argv on either machine (Astra B#2).
-  const baseArgs = ["--json", "search", "--stdin"];
+  const baseArgs = ["--json", "--rich", "search", "--stdin"];
+  if (advanced) baseArgs.push("--filters");
   const args = scopedChat !== ""
     ? [...baseArgs, "--chat", scopedChat, String(limit * 2)]
     : [...baseArgs, String(limit * 2)];
   let res = runner(shimPath("imsg"), args, {
     encoding: "utf8",
     timeout: 20000,
-    input: q,
+    input: advanced ? JSON.stringify({query:q, ...filters}) : q,
   });
   // Graceful fallback for older Mac bridges that do not accept `search --chat`.
-  if (scopedChat !== "" && res.status !== 0 && /unrecognized arguments:.*--chat/i.test(String(res.stderr ?? ""))) {
+  if (!advanced && scopedChat !== "" && res.status !== 0 && /unrecognized arguments:.*--chat/i.test(String(res.stderr ?? ""))) {
     res = runner(shimPath("imsg"), [...baseArgs, String(limit * 2)], {
       encoding: "utf8",
       timeout: 20000,
@@ -196,6 +284,7 @@ export function runSearch(
   }
   if (res.error || res.status === null || res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
   if (res.status !== 0) {
+    if (advanced) return fail("Check Mac tools in Bridge health");
     const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
     return fail(err);
   }
@@ -231,10 +320,16 @@ export function runSearch(
             && !tAliases.some((a) => isBlockedHandle(a, blocked));
         })
       : threads;
-    const messages = shapeResults(visibleMsgs, q, limit);
+    const messages = shapeResults(visibleMsgs, q, limit, around);
+    if (filters.has === "photo" || filters.has === "file") {
+      for (const m of messages) {
+        m.attachments = (m.attachments || []).filter(a => String(a.mime || "").startsWith("image/") === (filters.has === "photo"));
+        if (m.text === m.attachments[0]?.name) m.text = "";
+      }
+    }
     return {
       ok: true, online: true, error: "",
-      results: mergeSearchResults(matchConversations(visibleThreads, q), messages),
+      results: advanced ? messages : mergeSearchResults(matchConversations(visibleThreads, q), messages),
     };
   } catch (e) {
     return fail(`bad JSON from imsg: ${e}`);
@@ -264,11 +359,19 @@ export function parseStdinPayload(raw: string, wantQuery: boolean): { query: str
 
 if (import.meta.main) {
   const arg = process.argv[2] ?? "";
+  if (arg === "--saved") {
+    try {
+      const {action, guid} = JSON.parse(readFileSync(0, "utf8"));
+      writeFileSync(1, JSON.stringify(updateSaved(action, guid)));
+    } catch { process.exit(1); }
+    process.exit(0);
+  }
   const limit = Number(process.argv[3] ?? 40) || 40;
-  const payload = process.stdin.isTTY ? { query: "", threads: [] } : parseStdinPayload(readFileSync(0, "utf8"), arg === "--stdin");
+  const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8");
+  const payload = parseStdinPayload(input, arg === "--stdin");
   const query = arg === "--stdin" ? payload.query : arg;
   try {
-    console.log(JSON.stringify(runSearch(query, limit, spawnSync, payload.threads, undefined, payload.chat ?? "")));
+    console.log(JSON.stringify(runSearch(query, limit, spawnSync, payload.threads, undefined, payload.chat ?? "", arg === "--context" ? JSON.parse(input).guid : "")));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, error: String(e), results: [] }));
   }

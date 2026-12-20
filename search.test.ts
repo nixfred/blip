@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { type ImsgMessage } from "./collector";
-import { parseStdinPayload, shapeResults, runSearch } from "./search";
+import { parseFilters, parseStdinPayload, shapeResults, runSearch } from "./search";
+
+import { bridgeInfo, changeSaved, filterThreads, healthRows, markDue, matches, readStatus, recoveries,
+  savedRows, sectionQuery, syncSample } from "./inbox";
+import { UNCONFIRMED, canRetryFailedSend, textSendFailure } from "./send-state";
+import { withPendingSends } from "./thread";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const message = (fields: Partial<ImsgMessage>): ImsgMessage => ({
   id: 1, chat: "chat123", handle: "+15551234567", name: "Example",
@@ -87,7 +95,7 @@ describe("thread-scoped search", () => {
       [],
       "+15551234567",
     );
-    expect(seenArgs).toEqual(["--json", "search", "--stdin", "--chat", "+15551234567", "20"]);
+    expect(seenArgs).toEqual(["--json", "--rich", "search", "--stdin", "--chat", "+15551234567", "20"]);
     expect(result.ok).toBe(true);
     expect(result.results).toHaveLength(1);
     expect(result.results[0]!.chat).toBe("+15551234567");
@@ -117,5 +125,126 @@ describe("thread-scoped search", () => {
   test("parseStdinPayload reads optional chat scope", () => {
     expect(parseStdinPayload(JSON.stringify({ query: "hi", chat: "+15551234567", threads: [] }), true))
       .toEqual({ query: "hi", chat: "+15551234567", threads: [] });
+  });
+});
+
+describe("finding and keeping a message", () => {
+  test("local date bounds, sender names and attachments combine on stdin", () => {
+    const input = 'from:"Test Person" on:2026-12-19 has:photo details';
+    const parsed = parseFilters(input);
+    expect(parsed.query).toBe("details");
+    expect(parsed.filters).toEqual({sender:"Test Person", since:Date.UTC(2026,11,19), until:Date.UTC(2026,11,20), has:"photo"});
+    expect(parseFilters("from:me before:2026-10-01 after:2026-09-01").filters)
+      .toEqual({sender:"me", until:Date.UTC(2026,9,1), since:Date.UTC(2026,8,2)});
+    expect(parseFilters("on:2026-02-30").error).not.toBe("");
+    const calls: any[] = [];
+    const runner = ((_cmd:string,args:string[],opts:any) => {
+      calls.push({args, input:JSON.parse(opts.input)});
+      return {status:0, stdout:JSON.stringify([message({text:"", guid:"A", attachments:[
+        {name:"photo.jpg",mime:"image/jpeg",bytes:128}, {name:"note.txt",mime:"text/plain",bytes:64},
+      ]})])};
+    }) as never;
+    const out = runSearch(input, 8, runner, [], [], "chat123");
+    expect(calls[0].args).toContain("--filters");
+    expect(calls[0].args.join(" ")).not.toMatch(/details|Test Person|photo/);
+    expect(calls[0].input).toEqual({query:parsed.query, ...parsed.filters});
+    expect(out.results[0]?.attachments?.map(a => a.name)).toEqual(["photo.jpg"]);
+  });
+
+  test("IDs survive repeated text, context is scoped, chronological and not truncated", () => {
+    const long = "duplicate ".repeat(25);
+    const runner = ((_cmd:string,args:string[],opts:any) => {
+      expect(JSON.parse(opts.input)).toEqual({query:"",around:"matched"});
+      expect(args).not.toContain("matched");
+      const data = [message({guid:"older",text:long,handle:"sender@example.invalid"}), message({id:2,guid:"matched",text:long,from_me:true}),
+        message({id:3,chat:"chat456",guid:"elsewhere",text:long})];
+      return {status:0,stdout:JSON.stringify(data)};
+    }) as never;
+    const out = runSearch("", 3, runner, [], [], "chat123", "matched");
+    expect(out.results.map(m => m.guid)).toEqual(["older","matched"]);
+    expect(out.results[1]?.text).toBe(long.trim());
+    const echo = [message({id:4,guid:"echo",self_chat:true}), message({id:5,guid:"out",from_me:true,self_chat:true})];
+    expect(shapeResults(echo, "", 3, "out").map(m => m.guid)).toEqual(["out"]);
+    expect(matches([{kind:"conversation"}, ...out.results], 0, 1)).toBe(1);
+    expect(matches(out.results, 1, -1)).toBe(0);
+    expect(matches(out.results, 0, -1)).toBe(-1);
+    expect(runSearch("", 5, runner, [], [], "", "matched").ok).toBe(false);
+  });
+
+  test("saved items and reminders share identity, clear independently, never persist private fields", () => {
+    const row = {guid:"fixture-01", starred:true, text:"secret", chat:"private", name:"contact", link:"https://example.org"};
+    const base = savedRows([row, row, null, {guid:"bad id",starred:true}]);
+    expect(base).toEqual([{guid:"fixture-01", starred:true, due:0, notified:false}]);
+    const timed = changeSaved(base,row.guid,"hour",10);
+    expect(markDue(timed, 3600009)[0]!.notified).toBe(false);
+    const due = markDue(timed, 3600010);
+    expect(due[0]!.notified).toBe(true);
+    expect(markDue(due,3600011)[0]).toBe(due[0]);
+    const unstarred = changeSaved(due,row.guid,"star",20);
+    expect(parseFilters("is:saved",unstarred).filters.ids).toEqual([]);
+    expect(parseFilters("is:reminder",unstarred).filters.ids).toEqual([row.guid]);
+    expect(changeSaved(unstarred,row.guid,"clear",20)).toEqual([]);
+    expect(changeSaved(due,row.guid,"day",30)[0]?.due).toBe(86400030);
+    expect(sectionQuery("Photos","")).toBe("has:photo");
+    expect(sectionQuery("Files","")).toBe("has:file");
+    expect(sectionQuery("Links","")).toBe("has:link");
+    expect(filterThreads([{unread:0},{unread:2}], true)).toEqual([{unread:2}]);
+  });
+
+  test("private saved store survives a restart with only the four allowed fields", () => {
+    const home = mkdtempSync(join(tmpdir(),"blip-saved-"));
+    const exec = (action:string) => Bun.spawnSync([process.execPath,"search.ts","--saved"],{
+      env:{...process.env,HOME:home}, stdin:Buffer.from(JSON.stringify({action,guid:"fixture-02",text:"private"})),
+    });
+    expect(exec("star").exitCode).toBe(0);
+    const path = join(home,".local/state/blip/saved.json");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(path,"utf8"))).toEqual([{guid:"fixture-02",starred:true,due:0,notified:false}]);
+    expect(JSON.parse(exec("tick").stdout.toString()).rows[0].starred).toBe(true);
+    expect(JSON.parse(exec("star").stdout.toString()).rows.length).toBe(0);
+  });
+});
+
+describe("service interruptions", () => {
+  test("sleep, multiple failed polls, wake and later polling keep the first outage and last good sync", () => {
+    const start = {last:0,elapsed:0,interrupted:0,recovery:0};
+    const good = syncSample(start,100,200,true);
+    const asleep = syncSample(good,300,500,false);
+    const offline = syncSample(asleep,800,1200,false);
+    expect(offline).toEqual({last:200,elapsed:400,interrupted:300,recovery:0});
+    const wake = syncSample(offline,2000,2300,true);
+    expect(wake).toEqual({last:2300,elapsed:300,interrupted:0,recovery:2000});
+    expect(syncSample(wake,2500,2510,true).recovery).toBe(2000);
+    expect(syncSample(wake,2500,2400,true).elapsed).toBe(0);
+  });
+
+  test("unsupported, upgraded and missing tools and denied permissions are safe to report", () => {
+    const raw = {version:1,gui:true,mac:"27.3",protocol:2,bridge:"3.2.0",tools:true};
+    expect(bridgeInfo(null).session).toBe("Unavailable");
+    expect(bridgeInfo({version:1,gui:true}).compatibility).toBe("Update Mac tools");
+    expect(bridgeInfo({...raw,tools:false}).compatibility).toBe("Reinstall Mac tools");
+    expect(bridgeInfo({...raw,gui:false}).session).toBe("Signed out");
+    expect(bridgeInfo(raw).compatibility).toBe("Compatible");
+    const report = JSON.stringify(healthRows("3.2.0",bridgeInfo({...raw,mac:"private",extra:"private"}),
+      true,true,false,{last:10,elapsed:5,interrupted:0,recovery:0},readStatus(null,"Accessibility denied: private"),30,1));
+    expect(report).not.toContain("private");
+    expect(report).toContain("Check permissions");
+    expect(report).toContain("Polling");
+    expect(readStatus(null,"unsupported: no Mark All").reason).toBe("unsupported");
+  });
+
+  test("losing SSH after dispatch never requeues, a later matching Mac row settles only that attempt", () => {
+    const failure = textSendFailure(69,0,"lost SSH");
+    expect(failure.restore).toBe(false);
+    const sent = {chat:"chat123",localId:"one",ts:"2026-12-19T01:00:00Z",text:"test",failed:true,failureReason:failure.reason};
+    const other = {...sent,localId:"two",chat:"chat456"};
+    const saved = recoveries([other],[],[sent],UNCONFIRMED);
+    expect(saved).toEqual([other,sent]);
+    expect(canRetryFailedSend(sent)).toBe(false);
+    const late = {guid:"new",ts:"2026-12-19T01:00:02Z",text:sent.text,from_me:true} as any;
+    const settled = withPendingSends([late],[sent],"2026-12-19");
+    expect(settled.pending).toEqual([]);
+    expect(recoveries(saved,[sent],settled.pending,UNCONFIRMED)).toEqual([other]);
+    expect(recoveries(saved,[],[sent],UNCONFIRMED)).toEqual(saved);
   });
 });

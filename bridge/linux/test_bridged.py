@@ -158,6 +158,20 @@ def payload(argv=("--json", "recent", "5")) -> bytes:
 # ------------------------------------------------------------ deadlines
 
 class Deadlines(unittest.TestCase):
+    def test_network_loss_sleep_then_wake_rechecks_without_replay(self):
+        spawn = Spawner("stall", "silent", "serve")
+        channel = bridged.Channel(popen=spawn, spawn_timeout=0.5)
+        self.addCleanup(channel.kill)
+        for request in (payload(), payload(("--json", "session"))):
+            with self.assertRaises(bridged.ChannelTimeout):
+                channel.request(request, conf(), time.monotonic() + 0.3)
+            self.assertIsNone(channel.proc)
+        health = ("--json", "session", "--health")
+        answer = channel.request(payload(health), conf(), time.monotonic() + 5)
+        self.assertEqual(json.loads(answer.split(b"\n", 1)[1])["argv"], list(health))
+        self.assertTrue(all(p.reaped for p in spawn.procs[:2]))
+        self.assertEqual(len(spawn.procs), 3)
+
     def test_a_silent_peer_at_spawn_is_torn_down_and_reaped(self):
         spawn = Spawner("silent")
         ch = bridged.Channel(popen=spawn, spawn_timeout=0.2)

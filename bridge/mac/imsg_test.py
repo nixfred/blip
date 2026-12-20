@@ -211,6 +211,22 @@ class GuiSessionTests(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue()), {"version": 1, "gui": value})
             self.assertEqual(out.getvalue().count("\n"), 1)
 
+    def test_optional_health_uses_only_versions_and_helper_readiness(self):
+        args = imsg.build_parser().parse_args(["--json", "session", "--health"])
+        for missing in (True, False):
+            out = io.StringIO()
+            with patch.object(imsg, "gui_session_alive", return_value=True), \
+                 patch.object(imsg.platform, "mac_ver", return_value=("27.3", (), "")), \
+                 patch.object(imsg.os, "access", return_value=not missing), \
+                 patch.object(imsg.subprocess, "run") as external, contextlib.redirect_stdout(out):
+                imsg.cmd_session(None, args)
+            external.assert_not_called()
+            report = json.loads(out.getvalue())
+            self.assertEqual(set(report), {"gui", "version", "bridge", "mac", "protocol", "tools"})
+            self.assertEqual(report["tools"], not missing)
+            self.assertEqual(report["mac"], "27.3")
+            self.assertEqual(report["protocol"], 2)
+
     def test_session_is_a_real_read_only_subcommand_on_the_serve_channel(self):
         ns = imsg.build_parser().parse_args(["--json", "session"])
         self.assertEqual(ns.func, imsg.cmd_session)

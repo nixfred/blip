@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/nixfred/blip/releases/tag/v3.0.2"><img alt="Blip version 3.0.2" src="https://img.shields.io/badge/version-3.0.2-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.2.0" src="https://img.shields.io/badge/version-3.2.0-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.0.2
+# Blip 3.2.0
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -31,7 +31,32 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
 *The shipping app with fictional contacts and messages. The menu shows two
 [optional Mac features](#mac-actions), tapbacks and native replies.*
 
-## What's new in 3.0.2
+## What's new in 3.2.0
+
+- **Search** with `/` or use `Ctrl+F` in a conversation. Choose a message
+  to see it highlighted with nearby messages, then use Previous, Next or Back.
+  Back returns to the results. Close returns to your original place.
+  Combine text with `from:me`, `from:"Test Person"`, `on:2026-12-01`,
+  `after:2026-11-01`, `before:2026-12-31`, or `has:photo`, `has:file`,
+  `has:attachment` and `has:link`. Dates follow your desktop calendar.
+- **Unread** filters the list. The grid button in a conversation opens
+  **Photos**, **Files** and **Links**. Open an attachment or choose the row
+  to see its context. The gallery shows up to 120 matching messages.
+- **Bookmark message** or **Remind me** in a message's menu. Choose one
+  hour or 24 hours. Open **Saved** or **Reminders** on that desktop.
+  Blip checks due reminders every 30 seconds while running and catches up
+  on startup. A generic notification keeps the message off the lock screen.
+- **Health** shows the last good sync, poll duration, recovery time,
+  live updates, read issues and Mac tool compatibility. **Check** makes
+  a read-only connection check. **Reconnect** refreshes the watch and list.
+  **Copy report** puts only those status fields on your clipboard.
+- A lost connection after sending can leave delivery uncertain. Blip
+  checks for a matching message on reconnect or when you reopen the
+  conversation. It never resends an uncertain message on its own.
+
+[Update both sides](#update-blip) · [Release notes](CHANGELOG.md)
+
+### Also in 3.0.2
 
 **Right-click a group** to pin it, mark it unread or hide alerts. Blip
 checks which conversation Messages selected on the Mac. If it can't confirm
@@ -86,9 +111,8 @@ notifications show the sender and **New message**, keeping the preview in Blip.
 
 ## Update Blip
 
-**Update both sides together.** The 3.0.2 Mac helpers verify the selected
-conversation and support the new group actions and Find My options.
-Older helpers may reject these requests.
+**Update both sides together.** Search filters, message context and bridge
+diagnostics need the 3.2.0 Mac tools. Health flags older installations.
 For an existing Omarchy plugin installation, run these on Linux in order.
 
 ```sh
@@ -146,7 +170,9 @@ opens next to it instead of under it). Close the map and you are back in
 Blip; click Blip and you are typing in it again, the map still there. The
 map is the one your desktop uses for `geo:` links (`xdg-mime default
 <handler>.desktop x-scheme-handler/geo` chooses one; with none set up it is
-OpenStreetMap). A map application opens as itself, and `map_window=off` in
+OpenStreetMap). The address goes to the web map only on click, via a
+single-use local redirect. Native-only handlers and unknown templates
+require **Copy address**. The setting `map_window=off` in
 `~/.config/blip/bridge.conf` opens a web map as a tab in your browser
 instead. Right-click for **Open in Maps** or **Copy address**. North
 American addresses, for now.

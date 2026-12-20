@@ -1,0 +1,135 @@
+// inbox.ts
+function validId(id) {
+  return typeof id === "string" && /^[a-z0-9][a-z0-9:._+-]{0,159}$/i.test(id);
+}
+function savedRows(input) {
+  const out = [];
+  if (!Array.isArray(input))
+    return out;
+  for (const item of input) {
+    if (!item || !validId(item.guid) || out.some((r) => r.guid === item.guid))
+      continue;
+    const due = Number.isSafeInteger(item.due) && item.due > 0 && item.due < 8640000000000000 ? item.due : 0;
+    if (item.starred === true || due)
+      out.push({
+        guid: item.guid,
+        starred: item.starred === true,
+        due,
+        notified: !!due && item.notified === true
+      });
+  }
+  return out;
+}
+function changeSaved(rows, guid, action, now) {
+  if (!validId(guid))
+    return rows;
+  const old = rows.find((r) => r.guid === guid) || { guid, starred: false, due: 0, notified: false };
+  const next = { guid, starred: old.starred, due: old.due, notified: old.notified };
+  if (action === "star")
+    next.starred = !old.starred;
+  else if (action === "hour" || action === "day" || action === "clear") {
+    next.due = action === "clear" ? 0 : now + (action === "hour" ? 3600000 : 86400000);
+    next.notified = false;
+  } else
+    return rows;
+  const rest = rows.filter((r) => r.guid !== guid);
+  return next.starred || next.due ? [next].concat(rest) : rest;
+}
+function markDue(rows, now) {
+  return rows.map((r) => r.due && r.due <= now && !r.notified ? { guid: r.guid, starred: r.starred, due: r.due, notified: true } : r);
+}
+function sectionQuery(section, text) {
+  switch (section) {
+    case "Find":
+      return text.trim();
+    case "Photos":
+      return "has:photo";
+    case "Files":
+      return "has:file";
+    case "Links":
+      return "has:link";
+    case "Saved":
+      return "is:saved";
+    case "Reminders":
+      return "is:reminder";
+    default:
+      return "";
+  }
+}
+function matches(rows, index, direction) {
+  for (let i = index + direction;i >= 0 && i < rows.length; i += direction) {
+    if (rows[i].kind === "message" && validId(rows[i].guid))
+      return i;
+    if (!direction)
+      break;
+  }
+  return -1;
+}
+function filterThreads(rows, unreadOnly) {
+  return unreadOnly ? rows.filter((r) => r.unread > 0) : rows;
+}
+function syncSample(previous, start, now, ok) {
+  return {
+    last: ok ? now : previous.last,
+    elapsed: Math.max(0, now - start),
+    interrupted: ok ? 0 : previous.interrupted || start,
+    recovery: ok && previous.interrupted ? Math.max(0, now - previous.interrupted) : previous.recovery
+  };
+}
+function readStatus(read, error) {
+  if (/permission|accessibility|automation|not authorized|denied/i.test(error))
+    return { reason: "permission", pending: read?.pending || 0 };
+  if (/unsupported|no mark all|mark all as read.*(absent|missing|unavailable)/i.test(error))
+    return { reason: "unsupported", pending: read?.pending || 0 };
+  return read;
+}
+function recoveries(old, submitted, remaining, unconfirmed) {
+  const seen = submitted.map((p) => p.localId);
+  const next = old.filter((p) => !seen.includes(p.localId));
+  for (const row of remaining) {
+    if (row.localId && row.failureReason === unconfirmed && !row.replyGuid && !row.replyText && !row.replyAttachment && !next.some((p) => p.localId === row.localId))
+      next.push(row);
+  }
+  return next;
+}
+function bridgeInfo(raw) {
+  const version = (v) => typeof v === "string" && /^\d{1,3}(\.\d{1,3}){1,2}$/.test(v) ? v : "unknown";
+  const gui = raw && raw.version === 1 ? raw.gui : null;
+  return {
+    session: gui === true ? "Signed in" : gui === false ? "Signed out" : "Unavailable",
+    mac: version(raw && raw.mac),
+    helper: version(raw && raw.bridge),
+    compatibility: raw && raw.legacy ? "Update Mac tools" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update Mac tools" : raw.tools !== true ? "Reinstall Mac tools" : "Compatible"
+  };
+}
+function healthRows(app, info, online, healthy, live, sample, read, now, uncertain) {
+  const elapsed = (n) => n < 1000 ? n + " ms" : (n / 1000).toFixed(1) + " s";
+  const appVersion = /^v?\d+\.\d+\.\d+$/.test(app) ? app : "unknown";
+  const count = read && Number.isSafeInteger(read.pending) ? read.pending : 0;
+  return [
+    ["Connection", !online ? "Offline" : !healthy ? "Sync error" : "Online"],
+    ["Last good sync", sample.last ? Math.max(0, Math.floor((now - sample.last) / 1000)) + " s ago" : "Waiting"],
+    ["Updates", !online ? "Reconnecting" : live ? "Live" : "Polling"],
+    ["Last poll", sample.elapsed ? elapsed(sample.elapsed) : "Waiting"],
+    ["Last recovery", sample.recovery ? elapsed(sample.recovery) : "None recorded"],
+    ["Mac session", info.session],
+    ["Read sync", read && read.reason === "permission" ? "Check permissions" : read && read.reason === "unsupported" ? "Unsupported on Mac" : count + " pending" + (!count ? "" : read.reason === "locked" ? " · unlock Mac" : " · retrying")],
+    ["Unconfirmed sends", String(Math.max(0, Math.floor(uncertain) || 0))],
+    ["App / bridge", appVersion + " / " + info.helper],
+    ["macOS " + info.mac, info.compatibility === "Compatible" && appVersion !== "unknown" && appVersion.replace(/^v/, "") !== info.helper ? "Update both sides" : info.compatibility]
+  ];
+}
+export {
+  bridgeInfo,
+  changeSaved,
+  filterThreads,
+  healthRows,
+  markDue,
+  matches,
+  readStatus,
+  recoveries,
+  savedRows,
+  sectionQuery,
+  syncSample,
+  validId
+};

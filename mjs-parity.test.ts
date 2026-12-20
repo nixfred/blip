@@ -5,6 +5,7 @@ import { join } from "node:path";
 const ROOT = import.meta.dir;
 
 const PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["inbox.ts", "Inbox.mjs"],
   ["address-links.ts", "AddressLinks.mjs"],
   ["audio-waveform.ts", "AudioWaveform.mjs"],
   ["bin-dir.ts", "BinDir.mjs"],

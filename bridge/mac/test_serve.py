@@ -32,6 +32,63 @@ def load(tool: str):
 imsg = load("imsg")
 
 
+class SearchWindow(unittest.TestCase):
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
+        self.con.row_factory = sqlite3.Row
+        self.con.executescript("""
+            CREATE TABLE message (guid TEXT, date INTEGER, chat TEXT, text TEXT, attributedBody BLOB,
+                                  is_from_me INTEGER, handle_id INTEGER, balloon_bundle_id TEXT);
+            CREATE TABLE handle (id TEXT);
+            INSERT INTO handle VALUES ('example');
+            CREATE TABLE attachment (mime_type TEXT);
+            INSERT INTO attachment VALUES ('image/jpeg'),('application/pdf');
+            CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+            INSERT INTO message_attachment_join VALUES (3,1),(4,2);
+        """)
+        for i in range(1, 90):
+            self.con.execute("INSERT INTO message VALUES (?,?,?,?,NULL,?,1,NULL)",
+                             (str(i), i // 2 * 1000000000, "other" if i == 6 else "scope",
+                              "https://example.org" if i == 9 else "match", i % 2))
+
+    def rows(self, **filters):
+        from unittest.mock import patch
+        with patch.object(imsg, "name_for", return_value="Test Person"):
+            rows = imsg.search_rows(self.con, "SELECT m.ROWID,m.* FROM message m",
+                                    " AND m.chat=?", ["scope"], "", filters, 4)
+        return [r["guid"] for r in rows]
+
+    def test_context_stays_in_scope_with_duplicate_dates(self):
+        self.assertEqual(self.rows(around="6"), [])
+        self.assertEqual(self.rows(around="40"), list(map(str, range(25, 56))))
+        self.assertNotIn("6", self.rows(around="5"))
+
+    def test_filters_pass_through_the_real_search_parser_and_stdin(self):
+        import io
+        from unittest.mock import patch
+        args = imsg.build_parser().parse_args(["--json", "--rich", "search", "--stdin", "--filters",
+                                                "--chat", "scope", "80"])
+        with patch.object(sys, "stdin", io.StringIO('{"query":"", "around":"40"}')), \
+             patch.object(imsg, "_group_cluster_map", return_value={}), \
+             patch.object(imsg, "chat_filter_sql", return_value=""), \
+             patch.object(imsg, "base_select", return_value="SELECT m.ROWID, m.* FROM message m"), \
+             patch.object(imsg, "search_rows", return_value=[]) as search, \
+             patch.object(imsg, "render") as render:
+            imsg.cmd_search(self.con, args)
+        self.assertEqual(search.call_args.args[3:], (("scope",), "", {"query":"", "around":"40"}, 80))
+        self.assertTrue(render.call_args.kwargs["rich"])
+
+    def test_filters_precede_limit(self):
+        self.assertEqual(self.rows(has="photo"), ["3"])
+        self.assertEqual(self.rows(has="file"), ["4"])
+        self.assertEqual(self.rows(has="link"), ["9"])
+        self.assertEqual(self.rows(ids=["6", "3", "4"]), ["4","3"])
+        self.assertEqual(self.rows(sender="Test", until=1000*(imsg.APPLE_EPOCH+5)), ["8","4","2"])
+        self.assertEqual(self.rows(sender="me"), ["89","87","85","83"])
+        self.assertEqual(self.rows(ids=[]), [])
+
+
 class ServeSurface(unittest.TestCase):
     def test_only_read_only_queries_are_reachable(self):
         self.assertEqual(

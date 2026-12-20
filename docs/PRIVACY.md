@@ -1,10 +1,25 @@
 # Privacy — what Blip touches, and where
 
-Blip has no server, no telemetry, no accounts. Everything runs between your
+Blip has no hosted service, telemetry or accounts. Everything runs between your
 Linux machine and a Mac you own, over your own ssh. This is the complete
 inventory of what lands on disk.
 
 ## On the Linux machine
+
+**Bookmarks and reminders** are local to this desktop. The private
+`~/.local/state/blip/saved.json` file contains message IDs, bookmark flags,
+due times and notification flags. Saved text and attachment previews are
+loaded on demand from the Mac. A notification says only that a reminder
+is due. Removal of the original message can make its saved reference
+unavailable. Unconfirmed text sends stay in memory until reconciled or
+the shell exits. Diagnostic reports contain status fields and software
+versions. Copying one uses the system clipboard.
+
+**Web maps** receive an address only after a click. A one-use loopback
+URL expires after 12 seconds. A local process that obtains the launch
+URL during that interval could redeem it first. The browser receives
+a no-store redirect and may retain the destination in history. The
+chosen map provider receives the query. Blip keeps no map history.
 
 **Shared city is optional and ephemeral.** With `shared_city=on`, the visible
 direct conversation requests a city once a minute. The Mac reads Find My's

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   FRACTION, GAP, MIN_WIDTH, MOST, NARROWEST, NOT_HERE, OPENED, OSM_TEMPLATE, RULE_NAME,
-  avoidFor, avoidRect, classPart, classStem, entryPaths, handlerKind, openMapWindow, pageUrl, placeWindow, queryTemplate, ruleLua, windowBox, workArea,
+  mapHandoff, avoidFor, avoidRect, classPart, classStem, entryPaths, handlerKind, openMapWindow, pageUrl, placeWindow, queryTemplate, ruleLua, windowBox, workArea,
   type Desktop,
 } from "./map-window";
 import { MAP_RULE, MAP_RULE_OFF, mapAvoidLine, mapCarries, mapClassStem, mapHref, mapPlace, mapQuery, mapWebUrl, mapWindowEvent, mapWindowWanted } from "./address-links";
@@ -290,10 +290,32 @@ describe("what the popout hands the helper", () => {
 });
 
 describe("opening it", () => {
+  test("one local navigation may consume the link, both launch paths hide the address", async () => {
+    const target = pageUrl(queryTemplate(GOOGLE), ADDRESS);
+    const h = mapHandoff(target);
+    try {
+      expect((await fetch(h.link + "bad")).status).toBe(404);
+      expect((await fetch(h.link, {method:"POST"})).status).toBe(404);
+      const reply = await fetch(h.link, {redirect:"manual"});
+      expect(reply.headers.get("location")).toBe(target);
+      expect(reply.headers.get("cache-control")).toBe("no-store");
+      expect(await h.received).toBe(true);
+      expect((await fetch(h.link)).status).toBe(404);
+    } finally { h.close(); }
+    const expired = mapHandoff(target, 10);
+    expect(await expired.received).toBe(false);
+    const { d, calls } = desktop();
+    await openMapWindow(ADDRESS, d, undefined, null, true);
+    expect(calls.started).toEqual([["xdg-open", "http://127.0.0.1:1234/blip/abc"]]);
+  });
   interface Calls { asked: string[][]; started: string[][]; read: string[] }
   function desktop(over: Partial<{ handler: string; entries: Record<string, string>; monitors: string; rule: { status: number | null; stdout: string }; start: boolean; mime: number | null }> = {}) {
     const calls: Calls = { asked: [], started: [], read: [] };
     const d: Desktop = {
+      handoff(url) {
+        return { link: "http://127.0.0.1:1234/blip/abc", stem: "127.0.0.1__blip_abc",
+          received: Promise.resolve(true), close() {} };
+      },
       ask(cmd, args) {
         calls.asked.push([cmd, ...args]);
         if (cmd === "xdg-mime") return { status: over.mime === undefined ? 0 : over.mime, stdout: (over.handler ?? "google-maps-geo-handler.desktop") + "\n" };
@@ -314,13 +336,13 @@ describe("opening it", () => {
     // has the window up before a line printed afterwards would be read
     const told: [string, number, number][] = [];
     const out = await openMapWindow(ADDRESS, d, (part) => told.push([part, calls.asked.length, calls.started.length]));
-    expect(out).toEqual({ status: OPENED, part: "www.google.com__maps_search_" });
-    expect(told).toEqual([[GOOGLE_STEM, 3, 0]]);
-    expect(calls.started).toEqual([["omarchy-launch-webapp", "https://www.google.com/maps/search/418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701"]]);
+    expect(out).toEqual({ status: OPENED, part: "127.0.0.1__blip_abc" });
+    expect(told).toEqual([["127.0.0.1__blip_abc", 3, 0]]);
+    expect(calls.started).toEqual([["omarchy-launch-webapp", "http://127.0.0.1:1234/blip/abc"]]);
     const order = calls.asked.map((c) => c.slice(0, 2).join(" "));
     expect(order).toEqual(["xdg-mime query", "hyprctl monitors", "hyprctl eval"]);
-    expect(calls.asked[2]![2]).toBe(ruleLua("www.google.com__maps_search_", { w: 1536, h: 864 }));
-    // the address reaches one command, the browser's page, and no other
+    expect(calls.asked[2]![2]).toBe(ruleLua("127.0.0.1__blip_abc", { w: 1536, h: 864 }));
+    // The placement rule and launcher both see just the opaque path.
     for (const c of calls.asked) expect(c.join(" ")).not.toMatch(/Juniper|54701/);
   });
 
@@ -331,7 +353,7 @@ describe("opening it", () => {
     expect((await openMapWindow(ADDRESS, d, (part, at) => { said.push(part, at); }, { monitor: "DP-5", avoid: { x: 2246, y: 33, w: 500, h: 1382 } })).status).toBe(OPENED);
     expect(calls.asked[2]![2]).toContain("center = false, size = { 1536, 864 }, move = { 694, 445 } })");
     // and says where that is, for the host to put the window there again when it appears
-    expect(said).toEqual([GOOGLE_STEM, [694, 445]]);
+    expect(said).toEqual(["127.0.0.1__blip_abc", [694, 445]]);
     // on a display that is not the layout's first, the rule counts from the display and the host from the layout
     const second = desktop({ monitors: JSON.stringify([{ name: "DP-5", x: 3072, y: -200, width: 6144, height: 3456, scale: 2, transform: 0, focused: true, reserved: [0, 26, 0, 0] }]) });
     const there: unknown[] = [];
@@ -366,14 +388,14 @@ describe("opening it", () => {
       "/home/u/.local/share/applications/google-maps-geo-handler.desktop": entry(OSM),
       "/usr/share/applications/google-maps-geo-handler.desktop": entry(GOOGLE),
     } });
-    expect((await openMapWindow(ADDRESS, d)).part).toBe("www.openstreetmap.org__search");
-    expect(calls.started[0]![1]).toStartWith("https://www.openstreetmap.org/search?query=418%20W");
+    expect((await openMapWindow(ADDRESS, d)).part).toBe("127.0.0.1__blip_abc");
+    expect(calls.started[0]![1]).toBe("http://127.0.0.1:1234/blip/abc");
   });
 
   test("no map set up: OpenStreetMap, as in the browser", async () => {
     const { d, calls } = desktop({ handler: "" });
-    expect(await openMapWindow(ADDRESS, d)).toEqual({ status: OPENED, part: "www.openstreetmap.org__search" });
-    expect(calls.started[0]![1]).toBe(mapWebUrl(mapHref(ADDRESS)));
+    expect(await openMapWindow(ADDRESS, d)).toEqual({ status: OPENED, part: "127.0.0.1__blip_abc" });
+    expect(calls.started[0]![1]).toBe("http://127.0.0.1:1234/blip/abc");
     expect(calls.read).toEqual([]);
     // xdg-mime that cannot be run is no handler, not a failure
     const none = desktop({ mime: null });
@@ -401,7 +423,7 @@ describe("opening it", () => {
     const failed = desktop({ start: false });
     const told: string[] = [];
     expect((await openMapWindow(ADDRESS, failed.d, (part) => told.push(part))).status).toBe(NOT_HERE);
-    expect(told).toEqual([GOOGLE_STEM]);
+    expect(told).toEqual(["127.0.0.1__blip_abc"]);
     // and what is not an address asks nothing at all
     const junk = desktop();
     expect((await openMapWindow("", junk.d)).status).toBe(NOT_HERE);
@@ -419,7 +441,7 @@ describe("opening it", () => {
     expect(run("\n", "/nonexistent").exitCode).toBe(NOT_HERE);
   });
 
-  test("the helper itself, with stand-ins for the desktop's tools: one line, then the page on the browser's argv", () => {
+  test("the helper itself, with stand-ins for the desktop's tools: the browser sees only the opaque link", () => {
     const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync } = require("node:fs");
     const dir = mkdtempSync(`${require("node:os").tmpdir()}/blip-map-window-`);
     try {
@@ -428,19 +450,20 @@ describe("opening it", () => {
       const tool = (name: string, body: string) => { writeFileSync(`${bin}/${name}`, `#!/bin/sh\n${body}\n`); chmodSync(`${bin}/${name}`, 0o755); };
       tool("xdg-mime", 'echo google-maps-geo-handler.desktop');
       tool("hyprctl", `printf '%s\\n' "$*" >> ${dir}/hyprctl.log; case "$1" in monitors) echo '[{"name":"DP-1","width":2560,"height":1440,"scale":1,"transform":0,"focused":true}]';; eval) echo ok;; esac`);
-      tool("omarchy-launch-webapp", `printf '%s\\n' "$@" > ${dir}/launched; exit 0`);
+      tool("omarchy-launch-webapp", `printf '%s\\n' "$@" > ${dir}/launched; curl --noproxy "*" -s -o /dev/null "$1"`);
       writeFileSync(`${apps}/google-maps-geo-handler.desktop`, entry(GOOGLE));
       const r = Bun.spawnSync([process.execPath, new URL("./map-window.ts", import.meta.url).pathname], {
         stdin: Buffer.from(ADDRESS + "\n"),
         env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, HOME: dir, XDG_DATA_HOME: `${dir}/none`, XDG_DATA_DIRS: `${dir}/share` },
       });
       expect(r.exitCode).toBe(OPENED);
-      expect(r.stdout.toString()).toBe(`{"class":"${GOOGLE_STEM}"}\n`);
-      expect(readFileSync(`${dir}/launched`, "utf8")).toBe("https://www.google.com/maps/search/418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701\n");
+      const opaque = readFileSync(dir + "/launched", "utf8").trim();
+      expect(opaque).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/blip\/[a-f0-9]{32}$/);
+      expect(JSON.parse(r.stdout.toString()).class).toBe("127.0.0.1__blip_" + opaque.split("/").pop());
       const asked = readFileSync(`${dir}/hyprctl.log`, "utf8");
       expect(asked).toContain("monitors -j");
       expect(asked).toContain("size = { 1280, 720 }");
-      expect(asked).not.toMatch(/Juniper|54701/);     // the address is on one argv only: the page's
+      expect(asked).not.toMatch(/Juniper|54701/);
       // the popout's card on a second line of stdin: the window is put beside it
       const helper = (stdin: string) => Bun.spawnSync([process.execPath, new URL("./map-window.ts", import.meta.url).pathname], {
         stdin: Buffer.from(stdin),
@@ -451,7 +474,7 @@ describe("opening it", () => {
       expect(beside.exitCode).toBe(OPENED);
       expect(readFileSync(`${dir}/hyprctl.log`, "utf8")).toContain("center = false, size = { 1280, 720 }, move = { 404, 360 } })");
       // and its line says where, for the host to put the window there again when it appears
-      expect(beside.stdout.toString()).toBe(`{"class":"${GOOGLE_STEM}","at":[404,360]}\n`);
+      expect(JSON.parse(beside.stdout.toString()).at).toEqual([404, 360]);
       // the same card on a display the map does not open on: centred
       writeFileSync(`${dir}/hyprctl.log`, "");
       expect(helper(ADDRESS + '\n{"monitor":"DP-2","avoid":{"x":1700,"y":7,"w":500,"h":1300}}\n').exitCode).toBe(OPENED);
@@ -470,7 +493,7 @@ describe("opening it", () => {
       });
       expect(failed.exitCode).toBe(NOT_HERE);
     } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+  }, 25000);
 });
 
 describe("what the shell makes of it (AddressLinks.mjs)", () => {

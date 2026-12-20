@@ -1,48 +1,4 @@
-#!/usr/bin/env bun
-// A street address clicked in Blip opens as a window of its own: the desktop's web map in a browser
-// app window (no tabs, no address bar), floating, centred on the display, half its width and half its
-// height. Run by BlipView.openMap with the address on stdin; `map_window=off` in bridge.conf turns
-// it off and the map opens the way the desktop opens any `geo:` link.
-//
-// Stdin is the address on one line and then, from the popout, one line of JSON: `{"monitor": name,
-// "avoid": {x, y, w, h}}`, its card on its display in layout pixels. The popout is a layer above every window, so a
-// map that reaches under the card is covered by it and nothing can raise it ("the map window isn't
-// above the blip window", Jon, 2026-12-16: his card is 500 wide under an icon right of centre, and the
-// centred map ran 58 px under it). So the map keeps clear instead: centred when the card is out of
-// its way, and otherwise as near the centre as it can be beside the card (`placeWindow`).
-//
-// This helper answers one question and does one thing. The question: is the desktop's map a web page
-// this can open in a window? Exit 3 says no, and the view opens the map the desktop's way instead, as it
-// did before this file: a map APPLICATION (a `geo:` handler that is not one of KDE's `*-geo-handler`
-// entries) has a window of its own, a handler entry it cannot read is not guessed at, and with no
-// Hyprland, no Lua `hl.window_rule`, or no `omarchy-launch-webapp` there is nothing to float a window
-// with. The thing it does: name the page, tell Hyprland how a window of that page is to be placed, print
-// `{"class": …}` (what the window's class will hold, which is how the shell knows the window when it
-// opens), start the browser, and exit 0. The line is printed BEFORE the browser starts: a running
-// browser has the window up in a fraction of a second, and a shell told afterwards would have missed
-// it. It does not wait for the window. Exit 3 after the line means the browser did not start.
-//
-// The window is placed by a RULE set before the browser starts, not moved after it appears: a browser
-// that is already running opens the page in a window of its own process, so `exec` rules by pid never
-// see it, and a window floated after it mapped has first been tiled among the reader's windows.
-// Measured in a private Hyprland 0.57.2 with Chrome (2026-12-16): the rule floats, sizes and centres the
-// window as it maps; a rule's `class` must match the WHOLE class, so the pattern is `^.*<part>.*$`;
-// declaring the rule again under the same name is what a second open with another size got; and a size
-// in percent was not understood (1050x880 for "50%" of 1280x900), so the size is worked out here.
-// A rule's `move` is in the monitor's own pixels, from its corner (measured with two outputs: {100, 200}
-// on an output at 1280 in the layout put the window at 1380, 200), which is also how the card is given;
-// and the rule declared again with `center` after one with `move` centred the window, so one name serves.
-//
-// The class is the browser's: `chrome-<host>_<path with / as _>-<profile>`, the query left out. For
-// Google's template the address is in the PATH, so it is in the class (`chrome-www.google.com__maps_
-// search_418%20W…-Default`). The rule names only the part before it (classPart), which every map of
-// that page shares. The line printed for the shell names the whole of it (classStem), because that is
-// what tells the window this launch opens from a map of another address; for a page with the address
-// in its query (OpenStreetMap's) the two are the same, and the shell's rule that one launch is waited
-// for at a time is what keeps two of Blip's apart (address-links.ts). The address reaches no command
-// but the browser's, in the page's address on its argv, the documented exception for a link the
-// reader clicked; the line goes to the view over a pipe and is held in memory until the window
-// appears. Nothing here logs or keeps it.
+// Only a per-click token reaches the browser command and Hyprland class.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { MAP_RULE, MAX_QUERY, mapHref } from "./address-links";
@@ -224,7 +180,36 @@ export function entryPaths(handler: string, env: Record<string, string | undefin
   return dirs.map((d) => `${d.replace(/\/+$/, "")}/applications/${handler}.desktop`);
 }
 
+/** A single navigation to a destination fixed in memory. No filesystem or
+ *  LAN access. Fail closed if the browser fails to arrive. */
+export function mapHandoff(target: string, lifetime = 12000) {
+  if (!target.startsWith("https://")) throw new Error("Invalid map destination");
+  const token = crypto.randomUUID().replaceAll("-", "");
+  let finish!: (ok: boolean) => void;
+  const received = new Promise<boolean>((resolve) => { finish = resolve; });
+  let used = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0, maxRequestBodySize: 1024,
+    fetch(req) {
+      if (used || req.method !== "GET" || req.headers.get("host") !== host ||
+          req.url !== link || req.headers.has("origin") || req.headers.get("sec-fetch-site") === "cross-site")
+        return new Response(null, {status: 404});
+      used = true;
+      finish(true);
+      return new Response(null, { status: 302, headers: {
+        Location: target, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      } });
+    },
+  });
+  const host = "127.0.0.1:" + server.port;
+  const link = "http://" + host + "/blip/" + token;
+  const timer = setTimeout(() => { used = true; finish(false); server.stop(true); }, lifetime);
+  return {link, stem: "127.0.0.1__blip_" + token, received,
+    close() { used = true; clearTimeout(timer); finish(false); server.stop(); }};
+}
+
 export interface Desktop {
+  handoff: typeof mapHandoff;
   /** A command's exit status and what it printed; status null when it could not be run. */
   ask(cmd: string, args: string[]): { status: number | null; stdout: string };
   read(path: string): string | null;
@@ -234,14 +219,14 @@ export interface Desktop {
 }
 
 /** Open `address` in the map's own window. Resolves to OPENED with the class part, or NOT_HERE.
- *  `announce` is told what this launch's window will carry in its class (classStem) once the window's
+ *  `announce` is told what this launch's window will carry in its class (the opaque handoff stem) once the window's
  *  place is set and before the browser starts, and with it where the window was put when that is not
  *  the centre (its corner in the layout's pixels): the host puts it there again when it appears,
  *  because the rule alone did not always (address-links.ts).
  *  `card` is what the popout said about its card (`avoidFor`), which the window keeps clear of. */
 export async function openMapWindow(address: string, d: Desktop,
                                     announce: (stem: string, at: [number, number] | null) => void = () => {},
-                                    card: unknown = null): Promise<{ status: number; part: string }> {
+                                    card: unknown = null, browser = false): Promise<{ status: number; part: string }> {
   const no = { status: NOT_HERE, part: "" };
   if (mapHref(address) === "") return no;
   const asked = d.ask("xdg-mime", ["query", "default", "x-scheme-handler/geo"]);
@@ -253,24 +238,35 @@ export async function openMapWindow(address: string, d: Desktop,
     const entry = entryPaths(handler, d.env).map((p) => d.read(p)).find((text) => text !== null);
     template = entry ? queryTemplate(entry) : "";
   }
-  const url = pageUrl(template, address), part = classPart(template), stem = classStem(url);
-  if (url === "" || part === "" || stem === "") return no;
-  const monitors = d.ask("hyprctl", ["monitors", "-j"]);
-  let box: Box | null = null, area: Rect | null = null, avoid: Rect | null = null, origin = { x: 0, y: 0 };
+  const url = pageUrl(template, address);
+  if (!url) return no;
+  const handoff = d.handoff(url);
+  const {stem, link} = handoff;
+  const part = stem;
+  const launch = async (command: string) => {
+    if (!await d.start(command, [link])) return no;
+    return (await handoff.received) ? {status: OPENED, part} : {status: 4, part: ""};
+  };
   try {
-    const list = monitors.status === 0 ? JSON.parse(monitors.stdout) : null;
-    box = windowBox(list); area = workArea(list); avoid = avoidFor(list, card); origin = monitorOrigin(list);
-  } catch (_) { box = null; }
-  if (!box) return no;
-  const place: Place = area ? placeWindow(area, box, avoid) : box;
-  const at: [number, number] | null = place.x === undefined || place.y === undefined ? null : [origin.x + place.x, origin.y + place.y];
-  const rule = d.ask("hyprctl", ["eval", ruleLua(part, place)]);
-  if (rule.status !== 0 || rule.stdout.trim() !== "ok") return no;
-  announce(stem, at);
-  return (await d.start("omarchy-launch-webapp", [url])) ? { status: OPENED, part } : no;
+    if (browser) return await launch("xdg-open");
+    const monitors = d.ask("hyprctl", ["monitors", "-j"]);
+    let box: Box | null = null, area: Rect | null = null, avoid: Rect | null = null, origin = { x: 0, y: 0 };
+    try {
+      const list = monitors.status === 0 ? JSON.parse(monitors.stdout) : null;
+      box = windowBox(list); area = workArea(list); avoid = avoidFor(list, card); origin = monitorOrigin(list);
+    } catch (_) { box = null; }
+    if (!box) return no;
+    const place: Place = area ? placeWindow(area, box, avoid) : box;
+    const at: [number, number] | null = place.x === undefined || place.y === undefined ? null : [origin.x + place.x, origin.y + place.y];
+    const rule = d.ask("hyprctl", ["eval", ruleLua(part, place)]);
+    if (rule.status !== 0 || rule.stdout.trim() !== "ok") return no;
+    announce(stem, at);
+    return await launch("omarchy-launch-webapp");
+  } finally { handoff.close(); }
 }
 
 const real: Desktop = {
+  handoff: mapHandoff,
   ask(cmd, args) {
     try {
       const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 4000 });
@@ -284,12 +280,15 @@ const real: Desktop = {
     // taken to be the browser and left alone.
     return new Promise((resolve) => {
       let settled = false;
-      const done = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
+      let timer: ReturnType<typeof setTimeout>;
+      const done = (ok: boolean) => {
+        if (!settled) { settled = true; clearTimeout(timer); resolve(ok); }
+      };
       try {
         const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
         child.on("error", () => done(false));
         child.on("exit", (code) => done(code === 0));
-        setTimeout(() => { child.unref(); done(true); }, 1000);
+        timer = setTimeout(() => { child.unref(); done(true); }, 1000);
       } catch (_) { done(false); }
     });
   },
@@ -303,7 +302,7 @@ if (import.meta.main) {
     let card: unknown = null;
     try { card = lines[1] && lines[1].trim() !== "" ? JSON.parse(lines[1]) : null; } catch (_) { card = null; }
     const out = await openMapWindow(address, real,
-      (stem, at) => { writeSync(1, JSON.stringify(at ? { class: stem, at } : { class: stem }) + "\n"); }, card);
-    process.exit(out.status);
+      (stem, at) => { writeSync(1, JSON.stringify(at ? { class: stem, at } : { class: stem }) + "\n"); }, card, process.argv[2] === "--browser");
+    process.exitCode = out.status;
   })().catch(() => process.exit(NOT_HERE));
 }

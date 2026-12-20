@@ -60,7 +60,7 @@ Panel {
   readonly property bool inThread: view.inThread
   readonly property var active: view.active
   readonly property bool loading: view.loading
-  readonly property bool rendered: view.rendered
+  readonly property bool rendered: view.rendered && !view.historyOpen
   readonly property string seenTs: view.seenTs
   readonly property string activeLastTs: view.activeLastTs
 

@@ -1,4 +1,5 @@
 import QtQuick
+import "Inbox.mjs" as Inbox
 import "AddressLinks.mjs" as AddressLinks
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
@@ -784,6 +785,88 @@ BarWidget {
   property string lastError: ""
   // Compact read-sync pause/pending notice ({pending, reason, label, detail}) or null.
   property var readSync: null
+  // Owned by the bar so a popout and a window cannot independently notify,
+  // or overwrite one another's changes. Only IDs and reminder metadata persist.
+  property var savedRows: []
+  property var savedQueue: []
+  property bool saveFailed: false
+  property var uncertainSends: []
+  function saveItem(guid, action) {
+    if (!root.leader) return
+    savedQueue = savedQueue.concat([{guid:guid, action:action}])
+    pumpSaved()
+  }
+  function pumpSaved() {
+    if (!root.leader || savedProc.running || !savedQueue.length) return
+    var job = savedQueue[0]
+    savedQueue = savedQueue.slice(1)
+    savedProc.stdinEnabled = true
+    savedProc.running = true
+    savedProc.write(JSON.stringify(job))
+    savedProc.stdinEnabled = false
+  }
+  Process {
+    id: savedProc
+    command: ["bun", root.collectorPath.replace(/collector\.ts$/, "search.ts"), "--saved"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var result = JSON.parse(text)
+          root.savedRows = Inbox.savedRows(result.rows)
+          root.saveFailed = false
+          if (root.leader && result.notify === true)
+            Quickshell.execDetached(["notify-send", "--app-name=Blip", "--", "Blip reminder", "Open Reminders in Blip"])
+        } catch (e) { root.saveFailed = true }
+      }
+    }
+    onExited: function(code) {
+      if (code !== 0) root.saveFailed = true
+      Qt.callLater(root.pumpSaved)
+    }
+  }
+  Timer {
+    interval: 30000; running: root.leader; repeat: true; triggeredOnStart: true
+    onRunningChanged: if (!running) first = true
+    property bool first: true
+    onTriggered: {
+      if (first || root.saveFailed || root.savedRows.some(function(r) { return !r.notified && r.due && r.due <= Date.now() }))
+        root.saveItem("", "tick")
+      first = false
+    }
+  }
+
+  property var bridgeHealth: Inbox.bridgeInfo(null)
+  property var syncSample: ({last:0, elapsed:0, interrupted:0, recovery:0})
+  property bool checking: healthProc.running
+  function checkBridge() {
+    if (root.leader && root.bridgeConfLoaded && !healthProc.running) healthProc.running = true
+  }
+  function reconnectBridge() {
+    // Only recycle the watch subscription. Never cancel or replay a send.
+    watchRestart.stop()
+    if (watchProc.running) watchProc.running = false
+    else watchProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded })
+    root.refresh(true, false)
+    root.checkBridge()
+  }
+  Timer {
+    interval: 300000; repeat: true; triggeredOnStart: true
+    running: root.leader && root.bridgeConfLoaded && root.online
+    onTriggered: root.checkBridge()
+  }
+  Process {
+    id: healthProc
+    command: ["timeout", "10", root.binDir + "/imsg", "--json", "session", "--health"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try { root.bridgeHealth = Inbox.bridgeInfo(JSON.parse(text)) }
+        catch (e) { root.bridgeHealth = Inbox.bridgeInfo(null) }
+      }
+    }
+    onExited: function(code) {
+      if (code !== 0) root.bridgeHealth = Inbox.bridgeInfo(code === 2 ? { legacy:true } : null)
+    }
+  }
   property string lastRun: ""
   // Unsent compose text per chat id, shared by the panel and the app window.
   // In memory only: message text never lands on disk.
@@ -1290,6 +1373,9 @@ BarWidget {
 
   Process {
     id: collector
+    property double began: 0
+    property bool synced: false
+    onStarted: { began = Date.now(); synced = false }
     command: ["bun", root.collectorPath]
     // A Process that FAILS TO START (bun not on the shell's PATH) emits only
     // runningChanged — no exited, no stream end — and the icon would say
@@ -1350,6 +1436,7 @@ BarWidget {
             }
             root.unread = root.unreadChatCount(root.threads)
             root.healthy = d.persisted !== false && root.lastError === ""
+            collector.synced = d.ok === true && d.online === true && d.persisted !== false
             root.clearTypingOnInbound(list)
             // A code gets a single notification with the copy action.
             var codeKeys = {}
@@ -1381,6 +1468,7 @@ BarWidget {
     }
     onExited: function(code, status) {
       collector.sawExit = true
+      root.syncSample = Inbox.syncSample(root.syncSample, collector.began, Date.now(), code === 0 && collector.synced)
       if (code !== 0) root.healthy = false
       if (root.refreshQueue.length > 0) {
         var q = root.refreshQueue.slice()
@@ -1941,6 +2029,8 @@ BarWidget {
         + " window=" + (w && w.visible ? (w.focused ? "focused" : "unfocused") : "hidden")
         + " threads=" + root.threads.length + " healthy=" + root.healthy
         + " watch=" + root.watchAlive
+        + " app=" + root.version + " bridge=" + root.bridgeHealth.helper
+        + " poll_ms=" + root.syncSample.elapsed + " recovery_ms=" + root.syncSample.recovery
         + " read_push=" + (root.readPush !== "" ? root.readPush : "?")
         + (root.macSession === "signed-out" ? " mac_session=signed-out" : "")
         + (root.macUnread >= 0 ? " mac_unread=" + root.macUnread : "")

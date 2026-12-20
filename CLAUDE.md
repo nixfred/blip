@@ -427,8 +427,7 @@ what it is handed. Keep it that way.
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
-  A street address is such a link: clicked, it is on the opener's argv (`gio open`, or `xdg-open`) as a `geo:` link,
-  or on the browser's as the map's page (map-window.ts).
+  Street addresses always travel to map-window.ts over stdin. Both launch modes pass only a one-use loopback URL.
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
@@ -608,19 +607,9 @@ what it is handed. Keep it that way.
 - **A street address is a link, and the map it opens is the desktop's** (Jon, 2026-12-16: "Can we make
   addresses clickable? Is there a default map app?"). Messages underlines an address and a click opens Maps.
   `findAddresses` (address-find.ts) says where one is, `linkify` anchors it as `geo:0,0?q=<address>`
-  (address-links.ts), and a click runs `openMap`. The map opens in a window of its own where that can be done
-  (the next invariant), and otherwise the desktop's way, `openMapDesktop`: `gio open` on that link when
-  `xdg-mime query default x-scheme-handler/geo` names a handler, OpenStreetMap's search in the browser when it
-  names none. Blip does not choose the map: the desktop already has (`xdg-mime default <handler>.desktop
-  x-scheme-handler/geo`). Nine things to keep, about the link and the desktop's way. The handler is started by `gio`, and by `xdg-open` only where there is no gio or gio
-  refuses. On a desktop `xdg-open` has no helper for, which Hyprland is, it starts the handler itself and
-  passes a quoted argument WITH its quote marks (xdg-utils 1.2.1, measured). KDE's handlers are given their
-  map's web address in exactly such an argument, so the page they made began with a quote mark and nothing
-  opened, with every exit status 0: "clicking on the address doesn't DO anything" (Jon, the day it was
-  written). The first version was tested with the real handlers and with the real `xdg-open`, never with
-  the two together. Qt's `openUrl` in those handlers also goes two ways: through the desktop portal when
-  the session has one, and through the `xdg-open` on its PATH when it has none, so a stand-in `xdg-open`
-  sees the page only in a session without a portal. The finder guesses narrowly, because a miss leaves plain text, as before, and a
+  (address-links.ts), and a click runs openMap. For the web map registered on the desktop,
+  the helper reads its query template and makes the destination in memory. With no handler
+  it uses OpenStreetMap. Native-only handlers require Copy address. The finder guesses narrowly, because a miss leaves plain text, as before, and a
   wrong hit underlines words that are not a place: a number, words, a state and a ZIP in any case; without
   the ZIP only as an address is written, in capitals, with a comma or line before the city or a street
   word, and a state that is also a word ("OK", "HI", "IN") needs the street word ("We need 12 Eggs, Milk,
@@ -635,50 +624,29 @@ what it is handed. Keep it that way.
   again from its address before it leaves. A comma, a slash and an apostrophe go unencoded: KDE's handlers,
   which every desktop with kguiaddons has, decode the query part of the way and encode it again, so `%2C`
   reached Google Maps as `%252C` (measured with the real handlers and a stand-in `xdg-open`). The
-  apostrophe is then the one character the markup escapes, and `mapLinks` puts it back. The fallback is
-  decided BEFORE `xdg-open` runs, never from its exit status: with no handler it hands the `geo:` link to
-  the browser as if it were a page and exits 0 (measured). The window to bring forward is the browser's
-  when the handler is named `*-geo-handler` (KDE's four, which pass the address to a web map) or when
-  there is none, and otherwise the handler's own name, as a map application's window is called. In the
+  apostrophe is then the one character the markup escapes, and mapLinks puts it back. In the
   message menu an address is *Open in Maps* and *Copy address* (the address, not the link), with no share
   sheet, which is a QR code and LocalSend for a page. And Enter on a selected bubble opens the map only
-  when the message has no page: a page still gets the sheet. `scripts/test-address-link-ui.py` clicks the
-  shipping bubble, runs the recorded commands on stand-in desktops, and then runs the map's command with
-  the real `xdg-mime` and `gio` against a handler written as KDE's are, and reads what it was started with.
+  when the message has no page. The address click test covers both paths and the ordinary web link.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on
   stdin. It opens the desktop's web map (the `--query-template` of the KDE `*-geo-handler` entry that answers
   `geo:` links, OpenStreetMap when nothing does) in a browser app window, through `omarchy-launch-webapp`:
   half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
-  than nine tenths), centred. `map_window=off` in bridge.conf, a map application, a handler entry it cannot
-  fill in (cartes.app's takes the whole link), no Hyprland and no browser for an app window all end in
-  `openMapDesktop`, as before there was a window. Nine things to keep. The window is placed by a Hyprland
-  RULE set before the browser starts (`hyprctl eval 'hl.window_rule({ name = "blip-map", match = { class = … },
-  float = true, center = true, size = { w, h } })'`), never floated after it appears: a running browser opens
-  the page in a window of its own process, so nothing can be tied to the pid that was started, and a window
-  floated after it mapped has first been tiled among the reader's windows. Measured in a private Hyprland
-  0.57.2 with Chrome: a rule's `class` is matched against the WHOLE class, so the pattern is `^.*<part>.*$`
-  (one that matched only its start never applied), and a size in percent was not understood (1050x880 for
-  "50%" of 1280x900), so the size is worked out from `hyprctl monitors -j` in layout pixels. The class is
-  the browser's, `chrome-<host>_<path with _ for />-<profile>`; Google's template has the address in the
-  path, so it is in the class. The rule names only the part before it (`classPart`), which every map of that
-  page shares. The address reaches no command but the browser's: stdin in, and out once, in the page's address
-  on the browser's argv (the exception for a link the reader clicked). The helper prints `{"class": …}`
-  BEFORE it starts the browser, the whole of what this launch's window will carry (`classStem`: the page's
-  host and path, the address included where the page has it in its path), over the pipe to the view, held in
-  memory until the window appears and never logged: a running browser had the window up 0.4 s after the
-  click, sooner than a line printed after the launcher returned would be read. The exit status then says
-  whether the browser started, and anything but 0 ends the wait and opens the desktop's way.
+  than nine tenths), centred. For a browser tab, map_window=off selects the same handoff with xdg-open.
+  Only exit 3 before a launch falls back to the browser. A timeout must never send a second request.
+  mapHandoff binds loopback for one GET with a fresh random path. Both launchers get only that
+  opaque URL. Never log the redirect or write it to disk. The browser may retain map history.
+  The app class and placement rule use the opaque path for this click. The helper announces the
+  expected class before spawning the browser and waits at most 12 seconds for navigation.
   **Window management belongs to one launch** (Fred's review of #200, 2026-12-18: two maps of one browser
   class, and Blip took the first and closed it on the next launch). A launch is a click: the view asks
   BarWidget's `mapBegin()` for its number before it starts the helper, and the helper's line is taken only
-  for that number (`mapOpening`). ONE launch is waited for at a time, for both views. Two at once cannot be
-  told apart: Chromium 159 opened the windows of two launches handed to it together in the other order one
-  time in six, and OpenStreetMap's page has the address in its query, so every map of it has one class.
+  for that number (mapOpening). Both views serialize launches.
   A click on another address meanwhile is held by its view (`mapHeld`, the newest) and started a turn after
-  `mapBusy` falls AND that view's helper has exited: the helper lives as long as the launcher, up to a
-  second, the window can be up sooner, and a Process that is still running does not start again (started in
+  `mapBusy` falls AND that view's helper has exited: the helper waits for the browser handoff for up to 12
+  seconds. The window can appear sooner. A running Process does not start again (started in
   the `mapBusy` handler itself, it changed `mapBusy` while that change was being told, which Qt refuses as a
   binding loop and left `mapBusy` false with a launch waited for). The address already on its way (its
   helper running, or its window waited for) clicked again is the same click. `mapWindowEvent` (address-links.ts) is the whole rule for which window

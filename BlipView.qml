@@ -1,3 +1,4 @@
+import "Inbox.mjs" as Inbox
 import "EmojiText.mjs" as EmojiText
 import "AddressLinks.mjs" as AddressLinks
 import "EmojiPicker.mjs" as EmojiPicker
@@ -14,6 +15,7 @@ import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -147,7 +149,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -218,10 +220,8 @@ FocusScope {
   property int newCursor: 0
   property string newQueryRan: ""
 
-  // ---- search state (list view, or scoped to active conversation via Ctrl+F)
+  // ---- list search state. InboxPanel owns conversation search.
   property bool searching: false
-  property string searchChat: ""
-  property string searchChatName: ""
   property var searchResults: []
   property string searchNote: ""
   property int searchCursor: 0
@@ -256,7 +256,25 @@ FocusScope {
   property string sendDraftPath: ""
   property string pasteChat: ""
 
-  readonly property var threads: hostWidget ? hostWidget.threads : []
+  property bool unreadOnly: false
+  readonly property var allThreads: hostWidget ? hostWidget.threads : []
+  readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
+  readonly property bool historyOpen: inbox.visible
+  readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
+  readonly property var selectedSave: messageContext && messageContext.guid
+    ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
+  function showInbox(section, chat) { inbox.showSection(section, chat) }
+  InboxPanel {
+    id: inbox
+    view: root
+    palette.window: Commons.Color.background
+    palette.windowText: root.foreground
+    palette.text: root.foreground
+    palette.base: Commons.Color.background
+    palette.buttonText: root.foreground
+    onClosed: if (root.searching) Qt.callLater(function() { searchField.forceActiveFocus() })
+  }
+  onUnreadOnlyChanged: { cursor = -1; threadFlick.contentY = 0; peekTimer.stop() }
   // Stand-in for a row whose thread is gone for a tick (see the list delegate).
   readonly property var absentThread: ({ chat: "", handle: "", name: "", unread: 0, participants: [] })
   readonly property var pinnedThreads: root.threads.filter(function(t) { return t.pinned === true })
@@ -726,6 +744,10 @@ FocusScope {
   // thread reload carries them to thread.ts (--pending-stdin, never argv),
   // which keeps their bubbles until the real row lands. Memory only.
   property var pendingSends: []
+  property var checkingSends: []
+  onOnlineChanged: if (online && surfaceOpen && inThread && hostWidget && hostWidget.uncertainSends &&
+      hostWidget.uncertainSends.some(function(p) { return p.chat === String(root.active.chat) }))
+    requestThreadLoad(String(active.chat))
   property int reloadTries: 0            // post-send reloads still waiting for the row
   property string reloadChat: ""
 
@@ -763,8 +785,8 @@ FocusScope {
     // and reloading a hidden thread marks it read without it ever being
     // seen (Codex HIGH, 1.1.0 review).
     if (!inThread || !surfaceOpen) return
-    for (var i = 0; i < threads.length; i++) {
-      var t = threads[i]
+    for (var i = 0; i < allThreads.length; i++) {
+      var t = allThreads[i]
       if (String(t.chat) !== String(active.chat)) continue
       var curActivity = String(t.activity_ts || t.last_ts || "")
       if (String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs) {
@@ -860,8 +882,6 @@ FocusScope {
     cursor = -1
     composeField.text = ""
     searching = false
-    searchChat = ""
-    searchChatName = ""
     searchResults = []
     searchNote = ""
     searchField.text = ""
@@ -1062,6 +1082,7 @@ FocusScope {
   /** The one gate for "this thread was looked at": a surface that marks read,
    *  and not a thread merely peeked. */
   function markRead(chat, seen, act) {
+    if (root.historyOpen) return
     if (NewConversation.isDraftChat(chat)) return
     if (hostWidget && readActive && !peeking) hostWidget.markThreadRead(chat, seen, act)
   }
@@ -1120,6 +1141,10 @@ FocusScope {
     root.threadPendingRevision = root.pendingRevision
     root.threadTapbackDone = !!(root.pendingTapback && root.pendingTapback.done)
     var pending = root.pendingSends.concat(hostWidget ? hostWidget.replyPending : []).filter(function(p) { return p.chat === threadRunningChat })
+    root.checkingSends = (hostWidget && hostWidget.uncertainSends || []).filter(function(p) { return p.chat === threadRunningChat })
+    pending = pending.concat(root.checkingSends.filter(function(p) {
+      return !pending.some(function(other) { return other.localId === p.localId })
+    }))
     threadProc.command = ["bun", root.threadScript, threadRunningChat, String(root.threadLimit),
                           "--time-format", root.timeFormat,
                           "--date-format", root.dateFormat,
@@ -1499,27 +1524,15 @@ FocusScope {
   // the jq filter travels as $2 so no quote ever nests inside a QML string
   readonly property string windowOfClass:
       '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'
-  /** An address opens in the map the desktop is set up to use: whatever answers `geo:` links
-   *  (`xdg-mime query default x-scheme-handler/geo`). With none, xdg-open would hand the `geo:`
-   *  link to the browser as if it were a page, so the address goes to OpenStreetMap there instead.
-   *  The link is rebuilt from its address before it leaves: what reaches the opener is one query.
-   *  The opener is `gio open` where there is one. On a desktop xdg-open has no helper for, which
-   *  Hyprland is, it starts the handler itself and passes a quoted argument WITH its quote marks.
-   *  KDE's handlers are given their map's web address that way, so the page they made began with
-   *  a quote mark and nothing opened ("clicking on the address doesn't DO anything", Jon,
-   *  2026-12-16). gio reads the handler's entry as the entry is written.
-   *  Then the window, as for any link. A handler called `*-geo-handler` is one of KDE's, which
-   *  pass the address on to a web map, so that is the browser's window; any other is a map
-   *  application, whose window carries the handler's own name. */
+  // Browser fallback uses the same private handoff as the window.
   function openMapDesktop(u) {
-    var geo = AddressLinks.mapHref(AddressLinks.mapQuery(u)), web = AddressLinks.mapWebUrl(u)
-    if (geo === "" || web === "") return
-    Quickshell.execDetached(["sh", "-c",
-      'h=$(xdg-mime query default x-scheme-handler/geo 2>/dev/null | sed "s/[.]desktop$//"); ' +
-      'if [ -z "$h" ]; then xdg-open "$3"; elif command -v gio >/dev/null 2>&1; then gio open "$1" || xdg-open "$1"; else xdg-open "$1"; fi >/dev/null 2>&1; ' +
-      'case "$h" in ""|*-geo-handler) b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//");; *) b=$h;; esac; ' +
-      'b=$(printf %s "$b" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
-      focusWindowOf, "blip", geo, windowOfClass, web])
+    var query = AddressLinks.mapQuery(u)
+    if (query === "" || mapBrowserProc.running) return
+    mapBrowserProc.command = ["bun", root.mapWindowScript, "--browser"]
+    mapBrowserProc.stdinEnabled = true
+    mapBrowserProc.running = true
+    mapBrowserProc.write(query + "\n")
+    mapBrowserProc.stdinEnabled = false
   }
   /** An address opens in a window of its own (Jon, 2026-12-16: "a real floating window like 1/4
    *  screen size ... centered in the display", with Blip left open). map-window.ts does it: the
@@ -1584,7 +1597,8 @@ FocusScope {
     if (root.mapHeld !== "") Qt.callLater(root.mapHeldGo)
     if (link === "" || code === 0) return
     if (root.hostWidget) root.hostWidget.mapEnd(launch)
-    openMapDesktop(link)
+    if (code === 3) openMapDesktop(link)
+    else root.note = "Map unavailable. Use Copy address."
   }
   // The host stopped waiting for a map: a click held meanwhile is started, a turn later, once this
   // view's helper has exited too (mapWindowDone asks again then). Started in the handler it would
@@ -1633,6 +1647,12 @@ FocusScope {
     previewProc.running = true
     previewProc.write(previewProc.url)
     previewProc.stdinEnabled = false
+  }
+  Process {
+    id: mapBrowserProc
+    onExited: function(code) {
+      if (code !== 0) root.note = "Map unavailable. Use Copy address."
+    }
   }
   Process {
     id: mapWindowProc
@@ -1740,6 +1760,7 @@ FocusScope {
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
+    if (!surfaceOpen && root.historyOpen) inbox.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -1879,7 +1900,15 @@ FocusScope {
     root.pendingAudioChat = ""
     root.audioResetToken++
   }
-  Component.onDestruction: root.stopAudio()
+  Component.onDestruction: {
+    root.stopAudio()
+    // Closing a detached window can interrupt a request already sent over SSH.
+    if (hostWidget && hostWidget.uncertainSends && root.sendLocalId !== "") {
+      var interrupted = root.pendingSends.filter(function(p) { return p.localId === root.sendLocalId })
+      hostWidget.uncertainSends = Inbox.recoveries(hostWidget.uncertainSends, [],
+        SendState.markSendFailed(interrupted, root.sendLocalId, SendState.UNCONFIRMED), SendState.UNCONFIRMED)
+    }
+  }
 
   /** Only safe allowlisted media/documents are handed to xdg-open (never .bin
    *  fallbacks or SVG). Shares the exact list with MessageActions.saveableMime. */
@@ -2213,8 +2242,6 @@ FocusScope {
     if (inThread && !splitView) return
     endLanding()
     endPeek()
-    searchChat = ""
-    searchChatName = ""
     threadFlick.contentY = 0   // the field sits above the rows
     searching = true
     searchResults = []
@@ -2225,31 +2252,14 @@ FocusScope {
     Qt.callLater(function() { searchField.forceActiveFocus(); searchField.selectAll() })
   }
 
-  /** Search inside the currently open conversation (Ctrl+F). In popout mode,
-   *  switches to the list pane so the search bar and hits are visible. */
+  // Keep the underlying thread and its scroll position intact on both surfaces.
   function startThreadSearch() {
     if (!inThread || !active || !active.chat) { startSearch(); return }
-    var targetChat = String(active.chat)
-    var targetName = String(active.name || active.handle || targetChat)
-    if (!splitView) clearThread()
-    endLanding()
-    endPeek()
-    searchChat = targetChat
-    searchChatName = targetName
-    threadFlick.contentY = 0
-    searching = true
-    searchResults = []
-    searchNote = ""
-    searchCursor = 0
-    searchQueryRan = ""
-    searchWatch.lastQ = ""
-    Qt.callLater(function() { searchField.forceActiveFocus(); searchField.selectAll() })
+    showInbox("Find", String(active.chat))
   }
 
   function exitSearch() {
     searching = false
-    searchChat = ""
-    searchChatName = ""
     searchResults = []
     searchNote = ""
     searchCursor = 0
@@ -2325,7 +2335,7 @@ FocusScope {
     }
     searching = true
     if (q !== searchQueryRan) searchSeq++
-    searchResults = searchChat !== "" ? [] : conversationHits(q)
+    searchResults = conversationHits(q)
     searchCursor = 0
     searchNote = searchResults.length === 0 ? "searching…" : ""
     searchTimer.restart()
@@ -2374,7 +2384,7 @@ FocusScope {
     searchProc.command = ["bun", root.searchScript, "--stdin", "40"]
     searchProc.stdinEnabled = true
     searchProc.running = true
-    searchProc.write(JSON.stringify({ query: q, threads: searchChat !== "" ? [] : JSON.parse(threadIdentitiesJson()), chat: searchChat }))
+    searchProc.write(JSON.stringify({ query: q, threads: JSON.parse(threadIdentitiesJson()) }))
     searchProc.stdinEnabled = false
   }
 
@@ -2416,6 +2426,11 @@ FocusScope {
    *  object (sendable, has the group guid); an old conversation outside the
    *  poll window opens read-mostly from the hit's identity. */
   function openSearchHit(hit) {
+    if (hit.kind === "message" && Inbox.validId(hit.guid)) {
+      var index = searchResults.indexOf(hit)
+      if (index < 0) index = searchResults.findIndex(function(r) { return r.guid === hit.guid })
+      if (index >= 0) { searchCursor = index; inbox.showMatches(searchResults, index); return }
+    }
     searching = false
     for (var i = 0; i < threads.length; i++) {
       if (String(threads[i].chat) === String(hit.chat)) { openThread(threads[i]); return }
@@ -2889,6 +2904,9 @@ FocusScope {
             // ordinary reload (the bubble stays up either way).
             if (Array.isArray(d.pending)) {
               var chat = root.threadRunningChat
+              if (hostWidget && hostWidget.uncertainSends && root.checkingSends.length)
+                hostWidget.uncertainSends = Inbox.recoveries(hostWidget.uncertainSends, root.checkingSends,
+                  d.pending.filter(function(p) { return root.checkingSends.some(function(q) { return p.localId === q.localId }) }), SendState.UNCONFIRMED)
               root.pendingSends = root.pendingSends.filter(function(p) { return p.chat !== chat })
                 .concat(d.pending.filter(function(p) { return !p.replyGuid && !p.replyText && !p.replyAttachment }))
               if (hostWidget && typeof hostWidget.reconcileReplies === "function") hostWidget.reconcileReplies(chat, d.pending)
@@ -2991,6 +3009,12 @@ FocusScope {
         var failure = SendState.textSendFailure(code, status, sendProc.lastErr)
         var reason = failure.reason
         root.failPending(completedChat, completedId, reason, completedText, completedStamp)
+        if (!failure.restore && hostWidget && hostWidget.uncertainSends) {
+          hostWidget.uncertainSends = Inbox.recoveries(hostWidget.uncertainSends, [],
+            root.pendingSends.filter(function(p) { return p.localId === completedId }), SendState.UNCONFIRMED)
+          root.reloadChat = completedChat
+          reloadTimer.restart()
+        }
         if (belongsHere) {
           if (failure.restore && composeField.text === "" && !root.replyTarget && !root.attachCount) {
             composeField.text = completedText
@@ -3585,6 +3609,7 @@ FocusScope {
     Keys.onPressed: function(event) { if (root.catchNavKey(event.key)) event.accepted = true }
   }
   function catchEscape() {
+    if (root.historyOpen) { inbox.close(); return true }
     if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
@@ -3593,6 +3618,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
+    if (root.historyOpen) { inbox.close(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
     if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
     if (contactReview.opened) { contactReview.back(); return true }
@@ -3673,7 +3699,7 @@ FocusScope {
             elide: Text.ElideRight
           }
           Text {
-            visible: root.version !== ""
+            visible: root.version !== "" && !root.splitView
             text: root.version
             textFormat: Text.PlainText
             color: root.dim
@@ -3706,6 +3732,44 @@ FocusScope {
           }
         }
 
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: Style.space(5)
+          Repeater {
+            model: ["Unread", "Saved", "Reminders", "Health"]
+            delegate: QQC.Button {
+              required property string modelData
+              Layout.fillWidth: true
+              Layout.preferredWidth: implicitContentWidth + 14
+              implicitHeight: Math.max(28, root.fontCaption + 14)
+              checked: modelData === "Unread" && root.unreadOnly
+              Accessible.name: modelData
+              contentItem: Text {
+                textFormat: Text.PlainText
+                text: parent.modelData
+                font.family: root.fontFamily
+                font.pixelSize: root.fontCaption
+                font.bold: true
+                color: parent.checked ? root.mineText : root.foreground
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+              }
+              background: Rectangle {
+                radius: 8
+                color: parent.checked ? root.accent : Qt.alpha(root.foreground, parent.hovered ? 0.15 : 0.07)
+                border.color: parent.activeFocus || (parent.modelData === "Health" && (!root.online ||
+                  (root.hostWidget && root.hostWidget.bridgeHealth && root.hostWidget.bridgeHealth.compatibility === "Update Mac tools"))) ? root.accent : "transparent"
+              }
+              onClicked: {
+                if (modelData === "Unread") {
+                  if (root.searching) root.exitSearch()
+                  root.unreadOnly = !root.unreadOnly
+                } else root.showInbox(modelData === "Health" ? "Bridge health" : modelData, "")
+              }
+            }
+          }
+        }
         PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
 
         Text {
@@ -4098,8 +4162,8 @@ FocusScope {
               id: searchField
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.newMode
-              placeholderText: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
-              Accessible.name: root.searchChat !== "" ? ("Search in " + root.searchChatName) : "Search"
+              placeholderText: "Search"
+              Accessible.name: "Search"
               leftPadding: horizontalPadding + searchGlyph.width + Style.space(7)
               rightPadding: horizontalPadding + (searchClearBtn.visible ? searchClearBtn.width + Style.space(6) : 0)
               Canvas {
@@ -4127,7 +4191,7 @@ FocusScope {
               }
               Rectangle {
                 id: searchClearBtn
-                visible: searchField.text !== "" || root.searchChat !== ""
+                visible: searchField.text !== ""
                 anchors.right: parent.right
                 anchors.rightMargin: searchField.horizontalPadding
                 anchors.verticalCenter: parent.verticalCenter
@@ -4170,50 +4234,6 @@ FocusScope {
                 else if (event.key === Qt.Key_Up) { root.moveSearchCursor(-1); event.accepted = true }
                 else if (root.catchPagingKey(event.key)) event.accepted = true
               }
-            }
-
-            RowLayout {
-              Layout.fillWidth: true
-              visible: root.online && root.listShowing && !root.newMode && root.searchChat !== ""
-              spacing: Style.space(6)
-              Rectangle {
-                Layout.maximumWidth: parent.width
-                implicitWidth: Math.min(parent.width, scopeChipRow.implicitWidth + Style.space(14))
-                implicitHeight: scopeChipRow.implicitHeight + Style.space(6)
-                radius: implicitHeight / 2
-                color: scopeChipHover.hovered ? Qt.alpha(root.accent, 0.22) : Qt.alpha(root.accent, 0.14)
-                border.width: 1
-                border.color: Qt.alpha(root.accent, 0.35)
-                Row {
-                  id: scopeChipRow
-                  anchors.centerIn: parent
-                  spacing: Style.space(6)
-                  Text {
-                    text: "in " + root.searchChatName
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontBodySmall
-                  }
-                  Text {
-                    text: "✕"
-                    textFormat: Text.PlainText
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontBodySmall
-                  }
-                }
-                HoverHandler { id: scopeChipHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler {
-                  onTapped: {
-                    root.searchChat = ""
-                    root.searchChatName = ""
-                    if (root.searchFieldQuery() !== "") root.runSearch()
-                  }
-                }
-              }
-              Item { Layout.fillWidth: true }
             }
 
             // Read-only mirror of Messages' pinned section. These tiles have
@@ -4517,7 +4537,7 @@ FocusScope {
             Text {
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.searchShowing && !root.newMode && root.threads.length === 0
-              text: "No threads in the current window yet — press r to refresh."
+              text: root.unreadOnly ? "No unread conversations" : "No threads in the current window yet — press r to refresh."
               textFormat: Text.PlainText
               color: root.dim
               font.family: root.fontFamily
@@ -4856,6 +4876,17 @@ FocusScope {
               enabled: root.inThread && root.activeIsGroup
               onTapped: if (root.active) contactReview.review(root.active)
             }
+          }
+          PanelActionButton {
+            visible: root.inThread
+            iconText: "▦"
+            tooltipText: "Find messages, photos, files and links"
+            Accessible.name: "Conversation gallery"
+            focusable: true
+            foreground: root.foreground
+            hoverColor: root.accent
+            fontFamily: root.fontFamily
+            onClicked: root.showInbox("Photos", String(root.active.chat))
           }
           // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
           // which is absent on older Omarchy shells and breaks BlipView compilation).
@@ -6767,6 +6798,12 @@ FocusScope {
   }
   MessageMenu {
     id: messageMenu
+    canSaveMessage: !!root.messageContext && !root.messageContext.retracted && Inbox.validId(root.messageContext.guid)
+    messageSaved: !!root.selectedSave && root.selectedSave.starred
+    reminderSet: !!root.selectedSave && root.selectedSave.due > 0
+    onSaveMessage: function(action) {
+      if (root.messageContext && root.hostWidget) root.hostWidget.saveItem(root.messageContext.guid, action)
+    }
     objectName: "blipMessageMenu"
     font.family: root.fontFamily
     font.pixelSize: root.fontBodySmall

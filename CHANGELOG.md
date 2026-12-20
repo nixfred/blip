@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.2.0 - 2026-12-19 - Message search, reminders and bridge health
+
+Update the plugin and Mac helpers together and restart the shell.
+
+- Browse the exact message and its neighbors without moving your conversation.
+  Filter by sender, local date, attachments or links. Browse shared media.
+- Filter unread conversations, bookmark messages and set local reminders.
+- Inspect bridge compatibility, sync timing and pending reads. Reconnect
+  or copy a report without message content or contact information.
+- Keep uncertain sends in memory across window changes and check for a
+  matching row on reconnect. Never replay a send after a lost acknowledgement.
+- Open web maps through a short-lived local redirect, keeping street addresses
+  out of command lines. A native-only map handler requires Copy address.
+- Handle the missing bulk-read menu on macOS 14.8.9 without selecting
+  individual conversations in bulk mode. Thread mode uses the original
+  read boundary. Includes the Python 3.9 and macOS 27 picker fixes.
+
 ## 3.0.2 - 2026-12-17 - Group actions, pinned navigation and scrolling
 
 Update the Linux plugin, rerun `blip-setup` to refresh the Mac helpers, then

@@ -193,6 +193,21 @@ function main(): void {
     return;
   }
 
+  if (sub === "search") {
+    const raw = readFileSync(0, "utf8");
+    const f = has("--filters") ? JSON.parse(raw) : {query:raw};
+    const matches = conversation().filter((m:any) => {
+      if (f.around) return true;
+      if (f.has === "photo") return m.attachments?.some((a:any) => a.mime.startsWith("image/"));
+      if (f.has === "file") return m.attachments?.some((a:any) => !a.mime.startsWith("image/"));
+      if (f.has === "link") return /https?:/.test(m.text) || !!m.link;
+      if (f.ids) return f.ids.includes(m.guid);
+      return m.text.toLowerCase().includes(f.query.toLowerCase());
+    });
+    console.log(JSON.stringify(matches));
+    return;
+  }
+
   if (sub === "thread" || sub === "recent" || sub === "from") {
     const chat = val("--chat");
     const rows = chat === "" || chat === F.conversation.chat ? conversation() : [];

@@ -55,6 +55,10 @@ Menu {
    *  link and attachment menus (textRowsShown). */
   property bool canUnsend: false
   property bool unsendBusy: false
+  property bool canSaveMessage: false
+  property bool messageSaved: false
+  property bool reminderSet: false
+  signal saveMessage(string action)
   signal replyRequested()
   signal quoteRequested()
   signal copyRequested()
@@ -190,5 +194,26 @@ Menu {
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.shareRequested(menu.linkUrl)
+  }
+  MenuItem {
+    text: menu.messageSaved ? "Remove bookmark" : "Bookmark message"
+    visible: menu.canSaveMessage
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.saveMessage("star")
+  }
+  MenuItem {
+    text: menu.reminderSet ? "Cancel reminder" : "Remind me in 1 hour"
+    visible: menu.canSaveMessage
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.saveMessage(menu.reminderSet ? "clear" : "hour")
+  }
+  MenuItem {
+    text: "Remind me in 24 hours"
+    visible: menu.canSaveMessage && !menu.reminderSet
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.saveMessage("day")
   }
 }

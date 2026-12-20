@@ -1,3 +1,4 @@
+import "Inbox.mjs" as Inbox
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -32,6 +33,16 @@ ShellRoot {
     property int macUnread: 0
     property string binDir: Quickshell.env("HOME") + "/bin"
     property var replyPending: []
+    property var uncertainSends: []
+    property var savedRows: []
+    property bool watchAlive: true
+    property bool checking: false
+    property bool saveFailed: false
+    property var syncSample: ({last:Date.now(),elapsed:245,recovery:1700,interrupted:0})
+    property var bridgeHealth: ({mac:"27.2.1",helper:"3.2.0",session:"Signed in",compatibility:"Compatible"})
+    function checkBridge() {}
+    function reconnectBridge() {}
+    function saveItem(guid, action) { host.savedRows = Inbox.changeSaved(host.savedRows, guid, action, Date.now()) }
     property var toastAllowlist: []
     property var typingState: ({})
     property var blockedList: []
@@ -143,6 +154,18 @@ ShellRoot {
           if (String(host.threads[i].chat) === chat) { view.openThread(host.threads[i]); return "opened" }
         }
         return "unknown chat"
+      }
+      function browse(section: string): string {
+        view.showInbox(section, view.active ? String(view.active.chat) : "")
+        return section
+      }
+      function filtered(): string { view.unreadOnly = !view.unreadOnly; return String(view.threads.length) }
+      function match(): string {
+        var index = view.bubbles.findIndex(function(b) { return b.guid && b.text })
+        if (index < 0) return "waiting"
+        view.searchResults = view.bubbles.map(function(b) { return Object.assign({}, b, {kind:"message", chat:view.active.chat}) })
+        view.openSearchHit(view.searchResults[index])
+        return "shown"
       }
       function list(): string { view.resetToList(); return "list" }
       function mode(m: string): string { win.narrow = (m === "narrow"); return m }
