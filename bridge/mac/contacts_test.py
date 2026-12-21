@@ -289,6 +289,32 @@ class SourceOrderTests(unittest.TestCase):
         ])
 
 
+    def test_a_folder_with_no_account_is_a_leftover_and_is_skipped(self):
+        # Removing an account (an Apple ID sign-out) leaves its Sources/ folder;
+        # Contacts.app shows none of it, and neither does the bridge.
+        with tempfile.TemporaryDirectory() as root:
+            book = os.path.join(root, "AddressBook")
+            for source in ("live", "leftover"):
+                os.makedirs(os.path.join(book, "Sources", source))
+                open(os.path.join(book, "Sources", source, "AddressBook-v22.abcddb"), "wb").close()
+            accounts_db = os.path.join(root, "Accounts4.sqlite")
+            with closing(sqlite3.connect(accounts_db)) as con, con:
+                con.executescript("""
+                    CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZIDENTIFIER TEXT);
+                    CREATE TABLE ZACCOUNTPROPERTY (ZOWNER INTEGER, ZKEY TEXT, ZVALUE BLOB);
+                    INSERT INTO ZACCOUNT VALUES (1, 'live');
+                """)
+            live = os.path.join(book, "Sources", "live", "AddressBook-v22.abcddb")
+            leftover = os.path.join(book, "Sources", "leftover", "AddressBook-v22.abcddb")
+            with mock.patch.object(contacts, "ADDRESSBOOK_DIR", book), \
+                    mock.patch.object(contacts, "_ACCOUNTS_DB", accounts_db):
+                self.assertEqual(contacts._ab_sources(), [live])
+            # Accounts unreadable: every folder is read, as before.
+            with mock.patch.object(contacts, "ADDRESSBOOK_DIR", book), \
+                    mock.patch.object(contacts, "_ACCOUNTS_DB", os.path.join(root, "missing.sqlite")):
+                self.assertEqual(contacts._ab_sources(), [leftover, live])
+
+
 class ContactDetailsTests(unittest.TestCase):
     def test_details_resolves_exact_card_and_returns_fields(self):
         token = "sha256:" + "a" * 64
