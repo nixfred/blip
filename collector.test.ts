@@ -733,6 +733,7 @@ describe("state and allowlist I/O", () => {
       unreadCounts: { A: 2 }, unreadOldest: { A: "2026-08-30T09:01:00Z" },
       unreadInitialized: true, selfChats: ["SELF"],
       readMarks: { A: "2026-08-30T09:30:00Z" }, groups: {}, chatAliases: { OLD: "A" }, pins: { A: 0 }, toasted: [opaque],
+      unselectable: ["49895"],
     }, p)).toBe(true);
     expect(loadState(p)).toEqual({
       watermark: "2026-08-30T10:00:00Z",
@@ -749,6 +750,7 @@ describe("state and allowlist I/O", () => {
       alertsOff: [],
       mutedChats: [],
       muteKey: "",
+      unselectable: ["49895"],
       toasted: [opaque],
     });
     expect(statSync(p).mode & 0o777).toBe(0o600);

@@ -179,6 +179,36 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(len(self.opens(run)), read.SELECT_OPENS)
         osa.assert_not_called()
 
+    def test_a_conversation_in_messages_spam_list_is_refused_before_any_link_is_opened(self):
+        """27.2.1, 2026-12-21: 172 opens of a short code Messages files as Spam
+        never moved the selection; the read push failed every two minutes."""
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selection_ids", return_value={"49895"}), \
+             patch.object(read, "in_spam", return_value=True), \
+             patch.object(read, "osa") as osa:
+            why = read.select_chat("49895")
+        self.assertEqual(why, read.IN_SPAM)
+        self.assertIn("nothing was clicked", why)
+        self.assertEqual(self.opens(run), [])
+        osa.assert_not_called()
+
+    def test_spam_is_every_row_of_the_conversation_and_unknown_is_not_spam(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = str(Path(folder) / "chat.db")
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, is_filtered INTEGER)")
+            con.executemany("INSERT INTO chat (chat_identifier, is_filtered) VALUES (?, ?)",
+                            [("49895", 2), ("71998", 1), ("+15550100001", 2), ("Pat@Example.com", 0)])
+            con.commit(); con.close()
+            with patch.object(read, "DB_PATH", db):
+                self.assertTrue(read.in_spam({"49895"}))
+                self.assertFalse(read.in_spam({"71998"}))           # Unknown Senders selects fine
+                self.assertFalse(read.in_spam({"+15550100001", "pat@example.com"}))   # one row is not Spam
+                self.assertFalse(read.in_spam({"12345"}))           # no row: try the link
+                self.assertFalse(read.in_spam(set()))
+            with patch.object(read, "DB_PATH", str(Path(folder) / "missing.db")):
+                self.assertFalse(read.in_spam({"49895"}))           # unreadable: try the link
+
     def test_an_unknown_selection_is_not_permission_to_click(self):
         with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
              patch.object(read, "selected_identifier", return_value=None), \
