@@ -914,7 +914,12 @@ what it is handed. Keep it that way.
   another identifier of the same cluster (`selection_ids`: Messages may name a merged 1:1 by its other
   handle), looks once more after the window is rebuilt, and otherwise returns `NOT_SELECTED` with
   nothing clicked. An unreadable record can recover during the window rebuild. If it is still
-  missing or malformed at the final check, stop. Recheck before retries, sidebar fallback
+  missing or malformed at the final check, stop. A selection can also be confirmed and then lost:
+  on 27.2.1 (2026-12-20) a Messages with its New Message pane open selected the conversation from
+  the link and put the pane back 0.6 s later, by itself; the second open stayed. That pane is
+  recorded as `CKConversationListNewMessageCellIdentifier` (`NEW_MESSAGE_CELL`): a known selection,
+  and no conversation. So a final check that finds ANOTHER selection opens the link again, from the
+  same `SELECT_OPENS` budget, and only an unreadable record stops there. Recheck before retries, sidebar fallback
   and unread restoration because another conversation may have been selected. The sidebar helper
   still acts on the one row Messages reports `AXSelected`; a stale one is exactly what it pressed.
   A live test of a Mac action therefore uses a conversation that has NOT been opened since Messages

@@ -65,6 +65,7 @@ MENU = 'menu 1 of menu bar item "Conversation" of menu bar 1'
 WINDOW_TRIES = 13  # 1.5 s + 12 x 0.5 s: how long select_chat waits for Messages to rebuild its window
 SELECT_OPENS = 4   # how many times select_chat opens the link before it gives up
 SELECT_LOOKS = 20  # looks at Messages' selection after each open, 0.1 s apart
+NEW_MESSAGE_CELL = "CKConversationListNewMessageCellIdentifier"   # Messages' record while its New Message pane is selected
 NOT_SELECTED = ("Messages could not confirm that conversation, so nothing was clicked; "
                 "open it in Messages on the Mac once and try again")
 TIMEOUT = 150  # the first System Events call can be a consent prompt; give it the ~2 minutes macOS gives it (Astra C#8)
@@ -1169,6 +1170,8 @@ def selected_identifier() -> Optional[str]:
     `list-<chat guid>` for a row and `pinned-<chat guid>` for a pinned tile, and
     a chat guid ends in `;<chat identifier>` (macOS 27.2.1, 2026-12-16). Asked
     of cfprefsd, which had the new value 0.1 to 0.3 s after a link selected a
+    conversation. Messages' own New Message pane is recorded as
+    `NEW_MESSAGE_CELL`, returned as it is: a selection that is known and is no
     conversation. An absent or malformed record cannot authorize a click."""
     try:
         r = subprocess.run(["defaults", "read", "com.apple.MobileSMS", "CKLastSelectedItemIdentifier"],
@@ -1178,6 +1181,8 @@ def selected_identifier() -> Optional[str]:
     if r.returncode != 0 or not isinstance(r.stdout, (bytes, bytearray)):
         return None
     value = r.stdout.decode("utf-8", "replace").strip()
+    if value == NEW_MESSAGE_CELL:
+        return value       # a known selection, and never a conversation: no identifier is this string
     match = re.fullmatch(r"(?:list|pinned)-[^;\r\n]+;[+-];([^;\r\n]+)", value)
     return match[1] if match else None
 
@@ -1222,56 +1227,71 @@ def select_chat(handle: str) -> str:
     from the one named, with the tool reporting only that the named one was not
     pinned. Every item this tool clicks acts on the selected conversation (Mark
     as Read, Mark as Unread, Pin, Hide Alerts, Block Person), so nothing is
-    clicked until Messages' own record names the conversation asked for."""
+    clicked until Messages' own record names the conversation asked for.
+
+    A selection can also be confirmed and then lost: on 27.2.1 (2026-12-20)
+    a Messages whose New Message pane was open selected the conversation from
+    the link, and 0.6 s later put the New Message pane back by itself. The
+    look after the window rebuild saw that, and the tapback stopped having
+    opened the link once; a second open, by hand, selected the conversation
+    and it stayed. So a selection that is definitely ANOTHER one at that look
+    opens the link again, from the same SELECT_OPENS budget. An unreadable
+    record at that look still stops."""
     try:
         url = chat_url(handle)
     except ValueError as exc:
         return str(exc)
     ids = selection_ids(handle)
-    chosen = None
-    for _ in range(SELECT_OPENS):
-        try:
-            r = subprocess.run(["open", url], capture_output=True, timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
-            return "opening the conversation timed out"
-        if r.returncode != 0:
-            # Selection did not move: clicking now would mark whatever Messages
-            # had selected, some OTHER conversation (Astra C#4).
-            return f"could not open the conversation (open exited {r.returncode})"
-        for look in range(SELECT_LOOKS):
-            chosen = selection_is(ids)
+    opens = 0
+    while True:
+        chosen = False
+        while opens < SELECT_OPENS:
+            try:
+                r = subprocess.run(["open", url], capture_output=True, timeout=TIMEOUT)
+            except subprocess.TimeoutExpired:
+                return "opening the conversation timed out"
+            opens += 1
+            if r.returncode != 0:
+                # Selection did not move: clicking now would mark whatever Messages
+                # had selected, some OTHER conversation (Astra C#4).
+                return f"could not open the conversation (open exited {r.returncode})"
+            for look in range(SELECT_LOOKS):
+                chosen = selection_is(ids)
+                if chosen is not False:
+                    break
+                if look + 1 < SELECT_LOOKS:
+                    subprocess.run(["sleep", "0.1"], capture_output=True)
             if chosen is not False:
                 break
-            if look + 1 < SELECT_LOOKS:
-                subprocess.run(["sleep", "0.1"], capture_output=True)
-        if chosen is not False:
-            break
-    if chosen is False:
-        return NOT_SELECTED
-    # Opening a conversation makes Messages tear its window down and build a
-    # new one, and System Events counts ZERO windows in between. On the 27.0.1
-    # mini (2026-11-24) the gap ran from ~0.5 s to ~1.5 s after `open`, and longer
-    # under load, so a single look at 1.5 s failed every push with "no accessible
-    # window" while Messages sat open and fine. Look again for a few seconds.
-    subprocess.run(["sleep", "1.5"], capture_output=True)
-    for attempt in range(WINDOW_TRIES):
-        code, out = osa('tell application "System Events" to tell process "Messages" to count windows')
-        if code == 0 and out.isdecimal() and int(out) >= 1:
-            break
-        if code == 124:  # osascript itself hung for TIMEOUT; asking again would hold the UI lock for half an hour
-            break
-        if attempt + 1 < WINDOW_TRIES:
-            subprocess.run(["sleep", "0.5"], capture_output=True)
-    if code != 0 or not out.isdecimal() or int(out) < 1:
-        # Zero windows with Messages running is what a locked screen looks
-        # like; say so, or the owner is sent to a Messages that is open and fine.
-        if screen_locked():
-            return SCREEN_LOCKED
-        return "Messages has no accessible window; log in and open Messages on the Mac"
-    # Once more now that the window is rebuilt: the click is the next thing.
-    if selection_is(ids) is not True:
-        return NOT_SELECTED
-    return ""
+        if chosen is False:
+            return NOT_SELECTED
+        # Opening a conversation makes Messages tear its window down and build a
+        # new one, and System Events counts ZERO windows in between. On the 27.0.1
+        # mini (2026-11-24) the gap ran from ~0.5 s to ~1.5 s after `open`, and longer
+        # under load, so a single look at 1.5 s failed every push with "no accessible
+        # window" while Messages sat open and fine. Look again for a few seconds.
+        subprocess.run(["sleep", "1.5"], capture_output=True)
+        for attempt in range(WINDOW_TRIES):
+            code, out = osa('tell application "System Events" to tell process "Messages" to count windows')
+            if code == 0 and out.isdecimal() and int(out) >= 1:
+                break
+            if code == 124:  # osascript itself hung for TIMEOUT; asking again would hold the UI lock for half an hour
+                break
+            if attempt + 1 < WINDOW_TRIES:
+                subprocess.run(["sleep", "0.5"], capture_output=True)
+        if code != 0 or not out.isdecimal() or int(out) < 1:
+            # Zero windows with Messages running is what a locked screen looks
+            # like; say so, or the owner is sent to a Messages that is open and fine.
+            if screen_locked():
+                return SCREEN_LOCKED
+            return "Messages has no accessible window; log in and open Messages on the Mac"
+        # Once more now that the window is rebuilt: the click is the next thing.
+        settled = selection_is(ids)
+        if settled is True:
+            return ""
+        if settled is None or opens >= SELECT_OPENS:
+            return NOT_SELECTED
+        # Another selection took its place after it was confirmed: open the link again.
 
 
 def main() -> None:
