@@ -748,14 +748,6 @@ FocusScope {
   property int reloadTries: 0            // post-send reloads still waiting for the row
   property string reloadChat: ""
 
-  function avatarInitials(thread) {
-    var n = String(thread.name || "")
-    if (/^[+0-9]/.test(n) || n === "") return "#"
-    var parts = n.trim().split(/\s+/).filter(function(p) { return p.length > 0 })
-    if (parts.length === 0) return "#"
-    return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase()
-  }
-
   readonly property bool contactsOpen: contactReview.opened
   readonly property bool inThread: active !== null && !contactReview.opened
   // last_ts and activity_ts of the open conversation as of its last load — the
@@ -4302,7 +4294,8 @@ FocusScope {
                       Layout.preferredWidth: avatarSize
                       Layout.preferredHeight: avatarSize
                       radius: width / 2
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
+                      // Behind a group's people it is only a hint, as in Messages: they carry the avatar.
+                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, pinnedAvatarComposite.active ? 0.07 : pinnedAvatarImg.status === Image.Ready ? 0.18 : 0)
                       readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
                       Component.onCompleted: root.requestAvatar(avatarHandle)
                       onAvatarHandleChanged: root.requestAvatar(avatarHandle)
@@ -4334,6 +4327,8 @@ FocusScope {
                         visible: pinnedAvatarImg.status === Image.Ready
                         maskEnabled: true
                         maskSource: pinnedAvatarMask
+                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
+                        maskSpreadAtMin: 1
                       }
                       Loader {
                         id: pinnedAvatarComposite
@@ -4343,21 +4338,17 @@ FocusScope {
                           && (modelData.participants || []).length > 0
                         sourceComponent: GroupAvatar {
                           participants: modelData.participants || []
+                          speakers: modelData.speakers || []
                           avatarFiles: root.avatarFiles
-                          foreground: root.foreground
                           fontFamily: root.fontFamily
                           onRequestAvatar: handle => root.requestAvatar(handle)
                         }
                       }
-                      Text {
-                        anchors.centerIn: parent
+                      Monogram {
+                        anchors.fill: parent
                         visible: pinnedAvatarImg.status !== Image.Ready && !pinnedAvatarComposite.active
-                        text: root.avatarInitials(modelData)
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: root.fontBody
-                        font.bold: true
+                        name: String(modelData.name || "")
+                        fontFamily: root.fontFamily
                       }
 
                       // The unread dot. Pinned threads live ONLY here — the list
@@ -4612,7 +4603,7 @@ FocusScope {
                       // Messages' sidebar avatar is large relative to the row;
                       // Keep ordinary avatars legible beside two preview lines.
                       width: Style.space(40); height: width; radius: width / 2
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
+                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, avatarCircleComposite.active ? 0.07 : avatarImg.status === Image.Ready ? 0.18 : 0)
                       // A group binds to ITS OWN chat id (its Messages group photo); a DM to
                       // the person. Binding a group to `handle` showed whoever spoke last —
                       // their cached contact photo one minute, initials the next.
@@ -4647,6 +4638,8 @@ FocusScope {
                         visible: avatarImg.status === Image.Ready
                         maskEnabled: true
                         maskSource: avatarMask
+                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
+                        maskSpreadAtMin: 1
                       }
                       Loader {
                         id: avatarCircleComposite
@@ -4656,21 +4649,17 @@ FocusScope {
                           && (modelData.participants || []).length > 0
                         sourceComponent: GroupAvatar {
                           participants: modelData.participants || []
+                          speakers: modelData.speakers || []
                           avatarFiles: root.avatarFiles
-                          foreground: root.foreground
                           fontFamily: root.fontFamily
                           onRequestAvatar: handle => root.requestAvatar(handle)
                         }
                       }
-                      Text {
-                        anchors.centerIn: parent
+                      Monogram {
+                        anchors.fill: parent
                         visible: avatarImg.status !== Image.Ready && !avatarCircleComposite.active
-                        text: root.avatarInitials(modelData)
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: root.fontCaption
-                        font.bold: true
+                        name: String(modelData.name || "")
+                        fontFamily: root.fontFamily
                       }
                     }
 

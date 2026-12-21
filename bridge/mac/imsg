@@ -2298,6 +2298,37 @@ def cmd_chats(con, args):
         print(f"{fmt_ts_local(r['last_date'])}  {r['n']:>5}  {r['service_name']:>8}  {name}")
 
 
+GROUP_SPEAKERS = 7        # as many people as Messages draws in a group's avatar
+GROUP_SPEAKER_ROWS = 400  # newest received rows read for them
+
+
+def group_speakers(con, chat_rowid) -> list:
+    """Handles of the people who wrote in a group last, newest first. Messages
+    gives the largest circle of a group's avatar to whoever wrote last. A
+    tapback, a join and a rename are not writing. The walk is newest first
+    along Apple's (chat_id, message_date) index and stops when it has enough
+    people, so a long conversation costs what a short one does."""
+    speakers = []
+    try:
+        for row in con.execute(
+            """SELECT h.id AS handle
+                 FROM chat_message_join j
+                 JOIN message m ON m.ROWID = j.message_id
+                 LEFT JOIN handle h ON h.ROWID = m.handle_id
+                WHERE j.chat_id = ? AND m.is_from_me = 0
+                  AND m.item_type = 0 AND m.associated_message_type = 0
+                ORDER BY j.message_date DESC LIMIT ?""",
+            (chat_rowid, GROUP_SPEAKER_ROWS),
+        ):
+            if row["handle"] and row["handle"] not in speakers:
+                speakers.append(row["handle"])
+                if len(speakers) == GROUP_SPEAKERS:
+                    break
+    except sqlite3.OperationalError:
+        return []  # a schema without these columns: the client keeps its own order
+    return speakers
+
+
 def cmd_groups(con, args):
     """Group chats with the metadata a sender needs: the bare chat_identifier
     that appears in message rows, the full GUID that AppleScript's `chat id`
@@ -2307,7 +2338,7 @@ def cmd_groups(con, args):
     silently DMs one person."""
     rows = con.execute(
         """
-        SELECT c.chat_identifier, c.guid,
+        SELECT c.ROWID AS cid, c.chat_identifier, c.guid,
                -- display_name can be blanked by an iCloud re-sync; the latest
                -- rename event (message.group_title) is the durable name.
                COALESCE(NULLIF(c.display_name, ''),
@@ -2358,6 +2389,7 @@ def cmd_groups(con, args):
                         "guid": r["guid"],
                         "name": r["display_name"] or "",
                         "participants": participant_lists[index],
+                        "speakers": group_speakers(con, r["cid"]),
                         "participant_names": {
                             handle: (
                                 contact_names.get(handle, {}).get("name")

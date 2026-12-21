@@ -21,7 +21,7 @@ jobs:
             qt6-declarative-dev-tools qt6-image-formats-plugins qml6-module-qttest \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
             qml6-module-qtquick-layouts qml6-module-qtquick-controls \
-            qml6-module-qtquick-templates qml6-module-qtmultimedia \
+            qml6-module-qtquick-templates qml6-module-qtquick-effects qml6-module-qtmultimedia \
             libglib2.0-bin xdg-utils
           command -v jpegtran
       - name: unit tests (collector, thread, tier2, ui invariants)
@@ -56,6 +56,8 @@ jobs:
           python3 scripts/test-audio-ui.py
           python3 scripts/test-audio-session-ui.py
           python3 scripts/test-audio-loader.py
+      - name: Group avatars are drawn as Messages draws them
+        run: python3 scripts/test-group-avatar-ui.py
       - name: Searchable reaction picker (synthetic QtTest)
         run: python3 scripts/test-reaction-ui.py
       - name: Conversation menu actions and disabled rows (synthetic QtTest)
@@ -93,6 +95,8 @@ jobs:
         run: python3 bridge/mac/test_read_sync.py
       - name: reactions are read from the window's oldest message onward, exactly as before (synthetic SQLite, no macOS needed)
         run: python3 bridge/mac/test_tapback_window.py
+      - name: Who wrote in a group last
+        run: python3 bridge/mac/test_group_speakers.py
       - name: group-photo lookup (no macOS needed)
         run: python3 bridge/mac/test_group_photo.py
       - name: phone matching, the way Contacts does it (no macOS needed)

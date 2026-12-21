@@ -143,6 +143,8 @@ export interface Thread {
   pin_name?: string;
   /** Other people in a group, for explicit per-person contact actions. */
   participants?: GroupParticipant[];
+  /** Handles of a group's latest writers, newest first: the order its avatar draws people in. */
+  speakers?: string[];
   /** Messages Hide Alerts (ignoreAlertsFlag). */
   muted?: boolean;
 }
@@ -174,6 +176,8 @@ export interface GroupInfo {
   name: string;
   guid: string;
   participants: string[];
+  /** Who wrote here last, newest first. An older bridge does not say. */
+  speakers?: string[];
   participantNames?: Record<string, string>;
   participantShortNames?: Record<string, string>;
 }
@@ -277,6 +281,12 @@ export function nameMap(raw: unknown): Record<string, string> {
     handle.length <= 320 && typeof name === "string" && name.length <= 160 && name.trim() !== ""));
 }
 
+/** A bounded list of handles, or [] for anything else. */
+function handleList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((h): h is string => typeof h === "string" && h !== "" && h.length <= 320).slice(0, 16);
+}
+
 export function normalizeGroups(raw: unknown): Record<string, GroupInfo> {
   const out: Record<string, GroupInfo> = {};
   if (!raw || typeof raw !== "object") return out;
@@ -287,6 +297,7 @@ export function normalizeGroups(raw: unknown): Record<string, GroupInfo> {
       name: typeof r.name === "string" ? r.name : "",
       guid: typeof r.guid === "string" ? r.guid : "",
       participants: Array.isArray(r.participants) ? r.participants.filter((h): h is string => typeof h === "string") : [],
+      ...(handleList(r.speakers).length ? { speakers: handleList(r.speakers) } : {}),
       ...(Object.keys(nameMap(r.participantNames)).length ? {participantNames:nameMap(r.participantNames)} : {}),
       ...(Object.keys(nameMap(r.participantShortNames)).length ? {participantShortNames:nameMap(r.participantShortNames)} : {}),
     };
@@ -863,7 +874,10 @@ export function buildThreads(
       pinned: false,
       pin_order: null,
       muted: false,
-      ...(isGroupChat(chat) ? { participants: groupParticipants(groups[chat], byHandle) } : {}),
+      ...(isGroupChat(chat) ? {
+        participants: groupParticipants(groups[chat], byHandle),
+        ...(groups[chat]?.speakers ? { speakers: groups[chat]!.speakers } : {}),
+      } : {}),
     });
   }
 
@@ -2394,6 +2408,7 @@ export function mergeChats(
         participants: groupInfo
           ? groupParticipants(groupInfo, knownParticipantNames)
           : thread.participants ?? [],
+        ...(groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
       } : {}),
     };
   };
@@ -2427,6 +2442,7 @@ export function mergeChats(
       muted: c.muted === true,
       ...(c.pin_name ? { pin_name: c.pin_name } : {}),
       ...(group ? { participants: groupParticipants(groupInfo) } : {}),
+      ...(group && groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
     });
   }
   return out.sort(compareThreads);
@@ -2454,6 +2470,7 @@ export function fetchGroups(runner = spawnSync): Record<string, GroupInfo> | nul
         participants: Array.isArray(r.participants)
           ? r.participants.filter((h: unknown) => typeof h === "string")
           : typeof r.participants === "string" ? r.participants.split(",").filter(Boolean) : [],
+        ...(handleList(r.speakers).length ? { speakers: handleList(r.speakers) } : {}),
         ...(Object.keys(participantNames).length ? { participantNames } : {}),
         ...(Object.keys(nameMap(r.participant_short_names)).length
           ? {participantShortNames:nameMap(r.participant_short_names)} : {}),
