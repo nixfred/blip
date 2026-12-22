@@ -6669,9 +6669,8 @@ FocusScope {
             }
           }
 
-          // The smiley IS the button: a circle already, so it is drawn at the size of the two beside
-          // it, with no box of its own behind it, not on hover either.
-          Item {
+          // As Messages draws it: a plain smiley in the circle the other two have, always there.
+          Rectangle {
             id: emojiBtn
             Layout.preferredWidth: composeSlot.buttonSize
             Layout.preferredHeight: composeSlot.buttonSize
@@ -6679,17 +6678,22 @@ FocusScope {
             Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active)
             opacity: enabled ? 1 : 0.4
+            radius: height / 2
+            color: Qt.alpha(root.foreground, emojiHover.hovered ? 0.24 : 0.15)
             Accessible.role: Accessible.Button
             Accessible.name: "Choose emoji"
             Accessible.onPressAction: root.openEmojiPicker()
-            Text {
+            Image {
               anchors.centerIn: parent
-              text: "☺\uFE0F"
-              textFormat: Text.PlainText
-              font.family: root.fontFamily
-              font.pixelSize: Math.round(composeSlot.buttonSize * 1.08)   // the glyph is smaller than its size
-              scale: emojiHover.hovered ? 1.08 : 1
-              Behavior on scale { NumberAnimation { duration: 90 } }
+              width: 2 * Math.round(emojiBtn.width * 0.27)   // even, as the circle is, so it sits in its middle
+              height: width
+              source: root.menuIcon("smiley")
+              sourceSize: Qt.size(width * 4, height * 4)
+              smooth: true
+              mipmap: true
+              layer.enabled: true
+              layer.smooth: true
+              layer.effect: MultiEffect { colorization: 1; colorizationColor: root.foreground }
             }
             HoverHandler { id: emojiHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: root.openEmojiPicker() }
