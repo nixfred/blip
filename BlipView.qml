@@ -821,11 +821,15 @@ FocusScope {
     active: root.surfaceOpen && root.inThread && !root.activeIsGroup
   }
 
+  // The header lies over the messages, unless something has to be said between the two.
+  readonly property bool headerFloats: inThread && !facetimeBanner.visible
+    && (listShowing || (toastAllowlistError === "" && blocklistError === ""))
+
   function cityStatus() {
     return { surfaceOpen: surfaceOpen, inThread: inThread, group: activeIsGroup,
       headerVisible: conversationHero.visible,
-      headerUsesCity: sharedCity.city !== "" && conversationHero.meta === sharedCity.city,
-      headerShowsLocationState: sharedCity.stateLabel !== "" && conversationHero.meta === sharedCity.stateLabel,
+      headerUsesCity: sharedCity.city !== "" && conversationHero.place === sharedCity.city,
+      headerShowsLocationState: sharedCity.stateLabel !== "" && conversationHero.place === sharedCity.stateLabel,
       lookup: sharedCity.diagnostic() }
   }
 
@@ -1294,7 +1298,7 @@ FocusScope {
       // one row of overlap, the way a pager turns a page.
       var it = bubbleCursorItem, margin = Style.space(6)
       scrollConversation(dy < 0 ? it.y + it.height + margin - flick.height - flick.contentY
-                                : it.y - margin - flick.contentY)
+                                : it.y - margin - flick.headRoom - flick.contentY)
       edge = edgeVisible(flick, items, dy)
     }
     if (edge < 0) return
@@ -1305,8 +1309,8 @@ FocusScope {
     var it = bubbleCursorItem   // set synchronously by the row's hasCursor binding
     if (!it) return
     var margin = Style.space(6)
-    if (it.y < flick.contentY + margin)
-      scrollConversation(it.y - margin - flick.contentY)
+    if (it.y < flick.contentY + flick.headRoom + margin)
+      scrollConversation(it.y - margin - flick.headRoom - flick.contentY)
     else if (it.y + it.height > flick.contentY + flick.height - margin)
       scrollConversation(it.y + it.height + margin - flick.height - flick.contentY)
   }
@@ -3550,7 +3554,7 @@ FocusScope {
    *  partly: a sliver of the neighbour above the cursor must not count, or
    *  the next PgUp steps one row instead of paging. */
   function edgeVisible(fl, items, dy) {
-    var top = fl.contentY, bottom = top + fl.height, partial = -1
+    var top = fl.contentY + (fl.headRoom || 0), bottom = fl.contentY + fl.height, partial = -1   // (headRoom: under the header is not in view)
     for (var k = 0; k < items.length; k++) {
       var i = dy < 0 ? k : items.length - 1 - k
       var it = items[i]
@@ -4863,19 +4867,63 @@ FocusScope {
       visible: root.splitView || root.inThread
       Layout.fillHeight: true
       Layout.fillWidth: true
-      ColumnLayout {
-        anchors.fill: parent
-        // Gutters for the app: the popout's card supplies its own padding,
-        // the window's panes had text flush against the borders (Fred).
-        anchors.leftMargin: root.splitView ? Style.space(18) : 0
-        anchors.rightMargin: root.splitView ? Style.space(18) : 0
-        anchors.topMargin: root.splitView ? Style.space(10) : 0
-        anchors.bottomMargin: root.splitView ? Style.space(10) : 0
-        spacing: Style.space(8)
+      // The conversation's header lies OVER the messages, as in Messages: whose it is in the middle, the
+      // name in a pill under the avatar, and what scrolls up shows through the glass of both. `flick`
+      // leaves it room at the top (headRoom), and only the pill and the buttons take the pointer.
+      Item {
+        id: conversationHeader
+        objectName: "blipConversationHeader"
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.leftMargin: conversationColumn.anchors.leftMargin
+        anchors.rightMargin: conversationColumn.anchors.rightMargin
+        anchors.topMargin: conversationColumn.anchors.topMargin
+        height: conversationHero.y + conversationHero.height
+        z: 5
+
+        // The shapes that are glass, each where the thing it is under is.
+        component GlassShapes: Item {
+          id: shapes
+          property color color: "white"
+          anchors.fill: parent
+          Repeater {
+            model: [conversationHero, backButton, galleryButton, facetimeButton, conversationActions, newButton]
+            Rectangle {
+              required property Item modelData
+              visible: modelData.visible
+              x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+              radius: height / 2
+              color: shapes.color
+            }
+          }
+        }
+        GlassShapes { color: Commons.Color.background }
+        ShaderEffectSource {
+          id: underHeader
+          visible: false
+          anchors.fill: parent
+          sourceItem: root.headerFloats && root.surfaceOpen ? flick : null
+          sourceRect: Qt.rect(0, flick.overhang, conversationHeader.width, conversationHeader.height)
+        }
+        GlassShapes { id: glassMask; visible: false; layer.enabled: true }
+        MultiEffect {
+          anchors.fill: parent
+          visible: underHeader.sourceItem !== null
+          source: underHeader
+          autoPaddingEnabled: false
+          blurEnabled: true
+          blur: 1; blurMax: Style.space(12)
+          maskEnabled: true
+          maskSource: glassMask
+          maskThresholdMin: 0.5
+          maskSpreadAtMin: 1
+        }
+
         RowLayout {
-          Layout.fillWidth: true
+          id: headerButtons
+          width: parent.width
           spacing: Style.space(8)
           TopButton {
+            id: backButton
             visible: root.inThread && !root.splitView
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(4)
@@ -4884,34 +4932,9 @@ FocusScope {
             Accessible.name: "Back to messages"
             onClicked: root.back()
           }
-          PanelHero {
-            id: conversationHero
-            Layout.fillWidth: true
-            title: root.inThread ? String(root.active.name || root.active.chat) : "Select a conversation"
-            meta: {
-              if (!root.inThread) return ""
-              var mutedTag = root.active.muted === true ? " · alerts hidden" : ""
-              if (root.activeIsGroup) {
-                var pc = (root.active.participants || []).length
-                var gbase = pc > 0 ? (pc + " people") : "group"
-                return (root.isSendable(root.active) ? gbase : (gbase + " · read-only (id unknown)")) + mutedTag
-              }
-              var svc = root.sendServiceFor(root.active.chat)
-              var svcTag = (svc === "SMS" || svc === "RCS") ? (" · " + svc) : ""
-              return (sharedCity.city || sharedCity.stateLabel || String(root.active.handle)) + svcTag + mutedTag
-            }
-            detail: root.inThread && root.loading ? "loading…"
-              : (root.splitView && root.peeking && root.inThread && Number(root.active.unread || 0) > 0
-                ? "Preview · Enter or click draft to mark read" : "")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            HoverHandler { enabled: root.inThread && root.activeIsGroup; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-              enabled: root.inThread && root.activeIsGroup
-              onTapped: if (root.active) contactReview.review(root.active)
-            }
-          }
+          Item { Layout.fillWidth: true }
           TopButton {
+            id: galleryButton
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(4)
             visible: root.inThread
@@ -4991,6 +5014,7 @@ FocusScope {
           }
           // The app's NEW button lives up here (where "Esc = back" used to be).
           TopButton {
+            id: newButton
             visible: root.splitView && !root.newMode
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(4)
@@ -5003,8 +5027,152 @@ FocusScope {
           }
         }
 
-        PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
-
+        Rectangle {
+          id: conversationHero
+          objectName: "blipConversationName"
+          readonly property string title: root.inThread ? String(root.active.name || root.active.chat) : "Select a conversation"
+          readonly property string service: {
+            var svc = root.inThread && !root.activeIsGroup ? root.sendServiceFor(root.active.chat) : ""
+            return svc === "SMS" || svc === "RCS" ? svc : ""
+          }
+          readonly property string place: root.activeIsGroup ? "" : (sharedCity.city || sharedCity.stateLabel || "")
+          // beside the name only what the name does not say; the rest is in the tooltip
+          readonly property string tag: !root.inThread ? "" : [place, service,
+            root.activeIsGroup && !root.isSendable(root.active) ? "read-only" : "",
+            root.active.muted === true ? "alerts hidden" : ""].filter(function(t) { return t !== "" }).join(" · ")
+          readonly property string about: {
+            if (!root.inThread) return ""
+            var pc = (root.active.participants || []).length
+            return [root.activeIsGroup ? (pc > 0 ? pc + " people" : "group") : String(root.active.handle || ""), place, service,
+              root.activeIsGroup && !root.isSendable(root.active) ? "read-only (id unknown)" : "",
+              root.active.muted === true ? "alerts hidden" : ""].filter(function(t) { return t !== "" }).join(" · ")
+          }
+          function press() { if (root.active) contactReview.review(root.active) }
+          y: root.inThread ? Style.space(36) : Style.space(4)      // the avatar's foot lies over its top edge
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Math.min(parent.width, Math.ceil(heroRow.implicitWidth) + Style.space(24))
+          height: Style.space(28)
+          radius: height / 2
+          color: !root.inThread ? "transparent"
+            : Qt.alpha(heroMouse.containsMouse || activeFocus ? root.accent : root.foreground, heroMouse.containsMouse || activeFocus ? 0.28 : 0.13)
+          border.width: root.inThread ? 1 : 0
+          border.color: activeFocus ? root.accent : Qt.alpha(root.foreground, 0.12)
+          activeFocusOnTab: root.inThread
+          Accessible.role: Accessible.Button
+          Accessible.name: title + (about !== "" ? ", " + about : "")
+          Accessible.onPressAction: press()
+          Keys.onReturnPressed: press()
+          Keys.onEnterPressed: press()
+          Keys.onSpacePressed: press()
+          MouseArea {
+            id: heroMouse
+            anchors.fill: parent
+            enabled: root.inThread
+            hoverEnabled: enabled
+            cursorShape: Qt.PointingHandCursor
+            onClicked: conversationHero.press()
+          }
+          PanelToolTip {
+            visible: heroMouse.containsMouse && conversationHero.about !== ""
+            text: conversationHero.about
+            fontFamily: root.fontFamily
+          }
+          Row {
+            id: heroRow
+            anchors.centerIn: parent
+            spacing: Style.space(6)
+            readonly property real room: conversationHeader.width - Style.space(24) - (heroMore.visible ? heroMore.implicitWidth + spacing : 0)
+            Text {
+              id: heroName
+              text: conversationHero.title
+              textFormat: Text.PlainText
+              width: Math.min(implicitWidth, heroRow.room - (heroTag.visible ? heroTag.width + heroRow.spacing : 0))
+              elide: Text.ElideRight
+              color: root.inThread ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBody
+              font.bold: true
+            }
+            Text {
+              id: heroTag
+              visible: text !== ""
+              text: conversationHero.tag
+              textFormat: Text.PlainText
+              width: Math.min(implicitWidth, heroRow.room * 0.45)
+              elide: Text.ElideRight
+              anchors.baseline: heroName.baseline
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontCaption
+            }
+            Text {
+              id: heroMore
+              visible: root.inThread
+              text: "›"
+              textFormat: Text.PlainText
+              anchors.baseline: heroName.baseline
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBody
+              font.bold: true
+            }
+          }
+        }
+        Loader {
+          active: root.inThread
+          anchors.horizontalCenter: parent.horizontalCenter
+          sourceComponent: Rectangle {
+            implicitWidth: headAvatar.size; implicitHeight: headAvatar.size
+            radius: width / 2
+            color: Commons.Color.background
+            ThreadAvatar {
+              id: headAvatar
+              objectName: "blipHeaderAvatar"
+              anchors.fill: parent
+              thread: root.active
+              group: root.activeIsGroup
+              avatarFiles: root.avatarFiles
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onRequestAvatar: handle => root.requestAvatar(handle)
+              onPhotoFailed: handle => root.setAvatar(handle, "")
+            }
+          }
+        }
+        Rectangle {
+          visible: root.splitView && root.peeking && root.inThread && Number(root.active.unread || 0) > 0
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.top: conversationHero.bottom
+          anchors.topMargin: Style.space(4)
+          width: Math.min(parent.width, previewNote.implicitWidth + Style.space(16)); height: previewNote.implicitHeight + Style.space(6)
+          radius: height / 2
+          color: Commons.Color.background
+          border.width: 1; border.color: Qt.alpha(root.foreground, 0.12)
+          Text {
+            id: previewNote
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, conversationHeader.width - Style.space(16))
+            elide: Text.ElideRight
+            text: "Preview · Enter or click draft to mark read"
+            textFormat: Text.PlainText
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: root.fontCaption
+          }
+        }
+      }
+      ColumnLayout {
+        id: conversationColumn
+        anchors.fill: parent
+        // Gutters for the app: the popout's card supplies its own padding,
+        // the window's panes had text flush against the borders (Fred).
+        anchors.leftMargin: root.splitView ? Style.space(18) : 0
+        anchors.rightMargin: root.splitView ? Style.space(18) : 0
+        anchors.topMargin: root.splitView ? Style.space(10) : 0
+        anchors.bottomMargin: root.splitView ? Style.space(10) : 0
+        spacing: Style.space(8)
+        // Said between the header and the messages, these need the header's room above them.
+        Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }
         Rectangle {
           id: facetimeBanner
           objectName: "blipFaceTimeBanner"
@@ -5081,6 +5249,10 @@ FocusScope {
         // ---------------------------------------------------- scroll body
         Flickable {
           id: flick
+          // Under the header, and up to the edge of the card or the window: nothing is cut off short of it.
+          readonly property real overhang: root.headerFloats ? root.cardInset + conversationColumn.anchors.topMargin : 0
+          readonly property real headRoom: root.headerFloats ? overhang + conversationHeader.height + Style.space(6) : 0
+          Layout.topMargin: -overhang
           Layout.fillWidth: true
           Layout.fillHeight: true
           contentWidth: width
@@ -5160,8 +5332,8 @@ FocusScope {
               var step = 0
               if (p.y > flick.height - edge) {
                 step = Math.min(28, Math.max(4, Math.round((p.y - (flick.height - edge)) * 0.45)))
-              } else if (p.y < edge) {
-                step = -Math.min(28, Math.max(4, Math.round((edge - p.y) * 0.45)))
+              } else if (p.y < flick.headRoom + edge) {
+                step = -Math.min(28, Math.max(4, Math.round((flick.headRoom + edge - p.y) * 0.45)))
               }
               if (step !== 0) {
                 root.scrollConversation(step)
@@ -5210,6 +5382,9 @@ FocusScope {
             id: content
             width: parent.width
             spacing: root.inThread ? Style.space(2) : Style.space(6)
+
+            // what the header lies over, when the conversation is at its beginning
+            Item { visible: flick.headRoom > 0; implicitHeight: flick.headRoom }
 
             // ------------------------------------------- CONVERSATION
             RowLayout {
