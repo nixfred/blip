@@ -155,6 +155,11 @@ FocusScope {
   readonly property real contentHeightHint: listContent.implicitHeight
   /** The view wants keyboard navigation focus back (list mode). */
   signal navigationFocusRequested()
+  /** Tab went past the last of Blip's own stops (popout): the bar's next panel, or its previous one. */
+  signal tabbedOut(int direction)
+  // How far the host's card reaches past this view, and its corners: what a modal layer dims.
+  property real cardInset: 0
+  property real cardRadius: 0
   // Foreground and background follow the Omarchy theme (Color.* is the live
   // theme singleton and hot-reloads on switch). The ACCENT does not: it is
   // iMessage blue, always. Bubbles followed the theme accent until 2.3.3, and
@@ -3557,6 +3562,7 @@ FocusScope {
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
     if (text === "/") { startSearch(); return true }
     if (text === "n" || text === "N") { startNew(); return true }
+    if ((text === "m" || text === "M") && listShowing) { openMore(true); return true }
     if (text >= "1" && text <= "9") {
       if (searching || newMode) return false
       var i = Number(text) - 1
@@ -3593,9 +3599,10 @@ FocusScope {
   function catchNavKey(key) {
     if (editorActive) return false
     if (shareUrl !== "") return shareKey(key) === true
+    if (key === Qt.Key_Down || key === Qt.Key_Up || key === Qt.Key_Left || key === Qt.Key_Right) leaveButton()
     if (key === Qt.Key_Down) { moveCursor(1); return true }
     if (key === Qt.Key_Up) { moveCursor(-1); return true }
-    if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { activateCursor(); return true }
+    if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { if (!pressFocused()) activateCursor(); return true }
     // Left and Right are the pinned tile beside this one. Where there is none
     // (a row, or the end of a row of tiles), Right = into the right pane:
     // focus the compose field of the thread on screen (which commits a peek).
@@ -3612,13 +3619,56 @@ FocusScope {
   readonly property alias navigationKeys: navKeys
   Item {
     id: navKeys
-    Keys.onPressed: function(event) { if (root.catchNavKey(event.key)) event.accepted = true }
+    // the popout's list is a stop of its own on the way round (the window's is the navCatcher)
+    activeFocusOnTab: root.listShowing && !root.splitView && !root.newMode
+    Keys.onPressed: function(event) { if (root.catchTab(event) || root.catchNavKey(event.key)) event.accepted = true }
   }
+  // ---- the buttons, by keyboard. Both hosts read a key before the item that has the keyboard
+  // does, so Enter on a button would open the cursor's row instead: they ask these first.
+  property bool justPressed: false
+  /** The button (or link) that has the keyboard, or null. */
+  function focusedButton() {
+    var it = root.Window.activeFocusItem
+    // (`visible`: an item that is hidden keeps the keyboard until something else takes it)
+    return it && it.visible && it.activeFocusOnTab && (typeof it.press === "function" || typeof it.clicked === "function") ? it : null
+  }
+  /** Enter or Space on it. True for the rest of the turn as well: the popout's catcher sends one
+   *  Return as two signals, and the first may have moved the keyboard on. */
+  function pressFocused() {
+    if (justPressed) return true
+    var it = focusedButton()
+    if (!it) return false
+    justPressed = true
+    Qt.callLater(function() { root.justPressed = false })
+    if (typeof it.press === "function") it.press()
+    else it.clicked()
+    return true
+  }
+  /** The popout's Tab. The list is the first stop, then the title line and the search field; past
+   *  either end the bar's next panel, which is what Tab does at once in Omarchy's own panels. */
+  function tabTo(direction) {
+    var at = focusedButton() || (searchField.activeFocus ? searchField : null)
+    var next = (at || navKeys).nextItemInFocusChain(direction > 0)
+    if (listShowing && !newMode && (direction > 0 ? next === navKeys : !at)) { tabbedOut(direction); return }
+    if (next) next.forceActiveFocus(direction > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+  }
+  /** Tab on a stop that would hand it to Qt's own way round, which has no ends: the list and the search
+   *  field, the first and the last. The window has no panel beside it and keeps Qt's. */
+  function catchTab(event) {
+    if (splitView || (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab)) return false
+    tabTo(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+    return true
+  }
+  /** An arrow on a button is the list's again, and takes the keyboard back with it. */
+  function leaveButton() { if (listShowing && focusedButton()) navigationFocusRequested() }
+  /** A button that went away with the keyboard on it (its last unread was read). */
+  function buttonGone() { Qt.callLater(function() { if (!root.editorActive && !root.focusedButton()) root.keysHome() }) }
   function catchEscape() {
     if (root.historyOpen) { inbox.close(); return true }
     if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
+    if (listShowing && (!inThread || peeking) && focusedButton()) { navigationFocusRequested(); return true }
     return false
   }
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
@@ -3731,14 +3781,12 @@ FocusScope {
               color: on ? root.mineFill : Qt.alpha(root.mineFill, unreadPillHover.hovered ? 0.42 : 0.26)
               Accessible.role: Accessible.Button
               Accessible.name: on ? "Show all conversations" : "Show only unread conversations"
-              Accessible.onPressAction: toggle()
-              activeFocusOnTab: visible
-              Keys.onReturnPressed: toggle()
-              Keys.onEnterPressed: toggle()
-              Keys.onSpacePressed: toggle()
-              border.width: activeFocus ? 1 : 0
-              border.color: root.accent
-              function toggle() {
+              Accessible.onPressAction: press()
+              activeFocusOnTab: true
+              onVisibleChanged: if (!visible && focus) root.buttonGone()
+              border.width: activeFocus ? 2 : 0
+              border.color: on ? root.foreground : root.accent
+              function press() {
                 if (root.searching) root.exitSearch()
                 root.unreadOnly = !root.unreadOnly
               }
@@ -3754,7 +3802,7 @@ FocusScope {
                 font.letterSpacing: 1.2
               }
               HoverHandler { id: unreadPillHover; cursorShape: Qt.PointingHandCursor }
-              TapHandler { onTapped: unreadPill.toggle() }
+              TapHandler { onTapped: unreadPill.press() }
               PanelToolTip {
                 visible: unreadPillHover.hovered
                 text: unreadPill.on ? "Show all conversations" : "Show only unread conversations"
@@ -3785,9 +3833,15 @@ FocusScope {
               color: markAllHover.hovered ? root.mineFill : root.cyan
               font.family: root.fontFamily
               font.pixelSize: root.fontBodySmall
-              font.underline: markAllHover.hovered
+              font.underline: markAllHover.hovered || activeFocus
+              Accessible.role: Accessible.Button
+              Accessible.name: "Mark all read"
+              Accessible.onPressAction: press()
+              activeFocusOnTab: true
+              onVisibleChanged: if (!visible && focus) root.buttonGone()
+              function press() { root.markAllRead() }
               HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
-              TapHandler { onTapped: root.markAllRead() }
+              TapHandler { onTapped: markAllBtn.press() }
             }
             // Reads waiting for the Mac (its screen is locked, say): how many. Hover for the sentence;
             // a click opens it under this line, the one thing here that makes room for itself.
@@ -3796,7 +3850,15 @@ FocusScope {
               objectName: "blipReadSyncIndicator"
               readonly property real shortWidth: syncIcon.width + spacing + Math.ceil(syncCount.implicitWidth)
               visible: titleState.wantsSync && titleState.syncFits
-              onVisibleChanged: if (!visible) root.readSyncExpanded = false
+              onVisibleChanged: {
+                if (visible) return
+                root.readSyncExpanded = false
+                if (focus) root.buttonGone()
+              }
+              readonly property color ink: activeFocus ? root.foreground : root.dim
+              Accessible.onPressAction: press()
+              activeFocusOnTab: true
+              function press() { root.readSyncExpanded = !root.readSyncExpanded }
               x: titleState.used
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(4)
@@ -3807,7 +3869,7 @@ FocusScope {
                 id: syncIcon
                 anchors.verticalCenter: parent.verticalCenter
                 width: Style.space(12); height: width
-                readonly property color strokeColor: root.dim
+                readonly property color strokeColor: syncRow.ink
                 onStrokeColorChanged: requestPaint()
                 onPaint: {
                   var ctx = getContext("2d")
@@ -3847,7 +3909,7 @@ FocusScope {
                 font.pixelSize: root.fontBodySmall
               }
               HoverHandler { id: readSyncHover; cursorShape: Qt.PointingHandCursor }
-              TapHandler { onTapped: root.readSyncExpanded = !root.readSyncExpanded }
+              TapHandler { onTapped: syncRow.press() }
               PanelToolTip {
                 visible: root.readSync !== null && !root.readSyncExpanded && readSyncHover.hovered
                 width: Math.min(Style.space(280), Math.max(Style.space(180), listContent.width))
@@ -3860,7 +3922,7 @@ FocusScope {
             id: moreBtn
             objectName: "blipMore"
             iconText: "⋯"
-            tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health"
+            tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
             Accessible.onPressAction: clicked()
@@ -3869,7 +3931,7 @@ FocusScope {
             foreground: root.foreground
             hoverColor: root.accent
             fontFamily: root.fontFamily
-            onClicked: root.openMore()
+            onClicked: root.openMore(activeFocus)
             // something in the menu wants a look: the bridge, or reads there was no room to show
             Rectangle {
               visible: root.healthAsks
@@ -3884,7 +3946,9 @@ FocusScope {
             }
           }
           PanelActionButton {
+            id: newBtn
             visible: root.online && !root.newMode && !root.searchShowing
+            onVisibleChanged: if (!visible && focus) root.buttonGone()
             iconText: "+"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
@@ -3898,9 +3962,14 @@ FocusScope {
             onClicked: root.startNew()
           }
           PanelActionButton {
+            id: appBtn
             visible: root.online && !root.splitView
             iconText: "⇱"
             tooltipText: "Open the app window"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Open the app window"
+            Accessible.onPressAction: clicked()
+            focusable: true
             bordered: true
             foreground: root.foreground
             hoverColor: root.accent
@@ -4249,6 +4318,7 @@ FocusScope {
                   event.accepted = true
                 }
                 else if (event.key === Qt.Key_Up) { root.moveSearchCursor(-1); event.accepted = true }
+                else if (root.catchTab(event)) event.accepted = true
                 else if (root.catchPagingKey(event.key)) event.accepted = true
               }
             }
@@ -4920,6 +4990,7 @@ FocusScope {
             activeFocusOnTab: visible
             Accessible.role: Accessible.Button
             Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
+            function press() { root.startOrStopFaceTime() }
             Keys.onReturnPressed: root.startOrStopFaceTime()
             Keys.onEnterPressed: root.startOrStopFaceTime()
             Keys.onSpacePressed: root.startOrStopFaceTime()
@@ -6919,11 +6990,13 @@ FocusScope {
   readonly property bool healthAsks: !online || toolsOld || (titleState.wantsSync && !titleState.syncFits)
   readonly property int remindersWaiting: (hostWidget && hostWidget.savedRows || []).filter(function(r) { return r.due > 0 && !r.notified }).length
   /** Under its button, right edges together, and never past the left of the view. The button is the
-   *  menu's parent and a press on it does not close the menu, so a second click is what closes it. */
-  function openMore() {
+   *  menu's parent and a press on it does not close the menu, so a second click is what closes it.
+   *  Opened from the keyboard, its first row is marked. */
+  function openMore(byKey) {
     if (moreMenu.visible) { moreMenu.close(); return }
     moreMenu.popup(moreBtn, Math.max(-moreBtn.mapToItem(root, 0, 0).x, moreBtn.width - moreMenu.width),
       moreBtn.height + Style.space(6))
+    if (byKey) moreMenu.currentIndex = moreMenu.offersMark ? 0 : 2
   }
   Menu {
     id: moreMenu
@@ -6956,6 +7029,7 @@ FocusScope {
     }
     MenuItem {
       visible: moreMenu.offersMark
+      activeFocusOnTab: moreMenu.offersMark   // the arrows stop on a hidden row otherwise
       height: moreMenu.offersMark ? implicitHeight : 0
       text: "Mark all as read"
       icon.source: root.menuIcon("read-all"); icon.color: root.foreground
@@ -6974,6 +7048,7 @@ FocusScope {
     }
     MenuItem {
       visible: moreMenu.offersBlocked
+      activeFocusOnTab: moreMenu.offersBlocked   // the arrows stop on a hidden row otherwise
       height: moreMenu.offersBlocked ? implicitHeight : 0
       text: "Blocked (" + root.blockedList.length + ")"
       icon.source: root.menuIcon("block"); icon.color: root.foreground
@@ -7143,6 +7218,19 @@ FocusScope {
     onContactSaved: if (root.hostWidget) root.hostWidget.refresh(true)
   }
 
+  // Behind the saved messages, reminders, gallery and health: this card (or window) dimmed, edge to
+  // edge, and nothing outside it.
+  Rectangle {
+    id: inboxScrim
+    objectName: "blipInboxScrim"
+    anchors.fill: parent
+    anchors.margins: -root.cardInset
+    visible: root.historyOpen
+    z: 700
+    radius: root.cardRadius
+    color: Qt.rgba(0, 0, 0, 0.5)
+  }
+
   // Copy feedback must remain visible above contact review and other subviews.
   // Only fixed status text is shown; copied contents never enter a notification.
   Rectangle {
@@ -7218,6 +7306,8 @@ FocusScope {
     z: 600
     Rectangle {
       anchors.fill: parent
+      anchors.margins: -root.cardInset
+      radius: root.cardRadius
       color: Qt.rgba(0, 0, 0, 0.5)
       TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockConfirm() }
     }
@@ -7329,6 +7419,8 @@ FocusScope {
     z: 590
     Rectangle {
       anchors.fill: parent
+      anchors.margins: -root.cardInset
+      radius: root.cardRadius
       color: Qt.rgba(0, 0, 0, 0.5)
       TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.closeBlockedDrawer() }
     }
@@ -7454,6 +7546,8 @@ FocusScope {
     z: 500
     Rectangle {
       anchors.fill: parent
+      anchors.margins: -root.cardInset
+      radius: root.cardRadius
       color: Qt.rgba(0, 0, 0, 0.45)
       // ReleaseWithinBounds takes an exclusive grab on press: the tap ends
       // here instead of also reaching the row, bubble or link underneath.

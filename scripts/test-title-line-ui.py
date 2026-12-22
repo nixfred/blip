@@ -11,9 +11,12 @@ of room, the sync mark loses its word and then goes (a dot on the menu's button
 and the menu's own words say it instead), and "mark all read" moves into the menu.
 
 What runs here is cut out of BlipView.qml: the title line, the sentence a click
-on the sync mark opens under it, the menu with the functions it asks, and the
-handler that ends the unread filter. The view around them is stand-ins that
-record what was asked for.
+on the sync mark opens under it, the menu with the functions it asks, the
+handler that ends the unread filter, and the way round by keyboard: tabTo,
+pressFocused and their helpers, wired as Panel.qml wires them to a key catcher
+that reads keys before the item that has the keyboard and sends one Return as
+two signals, as Omarchy's does. The view around them is stand-ins that record
+what was asked for.
 
 Requires Qt 6's qmltestrunner and the QtQuick, QtQuick.Controls, QtQuick.Layouts
 and QtTest QML modules. An optional argument runs the same checks against
@@ -32,7 +35,13 @@ def cut(source, start, end, after=0):
     return source[at:source.index(end, at) + len(end)]
 
 
-def harness(source):
+def function(source, name):
+    start = source.index(f"  function {name}(")
+    line = source[start:source.index("\n", start)]
+    return line if line.rstrip().endswith("}") else source[start:source.index("\n  }", start) + len("\n  }")]
+
+
+def harness(source, panel):
     title = source.index("          id: titleLine\n")
     start = source.rindex("        RowLayout {\n", 0, title)
     detail = source.index('          objectName: "blipReadSyncDetail"', start)
@@ -41,6 +50,13 @@ def harness(source):
     menu += cut(source, "\n    objectName: \"blipMoreMenu\"", "\n  }\n")
     menu += cut(source, "  function menuIcon(", "\n")
     ends = cut(source, "  onUnreadChanged: ", "\n")
+    ends += "\n".join(function(source, name) for name in
+                      ("focusedButton", "pressFocused", "tabTo", "catchTab", "leaveButton", "buttonGone")) + "\n"
+    stop = cut(source, "    activeFocusOnTab: root.listShowing", "\n")
+    if source.count("root.catchTab(event)") != 2:
+        sys.exit("the list and the search field no longer both ask catchTab")
+    wiring = "".join(cut(panel, f"      {name}:", "\n") for name in
+                     ("onTabRequested", "onMoveRequested", "onActivateRequested", "onReturnRequested"))
     line, menu = (text.replace("Commons.Color.background", "root.background") for text in (line, menu))
     return '''import QtQuick
 import QtQuick.Controls
@@ -55,6 +71,7 @@ Rectangle {
   component PanelActionButton: Rectangle {
     id: button
     property string iconText; property string tooltipText; property bool focusable; property bool bordered
+    activeFocusOnTab: focusable
     property color foreground; property color hoverColor; property string fontFamily
     signal clicked()
     implicitWidth: 23; implicitHeight: 23
@@ -95,13 +112,61 @@ Rectangle {
   function openApp() { note("app") }
   function showInbox(section, chat) { note(section) }
   Item { id: blockedDrawerCard }
+  property bool justPressed: false
+  property bool listShowing: true
+  property bool inThread: false
+  readonly property bool editorActive: moreMenu.visible || searchField.activeFocus
+  property int went: 0
+  signal tabbedOut(int direction)
+  onTabbedOut: function(direction) { went = direction }
+  function navigationFocusRequested() { navKeys.forceActiveFocus() }
+  function keysHome() { navKeys.forceActiveFocus() }
+  function moveCursor(dy, dx) { note("move") }
+  function activateCursor() { note("open") }
+  readonly property Item view: root
+  component Catcher: Item {
+    property bool blocked
+    signal tabRequested(int direction)
+    signal moveRequested(int dx, int dy)
+    signal activateRequested()
+    signal returnRequested()
+    Keys.priority: Keys.BeforeItem
+    Keys.onPressed: function(event) {
+      if (blocked) return
+      event.accepted = true
+      if (event.key === Qt.Key_Tab) tabRequested(1)
+      else if (event.key === Qt.Key_Backtab) tabRequested(-1)
+      else if (event.key === Qt.Key_Down) moveRequested(0, 1)
+      else if (event.key === Qt.Key_Return) { returnRequested(); activateRequested() }
+      else if (event.key === Qt.Key_Space) activateRequested()
+      else event.accepted = false
+    }
+  }
+
+  Catcher {
+  anchors.fill: parent
+  blocked: root.editorActive
+''' + wiring + '''
+  Item {
+    id: navKeys
+''' + stop + '''
+    Keys.onPressed: function(event) { if (root.catchTab(event)) event.accepted = true }
+  }
 
   ColumnLayout {
     id: column
     width: 470
     spacing: 8
 ''' + line + '''
-    Rectangle { id: below; Layout.fillWidth: true; implicitHeight: 40 }
+    Rectangle { id: below; Layout.fillWidth: true; implicitHeight: 40
+      TextInput {
+        id: searchField
+        anchors.fill: parent
+        activeFocusOnTab: true
+        Keys.onPressed: function(event) { if (root.catchTab(event)) event.accepted = true }
+      }
+    }
+  }
   }
   Item { id: listContent; width: column.width }
 ''' + ends + menu + '''
@@ -119,7 +184,8 @@ Rectangle {
       root.blockedList = []; root.blockedDrawerOpen = false
       root.hostWidget = {bridgeHealth: {compatibility: "Compatible"}, savedRows: []}
       root.fontTitle = 14; root.fontCaption = 10; root.fontBodySmall = 11
-      root.asked = []
+      root.asked = []; root.went = 0
+      navKeys.forceActiveFocus()
       column.width = 470
       settle()
     }
@@ -254,6 +320,71 @@ Rectangle {
       mouseClick(root, 20, 500)              // and so does one anywhere else
       tryVerify(function() { return !moreMenu.visible })
     }
+    readonly property var stops: [unreadPill, markAllBtn, syncRow, moreBtn, newBtn, appBtn, searchField]
+    function test_tab_goes_round_blip_before_it_leaves() {
+      messages(3); root.readSync = paused; settle()
+      for (var i = 0; i < stops.length; i++) {
+        keyClick(Qt.Key_Tab)
+        verify(stops[i].activeFocus, "stop " + i)
+        compare(root.went, 0)
+      }
+      keyClick(Qt.Key_Tab)                   // past the search field: the bar's next panel
+      compare(root.went, 1)
+      root.went = 0
+      for (i = stops.length - 2; i >= 0; i--) {
+        keyClick(Qt.Key_Backtab)
+        verify(stops[i].activeFocus, "back at stop " + i)
+      }
+      keyClick(Qt.Key_Backtab)
+      verify(navKeys.activeFocus)
+      compare(root.went, 0)
+      keyClick(Qt.Key_Backtab)               // and before the list, its previous one
+      compare(root.went, -1)
+    }
+    function test_tab_passes_over_what_is_not_there() {
+      keyClick(Qt.Key_Tab)
+      verify(moreBtn.activeFocus)
+    }
+    function test_return_presses_the_button_once_and_never_the_row_behind() {
+      messages(3); settle()
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Return)
+      compare(root.unreadOnly, true)         // pressed twice, it would be off again
+      wait(20)
+      keyClick(Qt.Key_Space)
+      compare(root.unreadOnly, false)
+      compare(root.asked, [])
+      wait(20)
+      keyClick(Qt.Key_Down)                  // an arrow is the list's again
+      verify(navKeys.activeFocus)
+      keyClick(Qt.Key_Space)
+      compare(root.asked, ["move", "open"])
+    }
+    function test_the_menu_by_keyboard() {
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Return)
+      tryVerify(function() { return moreMenu.opened })
+      compare(moreMenu.itemAt(moreMenu.currentIndex).text, "Saved messages")
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Return)
+      compare(root.asked, ["Reminders"])
+      tryVerify(function() { return !moreMenu.visible })
+      verify(moreBtn.activeFocus)            // the keyboard is back where it was
+      root.asked = []                        // the rows that are not offered are not stops
+      keyClick(Qt.Key_Return)
+      tryVerify(function() { return moreMenu.opened })
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
+      compare(moreMenu.itemAt(moreMenu.currentIndex).text, "Bridge health")
+      keyClick(Qt.Key_Return)
+      compare(root.asked, ["Bridge health"])
+    }
+    function test_a_button_that_goes_gives_the_keyboard_back() {
+      messages(3); root.unreadOnly = true; settle()
+      keyClick(Qt.Key_Tab)
+      verify(unreadPill.activeFocus)
+      messages(0)
+      tryVerify(function() { return navKeys.activeFocus })
+    }
     function test_reminders_still_to_come_are_counted() {
       root.hostWidget = {bridgeHealth: {compatibility: "Compatible"},
         savedRows: [{due: 5, notified: false}, {due: 5, notified: true}, {due: 0, notified: false}]}
@@ -295,7 +426,7 @@ def main():
         dest = Path(directory)
         (dest / "Style.js").write_text(".pragma library\nfunction space(n) { return n }\n")
         (dest / "icons").symlink_to(repo / "icons")
-        (dest / "tst_title_line.qml").write_text(harness(source.read_text()))
+        (dest / "tst_title_line.qml").write_text(harness(source.read_text(), (repo / "Panel.qml").read_text()))
         if os.environ.get("BLIP_KEEP_HARNESS"):
             shutil.copyfile(dest / "tst_title_line.qml", os.environ["BLIP_KEEP_HARNESS"])
         result = subprocess.run(

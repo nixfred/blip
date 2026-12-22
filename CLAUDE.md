@@ -561,6 +561,18 @@ what it is handed. Keep it that way.
   goes takes its height from `offersMark` or `offersBlocked`, never from its own `visible` (the composer's
   menu has the reason). The rule under the line is the list's own top edge, shown once something has slid
   under it. `scripts/test-title-line-ui.py` runs the shipping line and menu at every width.
+- **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
+  tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
+  the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,
+  and only past an end does it say `tabbedOut`. Four things to keep. Both hosts read Enter and Space before the
+  item that has the keyboard, so they ask `pressFocused()` first, or Enter on a button opens the cursor's row; a
+  new button needs `activeFocusOnTab` and `press()` (or `clicked()`) and nothing else. Omarchy's catcher sends one
+  Return as TWO signals, which `justPressed` makes one press. A hidden item keeps `activeFocus`, so
+  `focusedButton` asks `visible` and what can go away calls `buttonGone()`. And a Menu's arrows stop on a row that
+  is `visible: false` unless its `activeFocusOnTab` is off as well.
+- **A sheet dims Blip and nothing else.** The popout's window is the whole screen, so the dimming Qt draws for a
+  `modal` Popup darkened every other window and the bar. `InboxPanel` has `dim: false` and the view draws
+  `inboxScrim`; every scrim reaches `cardInset` past the view, to the card's or the window's edge.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
   timestamps, counts, opaque SHA-256 toast keys, self-chat ids, and group
   metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION

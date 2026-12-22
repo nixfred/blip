@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell.Io
+import qs.Ui as Ui
 import "Inbox.mjs" as Inbox
 
 // A read-only layer. Browsing a match leaves the live thread, its draft and
@@ -34,6 +35,9 @@ Popup {
   y: Math.round((view.height - height) / 2)
   parent: view
   modal: true
+  // The dimming is the view's own (inboxScrim). Qt's fills the window the popup is in, and the
+  // popout's window is the whole screen: every other window and the bar went dark with it.
+  dim: false
   focus: true
   padding: 14
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -174,6 +178,8 @@ Popup {
     implicitHeight: 32
     padding: 5
     opacity: enabled ? 1 : 0.45
+    Keys.onReturnPressed: click()
+    Keys.onEnterPressed: click()
     contentItem: LabelText {
       text: chip.text
       horizontalAlignment: Text.AlignHCenter
@@ -218,8 +224,12 @@ Popup {
           onClicked: panel.showSection(modelData, panel.chat) }
       }
     }
-    TextField {
+    Ui.TextField {
       id: field
+      foreground: view.foreground
+      accent: view.accent
+      font.family: view.fontFamily
+      font.pixelSize: view.fontBody
       visible: !panel.context && panel.section === "Find"
       Layout.fillWidth: true
       placeholderText: "Search this conversation"

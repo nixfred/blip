@@ -46,7 +46,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
+FUNCTIONS = ("focusedButton", "pressFocused", "leaveButton", "catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "sendTargetFor", "isGroupId", "markUnread",
              "toggleRead", "markContextRead", "isDmChat", "macAddressable",
@@ -198,6 +198,7 @@ def harness(source, window):
 @GRID@
         }
         TextInput { id: searchField; width: 100; height: 20 }
+        Item { id: button; activeFocusOnTab: true; property int presses: 0; signal clicked(); onClicked: presses++ }
         TextInput { id: newField; width: 100; height: 20 }
         TextArea {
           id: composeField
@@ -320,6 +321,23 @@ Item {
       root.shown = []; root.reads = []; root.unreads = []; root.sent = []; root.acts = []
       root.refreshes = 0; root.allReads = 0
       navCatcher.forceActiveFocus()
+      verify(navCatcher.activeFocus)
+    }
+    function test_enter_on_a_button_presses_it_not_the_row() {
+      button.presses = 0
+      button.forceActiveFocus()
+      keyClick(Qt.Key_Return)
+      compare(button.presses, 1)
+      wait(20)
+      keyClick(Qt.Key_Space)
+      compare(button.presses, 2)
+      compare(root.shown, [])
+      keyClick(Qt.Key_Escape)                // back to the list, and the window stays
+      verify(navCatcher.activeFocus)
+      compare(win.visible, true)
+      button.forceActiveFocus()
+      keyClick(Qt.Key_Down)
+      compare(root.cursor, 1)
       verify(navCatcher.activeFocus)
     }
     /** The cursor rests on a row and its conversation is beside the list. */

@@ -885,7 +885,7 @@ describe("QML safety invariants", () => {
     expect(move.indexOf("cursor = next")).toBeLessThan(move.indexOf("pinStepping = false"));
     // The popout: Omarchy's catcher sends Left, Right, h and l as dx. It was dropped.
     const panelQml = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
-    expect(panelQml).toContain("onMoveRequested: function(dx, dy) { view.moveCursor(dy, dx) }");
+    expect(panelQml).toContain("onMoveRequested: function(dx, dy) { view.leaveButton(); view.moveCursor(dy, dx) }");
     // The window: the arrows through catchNavKey, the tile first and the pane only where there is none,
     // and the letters in the one table of the list's letters.
     const nav = qmlFunction("catchNavKey");
@@ -1778,7 +1778,7 @@ describe("mark all read is not gated on Blip's own unread count", () => {
     // on the line while there is room for it, in the menu when there is not: never neither
     expect(view).toMatch(/id: markAllBtn\s*visible: titleState\.wantsMark && titleState\.markFits/);
     expect(view).toContain("readonly property bool offersMark: titleState.wantsMark && !titleState.markFits");
-    expect(view).toMatch(/visible: moreMenu\.offersMark\s*height: moreMenu\.offersMark \? implicitHeight : 0\s*text: "Mark all as read"/);
+    expect(view).toMatch(/visible: moreMenu\.offersMark\s*activeFocusOnTab: moreMenu\.offersMark.*\s*height: moreMenu\.offersMark \? implicitHeight : 0\s*text: "Mark all as read"/);
     const widget = readFileSync(new URL("./BarWidget.qml", import.meta.url), "utf8");
     expect(widget).toContain("root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1");
     expect(widget).toContain("property int macUnread: -1");
@@ -1948,4 +1948,18 @@ describe("QML lifecycle hardening and interface polish", () => {
   });
 });
 
+test("a sheet dims Blip's card and nothing outside it", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+  // Qt's own dimming fills the popup's window, and the popout's window is the whole screen
+  expect(read("./InboxPanel.qml")).toMatch(/modal: true\n(?:  \/\/.*\n)+  dim: false/);
+  const scrims = panel.split("\n").flatMap((line, i, all) =>
+    /^ +color: Qt\.rgba\(0, 0, 0, 0\.4?5\)$/.test(line) ? [all.slice(i - 6, i).join("\n")] : []);
+  expect(scrims.length).toBe(4);
+  for (const scrim of scrims) expect(scrim).toContain("anchors.margins: -root.cardInset");
+  expect(read("./Panel.qml")).toContain("cardInset: panel.padding");
+});
 
+test("the conversation search field is drawn in the theme", () => {
+  const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
+  expect(inbox).toMatch(/Ui\.TextField \{\n      id: field\n      foreground: view\.foreground/);
+});
