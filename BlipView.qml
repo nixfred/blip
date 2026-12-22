@@ -4974,7 +4974,8 @@ FocusScope {
         anchors.leftMargin: root.splitView ? Style.space(18) : 0
         anchors.rightMargin: root.splitView ? Style.space(18) : 0
         anchors.topMargin: root.splitView ? Style.space(10) : 0
-        anchors.bottomMargin: root.splitView ? Style.space(10) : 0
+        // under the draft as much as the popout's card has, whatever the window's own inset gives of it
+        anchors.bottomMargin: root.splitView ? Math.max(0, Style.spacing.popupPadding - root.cardInset) : 0
         spacing: Style.space(8)
         RowLayout {
           Layout.fillWidth: true
@@ -6435,7 +6436,7 @@ FocusScope {
           Layout.maximumWidth: parent.width
           visible: root.inThread
           // Match the popup's bottom inset above the composer as well.
-          Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
+          Layout.topMargin: Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
           // The two buttons are circles of one size, centred on the draft's LAST line: a line is
