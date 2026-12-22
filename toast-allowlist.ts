@@ -3,10 +3,11 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ALLOWLIST_PATH, isGroupChat, prettyHandle } from "./collector";
+import { ALLOWLIST_PATH, BRIDGE_CONF, isGroupChat, notifyAll, prettyHandle } from "./collector";
 
 export const MAX_TOAST_REQUEST_BYTES = 4096;
-export interface ToastAllowlistReply { ok: boolean; allow: string[]; error?: string }
+/** `deny` and `all` are left out when there is nothing to say: nobody denied, `notify=` not all. */
+export interface ToastAllowlistReply { ok: boolean; allow: string[]; deny?: string[]; all?: true; error?: string }
 type AllowlistDocument = unknown[] | { allow: unknown[]; [key: string]: unknown };
 
 function readDocument(path: string): AllowlistDocument {
@@ -48,36 +49,56 @@ function key(value: unknown, label: string): string {
 }
 
 /** Each request re-reads disk. The host serializes set requests. */
-export function toastAllowlistRequest(value: unknown, path = ALLOWLIST_PATH): ToastAllowlistReply {
+export function toastAllowlistRequest(value: unknown, path = ALLOWLIST_PATH, conf = BRIDGE_CONF): ToastAllowlistReply {
   let allow: string[] = [];
+  let deny: string[] = [];
+  const all = notifyAll(conf);
+  const texts = (list: unknown[]) => list.filter((entry): entry is string => typeof entry === "string");
+  const reply = (): ToastAllowlistReply =>
+    ({ ok: true, allow, ...(deny.length ? { deny } : {}), ...(all ? { all: true as const } : {}) });
   try {
     const document = readDocument(path);
     const current = Array.isArray(document) ? document : document.allow;
     // Same filtering as collector.loadAllowlist; ignored entries remain on disk.
-    allow = current.filter((entry): entry is string => typeof entry === "string");
+    allow = texts(current);
+    const held = Array.isArray(document) ? undefined : document.deny;
+    if (held !== undefined && !Array.isArray(held))
+      throw new Error("The deny entry of the desktop-toast allowlist must be an array; file left unchanged");
+    const denied: unknown[] = held ?? [];
+    deny = texts(denied);
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error("Desktop-toast request must be a JSON object");
     const request = value as Record<string, unknown>;
-    if (request.action === "load") return { ok: true, allow };
+    if (request.action === "load") return reply();
     if (request.action !== "set") throw new Error("Unknown desktop-toast action");
     const chat = key(request.chat, "chat");
-    const handle = key(request.handle, "handle");
     const chatClean = prettyHandle(chat);
-    if (!chatClean || isGroupChat(chatClean) || (handle !== "" && isGroupChat(prettyHandle(handle))))
+    const direct = chatClean !== "" && !isGroupChat(chatClean);
+    // A group's handle is whoever spoke last: never what a group's own setting is about.
+    const handle = all && !direct ? "" : key(request.handle, "handle");
+    // With everyone let in, any conversation can be told to stop. Letting one in stays a person's.
+    if (!chatClean || chatClean === "unknown"
+      || (!all && (!direct || (handle !== "" && isGroupChat(prettyHandle(handle))))))
       throw new Error("Desktop-toast controls are only available for direct phone or email chats");
     if (typeof request.enabled !== "boolean") throw new Error("enabled must be a boolean");
     const matches = (entry: unknown) =>
       entry === chat || entry === chatClean || (handle !== "" && entry === handle);
-    const next = request.enabled
-      ? (current.some(matches) ? current : [...current, chat])
+    // `notify=all` turns the menu's row round: it keeps the list of who is NOT heard.
+    const next = all ? current
+      : request.enabled ? (current.some(matches) ? current : [...current, chat])
       : current.filter(entry => !matches(entry));
+    const nextDenied = request.enabled ? denied.filter(entry => !matches(entry))
+      : all && !denied.some(matches) ? [...denied, chat] : denied;
     // Idempotent operations do not rewrite files (or create a missing empty file).
-    if (next.length !== current.length) {
-      const updated = Array.isArray(document) ? next : { ...document, allow: next };
+    if (next.length !== current.length || nextDenied.length !== denied.length) {
+      const updated = Array.isArray(document)
+        ? (nextDenied.length ? { allow: next, deny: nextDenied } : next)
+        : { ...document, allow: next, ...(held !== undefined || nextDenied.length ? { deny: nextDenied } : {}) };
       writeDocument(path, updated);
-      allow = next.filter((entry): entry is string => typeof entry === "string");
+      allow = texts(next);
+      deny = texts(nextDenied);
     }
-    return { ok: true, allow };
+    return reply();
   } catch (error) {
     return { ok: false, allow, error: error instanceof Error ? error.message : "Desktop-toast request failed" };
   }

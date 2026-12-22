@@ -290,6 +290,8 @@ FocusScope {
   onReadSyncChanged: if (!readSync) readSyncExpanded = false
   readonly property int unread: hostWidget ? hostWidget.unread : 0
   readonly property var toastAllowlist: hostWidget ? hostWidget.toastAllowlist : []
+  readonly property var toastDenylist: hostWidget && hostWidget.toastDenylist ? hostWidget.toastDenylist : []
+  readonly property bool toastEveryone: hostWidget ? hostWidget.toastEveryone === true : false
   readonly property bool toastAllowlistLoaded: hostWidget ? hostWidget.toastAllowlistLoaded === true : false
   readonly property bool toastAllowlistBusy: hostWidget ? hostWidget.toastAllowlistBusy === true : false
   readonly property bool toastAllowlistReady: hostWidget ? hostWidget.toastAllowlistReady === true : false
@@ -6886,13 +6888,18 @@ FocusScope {
     return isDmChat(t) || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(c)
   }
   function blipNotificationsAllowed(t) {
-    return t !== null && (root.toastAllowlist.indexOf(String(t.chat || "")) >= 0
-      || root.toastAllowlist.indexOf(String(t.handle || "")) >= 0)
+    if (!t) return false
+    // a group's handle is whoever spoke last, and says nothing about the group
+    var ids = [String(t.chat || "")].concat(root.isDmChat(t) ? [String(t.handle || "")] : [])
+    function on(list) { return ids.some(function(id) { return id !== "" && list.indexOf(id) >= 0 }) }
+    return !on(root.toastDenylist) && (root.toastEveryone || on(root.toastAllowlist))
   }
+  /** Who the menu's notifications row is for: a person, and with notify=all any conversation. */
+  function toastsOffered(t) { return root.isDmChat(t) || (root.toastEveryone && !!t && String(t.chat || "") !== "") }
   function openContactMenu(t, item) {
     if (!t) return
     root.contactContext = t
-    if (root.hostWidget && typeof root.hostWidget.reloadToastAllowlist === "function" && root.isDmChat(t)) root.hostWidget.reloadToastAllowlist()
+    if (root.hostWidget && typeof root.hostWidget.reloadToastAllowlist === "function") root.hostWidget.reloadToastAllowlist()
     if (item) {
       var at = item.mapToItem(root, Math.max(0, item.width - contactMenu.width), item.height)
       contactMenu.popup(root, at.x, at.y)
@@ -6989,12 +6996,12 @@ FocusScope {
       }
     }
     MenuSeparator {
-      visible: root.isDmChat(root.contactContext)
+      visible: root.toastsOffered(root.contactContext)
       height: visible ? implicitHeight : 0
     }
     MenuItem {
       objectName: "blipToastNotifications"
-      visible: root.isDmChat(root.contactContext)
+      visible: root.toastsOffered(root.contactContext)
       height: visible ? implicitHeight : 0
       enabled: visible && root.toastAllowlistReady
       opacity: enabled ? 1 : 0.4
@@ -7005,7 +7012,7 @@ FocusScope {
             ? (root.hostWidget.toastAllowlistAction === "set" ? " (Saving…)" : " (Loading…)") : "")
       onTriggered: {
         var t = root.contactContext
-        if (!root.isDmChat(t) || !root.toastAllowlistReady || !root.hostWidget) return
+        if (!root.toastsOffered(t) || !root.toastAllowlistReady || !root.hostWidget) return
         root.hostWidget.setToastAllowed(String(t.chat), String(t.handle || ""), !root.blipNotificationsAllowed(t))
       }
     }

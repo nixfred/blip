@@ -763,7 +763,10 @@ what it is handed. Keep it that way.
   menus use `toast-allowlist.ts` to update the existing `allowlist.json`.
   Matching stays exact chat OR handle, as in `selectToasts`; disabling removes
   both matching keys, preserving unrelated entries and object metadata. Groups
-  never use the last speaker as a notification-settings target. BarWidget owns
+  never use the last speaker as a notification-settings target.
+  `notify=all` (Jon, 2026-12-22) lets everyone in, and the same menu row then keeps `deny` in that file, for a
+  group or a named sender as well, by the conversation's own id. `deny` wins over both, and covers every id the
+  conversation has (`wholeConversations`), but never a person's messages in a group. BarWidget owns
   the process and shared saved state, so closing either view cannot cancel a
   write. Invalid JSON is shown as an error, never silently replaced. No read
   marks, unread counts, bridge calls, or new automation IPC are involved.
@@ -819,7 +822,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the

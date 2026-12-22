@@ -532,6 +532,8 @@ BarWidget {
   // Local desktop-toast preferences outlive either view, just like tapbacks.
   // FileView only watches: the TypeScript helper owns parsing and private writes.
   property var toastAllowlist: []
+  property var toastDenylist: []
+  property bool toastEveryone: false      // notify=all in bridge.conf
   property bool toastAllowlistLoaded: false
   property string toastAllowlistAction: ""
   readonly property bool toastAllowlistBusy: toastAllowlistAction !== ""
@@ -571,6 +573,8 @@ BarWidget {
     try { reply = JSON.parse(toastAllowlistProc.reply) } catch (e) {}
     if (code === 0 && reply && reply.ok === true && Array.isArray(reply.allow)) {
       root.toastAllowlist = reply.allow
+      root.toastDenylist = Array.isArray(reply.deny) ? reply.deny : []
+      root.toastEveryone = reply.all === true
       root.toastAllowlistLoaded = true
       root.toastAllowlistLoadError = ""
       if (action === "set") root.toastAllowlistSaveError = ""
@@ -2047,6 +2051,7 @@ BarWidget {
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
+        + (root.toastEveryone ? " notify=all" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {

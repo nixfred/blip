@@ -905,12 +905,48 @@ export function toastKey(m: ImsgMessage): string {
   return digest(identity);
 }
 
+/** Conversations told to stay quiet (`deny` beside `allow`), whatever `notify=` says. */
+export function loadDenylist(path = ALLOWLIST_PATH): string[] {
+  try {
+    const list = JSON.parse(readFileSync(path, "utf8"))?.deny;
+    return Array.isArray(list) ? list.filter((h: unknown) => typeof h === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** `notify=all` in bridge.conf (parsed, never sourced). Anything else is the allowlist alone. */
+export function notifyAll(path = BRIDGE_CONF): boolean {
+  let all = false;
+  try {
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const m = /^\s*notify\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(raw.replace(/#.*$/, ""));
+      if (m) all = m[1]!.toLowerCase() === "all";
+    }
+  } catch { /* no conf: the default */ }
+  return all;
+}
+
+/** Every id of the conversations named: Messages can file one under several (a phone
+ *  number and an email, a group's older rows), and a message carries any of them. */
+export function wholeConversations(ids: string[], chatAliases: Record<string, string>): string[] {
+  const out = new Set<string>();
+  for (const id of ids) {
+    const canonical = chatAliases[id] ?? id;
+    for (const each of [id, canonical, ...aliasesOf(chatAliases, canonical)]) out.add(each);
+  }
+  return [...out];
+}
+
 /**
  * Pick the messages that earn a desktop notification.
  *
  * Gated four ways, because chat.db is mostly bank alerts and 2FA codes:
  *   1. inbound only, and strictly newer than the watermark
- *   2. sender (chat OR handle) is on the allowlist
+ *   2. sender (chat OR handle) is on the allowlist, or `policy.all` (`notify=all`).
+ *      The latter leaves out the self-thread and reactions, which nobody asked for
+ *      by name. `policy.deny` wins over both, and is about a CONVERSATION: a person
+ *      told to be quiet is still heard in a group, as with Messages' Hide Alerts.
  *   3. not already toasted — this is what stops the self-thread echo storm,
  *      where the user's own sent replies come back as from_me=false
  *   4. not the conversation being READ right now. A toast for the thread
@@ -930,9 +966,12 @@ export function selectToasts(
   allow: string[],
   toasted: string[],
   reading: string[] = [],
+  policy: { all?: boolean; deny?: string[]; self?: string[] } = {},
 ): Toast[] {
   if (!watermark) return [];          // never toast the backlog on first run
   const allowed = new Set(allow);
+  const denied = new Set(policy.deny ?? []);
+  const self = new Set(policy.self ?? []);
   const seen = new Set(toasted);
   const open = new Set(reading);
   const out: Toast[] = [];
@@ -947,7 +986,10 @@ export function selectToasts(
     // keeps the pre-1.9.0 behaviour of trusting the watermark alone.
     if (m.read === true) continue;
     if (open.has(chatKey(m))) continue;
-    if (!allowed.has(chatKey(m)) && !allowed.has(m.handle)) continue;
+    const chat = chatKey(m);
+    if (denied.has(chat) || (!isGroupChat(prettyHandle(chat)) && denied.has(m.handle))) continue;
+    if (!allowed.has(chat) && !allowed.has(m.handle)
+      && !(policy.all === true && !self.has(chat) && m.tapback !== true)) continue;
     const key = toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -3134,8 +3176,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // marks above do: a message arriving under a retired chat row is the same
   // conversation you are looking at.
   const readingNow = canonReadChat ? [canonReadChat, ...aliasesOf(chatAliases, canonReadChat)] : [];
-  const quiet = new Set(alertsOff);
-  const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow)
+  const quiet = new Set(wholeConversations(alertsOff, chatAliases));
+  const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
+    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats })
     .filter((t) => !quiet.has(t.chat));
   const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats);
