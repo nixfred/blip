@@ -149,7 +149,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -289,6 +289,8 @@ FocusScope {
   property bool readSyncExpanded: false
   onReadSyncChanged: if (!readSync) readSyncExpanded = false
   readonly property int unread: hostWidget ? hostWidget.unread : 0
+  // The unread filter is over when there is nothing left for it to show: the whole list comes back.
+  onUnreadChanged: if (unread === 0) unreadOnly = false
   readonly property var toastAllowlist: hostWidget ? hostWidget.toastAllowlist : []
   readonly property bool toastAllowlistLoaded: hostWidget ? hostWidget.toastAllowlistLoaded === true : false
   readonly property bool toastAllowlistBusy: hostWidget ? hostWidget.toastAllowlistBusy === true : false
@@ -341,6 +343,7 @@ FocusScope {
     contactReview.selectedCard = null
     contactReview.savingHandle = ""
     contactMenu.close()
+    moreMenu.close()
     messageMenu.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
@@ -1054,6 +1057,7 @@ FocusScope {
     blockConfirmTarget = null
     blockedDrawerOpen = false
     contactMenu.close()
+    moreMenu.close()
     messageMenu.close()
     // Enter on the row already peeked commits it (the compose field's focus
     // handler marks it read) without reloading what is on screen — unless the
@@ -3677,7 +3681,10 @@ FocusScope {
         anchors.topMargin: root.splitView ? Style.space(10) : 0
         anchors.bottomMargin: root.splitView ? Style.space(10) : 0
         spacing: Style.space(root.splitView ? 14 : 8)
+        // One line: what is unread, what to do about it, and the way to everything else. The words in
+        // the middle come and go; the line they are on is always there, so nothing under it moves.
         RowLayout {
+          id: titleLine
           Layout.fillWidth: true
           spacing: Style.space(8)
           Text {
@@ -3688,25 +3695,193 @@ FocusScope {
             font.pixelSize: root.fontTitle
             font.bold: true
           }
-          Text {
+          // What is unread and what to do about it. This takes the room the title and the buttons leave,
+          // never more: a line wider than its column would push the whole list out of the pane. Short of
+          // room, the sync mark loses its word, then goes; then "mark all read" moves into the menu.
+          Item {
+            id: titleState
             Layout.fillWidth: true
-            text: (!root.online ? "Mac unreachable — bridge offline"
-              : root.unread > 0 ? root.unread + " unread" : "all caught up").toUpperCase()
-            textFormat: Text.PlainText
-            color: !root.online ? root.urgent : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: root.fontCaption
-            font.bold: true
-            font.letterSpacing: 1.2
-            elide: Text.ElideRight
+            Layout.minimumWidth: 0
+            implicitWidth: 0
+            implicitHeight: unreadPill.implicitHeight
+            readonly property real gap: Style.space(8)
+            readonly property bool wantsMark: root.canMarkAllRead && !root.searchShowing && !root.newMode
+            readonly property bool wantsSync: root.readSync !== null && !root.newMode && !root.searchShowing
+            readonly property real lead: unreadPill.visible ? unreadPill.implicitWidth : Math.ceil(stateText.implicitWidth)
+            readonly property bool markFits: lead + gap + markAllBtn.implicitWidth <= width
+            readonly property real used: lead + (wantsMark && markFits ? gap + markAllBtn.implicitWidth : 0) + gap
+            readonly property bool syncFits: used + syncRow.shortWidth <= width
+            readonly property bool syncWordFits: used + syncRow.shortWidth + Style.space(4) + syncWord.implicitWidth <= width
+            // the words' own height, not the text's: the ✕ can come from a taller font
+            FontMetrics { id: pillFont; font: unreadPillText.font }
+            TextMetrics { id: pillFull; font: unreadPillText.font; text: root.unread + " UNREAD" + (root.unreadOnly ? "  ✕" : "") }
+            // The count is the filter: click it for the unread conversations alone, again for all.
+            Rectangle {
+              id: unreadPill
+              objectName: "blipUnreadFilter"
+              readonly property bool on: root.unreadOnly
+              readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
+              visible: root.online && !root.newMode && (root.unread > 0 || on)
+              anchors.verticalCenter: parent.verticalCenter
+              width: implicitWidth
+              height: implicitHeight
+              implicitWidth: Math.ceil(unreadPillText.implicitWidth) + Style.space(16)
+              implicitHeight: Math.ceil(pillFont.height) + Style.space(6)
+              radius: height / 2
+              color: on ? root.mineFill : Qt.alpha(root.mineFill, unreadPillHover.hovered ? 0.42 : 0.26)
+              Accessible.role: Accessible.Button
+              Accessible.name: on ? "Show all conversations" : "Show only unread conversations"
+              Accessible.onPressAction: toggle()
+              activeFocusOnTab: visible
+              Keys.onReturnPressed: toggle()
+              Keys.onEnterPressed: toggle()
+              Keys.onSpacePressed: toggle()
+              border.width: activeFocus ? 1 : 0
+              border.color: root.accent
+              function toggle() {
+                if (root.searching) root.exitSearch()
+                root.unreadOnly = !root.unreadOnly
+              }
+              Text {
+                id: unreadPillText
+                anchors.centerIn: parent
+                text: root.unread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
+                textFormat: Text.PlainText
+                color: unreadPill.on ? root.mineText : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: root.fontCaption
+                font.bold: true
+                font.letterSpacing: 1.2
+              }
+              HoverHandler { id: unreadPillHover; cursorShape: Qt.PointingHandCursor }
+              TapHandler { onTapped: unreadPill.toggle() }
+              PanelToolTip {
+                visible: unreadPillHover.hovered
+                text: unreadPill.on ? "Show all conversations" : "Show only unread conversations"
+                fontFamily: root.fontFamily
+              }
+            }
+            Text {
+              id: stateText
+              visible: !unreadPill.visible
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(Math.ceil(implicitWidth) + 1, parent.width)
+              text: (!root.online ? "Mac unreachable — bridge offline" : root.newMode ? "new message" : "all caught up").toUpperCase()
+              textFormat: Text.PlainText
+              color: !root.online ? root.urgent : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontCaption
+              font.bold: true
+              font.letterSpacing: 1.2
+              elide: Text.ElideRight
+            }
+            Text {
+              id: markAllBtn
+              visible: titleState.wantsMark && titleState.markFits
+              x: titleState.lead + titleState.gap
+              anchors.verticalCenter: parent.verticalCenter
+              text: "mark all read"
+              textFormat: Text.PlainText
+              color: markAllHover.hovered ? root.mineFill : root.cyan
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+              font.underline: markAllHover.hovered
+              HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
+              TapHandler { onTapped: root.markAllRead() }
+            }
+            // Reads waiting for the Mac (its screen is locked, say): how many. Hover for the sentence;
+            // a click opens it under this line, the one thing here that makes room for itself.
+            Row {
+              id: syncRow
+              objectName: "blipReadSyncIndicator"
+              readonly property real shortWidth: syncIcon.width + spacing + Math.ceil(syncCount.implicitWidth)
+              visible: titleState.wantsSync && titleState.syncFits
+              onVisibleChanged: if (!visible) root.readSyncExpanded = false
+              x: titleState.used
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(4)
+              Accessible.role: Accessible.Button
+              Accessible.name: root.readSync ? String(root.readSync.label || "") : ""
+              // drawn, as the search glass is: the font's own arrow is a speck at this size
+              Canvas {
+                id: syncIcon
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(12); height: width
+                readonly property color strokeColor: root.dim
+                onStrokeColorChanged: requestPaint()
+                onPaint: {
+                  var ctx = getContext("2d")
+                  ctx.reset()
+                  ctx.scale(width / 16, height / 16)
+                  ctx.strokeStyle = strokeColor
+                  ctx.lineWidth = 1.5
+                  ctx.lineCap = "round"
+                  ctx.lineJoin = "round"
+                  ctx.beginPath()
+                  ctx.arc(8, 8, 5.2, 0, Math.PI * 1.74)
+                  ctx.stroke()
+                  ctx.beginPath()
+                  ctx.moveTo(13.4, 1.9)
+                  ctx.lineTo(13.4, 4.8)
+                  ctx.lineTo(10.5, 4.8)
+                  ctx.stroke()
+                }
+              }
+              Text {
+                id: syncCount
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.readSync ? String(root.readSync.pending) : ""
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: root.fontBodySmall
+              }
+              Text {
+                id: syncWord
+                visible: titleState.syncWordFits
+                anchors.verticalCenter: parent.verticalCenter
+                text: "waiting"
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: root.fontBodySmall
+              }
+              HoverHandler { id: readSyncHover; cursorShape: Qt.PointingHandCursor }
+              TapHandler { onTapped: root.readSyncExpanded = !root.readSyncExpanded }
+              PanelToolTip {
+                visible: root.readSync !== null && !root.readSyncExpanded && readSyncHover.hovered
+                width: Math.min(Style.space(280), Math.max(Style.space(180), listContent.width))
+                text: root.readSync ? String(root.readSync.detail || "") : ""
+                fontFamily: root.fontFamily
+              }
+            }
           }
-          Text {
-            visible: root.version !== "" && !root.splitView
-            text: root.version
-            textFormat: Text.PlainText
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: root.fontCaption
+          PanelActionButton {
+            id: moreBtn
+            objectName: "blipMore"
+            iconText: "⋯"
+            tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health"
+            Accessible.role: Accessible.Button
+            Accessible.name: "More"
+            Accessible.onPressAction: clicked()
+            focusable: true
+            bordered: true
+            foreground: root.foreground
+            hoverColor: root.accent
+            fontFamily: root.fontFamily
+            onClicked: root.openMore()
+            // something in the menu wants a look: the bridge, or reads there was no room to show
+            Rectangle {
+              visible: root.healthAsks
+              anchors.horizontalCenter: parent.right
+              anchors.verticalCenter: parent.top
+              anchors.horizontalCenterOffset: -1
+              anchors.verticalCenterOffset: 1
+              width: Style.space(8); height: width; radius: width / 2
+              color: root.accent
+              border.width: 1
+              border.color: Commons.Color.background
+            }
           }
           PanelActionButton {
             visible: root.online && !root.newMode && !root.searchShowing
@@ -3733,47 +3908,17 @@ FocusScope {
             onClicked: root.openApp()
           }
         }
-
-        RowLayout {
+        Text {
+          objectName: "blipReadSyncDetail"
           Layout.fillWidth: true
-          spacing: Style.space(5)
-          Repeater {
-            model: ["Unread", "Saved", "Reminders", "Health"]
-            delegate: QQC.Button {
-              required property string modelData
-              Layout.fillWidth: true
-              Layout.preferredWidth: implicitContentWidth + 14
-              implicitHeight: Math.max(28, root.fontCaption + 14)
-              checked: modelData === "Unread" && root.unreadOnly
-              Accessible.name: modelData
-              contentItem: Text {
-                textFormat: Text.PlainText
-                text: parent.modelData
-                font.family: root.fontFamily
-                font.pixelSize: root.fontCaption
-                font.bold: true
-                color: parent.checked ? root.mineText : root.foreground
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-              }
-              background: Rectangle {
-                radius: 8
-                color: parent.checked ? root.accent : Qt.alpha(root.foreground, parent.hovered ? 0.15 : 0.07)
-                border.color: parent.activeFocus || (parent.modelData === "Health" && (!root.online ||
-                  (root.hostWidget && root.hostWidget.bridgeHealth && root.hostWidget.bridgeHealth.compatibility === "Update Mac tools"))) ? root.accent : "transparent"
-              }
-              onClicked: {
-                if (modelData === "Unread") {
-                  if (root.searching) root.exitSearch()
-                  root.unreadOnly = !root.unreadOnly
-                } else root.showInbox(modelData === "Health" ? "Bridge health" : modelData, "")
-              }
-            }
-          }
+          visible: root.readSync !== null && root.readSyncExpanded
+          text: root.readSync ? String(root.readSync.detail || "") : ""
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: root.fontCaption
+          wrapMode: Text.WordWrap
         }
-        PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
-
         Text {
           objectName: "blipToastErrorList"
           Layout.fillWidth: true
@@ -3802,11 +3947,19 @@ FocusScope {
           id: threadFlick
           Layout.fillWidth: true
           Layout.fillHeight: true
+          Layout.topMargin: root.splitView ? 0 : Style.space(4)
           contentWidth: width
           contentHeight: listContent.implicitHeight
           clip: true
           boundsBehavior: Flickable.StopAtBounds
           interactive: contentHeight > height
+          // The edge the list slides under, there once something has. It takes no row of its own.
+          Rectangle {
+            parent: threadFlick
+            width: parent.width; height: 1; z: 5
+            visible: threadFlick.contentY > 0
+            color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+          }
           ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
           onContentYChanged: root.growRowsForScroll()
 
@@ -3887,144 +4040,6 @@ FocusScope {
               color: root.urgent
               font.family: root.fontFamily
               font.pixelSize: root.fontBody
-              wrapMode: Text.WordWrap
-            }
-
-            // ---------------------------------------------- LIST VIEW
-            // The line keeps its place and its height whether or not the link
-            // is on it: the link goes when there is nothing left to mark and
-            // comes back with the next message, and a line that went with it
-            // would move the search box and the whole list each time.
-            RowLayout {
-              Layout.fillWidth: true
-              Layout.minimumHeight: root.newMode ? 0 : markAllBtn.implicitHeight
-              spacing: Style.space(8)
-              visible: root.online && root.listShowing
-                && (root.newMode || !root.searchShowing)
-              PanelSectionHeader {
-                visible: root.newMode
-                Layout.fillWidth: true
-                text: "NEW MESSAGE"
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-              }
-              // Compact status pill when read updates are queued (e.g. Mac screen
-              // locked). Hover for detail; click to expand/collapse inline.
-              // It comes and goes by itself, so it takes no height of its own:
-              // this item is as tall as the link it shares the line with, and the
-              // capsule is drawn inside it at its own height, a pixel or two proud
-              // of the line. As the layout's item the capsule was 3 px taller than
-              // the link, and the search box and the whole list stepped down while
-              // a read waited for the Mac and back up when it went.
-              Item {
-                id: readSyncPill
-                objectName: "blipReadSyncIndicator"
-                visible: root.readSync !== null && !root.newMode && !root.searchShowing
-                onVisibleChanged: if (!visible) root.readSyncExpanded = false
-                Accessible.role: Accessible.Button
-                Accessible.name: root.readSync ? String(root.readSync.label || "") : ""
-                readonly property real maxPillWidth: Math.max(0,
-                  listContent.width
-                  - Style.space(8)
-                  - (blockedListBtn.visible ? blockedListBtn.implicitWidth + Style.space(8) : 0)
-                  - (markAllBtn.visible ? markAllBtn.implicitWidth + Style.space(8) : 0))
-                Layout.maximumWidth: maxPillWidth
-                implicitWidth: Math.min(maxPillWidth, readSyncRow.implicitWidth + Style.space(12))
-                implicitHeight: markAllBtn.implicitHeight
-                Rectangle {
-                  objectName: "blipReadSyncCapsule"
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: parent.width
-                  height: readSyncRow.implicitHeight + Style.space(4)
-                  radius: height / 2
-                  color: readSyncHover.hovered || root.readSyncExpanded
-                    ? root.hoverFill
-                    : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
-                }
-                Row {
-                  id: readSyncRow
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.leftMargin: Style.space(6)
-                  anchors.rightMargin: Style.space(6)
-                  spacing: Style.space(4)
-                  Text {
-                    id: readSyncIcon
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "↻"
-                    textFormat: Text.PlainText
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontCaption
-                  }
-                  Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, Math.max(0, readSyncPill.maxPillWidth - Style.space(12) - readSyncIcon.implicitWidth - readSyncRow.spacing))
-                    text: root.readSync ? String(root.readSync.label || "") : ""
-                    textFormat: Text.PlainText
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontCaption
-                    elide: Text.ElideRight
-                  }
-                }
-                HoverHandler { id: readSyncHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.readSyncExpanded = !root.readSyncExpanded }
-                PanelToolTip {
-                  visible: root.readSync !== null && !root.readSyncExpanded && readSyncHover.hovered
-                  width: Math.min(Style.space(280), Math.max(Style.space(180), listContent.width))
-                  text: root.readSync ? String(root.readSync.detail || "") : ""
-                  fontFamily: root.fontFamily
-                }
-              }
-              Item {
-                visible: !root.newMode
-                Layout.fillWidth: true
-              }
-              Text {
-                id: blockedListBtn
-                objectName: "blipBlockedListBtn"
-                visible: root.blockedList.length > 0 && !root.searchShowing && !root.newMode
-                text: "blocked (" + root.blockedList.length + ")"
-                textFormat: Text.PlainText
-                color: blockedListHover.hovered ? root.foreground : root.dim
-                font.family: root.fontFamily
-                font.pixelSize: root.fontBodySmall
-                font.underline: blockedListHover.hovered
-                HoverHandler { id: blockedListHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler {
-                  onTapped: {
-                    root.blockedDrawerOpen = true
-                    Qt.callLater(function() { blockedDrawerCard.forceActiveFocus() })
-                  }
-                }
-              }
-              // Clear local marks and, unless push_read=off, ask Messages
-              // on the Mac to mark its conversations read too.
-              Text {
-                id: markAllBtn
-                visible: root.canMarkAllRead && !root.searchShowing && !root.newMode
-                text: "mark all read"
-                textFormat: Text.PlainText
-                color: markAllHover.hovered ? root.mineFill : root.cyan
-                font.family: root.fontFamily
-                font.pixelSize: root.fontBodySmall
-                font.underline: markAllHover.hovered
-                HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: root.markAllRead() }
-              }
-            }
-            Text {
-              objectName: "blipReadSyncDetail"
-              Layout.fillWidth: true
-              visible: root.online && root.listShowing && root.readSync !== null
-                && root.readSyncExpanded && !root.newMode && !root.searchShowing
-              text: root.readSync ? String(root.readSync.detail || "") : ""
-              textFormat: Text.PlainText
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: root.fontCaption
               wrapMode: Text.WordWrap
             }
 
@@ -6897,6 +6912,92 @@ FocusScope {
       var at = item.mapToItem(root, Math.max(0, item.width - contactMenu.width), item.height)
       contactMenu.popup(root, at.x, at.y)
     } else contactMenu.popup()
+  }
+
+  // ---- the title line's menu: everything that is neither the list nor a new message
+  readonly property bool toolsOld: !!(hostWidget && hostWidget.bridgeHealth && hostWidget.bridgeHealth.compatibility === "Update Mac tools")
+  readonly property bool healthAsks: !online || toolsOld || (titleState.wantsSync && !titleState.syncFits)
+  readonly property int remindersWaiting: (hostWidget && hostWidget.savedRows || []).filter(function(r) { return r.due > 0 && !r.notified }).length
+  /** Under its button, right edges together, and never past the left of the view. The button is the
+   *  menu's parent and a press on it does not close the menu, so a second click is what closes it. */
+  function openMore() {
+    if (moreMenu.visible) { moreMenu.close(); return }
+    moreMenu.popup(moreBtn, Math.max(-moreBtn.mapToItem(root, 0, 0).x, moreBtn.width - moreMenu.width),
+      moreBtn.height + Style.space(6))
+  }
+  Menu {
+    id: moreMenu
+    objectName: "blipMoreMenu"
+    // Rows that come and go. Their height asks this, never their own `visible`: in a closed menu
+    // that is false for every row, and the list lays out once a frame, so the menu would open at
+    // the wrong height with its rows in the wrong places.
+    readonly property bool offersMark: titleState.wantsMark && !titleState.markFits
+    readonly property bool offersBlocked: root.blockedList.length > 0
+    onAboutToShow: contentItem.forceLayout()
+    // the health row's note is drawn over the row, so the row's own width does not count it
+    width: Math.min(root.width, Math.max(Style.space(210), implicitWidth,
+      healthRow.contentItem.implicitWidth + healthRow.leftPadding + healthNote.implicitWidth + Style.space(44)))
+    padding: 6
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+    popupType: Popup.Item
+    font.family: root.fontFamily
+    font.pixelSize: root.fontBodySmall
+    palette.window: Commons.Color.background
+    palette.base: Commons.Color.background
+    palette.text: root.foreground
+    palette.windowText: root.foreground
+    palette.buttonText: root.foreground
+    palette.highlight: root.accent
+    palette.highlightedText: "#ffffff"
+    background: Rectangle {
+      color: moreMenu.palette.window
+      border.color: Qt.alpha(moreMenu.palette.windowText, 0.25)
+      radius: 7
+    }
+    MenuItem {
+      visible: moreMenu.offersMark
+      height: moreMenu.offersMark ? implicitHeight : 0
+      text: "Mark all as read"
+      icon.source: root.menuIcon("read-all"); icon.color: root.foreground
+      onTriggered: root.markAllRead()
+    }
+    MenuSeparator { visible: moreMenu.offersMark; height: moreMenu.offersMark ? implicitHeight : 0 }
+    MenuItem {
+      text: "Saved messages"
+      icon.source: root.menuIcon("bookmark"); icon.color: root.foreground
+      onTriggered: root.showInbox("Saved", "")
+    }
+    MenuItem {
+      text: "Reminders" + (root.remindersWaiting > 0 ? " (" + root.remindersWaiting + ")" : "")
+      icon.source: root.menuIcon("reminder"); icon.color: root.foreground
+      onTriggered: root.showInbox("Reminders", "")
+    }
+    MenuItem {
+      visible: moreMenu.offersBlocked
+      height: moreMenu.offersBlocked ? implicitHeight : 0
+      text: "Blocked (" + root.blockedList.length + ")"
+      icon.source: root.menuIcon("block"); icon.color: root.foreground
+      onTriggered: { root.blockedDrawerOpen = true; Qt.callLater(function() { blockedDrawerCard.forceActiveFocus() }) }
+    }
+    MenuSeparator {}
+    MenuItem {
+      id: healthRow
+      text: "Bridge health"
+      icon.source: root.menuIcon("health"); icon.color: root.foreground
+      onTriggered: root.showInbox("Bridge health", "")
+      Text {
+        id: healthNote
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        text: !root.online ? "offline" : root.toolsOld ? "update Mac tools"
+          : titleState.wantsSync && !titleState.syncFits ? root.readSync.pending + (root.readSync.pending === 1 ? " read" : " reads") + " waiting" : root.version
+        textFormat: Text.PlainText
+        color: healthRow.highlighted ? "#ffffff" : root.healthAsks ? root.accent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: root.fontCaption
+      }
+    }
   }
   function menuIcon(name) { return Qt.resolvedUrl("icons/" + name + ".svg") }
   Menu {

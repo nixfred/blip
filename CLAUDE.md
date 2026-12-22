@@ -528,11 +528,8 @@ what it is handed. Keep it that way.
   screen (or retrying without a hard error) surface through `BlipOutput.readSync`
   (`classifyReadSync`) as a compact muted indicator in BlipView and `read_sync=`
   in IPC `status`; hard bridge/permission errors stay in `error` (red banner).
-  That indicator comes and goes by itself, so it takes no height of its own: its item is as tall
-  as the "mark all read" link it shares a line with, and the capsule is drawn inside it. As the
-  layout's own item the capsule was 3 px taller than the link, and the search box and the whole
-  list stepped down while a read waited and back up when it went. Only the sentence a click on it
-  asks for makes room. `scripts/test-read-sync-layout-ui.py` runs the shipping row.
+  That indicator comes and goes by itself, so it is drawn on the title line, which is always there
+  (the next bullet). Only the sentence a click on it asks for makes room.
   **"mark all read" is offered while it has something to do, and that is the MAC's count, not the
   policy** (Jon, 2026-12-09: "should this show if there is nothing unread?"). It stayed on screen
   under ALL CAUGHT UP since 2026-10-15 for a good reason: under `push_read=all` a conversation read
@@ -547,9 +544,23 @@ what it is handed. Keep it that way.
   to `read-state` as well, so the snapshot is silent about those senders (`hidesSenders` reads the
   two keys as the shim does, without importing the emoji catalogue into every poll). The number is
   the Mac as the poll found it: a push that poll starts shows in the next one, which the watcher
-  brings within a second because a read on the Mac writes chat.db. The link's LINE keeps its place
-  and height without the link (`Layout.minimumHeight`): hiding the row with it moved the search box
-  and the list on every first message and every last read. `status` prints `mac_unread=`.
+  brings within a second because a read on the Mac writes chat.db. `status` prints `mac_unread=`.
+- **Everything above the search box is ONE line, and nothing on it may move or widen the list** (Jon,
+  2026-12-21: "I don't like the large buttons, and I don't like the blank row waiting to show a status").
+  3.2.0 had a row of four buttons under the title and, under that, a row kept empty so that "mark all read"
+  and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
+  (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
+  health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
+  of that menu, not a button. Five things to keep. What comes and goes is drawn in `titleState`, an Item
+  with no implicit width and the pill's height, so it can neither push the line taller nor wider than its
+  column: a RowLayout holding the same texts pushed the whole list out of the window's sidebar. Short of
+  room, the sync mark loses its word, then goes (a dot on `⋯` and the health row's note say it instead),
+  and "mark all read" becomes a row of the menu, so it is always in exactly one of the two places. The
+  pill's height is its FONT's, not its text's: the ✕ can come from a taller font, and the line grew 2 px
+  when the filter went on. The filter ends by itself with the last unread. And a menu row that comes and
+  goes takes its height from `offersMark` or `offersBlocked`, never from its own `visible` (the composer's
+  menu has the reason). The rule under the line is the list's own top edge, shown once something has slid
+  under it. `scripts/test-title-line-ui.py` runs the shipping line and menu at every width.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
   timestamps, counts, opaque SHA-256 toast keys, self-chat ids, and group
   metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION
