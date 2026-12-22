@@ -6669,23 +6669,30 @@ FocusScope {
             }
           }
 
-          // The glyph is drawn large and the box is the send circle's, with no
-          // padding of its own: a Button's padding around a glyph this size made
-          // a box taller than the draft beside it.
-          Button {
-            text: "☺"
-            fontSize: Math.round(root.fontEmoji * 1.2)
-            horizontalPadding: 0
-            verticalPadding: 0
-            radius: height / 2
+          // The smiley IS the button: a circle already, so it is drawn at the size of the two beside
+          // it, with no box of its own behind it, not on hover either.
+          Item {
+            id: emojiBtn
             Layout.preferredWidth: composeSlot.buttonSize
             Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
-            Layout.bottomMargin: composeSlot.buttonInset + 1   // the glyph sits low in its line
+            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active)
+            opacity: enabled ? 1 : 0.4
+            Accessible.role: Accessible.Button
             Accessible.name: "Choose emoji"
-            tooltipText: "Choose emoji"
-            onClicked: root.openEmojiPicker()
+            Accessible.onPressAction: root.openEmojiPicker()
+            Text {
+              anchors.centerIn: parent
+              text: "☺\uFE0F"
+              textFormat: Text.PlainText
+              font.family: root.fontFamily
+              font.pixelSize: Math.round(composeSlot.buttonSize * 1.08)   // the glyph is smaller than its size
+              scale: emojiHover.hovered ? 1.08 : 1
+              Behavior on scale { NumberAnimation { duration: 90 } }
+            }
+            HoverHandler { id: emojiHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.openEmojiPicker() }
           }
           // send button — the blue arrow circle (lit when text OR a file is queued)
           Rectangle {
