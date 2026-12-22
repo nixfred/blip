@@ -824,9 +824,10 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
-    // Empty status does not reserve a row; only failures are red.
-    expect(panel).toContain('visible: root.note !== ""');
-    expect(panel).toContain("color: calm ? root.dim : root.urgent");
+    // The status floats over the conversation and takes no room in it; only failures are red.
+    expect(panel).not.toContain('visible: root.note !== ""');
+    expect(panel).toContain("!root.noteCalm(root.note)");
+    expect(readFileSync(new URL("./StatusToast.qml", import.meta.url), "utf8")).toContain("color: toast.shownBad ? toast.view.urgent : toast.view.foreground");
     // secondary text dims by alpha, which reads right on light and dark themes alike;
     // Qt.darker on the foreground only works on a dark one
     expect(panel).toContain("readonly property color dim: appearance.muted");
@@ -1840,8 +1841,7 @@ describe("a signed-out Mac is said before a send fails (reads work, sends cannot
     const uses = panel.split("root.macSignedOutText").length - 1;
     expect(uses).toBe(2);
     expect(panel).toContain("visible: root.macSignedOut\n");
-    expect(panel).toContain('visible: root.macSignedOut && root.note === ""');
-    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.indexOf('visible: root.macSignedOut && root.note === ""')]) {
+    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.lastIndexOf("visible: root.macSignedOut\n")]) {
       expect(panel.slice(at, at + 260)).toContain("textFormat: Text.PlainText");
     }
   });

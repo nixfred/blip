@@ -551,10 +551,7 @@ FocusScope {
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
-    if (note === "copied" || note === "sent to LocalSend" || note === "saved" || noteOfSaving(note)
-        || note.indexOf("Saved ") === 0 || note === "Opened audio externally"
-        || note.indexOf("Replied message is older") === 0
-        || note === "Send the first message before adding attachments") {
+    if (noteBrief(note)) {
       noteTimer.restart()
     }
   }
@@ -1492,7 +1489,17 @@ FocusScope {
       : ask.action === "clear" ? "Reminder cancelled"
       : ask.action === "hour" ? "Reminder set for 1 hour" : "Reminder set for 24 hours"
   }
-  function noteOfSaving(note) { return note === "Removed from Saved" || note.indexOf("Reminder ") === 0 }
+  /** Said once and taken away by itself. */
+  function noteBrief(note) {
+    return ["copied", "saved", "sent to LocalSend", "Removed from Saved", "Opened audio externally",
+            "Send the first message before adding attachments"].indexOf(note) >= 0
+      || /^(Saved |saved .* to |Reminder |attached |Replied message is older)/.test(note) || note.indexOf("files attached") > 0
+  }
+  /** Not a problem. (What is still going on, or to be done, stays until it is over.) */
+  function noteCalm(note) {
+    return noteBrief(note) || note.indexOf("sending…") === 0
+      || ["Creating group…", "Undoing send…", "Send the first message to create this group"].indexOf(note) >= 0
+  }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
     composeField.cursorPosition = composeField.length
@@ -2970,10 +2977,7 @@ FocusScope {
   Timer {
     id: noteTimer
     interval: 2600
-    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved" || root.noteOfSaving(root.note)
-      || root.note.indexOf("Saved ") === 0 || root.note === "Opened audio externally"
-      || root.note.indexOf("Replied message is older") === 0
-      || root.note === "Send the first message before adding attachments") root.note = ""
+    onTriggered: if (root.noteBrief(root.note)) root.note = ""
   }
   Process {
     id: pickAttachProc
@@ -6949,32 +6953,14 @@ FocusScope {
           }
         }
 
-        // No empty status row below the composer. The resize grip overlays
+        // No status row below the composer: what happened floats over the messages (StatusToast). The resize grip overlays
         // the panel corner independently of this layout.
         Text {
-          visible: root.macSignedOut && root.note === ""
+          visible: root.macSignedOut
           Layout.fillWidth: true
           text: "⚠ " + root.macSignedOutText
           textFormat: Text.PlainText
           color: root.urgent
-          font.family: root.fontFamily
-          font.pixelSize: root.fontBodySmall
-          wrapMode: Text.WordWrap
-        }
-        Text {
-          visible: root.note !== ""
-          Layout.fillWidth: true
-          text: root.note
-          textFormat: Text.PlainText
-          readonly property bool calm: root.note === "copied" || root.noteOfSaving(root.note) || root.note.indexOf("sending…") === 0
-            || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
-            || root.note.indexOf("files attached") > 0 || root.note === "saved"
-            || root.note.indexOf("Saved ") === 0 || root.note === "Creating group…"
-            || root.note === "Undoing send…" || root.note === "Opened audio externally"
-            || root.note === "Send the first message to create this group"
-            || root.note === "Send the first message before adding attachments"
-            || root.note.indexOf("Replied message is older") === 0
-          color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
           font.pixelSize: root.fontBodySmall
           wrapMode: Text.WordWrap
@@ -7536,29 +7522,19 @@ FocusScope {
     color: Qt.rgba(0, 0, 0, 0.5)
   }
 
-  // Copy feedback must remain visible above contact review and other subviews.
-  // Only fixed status text is shown; copied contents never enter a notification.
-  Rectangle {
-    objectName: "blipCopyFeedback"
-    visible: root.copyFeedback !== ""
-    z: 1000
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: parent.top
-    anchors.topMargin: Style.space(12)
-    width: Math.max(0, Math.min(parent.width - Style.space(16), copyFeedbackText.implicitWidth + Style.space(24)))
-    height: copyFeedbackText.implicitHeight + Style.space(16)
-    radius: Style.cornerRadius
-    color: Commons.Color.background
-    border.width: 1
-    border.color: root.copyFeedback === "Copied to clipboard" ? root.accent : root.urgent
-    Text {
-      id: copyFeedbackText
-      width: Math.max(0, parent.width - Style.space(24))
-      wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-      anchors.centerIn: parent
-      text: root.copyFeedback; textFormat: Text.PlainText
-      color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontBodySmall
+  // Above the contact review and the other subviews too, where something can be copied. Only fixed
+  // status text is shown; copied contents never enter it.
+  readonly property real toastRoom: Math.max(0, (inThread ? flick.width : width) - Style.space(24))
+  StatusToast {
+    view: root
+    message: root.copyFeedback !== "" ? root.copyFeedback : root.note
+    bad: root.copyFeedback !== "" ? root.copyFeedback !== "Copied to clipboard" : !root.noteCalm(root.note)
+    // the conversation's lower edge, whatever is under it: the draft, its files, what it replies to
+    spot: {
+      var follow = [root.width, root.height, root.inThread, flick.x, flick.y, flick.width, flick.height]
+      return root.inThread ? flick.mapToItem(root, flick.width / 2, flick.height) : Qt.point(root.width / 2, root.height)
     }
+    onDismissed: { root.copyFeedback = ""; root.note = "" }
   }
 
     // drag a file from a file manager onto the open conversation → draft chip
