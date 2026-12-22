@@ -134,6 +134,7 @@ Item {
     }
   }
   MessageMenu {
+    QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
     id: messageMenu
     tapbacksShown: true
     canQuote: true
