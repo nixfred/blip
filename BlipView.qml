@@ -236,6 +236,10 @@ FocusScope {
   // something to show — focusing the box alone must not blank the list.
   readonly property bool searchShowing:
     searching && (searchResults.length > 0 || searchNote !== "")
+  // Something is typed: its results are a stop of their own, under the field.
+  readonly property bool searchTyped: searching && searchField.text.trim() !== ""
+  // The keyboard was last on the results, not in the field: where a closed match box gives it back.
+  property bool onResults: false
 
   // Fetched attachments: id → file:// url; "" = fetch failed (chip shows ⚠).
   // The cache under ~/.cache/blip/att is global, so results never go stale on
@@ -277,7 +281,10 @@ FocusScope {
     palette.text: root.foreground
     palette.base: Commons.Color.background
     palette.buttonText: root.foreground
-    onClosed: if (root.searching) Qt.callLater(function() { searchField.forceActiveFocus() })
+    onClosed: if (root.searching) Qt.callLater(function() {
+      if (root.onResults) root.navigationFocusRequested()
+      else searchField.forceActiveFocus()
+    })
   }
   onUnreadOnlyChanged: { cursor = -1; threadFlick.contentY = 0; peekTimer.stop() }
   // Stand-in for a row whose thread is gone for a tick (see the list delegate).
@@ -2263,6 +2270,19 @@ FocusScope {
     showInbox("Find", String(active.chat))
   }
 
+  /** The field again, with what was typed and what it found kept (startSearch begins a new one). */
+  function refocusSearch() {
+    if (!searchTyped) { startSearch(); return }
+    threadFlick.contentY = 0
+    searchField.forceActiveFocus()
+    searchField.selectAll()
+  }
+  /** From the field to the results: j, k and the arrows walk them, Enter opens one, / comes back. */
+  function focusResults() {
+    onResults = true
+    navigationFocusRequested()
+    if (searchShowing) scrollCursorIntoView()
+  }
   function exitSearch() {
     searching = false
     searchResults = []
@@ -3440,6 +3460,13 @@ FocusScope {
   // there is no tile that way, and in the window Right then means the pane.
   function moveCursor(dy, dx) {
     var across = dx ? (dx > 0 ? 1 : -1) : 0, down = across !== 0 || !dy ? 0 : (dy > 0 ? 1 : -1)
+    if (searchShowing && listShowing) {
+      if (down === 0) return false
+      onResults = true
+      if (down < 0 && searchCursor <= 0) refocusSearch()
+      else moveSearchCursor(down)
+      return true
+    }
     if (contactReview.opened || !listShowing || threads.length === 0 || (across === 0 && down === 0)) return false
     var next = ListKeys.stepList(cursor, across, down, threads.length, pinCount, pinColumns, pinGoal)
     // Up from the top row hands focus to the search field above the list,
@@ -3477,6 +3504,11 @@ FocusScope {
       threadFlick.contentY = Math.min(maxY, bottom + margin - threadFlick.height)
   }
   function activateCursor() {
+    if (searchShowing && listShowing) {
+      // (the popout's catcher sends one Return as two of these: the match box is open by the second)
+      if (searchResults.length > 0 && !historyOpen) { onResults = true; acceptSearchField() }
+      return
+    }
     if (listShowing && cursor >= 0) openThread(threads[cursor])
   }
   // ---- paging: PgUp/PgDn select the row at the edge of the viewport, and
@@ -3560,9 +3592,11 @@ FocusScope {
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
-    if (text === "/") { startSearch(); return true }
+    if (text === "/") { refocusSearch(); return true }
     if (text === "n" || text === "N") { startNew(); return true }
     if ((text === "m" || text === "M") && listShowing) { openMore(true); return true }
+    // (the popout's alone, as its button is: in the window it is open already)
+    if ((text === "o" || text === "O") && online && listShowing && !splitView) { openApp(); return true }
     if (text >= "1" && text <= "9") {
       if (searching || newMode) return false
       var i = Number(text) - 1
@@ -3579,8 +3613,6 @@ FocusScope {
     if ((inThread && !splitView) || searching || newMode) return false
     if (text === "r" || text === "R") { if (hostWidget) hostWidget.refresh(true, false); return true }
     if (text === "a" || text === "A") { markAllRead(); return true }
-    // (the popout's alone, as its button is: in the window it is open already)
-    if ((text === "o" || text === "O") && online && !splitView) { openApp(); return true }
     return false
   }
   /** A character typed on the window's list (BlipWindow's handlers, through
@@ -3605,6 +3637,7 @@ FocusScope {
     if (key === Qt.Key_Down) { moveCursor(1); return true }
     if (key === Qt.Key_Up) { moveCursor(-1); return true }
     if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) { if (!pressFocused()) activateCursor(); return true }
+    if (key === Qt.Key_Backtab && searchTyped && !focusedButton()) { refocusSearch(); return true }
     // Left and Right are the pinned tile beside this one. Where there is none
     // (a row, or the end of a row of tiles), Right = into the right pane:
     // focus the compose field of the thread on screen (which commits a peek).
@@ -3625,8 +3658,8 @@ FocusScope {
     activeFocusOnTab: root.listShowing && !root.splitView && !root.newMode
     Keys.onPressed: function(event) { if (root.catchTab(event) || root.catchNavKey(event.key)) event.accepted = true }
   }
-  // ---- the buttons, by keyboard. Both hosts read a key before the item that has the keyboard
-  // does, so Enter on a button would open the cursor's row instead: they ask these first.
+  // ---- the buttons, by keyboard. A key a button does not take itself goes on to the host, where
+  // Enter opens the cursor's row: the hosts ask these first.
   property bool justPressed: false
   /** The button (or link) that has the keyboard, or null. */
   function focusedButton() {
@@ -3646,18 +3679,31 @@ FocusScope {
     else it.clicked()
     return true
   }
-  /** The popout's Tab. The list is the first stop, then the title line and the search field; past
-   *  either end the bar's next panel, which is what Tab does at once in Omarchy's own panels. */
+  /** The popout's Tab on the list and in the search field; between the buttons Qt moves it. The list is
+   *  the first stop, then the title line and the search field; past either end the bar's next panel,
+   *  which is what Tab does at once in Omarchy's own panels. */
   function tabTo(direction) {
-    var at = focusedButton() || (searchField.activeFocus ? searchField : null)
+    var at = searchField.activeFocus ? searchField : null
     var next = (at || navKeys).nextItemInFocusChain(direction > 0)
+    // What a search found is under its field, so there the results are the last stop, not the first.
+    if (searchTyped && listShowing) {
+      if (at === searchField && direction > 0) { focusResults(); return }
+      if (!at && direction < 0) { refocusSearch(); return }
+      if (!at) { tabbedOut(direction); return }
+    }
     if (listShowing && !newMode && (direction > 0 ? next === navKeys : !at)) { tabbedOut(direction); return }
     if (next) next.forceActiveFocus(direction > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason)
   }
   /** Tab on a stop that would hand it to Qt's own way round, which has no ends: the list and the search
    *  field, the first and the last. The window has no panel beside it and keeps Qt's. */
   function catchTab(event) {
-    if (splitView || (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab)) return false
+    if (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) return false
+    if (splitView) {
+      // (but a search's results are the next stop there too)
+      if (event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) || !searchTyped || !searchField.activeFocus) return false
+      focusResults()
+      return true
+    }
     tabTo(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
     return true
   }
@@ -4307,6 +4353,7 @@ FocusScope {
               onAccepted: root.acceptSearchField()
               onActiveFocusChanged: {
                 if (activeFocus) {
+                  root.onResults = false
                   if (root.searchFieldQuery() !== "" && !root.searching) root.searching = true
                 } else if (root.searching && root.searchFieldQuery() === "" && !root.searchShowing) {
                   root.searching = false

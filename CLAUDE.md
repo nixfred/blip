@@ -565,12 +565,16 @@ what it is handed. Keep it that way.
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
   the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,
-  and only past an end does it say `tabbedOut`. Four things to keep. Both hosts read Enter and Space before the
-  item that has the keyboard, so they ask `pressFocused()` first, or Enter on a button opens the cursor's row; a
+  and only past an end does it say `tabbedOut`. Four things to keep. Enter and Space that a
+  button does not take go on to the host, which asks `pressFocused()` first, or they open the cursor's row; a
   new button needs `activeFocusOnTab` and `press()` (or `clicked()`) and nothing else. Omarchy's catcher sends one
   Return as TWO signals, which `justPressed` makes one press. A hidden item keeps `activeFocus`, so
   `focusedButton` asks `visible` and what can go away calls `buttonGone()`. And a Menu's arrows stop on a row that
   is `visible: false` unless its `activeFocusOnTab` is off as well.
+  While something is typed in the search field its results are a stop of their own, after the field and last before
+  leaving: `focusResults` puts the keyboard there, `moveCursor` and `activateCursor` act on the results while they
+  show (never on the hidden conversation list), and `/` is `refocusSearch`, which keeps the words and the results;
+  `startSearch` would clear them.
 - **A sheet dims Blip and nothing else.** The popout's window is the whole screen, so the dimming Qt draws for a
   `modal` Popup darkened every other window and the bar. `InboxPanel` has `dim: false` and the view draws
   `inboxScrim`; every scrim reaches `cardInset` past the view, to the card's or the window's edge.

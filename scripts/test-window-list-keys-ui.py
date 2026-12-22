@@ -51,7 +51,7 @@ FUNCTIONS = ("focusedButton", "pressFocused", "leaveButton", "catchNavText", "ca
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "sendTargetFor", "isGroupId", "markUnread",
              "toggleRead", "markContextRead", "isDmChat", "macAddressable",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
-             "startSearch", "exitSearch", "startNew", "exitNew")
+             "startSearch", "refocusSearch", "focusResults", "moveSearchCursor", "acceptSearchField", "searchFieldQuery", "catchTab", "exitSearch", "startNew", "exitNew")
 PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId", "cursorChat", "cursorRow",
               "pinnedThreads", "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
 FIELD_LINES = ("onActiveFocusChanged", "onTextChanged", "readOnly", "Keys.onEscapePressed")
@@ -191,7 +191,12 @@ def harness(source, window):
         QtObject { id: tokens; function space(n) { return n } property real cornerRadius: 4 }
         property color hoverFill: "#222222"
         property color selectedFill: "#333333"
-        property bool searchShowing: false
+        property var searchResults: []
+        property bool historyOpen: false
+        readonly property bool searchShowing: searching && searchResults.length > 0
+        readonly property bool searchTyped: searching && searchField.text.trim() !== ""
+        property var hits: []
+        function openSearchHit(hit) { hits = hits.concat([hit.chat]) }
         property bool landMoving: false
         property var menus: []
         function openContactMenu(t) { menus = menus.concat([String(t.chat)]) }
@@ -199,7 +204,8 @@ def harness(source, window):
           x: 0; y: 100; width: 320
 @GRID@
         }
-        TextInput { id: searchField; width: 100; height: 20 }
+        TextInput { id: searchField; width: 100; height: 20
+          Keys.onPressed: function(event) { if (root.catchTab(event)) event.accepted = true } }
         Item { id: button; activeFocusOnTab: true; property int presses: 0; signal clicked(); onClicked: presses++ }
         TextInput { id: newField; width: 100; height: 20 }
         TextArea {
@@ -302,6 +308,7 @@ Item {
       root.splitView = true
       root.online = true
       root.searching = false
+      root.searchResults = []
       root.newMode = false
       root.shareUrl = ""
       root.attachCount = 0
@@ -395,6 +402,40 @@ Item {
       keyClick("o")                          // a field keeps its letters
       compare(root.appOpens, 2)
       compare(newField.text, "o")
+    }
+    function test_tab_goes_from_the_search_field_to_its_results() {
+      root.hits = []
+      keyClick("/")
+      tryVerify(function() { return searchField.activeFocus })
+      keyClick("m")
+      root.searchResults = [{chat: "one"}, {chat: "two"}, {chat: "three"}]
+      keyClick(Qt.Key_Tab)
+      verify(navCatcher.activeFocus)
+      compare(root.searchShowing, true)
+      var before = root.cursor
+      keyClick("j"); keyClick(Qt.Key_Down); keyClick("k")
+      compare(root.searchCursor, 1)
+      compare(root.cursor, before)           // the list behind the results stays where it was
+      compare(searchField.text, "m")
+      keyClick(Qt.Key_Return)
+      compare(root.hits, ["two"])
+      keyClick("/")                          // the field again, nothing lost
+      verify(searchField.activeFocus)
+      compare(searchField.text, "m")
+      compare(root.searchResults.length, 3)
+      compare(root.searchCursor, 1)
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Backtab)
+      verify(searchField.activeFocus)
+      keyClick(Qt.Key_Tab)
+      keyClick("k"); keyClick("k")           // up from the first result is the field
+      verify(searchField.activeFocus)
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Escape)
+      compare(root.searching, false)
+      compare(searchField.text, "")
+      verify(navCatcher.activeFocus)
+      compare(win.visible, true)
     }
     function test_n_is_new_message_data() { return [{tag: "n", key: "n"}, {tag: "N", key: "N"}] }
     function test_n_is_new_message(data) {

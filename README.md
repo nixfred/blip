@@ -903,7 +903,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | list | `o` | open the app window, from the popout |
 | list | `Tab` / `Shift+Tab` | walk the buttons on the title line and the search field; `Enter` or `Space` presses one, an arrow or `Esc` returns to the list. In the popout, `Tab` past the search field (or `Shift+Tab` from the list) goes to the bar's next panel, as in Omarchy's own |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
-| list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
+| list | `/` | search conversations by name as you type, then messages; `Enter` opens the highlight, `Tab` moves to the results (`j` / `k` and the arrows walk them, `/` returns to the field), `Esc` backs out |
 | list | `n` · `+` button | Start a conversation by searching contacts or entering a number or email address. |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |

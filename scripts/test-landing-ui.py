@@ -92,6 +92,14 @@ Item {
     property int rowBudget: 24
     property int rowBatch: 24
     property bool searching: false
+    property bool searchShowing: false
+    property bool onResults: false
+    property int searchCursor: 0
+    property var searchResults: []
+    property bool historyOpen: false
+    function moveSearchCursor(dy) {}
+    function acceptSearchField() {}
+    function refocusSearch() { startSearch() }
     property bool newMode: false
     property string activeLastTs: ""
     property string activeActivityTs: ""

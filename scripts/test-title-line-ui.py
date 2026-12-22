@@ -95,6 +95,9 @@ Rectangle {
   property bool newMode: false
   property bool searching: false
   property bool searchShowing: false
+  property bool searchTyped: false
+  function focusResults() { navKeys.forceActiveFocus() }
+  function refocusSearch() { searchField.forceActiveFocus() }
   property int unread: 0
   property bool unreadOnly: false
   property bool canMarkAllRead: false
@@ -178,7 +181,7 @@ Rectangle {
     function settle() { wait(30) }
     function init() {
       root.online = true; root.splitView = false; root.newMode = false
-      root.searching = false; root.searchShowing = false
+      root.searching = false; root.searchShowing = false; root.searchTyped = false
       root.unread = 0; root.unreadOnly = false; root.canMarkAllRead = false
       root.readSync = null; root.readSyncExpanded = false
       root.blockedList = []; root.blockedDrawerOpen = false
@@ -340,6 +343,20 @@ Rectangle {
       compare(root.went, 0)
       keyClick(Qt.Key_Backtab)               // and before the list, its previous one
       compare(root.went, -1)
+    }
+    function test_tab_with_a_search_typed_ends_on_the_results() {
+      root.searchTyped = true
+      keyClick(Qt.Key_Backtab)               // from the results: their field
+      verify(searchField.activeFocus)
+      keyClick(Qt.Key_Tab)
+      verify(navKeys.activeFocus)
+      compare(root.went, 0)
+      keyClick(Qt.Key_Tab)
+      compare(root.went, 1)
+      root.went = 0
+      moreBtn.forceActiveFocus()
+      keyClick(Qt.Key_Backtab)               // the first button's neighbour is the results
+      verify(navKeys.activeFocus)
     }
     function test_tab_passes_over_what_is_not_there() {
       keyClick(Qt.Key_Tab)
