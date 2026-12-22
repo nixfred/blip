@@ -133,6 +133,7 @@ Item {
     }
   }
   MessageMenu {
+    QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
     id: messageMenu
     tapbacksShown: true
     canQuote: true

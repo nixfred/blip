@@ -163,6 +163,7 @@ def harness(source, window):
         QtObject { id: searchWatch; property string lastQ: "" }
         QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
+        QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
         QtObject { id: contactMenu; property bool visible: false; function close() {} }
         QtObject { id: composerMenu; property bool visible: false }
