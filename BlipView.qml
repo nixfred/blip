@@ -3579,6 +3579,8 @@ FocusScope {
     if ((inThread && !splitView) || searching || newMode) return false
     if (text === "r" || text === "R") { if (hostWidget) hostWidget.refresh(true, false); return true }
     if (text === "a" || text === "A") { markAllRead(); return true }
+    // (the popout's alone, as its button is: in the window it is open already)
+    if ((text === "o" || text === "O") && online && !splitView) { openApp(); return true }
     return false
   }
   /** A character typed on the window's list (BlipWindow's handlers, through
@@ -3965,7 +3967,7 @@ FocusScope {
             id: appBtn
             visible: root.online && !root.splitView
             iconText: "⇱"
-            tooltipText: "Open the app window"
+            tooltipText: "Open the app window (o)"
             Accessible.role: Accessible.Button
             Accessible.name: "Open the app window"
             Accessible.onPressAction: clicked()

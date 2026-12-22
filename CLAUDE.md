@@ -314,7 +314,8 @@ what it is handed. Keep it that way.
   `buildThreads()` and before `decorate()`.
 - **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move (and `h`/`l`
   among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
-  `1` to `9` open a row, in both. Type-to-reply (#179: every key in the window's list started a reply)
+  `1` to `9` open a row, in both; `m` opens the `⋯` menu, and `o` the app window, which only the popout
+  has a use for. Type-to-reply (#179: every key in the window's list started a reply)
   was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
   the popout did not, and the two stopped being one keyboard. Keep it one: `handleTextKey` is the ONLY
   table of the list's letters. The popout reaches it through Omarchy's PanelKeyCatcher (which takes the

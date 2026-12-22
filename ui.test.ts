@@ -190,7 +190,7 @@ describe("QML safety invariants", () => {
     expect(showApp.indexOf("root.close()")).toBeGreaterThan(-1);
     // The tooltip names the action, not a key: SUPER+M is an optional
     // binding from the README, and Omarchy's own tooltips name no keys.
-    expect(panel).toContain('tooltipText: "Open the app window"');
+    expect(panel).toContain('tooltipText: "Open the app window (o)"');
     expect(panel).not.toContain("SUPER+M)");
   });
 

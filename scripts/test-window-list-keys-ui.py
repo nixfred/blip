@@ -160,6 +160,8 @@ def harness(source, window):
         function scrollCursorIntoView() {}
         function catchPagingKey(key) { return false }
         function markAllRead() { allReads++ }
+        property int appOpens: 0
+        function openApp() { appOpens++ }
         QtObject { id: searchWatch; property string lastQ: "" }
         QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
@@ -380,6 +382,19 @@ Item {
       compare(root.searching, true)
       tryVerify(function() { return searchField.activeFocus })
       compare(root.cursor, 0)
+    }
+    function test_o_opens_the_window_from_the_popout_only() {
+      root.appOpens = 0
+      keyClick("o")
+      compare(root.appOpens, 0)              // this is the window
+      root.splitView = false
+      keyClick("o"); keyClick("O")
+      compare(root.appOpens, 2)
+      root.newMode = true
+      newField.forceActiveFocus()
+      keyClick("o")                          // a field keeps its letters
+      compare(root.appOpens, 2)
+      compare(newField.text, "o")
     }
     function test_n_is_new_message_data() { return [{tag: "n", key: "n"}, {tag: "N", key: "N"}] }
     function test_n_is_new_message(data) {

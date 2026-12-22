@@ -900,6 +900,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | list | `r` | refresh |
 | list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
 | list | `m` | open the `⋯` menu: saved messages, reminders, bridge health. Arrows and `Enter` choose, `Esc` closes |
+| list | `o` | open the app window, from the popout |
 | list | `Tab` / `Shift+Tab` | walk the buttons on the title line and the search field; `Enter` or `Space` presses one, an arrow or `Esc` returns to the list. In the popout, `Tab` past the search field (or `Shift+Tab` from the list) goes to the bar's next panel, as in Omarchy's own |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
 | list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
