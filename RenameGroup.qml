@@ -40,7 +40,7 @@ QQC.Popup {
   width: Math.min((parent ? parent.width : 0) - Style.space(28), Style.space(332))
   padding: Style.space(16)
   modal: true
-  dim: false      // Qt's dimming fills the window, and the popout's window is the whole screen
+  dim: false      // the view's inboxScrim dims Blip; Qt's would dim the popout's window, the whole screen
   focus: true
   closePolicy: QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
   onClosed: view.focusDefault()

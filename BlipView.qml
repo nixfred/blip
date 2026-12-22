@@ -7295,14 +7295,14 @@ FocusScope {
     onContactSaved: if (root.hostWidget) root.hostWidget.refresh(true)
   }
 
-  // Behind the saved messages, reminders, gallery and health: this card (or window) dimmed, edge to
-  // edge, and nothing outside it.
+  // Behind the saved messages, reminders, gallery, health and a group's rename: this card (or
+  // window) dimmed, edge to edge, and nothing outside it.
   Rectangle {
     id: inboxScrim
     objectName: "blipInboxScrim"
     anchors.fill: parent
     anchors.margins: -root.cardInset
-    visible: root.historyOpen
+    visible: root.historyOpen || renameCard.visible
     z: 700
     radius: root.cardRadius
     color: Qt.rgba(0, 0, 0, 0.5)
