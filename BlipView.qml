@@ -6451,8 +6451,6 @@ FocusScope {
           // taller than they are, so on the row's bottom edge they hung below its middle.
           Button {
             id: attachBtn
-            text: "+"
-            fontSize: root.fontTitle
             horizontalPadding: 0
             verticalPadding: 0
             radius: height / 2
@@ -6460,6 +6458,21 @@ FocusScope {
             Layout.preferredWidth: composeSlot.buttonSize
             Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
+            // Drawn, not typed: the font's own "+" is small and sits off the middle.
+            Repeater {
+              model: 2
+              Rectangle {
+                required property int index
+                readonly property real reach: 2 * Math.round(attachBtn.height * 0.23)
+                readonly property real stroke: 2 * Math.max(1, Math.round(attachBtn.height / 28))
+                anchors.centerIn: parent
+                width: index === 0 ? reach : stroke
+                height: index === 0 ? stroke : reach
+                radius: stroke / 2
+                color: root.foreground
+                opacity: attachBtn.enabled ? 1 : 0.4
+              }
+            }
             Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
             Accessible.name: "Attach files"
