@@ -3969,7 +3969,7 @@ FocusScope {
           PanelActionButton {
             id: moreBtn
             objectName: "blipMore"
-            iconText: "⋯"
+            BarIcon { name: "more"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
@@ -3997,7 +3997,7 @@ FocusScope {
             id: newBtn
             visible: root.online && !root.newMode && !root.searchShowing
             onVisibleChanged: if (!visible && focus) root.buttonGone()
-            iconText: "+"
+            BarIcon { name: "plus"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
@@ -4012,7 +4012,7 @@ FocusScope {
           PanelActionButton {
             id: appBtn
             visible: root.online && !root.splitView
-            iconText: "⇱"
+            BarIcon { name: "window"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "Open the app window (o)"
             Accessible.role: Accessible.Button
             Accessible.name: "Open the app window"
@@ -4977,7 +4977,7 @@ FocusScope {
             visible: root.inThread && !root.splitView
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(6)
-            iconText: "←"
+            BarIcon { name: "back"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "Back to messages (Esc)"
             Accessible.name: "Back to messages"
             focusable: true
@@ -5014,8 +5014,10 @@ FocusScope {
             }
           }
           PanelActionButton {
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Style.space(6)
             visible: root.inThread
-            iconText: "▦"
+            BarIcon { name: "media"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "Find messages, photos, files and links"
             Accessible.name: "Conversation gallery"
             focusable: true
@@ -5088,7 +5090,7 @@ FocusScope {
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(6)
             visible: root.inThread
-            iconText: "⋯"
+            BarIcon { name: "more"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "Conversation actions"
             Accessible.name: "Conversation actions"
             focusable: true
@@ -5102,7 +5104,7 @@ FocusScope {
             visible: root.splitView && !root.newMode
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.space(6)
-            iconText: "+"
+            BarIcon { name: "plus"; color: parent._hot ? root.accent : root.foreground }
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"

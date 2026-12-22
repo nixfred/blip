@@ -443,6 +443,7 @@ def main():
         dest = Path(directory)
         (dest / "Style.js").write_text(".pragma library\nfunction space(n) { return n }\n")
         (dest / "icons").symlink_to(repo / "icons")
+        (dest / "BarIcon.qml").write_text((repo / "BarIcon.qml").read_text().replace("import qs.Commons", 'import "Style.js" as Style'))
         (dest / "tst_title_line.qml").write_text(harness(source.read_text(), (repo / "Panel.qml").read_text()))
         if os.environ.get("BLIP_KEEP_HARNESS"):
             shutil.copyfile(dest / "tst_title_line.qml", os.environ["BLIP_KEEP_HARNESS"])
