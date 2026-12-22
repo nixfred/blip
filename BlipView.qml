@@ -1435,28 +1435,44 @@ FocusScope {
   // than `reach`: a bubble at its full width leaves a fifth of the row free
   // beside it. What is left of such a pill lies along the bubble's top edge,
   // and less far down than a bubble's top padding, so it stays above the words.
+  //
+  // One tapback is a circle, and two dots go down from its outer end, as from a
+  // thought: Messages' shape, its places and sizes measured on macOS 27.
   component TapbackPill: Rectangle {
     id: pill
     property bool mine: false
     property var tapbacks: []
-    readonly property real overX: Style.space(12)
+    readonly property real overX: Style.space(16)
     readonly property real reach: Style.space(84)
     // how much of its width lies over what carries it, and how far down
     readonly property real over: Math.max(overX, width - reach)
-    readonly property real overY: over > overX ? Style.space(6) : Style.space(10)
-    // how far it stands over the top of what carries it, and the most any pill does
+    readonly property real overY: Style.space(6)
+    // how far it stands over the top of what carries it
     readonly property real rise: height - overY
-    readonly property real room: height - Style.space(6)
     visible: (tapbacks || []).length > 0
     // a tapback on its way (tapback-actions.ts shownTapbacks) draws dimmed
     opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1
-    width: Math.ceil(pillText.implicitWidth) + Style.space(12)
-    height: Math.ceil(pillText.implicitHeight) + Style.space(8)
+    width: Math.max(height, Math.ceil(pillText.implicitWidth) + Style.space(8))
+    height: Math.ceil(pillText.implicitHeight) + Style.space(10)
     radius: height / 2
-    color: mine ? Qt.darker(root.mineFill, 2.2) : root.mineFill
-    border.color: Qt.rgba(0, 0, 0, 0.5)
-    border.width: 2
+    // on our own message it is somebody else's, in the grey of their bubbles (solid: it lies over ours)
+    color: mine ? Qt.tint(Commons.Color.background, root.theirsFill) : root.mineFill
     z: 2
+    // a rim of the background parts it from the bubble, behind all of it, so the dots join on
+    Rectangle { z: -2; anchors.fill: parent; anchors.margins: -Style.space(1.5); radius: height / 2; color: Commons.Color.background }
+    Repeater {
+      model: [{ size: 8, x: 9, y: 12.6 }, { size: 4, x: 14.2, y: 19.2 }]
+      Rectangle {
+        required property var modelData
+        objectName: "blipTapbackDot"
+        z: -1
+        width: Style.space(modelData.size); height: width; radius: width / 2
+        color: pill.color
+        // from the middle of the pill's outer end, which is the left one on a sent message
+        x: (pill.mine ? pill.height / 2 - Style.space(modelData.x) : pill.width - pill.height / 2 + Style.space(modelData.x)) - width / 2
+        y: pill.height / 2 + Style.space(modelData.y) - height / 2
+      }
+    }
     anchors.top: parent.top
     anchors.topMargin: -rise
     anchors.right: mine ? parent.left : undefined
@@ -1476,7 +1492,7 @@ FocusScope {
   // line of emoji, so they are all as tall. The pill's place and the room come
   // from the same height, or the pill stands on the message above.
   TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }
-  readonly property real pillRise: pillMeter.room
+  readonly property real pillRise: pillMeter.rise
 
   // ---------------------------------------------------- attachment fetching
 
@@ -4282,7 +4298,7 @@ FocusScope {
 
                     ThreadAvatar {
                       id: pinnedAvatar
-                      pinned: true
+                      use: "pin"
                       Layout.alignment: Qt.AlignHCenter
                       thread: modelData
                       group: root.isGroupId(String(modelData.chat || ""))
@@ -5118,6 +5134,15 @@ FocusScope {
                 // with a tapback on its way drawn in (tapback-actions.ts)
                 readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)
                 readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
+                // In a group, whoever wrote a received message is drawn beside it: the room for
+                // that, and the width the message has left.
+                readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
+                readonly property real lane: content.width - gutter
+                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                // the name, once for as long as they are the one writing, and again on a new day
+                readonly property var before: index > 0 ? root.bubbles[index - 1] : null
+                readonly property bool named: gutter > 0 && modelData.groupStart === true
+                  && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
 
                 Layout.fillWidth: true
@@ -5140,15 +5165,16 @@ FocusScope {
 
                 // in a group, iMessage names the sender above each run of theirs
                 Text {
+                  id: senderName
                   Layout.alignment: Qt.AlignLeft
-                  Layout.leftMargin: Style.space(10)
+                  Layout.leftMargin: bubbleRow.gutter + Style.space(11)
                   Layout.topMargin: Style.space(6)
-                  visible: root.activeIsGroup && !bubbleRow.mine && modelData.groupStart === true
+                  visible: bubbleRow.named
                   text: String(modelData.name || "")
                   textFormat: Text.PlainText
                   // A name is untrusted width: unconstrained, a long one is the
                   // "delegate wider than the panel" bug (CLAUDE.md) — Astra A#10.
-                  Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))
+                  Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
                   elide: Text.ElideRight
                   color: root.dim
                   font.family: root.fontFamily
@@ -5158,13 +5184,14 @@ FocusScope {
                 // "You unsent a message" tombstone replaces a retracted bubble
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: modelData.retracted === true
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Text {
                     text: (bubbleRow.mine ? "You" : String(modelData.name || "They")) + " unsent a message"
                     textFormat: Text.PlainText
-                    Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))
+                    Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
                     elide: Text.ElideRight
                     color: root.dim
                     font.family: root.fontFamily
@@ -5178,6 +5205,7 @@ FocusScope {
                 // inline-reply context: the quoted snippet, dimmed, above the bubble
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: !modelData.retracted && String(modelData.replyText || "") !== ""
                   Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
                   spacing: 0
@@ -5271,6 +5299,7 @@ FocusScope {
                       root.isImageMime(chipRow.modelData.mime) &&
                       chipRow.fileUrl !== undefined && chipRow.fileUrl !== ""
                     Layout.fillWidth: true
+                    Layout.leftMargin: bubbleRow.gutter
                     Layout.topMargin: (index === 0 && bubbleRow.modelData.groupStart ? Style.space(6) : 0)
                                       + (pillHere ? root.pillRise : 0)
                     spacing: 0
@@ -5535,6 +5564,7 @@ FocusScope {
                   onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
                                     + (linkRow.pillHere ? root.pillRise : 0)
                   spacing: 0
@@ -5648,8 +5678,14 @@ FocusScope {
                   id: textBubbleRow
                   Layout.fillWidth: true
                   // a tapback pill stands over the top edge — leave it its room
-                  Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
-                                    + (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)
+                  Layout.leftMargin: bubbleRow.gutter
+                  // The name's own line is that room, when the name ends short of the pill.
+                  readonly property bool besideName: senderName.visible && !linkRow.visible
+                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
+                  Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
+                                    + (bubbleRow.shownTapbacks.length === 0 ? 0
+                                      : Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0)))
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
                            // a message that is ONLY the URL (with or without https://) shows just the card,
@@ -5663,7 +5699,7 @@ FocusScope {
 
                   Rectangle {
                     id: bubble
-                    readonly property real maxInner: Math.round(content.width * 0.78) - Style.space(22)
+                    readonly property real maxInner: Math.round(bubbleRow.lane * 0.78) - Style.space(22)
                     // One to three emoji and nothing else: Messages draws them
                     // three times the size and without a bubble (emoji-text.ts
                     // decides which messages those are). The Rectangle stays, clear,
@@ -5674,18 +5710,17 @@ FocusScope {
                     Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + padX * 2
                     Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
-                    color: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    readonly property color fill: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    color: bubbleRow.tailed ? "transparent" : fill
                     border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
                     border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
 
-                    // iMessage squares off the corner nearest the sender on the
-                    // last bubble of a run — the "tail" without drawing a tail.
-                    // Per-corner radius (Qt 6.7+), NOT a second Rectangle over
-                    // the corner: theirsFill is translucent, and stacking two
-                    // copies of it double-alphas the overlap into a visibly
-                    // lighter square (seen on every received run-ending bubble).
-                    bottomLeftRadius: modelData.groupEnd === true && !bubbleRow.mine ? 0 : radius
-                    bottomRightRadius: modelData.groupEnd === true && bubbleRow.mine ? 0 : radius
+                    // the last bubble of a run has the tail, and is drawn whole by BubbleShape
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailed
+                      sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
+                    }
 
                     // TextEdit, not Text: read-only but selectable, so a message
                     // can be highlighted and Ctrl+C'd like any other text.
@@ -5791,11 +5826,35 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
+                // Whoever wrote it, beside the end of their run, level with the tail's tip. It hangs up
+                // from a line of no height: the last thing above may be text, a picture or a card.
+                Item {
+                  visible: bubbleRow.gutter > 0 && modelData.groupEnd === true
+                  Layout.topMargin: -bubbleRow.spacing
+                  implicitWidth: 1
+                  implicitHeight: 0
+                  Loader {
+                    active: parent.visible
+                    sourceComponent: ThreadAvatar {
+                      objectName: "blipSender"
+                      use: "sender"
+                      y: (bubbleRow.tailed ? Style.space(5) : 0) - height
+                      thread: ({ handle: bubbleRow.modelData.sender, name: bubbleRow.modelData.name })
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
+                    }
+                  }
+                }
+
                 // timestamp under the last bubble of a run, same spacer trick;
                 // carries the "Edited" and "sent with <effect>" tags too, and the
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.topMargin: bubbleRow.tailed ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||
@@ -5806,7 +5865,7 @@ FocusScope {
                     id: metaText
                     objectName: "blipBubbleMeta"
                     Layout.rightMargin: bubbleRow.mine && !receiptText.visible && !retryText.visible ? Style.space(6) : 0
-                    Layout.leftMargin: bubbleRow.mine ? 0 : Style.space(6)
+                    Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + Style.space(11)
                     // beside a receipt the two share the column and no more: a row
                     // wider than the panel stretches the whole conversation (CLAUDE.md).
                     // Whole pixels, because the layout rounds each of the two up.
@@ -5882,6 +5941,7 @@ FocusScope {
 
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: unplacedStickerFlow.stickers.length > 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Flow {
@@ -5921,6 +5981,7 @@ FocusScope {
             RowLayout {
               id: typingBubbleRow
               Layout.fillWidth: true
+              Layout.leftMargin: root.activeIsGroup ? Style.space(28 + 7) : 0   // under the group's messages
               Layout.topMargin: Style.space(6)
               Layout.bottomMargin: Style.space(2)
               visible: root.inThread && root.activeChatTyping

@@ -719,8 +719,15 @@ what it is handed. Keep it that way.
   group's people is only a hint. `scripts/test-group-avatar-ui.py` runs the shipping component. The offscreen platform draws no
   shader, so a photo's round edge has to be looked at in a real compositor.
 - **A conversation's avatar is `ThreadAvatar.qml`, and its sizes are there and nowhere else.** Messages' own, measured
-  on macOS 27: a row is 40, and a pin grows with the list up to 88 (46, 73 and 88 in one 239, 320 and 399 wide). The popout and the
+  on macOS 27: a row is 40, a message's sender 28, and a pin grows with the list up to 88 (46, 73 and 88 in one 239, 320 and
+  399 wide). The popout and the
   window ask with the same rule, so lists of one width show pins of one size; each used to have a share of its own.
+- **A group's messages are drawn as Messages draws them** (Jon, 2026-12-22). `bubbleRow.gutter` is the room beside a
+  received one for whoever wrote it; every row of the delegate starts at it and takes its width from `bubbleRow.lane`.
+  The avatar hangs up from an Item of NO height under the last of the message, so it is level with the tail whether
+  that is text, a picture or a card. The name is written once for as long as one person writes (`named`). The tail is
+  `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
+  shows the join. A tapback stands in the name's own line when the name ends short of it (`besideName`).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one
@@ -1155,7 +1162,7 @@ what it is handed. Keep it that way.
   tapbacks grows away from the bubble, but no further than `reach`, because a bubble at its full width leaves a
   fifth of the row beside it; what is left lies along the bubble's top edge, and there `overY` is less than a
   bubble's top padding, so it stays above the words. The room a row leaves above itself is `root.pillRise`: the most
-  any pill stands over what carries it (`room`), read off a pill nobody sees (`pillMeter`), so the pill's place and
+  any pill stands over what carries it (`rise`), read off a pill nobody sees (`pillMeter`), so the pill's place and
   the room come from one height, in all three rows that carry a pill (text bubble, link card, first attachment). The
   numbers live inside the component, because the harnesses cut the component out alone. And
   `scripts/test-emoji-size-ui.py` measures the shipping pill on the shipping bubble: over it by a corner's worth, the

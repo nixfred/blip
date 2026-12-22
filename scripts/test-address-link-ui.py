@@ -53,7 +53,7 @@ def linkified():
 
 
 bubble = block('                  Rectangle {\n                    id: bubble').replace('Style.', 'style.')
-pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.')
+pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.').replace('Commons.Color.background', '"#2e3440"')
 opening = between('  function openLink(u) {', '  // ---------------------------------------------------- contact photos')
 if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 1:
     sys.exit('openLink and openMap are no longer where this test cuts them from')
@@ -178,6 +178,8 @@ Item {
           required property int index
           readonly property bool mine: modelData.from_me === true
           readonly property var shownTapbacks: modelData.tapbacks || []
+          readonly property real lane: content.width
+          readonly property bool tailed: false
           property alias bubbleItem: bubble
           property alias textItem: bubbleText
           width: content.width
@@ -538,6 +540,7 @@ def main():
         for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'FaceTimeActions.mjs']:
             shutil.copy2(repo / name, Path(folder) / name)
         Path(folder, 'StickerLayer.qml').write_text(STICKER_LAYER)
+        shutil.copyfile(repo / 'BubbleShape.qml', Path(folder, 'BubbleShape.qml'))
         Path(folder, 'tst_address_link.qml').write_text(qml)
         if os.environ.get('BLIP_KEEP_HARNESS'):
             shutil.copyfile(Path(folder, 'tst_address_link.qml'), os.environ['BLIP_KEEP_HARNESS'])
