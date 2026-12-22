@@ -269,13 +269,27 @@ FocusScope {
   property bool unreadOnly: false
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
   readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
-  readonly property bool historyOpen: inbox.visible
+  readonly property bool historyOpen: inbox.visible || shortcutSheet.visible
   // a picture opened from a conversation; Esc or Space puts it away
   QuickLook { id: quickLook; view: root }
+  function closeSheets() { if (shortcutSheet.visible) shortcutSheet.close(); else inbox.close() }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
   function showInbox(section, chat) { inbox.showSection(section, chat) }
+  /** The keys, on a sheet: ? on the list or a message, Ctrl+/ while writing too, or the ⋯ menu. */
+  function showShortcuts() { if (!historyOpen) shortcutSheet.show() }
+  Shortcut {
+    sequence: "Ctrl+/"
+    context: Qt.WindowShortcut
+    enabled: root.surfaceOpen && root.blockConfirmTarget === null && root.shareUrl === ""
+    onActivated: if (shortcutSheet.visible) shortcutSheet.close(); else root.showShortcuts()
+  }
+  ShortcutsPanel {
+    id: shortcutSheet
+    view: root
+    palette.window: Commons.Color.background
+  }
   InboxPanel {
     id: inbox
     view: root
@@ -1310,6 +1324,7 @@ FocusScope {
       return false
     }
     if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
+    if (event.text === "?") { showShortcuts(); return true }
     var newest = bubbleCursor >= bubbles.length - 1
     if (key === Qt.Key_Up || key === Qt.Key_K) moveBubbleCursor(-1)
     // j stops at the newest, and so does a held Down: one step on is the draft, and the next j
@@ -1901,7 +1916,7 @@ FocusScope {
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
-    if (!surfaceOpen && root.historyOpen) inbox.close()
+    if (!surfaceOpen && root.historyOpen) root.closeSheets()
     if (!surfaceOpen) quickLook.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
@@ -3719,7 +3734,11 @@ FocusScope {
    *  reaches this through Omarchy's PanelKeyCatcher (which takes j and k itself,
    *  as the arrows, and hands every other character here); the window through
    *  catchNavText. A letter for the list goes here and nowhere else. */
-  function handleTextKey(text) {
+  function handleTextKey(text, modifiers) {
+    if (text === "?") { showShortcuts(); return true }
+    // Shift+U is every conversation, u the one under the cursor. Shift itself is asked, never the
+    // letter's case: Caps Lock must not turn one into the other.
+    if ((text === "u" || text === "U") && (modifiers & Qt.ShiftModifier) && !searching && !newMode) { markAllRead(); return true }
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
@@ -3753,9 +3772,9 @@ FocusScope {
    *  or without text or a queued file, every menu, popup and selected bubble),
    *  plus the share sheet. What a letter does is handleTextKey's alone: keep no
    *  list of letters here, or the window and the popout drift apart again. */
-  function catchNavText(text) {
+  function catchNavText(text, modifiers) {
     if (editorActive || shareUrl !== "") return false
-    return handleTextKey(text) === true
+    return handleTextKey(text, modifiers) === true
   }
   /** Arrow/Enter/Space list navigation for a host without a PanelKeyCatcher
    *  (the window), as the catcher gives them to the popout: true if the key
@@ -3843,7 +3862,7 @@ FocusScope {
   /** A button that went away with the keyboard on it (its last unread was read). */
   function buttonGone() { Qt.callLater(function() { if (!root.editorActive && !root.focusedButton()) root.keysHome() }) }
   function catchEscape() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
@@ -3853,7 +3872,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
     if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
     if (contactReview.opened) { contactReview.back(); return true }
@@ -3933,7 +3952,7 @@ FocusScope {
           }
           // What is unread and what to do about it. This takes the room the title and the buttons leave,
           // never more: a line wider than its column would push the whole list out of the pane. Short of
-          // room, the sync mark loses its word, then goes; then "mark all read" moves into the menu.
+          // room, the sync mark loses its word, then goes; then "Mark all read" moves into the menu.
           Item {
             id: titleState
             Layout.fillWidth: true
@@ -4014,7 +4033,7 @@ FocusScope {
               visible: titleState.wantsMark && titleState.markFits
               x: titleState.lead + titleState.gap
               anchors.verticalCenter: parent.verticalCenter
-              text: "mark all read"
+              text: "Mark all read"
               textFormat: Text.PlainText
               color: markAllHover.hovered ? root.mineFill : root.cyan
               font.family: root.fontFamily
@@ -4027,6 +4046,11 @@ FocusScope {
               onVisibleChanged: if (!visible && focus) root.buttonGone()
               function press() { root.markAllRead() }
               HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
+              PanelToolTip {
+                text: "Mark every conversation read (Shift+U)"
+                visible: markAllHover.hovered
+                fontFamily: root.fontFamily
+              }
               TapHandler { onTapped: markAllBtn.press() }
             }
             // Reads waiting for the Mac (its screen is locked, say): how many. Hover for the sentence;
@@ -7360,6 +7384,21 @@ FocusScope {
           : titleState.wantsSync && !titleState.syncFits ? root.readSync.pending + (root.readSync.pending === 1 ? " read" : " reads") + " waiting" : root.version
         textFormat: Text.PlainText
         color: healthRow.highlighted ? "#ffffff" : root.healthAsks ? root.accent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: root.fontCaption
+      }
+    }
+    MenuItem {
+      text: "Keyboard shortcuts"
+      icon.source: root.menuIcon("keyboard"); icon.color: root.foreground
+      onTriggered: root.showShortcuts()
+      Text {
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        text: "?"
+        textFormat: Text.PlainText
+        color: parent.highlighted ? "#ffffff" : root.dim
         font.family: root.fontFamily
         font.pixelSize: root.fontCaption
       }

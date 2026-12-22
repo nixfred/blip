@@ -67,6 +67,7 @@ Item {
   function shareKey(key) { return false }
   function startThreadSearch() { act("find") }
   function startPaste() { act("paste") }
+  function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
@@ -192,6 +193,7 @@ Item {
       keyClick(Qt.Key_Space); keyClick("o"); keyClick(Qt.Key_C, Qt.ControlModifier)
       compare(root.did, ["open:m14", "open:m14", "copy:m14"])
       keyClick("x"); compare(composeField.text, "hello there")
+      keyClick("?"); compare(root.did.pop(), "sheet")
       keyClick(Qt.Key_Q, Qt.ControlModifier); compare(root.did[3], "quote:m14"); verify(composeField.activeFocus)
       keyClick(Qt.Key_PageUp); keyClick(Qt.Key_Q, Qt.ControlModifier | Qt.ShiftModifier)
       compare(root.did[4], "reply:m14")

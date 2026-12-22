@@ -257,7 +257,7 @@ FloatingWindow {
         event.accepted = true
         return
       }
-      if (view.catchNavText(win.navText(event))) event.accepted = true
+      if (view.catchNavText(win.navText(event), event.modifiers)) event.accepted = true
     }
 
     Item {
@@ -274,7 +274,7 @@ FloatingWindow {
           event.accepted = true
           return
         }
-        if (view.catchNavText(win.navText(event))) event.accepted = true
+        if (view.catchNavText(win.navText(event), event.modifiers)) event.accepted = true
       }
 
       BlipView {
