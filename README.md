@@ -537,7 +537,7 @@ permissions. Messages can briefly take focus on the Mac.
 ### Tapbacks
 
 Right-click a message, or go to it with `PgUp` and `j` / `k` and press `r`.
-The classic reactions come first. Choose with keys `1` through `6` or the
+The classic reactions come first. Choose with keys `1` through `6` (`0` opens every emoji) or the
 arrow keys and `Enter`. Pick your current reaction again to remove it.
 Press `↓` for recent emoji or choose **+** to search the catalogue.
 
@@ -932,7 +932,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `PgUp` / `PgDn` · `Shift+PgUp` / `Shift+PgDn` · `Home` / `End` | a screen at a time · one message · the first or the last one loaded |
 | messages | `Enter` · `Esc` · `Tab` | back to the draft, with the caret where you left it |
 | messages | `Space` or `o` · `Ctrl+C` · `Ctrl+R` | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
-| messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
+| messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |
 | anywhere | `Esc` | close |

@@ -512,6 +512,19 @@ Rectangle {
             compare(choice.signalArguments[0][0], "emoji:👩🏽‍💻")
             compare(glyph.signalArguments[0][0], "👩🏽‍💻")
         }
+        function test_zero_is_the_plus() {
+            var search = findChild(picker, "reactionEmojiSearch")
+            picker.forceActiveFocus(); keyClick(Qt.Key_0)
+            verify(picker.expanded); tryVerify(function() { return search.activeFocus })
+            compare(search.text, "")                     // it opened the search, and is not in it
+            keyClick(Qt.Key_0); compare(search.text, "0")   // there it is a letter like any other
+            picker.forceActiveFocus(); keyClick(Qt.Key_0); verify(!picker.expanded)
+            compare(choice.count, 0)
+            picker.busy = true
+            picker.cursor = 6
+            keyClick(Qt.Key_0); keyClick(Qt.Key_Return)
+            verify(!picker.expanded); compare(choice.count, 0)
+        }
         function test_grid_navigation_and_choice() {
             picker.expanded = true
             var search = findChild(picker, "reactionEmojiSearch")
