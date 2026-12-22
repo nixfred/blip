@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("isDmChat", "macAddressable", "blipNotificationsAllowed", "menuIcon")
+FUNCTIONS = ("isDmChat", "macAddressable", "blipNotificationsAllowed", "toastsOffered", "menuIcon")
 
 
 def function(source, name):
@@ -60,6 +60,8 @@ Rectangle {
   property int fontBodySmall: 13
   property var contactContext: null
   property var toastAllowlist: []
+  property var toastDenylist: []
+  property bool toastEveryone: false
   property bool toastAllowlistReady: true
   property bool toastAllowlistLoaded: true
   property bool toastAllowlistBusy: false
@@ -73,7 +75,7 @@ Rectangle {
   property QtObject hostWidget: QtObject {
     property string toastAllowlistAction: ""
     function conversationAct(kind, chat) { root.note(kind); root.name(chat) }
-    function setToastAllowed(chat, handle, allowed) { root.note(allowed ? "allow" : "stop") }
+    function setToastAllowed(chat, handle, allowed) { root.note(allowed ? "allow" : "stop"); root.name(chat) }
   }
   QtObject { id: contactReview; function review(t) { root.note("review") } }
   function markUnread(t) { note("unread"); name(t.chat) }
@@ -94,6 +96,9 @@ Rectangle {
     function init() {
       root.asked = []
       root.named = []
+      root.toastAllowlist = []
+      root.toastDenylist = []
+      root.toastEveryone = false
       root.toastAllowlistReady = true
       root.toastAllowlistLoaded = true
       root.toastAllowlistBusy = false
@@ -258,6 +263,30 @@ Rectangle {
       root.blocklistBusy = false
       compare(row("Allow Blip Notifications").opacity, 1)
       compare(row("Block…").opacity, 1)
+    }
+    function test_with_everyone_let_in_any_conversation_can_be_told_to_stop() {
+      root.toastEveryone = true
+      root.toastAllowlist = [group.handle]
+      var all = [person, group, sender]
+      for (var i = 0; i < all.length; i++) {
+        root.toastDenylist = []
+        open(all[i])
+        compare(row("Stop Blip Notifications").enabled, true)
+        over(row("Stop Blip Notifications"))
+        mouseClick(row("Stop Blip Notifications"))
+        tryVerify(function() { return !contactMenu.visible })
+        root.toastDenylist = [all[i].chat]
+        open(all[i])
+        compare(row("Allow Blip Notifications").enabled, true)
+        contactMenu.close()
+        tryVerify(function() { return !contactMenu.visible })
+      }
+      compare(root.asked, ["stop", "stop", "stop"])
+      compare(root.named, [person.chat, group.chat, sender.chat])
+      // whoever spoke last in the group is quiet, and the group is not
+      root.toastDenylist = [group.handle]
+      open(group)
+      verify(row("Stop Blip Notifications") !== null)
     }
     function test_an_unread_conversation_is_offered_mark_as_read_group_or_not() {
       open({chat: group.chat, name: group.name, unread: 2})

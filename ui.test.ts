@@ -383,8 +383,10 @@ describe("QML safety invariants", () => {
     expect(menu).not.toContain("enabled: root.isDmChat(");
     expect(qmlFunction("markUnread")).toContain("if (!t || !root.hostWidget || !macAddressable(t)) return");
     expect(qmlFunction("markContextRead")).toContain('macAddressable(t) ? "read" : ""');
-    // what is a person's stays a direct message's: Blip's own toasts and Block
-    expect(menu.match(/visible: root\.isDmChat\(root\.contactContext\)/g)!.length).toBe(4);
+    // what is a person's stays a direct message's: Block, and Blip's own toasts unless notify=all lets everyone in
+    expect(menu.match(/visible: root\.isDmChat\(root\.contactContext\)/g)!.length).toBe(2);
+    expect(menu.match(/visible: root\.toastsOffered\(root\.contactContext\)/g)!.length).toBe(2);
+    expect(qmlFunction("toastsOffered")).toContain("return root.isDmChat(t) || (root.toastEveryone && ");
     expect(qmlFunction("requestBlock")).toContain("if (!t || !isDmChat(t)) return");
   });
 

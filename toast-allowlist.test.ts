@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadAllowlist, selectToasts, unreadCounts, type ImsgMessage } from "./collector";
+import { loadAllowlist, loadDenylist, notifyAll, selectToasts, unreadCounts, wholeConversations, type ImsgMessage } from "./collector";
 import { MAX_TOAST_REQUEST_BYTES, readToastRequest, toastAllowlistRequest } from "./toast-allowlist";
 
 const chat = "+15551234567";
@@ -179,4 +179,89 @@ test("stdin protocol rejects invalid, multiple, and oversized JSON documents", a
   await expect(readToastRequest(input('{}\n{}'))).rejects.toThrow("valid JSON");
   await expect(readToastRequest(input(" ".repeat(MAX_TOAST_REQUEST_BYTES + 1)))).rejects.toThrow("too large");
   await expect(readToastRequest(input("é".repeat(MAX_TOAST_REQUEST_BYTES / 2 + 1)))).rejects.toThrow("too large");
+});
+
+describe("notify=all, and who is told to stop", () => {
+  const group = "0123456789abcdef0123456789abcdef";
+  const since = "2026-08-30T10:00:00Z";
+  const from = (id: string, who = id, more: Partial<ImsgMessage> = {}): ImsgMessage => ({
+    chat: id, handle: who, from_me: false, read: false, ts: "2026-08-30T11:00:00Z",
+    name: null, service: "iMessage", text: "Synthetic fixture", ...more,
+  });
+  let conf: string;
+  beforeEach(() => {
+    mkdirSync(join(home, ".config/blip"), { recursive: true });
+    conf = join(home, ".config/blip/bridge.conf");
+    writeFileSync(conf, "host=example\nnotify=all\n");
+  });
+  const ask = (request: object) => toastAllowlistRequest(request, path, conf);
+  const chats = (msgs: ImsgMessage[], more = {}) =>
+    selectToasts(msgs, since, loadAllowlist(path), [], [], { all: notifyAll(conf), deny: loadDenylist(path), ...more })
+      .map(t => t.chat);
+
+  test("the key is read as data, and only `all` is all", () => {
+    for (const [text, want] of [["notify=all", true], [" notify = 'ALL' # everyone", true], ["notify=allowed", false],
+      ["#notify=all", false], ["notify=all\nnotify=allowed", false], ["", false]] as const) {
+      writeFileSync(conf, text);
+      expect(notifyAll(conf)).toBe(want);
+    }
+    expect(notifyAll(join(home, "none"))).toBe(false);
+  });
+
+  test("everyone is heard but yourself, and a reaction only from somebody allowed by name", () => {
+    expect(chats([from(chat), from(group, other), from("TRAILBANK"), from("62345")])).toEqual([chat, group, "TRAILBANK", "62345"]);
+    expect(chats([from(chat)], { self: [chat] })).toEqual([]);
+    expect(chats([from(chat, chat, { tapback: true })])).toEqual([]);
+    seed([chat]);
+    expect(chats([from(chat, chat, { tapback: true })])).toEqual([chat]);
+    expect(chats([from(chat, chat, { from_me: true }), from(chat, chat, { read: true })])).toEqual([]);
+  });
+
+  test("stop and allow keep a deny list, for a person, a group and a sender that is a name", () => {
+    for (const id of [chat, group, "TRAILBANK"]) {
+      const request = { action: "set", chat: id, handle: other };
+      expect(ask({ ...request, enabled: false })).toEqual({ ok: true, allow: [], deny: [id], all: true });
+      expect(chats([from(id), from("+15551230000")])).toEqual(["+15551230000"]);
+      const before = statSync(path).ino;
+      expect(ask({ ...request, enabled: false }).deny).toEqual([id]);
+      expect(statSync(path).ino).toBe(before);
+      expect(ask({ ...request, enabled: true })).toEqual({ ok: true, allow: [], all: true });
+      expect(chats([from(id)])).toEqual([id]);
+    }
+    expect(ask({ action: "set", chat: "unknown", handle: "", enabled: false }).ok).toBe(false);
+  });
+
+  test("a person told to stop is still heard in a group, and a group's speaker is untouched by its setting", () => {
+    ask({ action: "set", chat, handle: chat, enabled: false });
+    expect(chats([from(chat), from(group, chat)])).toEqual([group]);
+    ask({ action: "set", chat, handle: chat, enabled: true });
+    ask({ action: "set", chat: group, handle: chat, enabled: false });
+    expect(loadDenylist(path)).toEqual([group]);
+    expect(chats([from(chat), from(group, chat)])).toEqual([chat]);
+  });
+
+  test("the allowlist survives, deny wins over it, and allowing by name takes the denial back", () => {
+    seed([chat, other]);
+    ask({ action: "set", chat, handle: chat, enabled: false });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ allow: [chat, other], deny: [chat] });
+    writeFileSync(conf, "");
+    expect(chats([from(chat), from(other)])).toEqual([other]);
+    expect(ask({ action: "set", chat, handle: chat, enabled: true })).toEqual({ ok: true, allow: [chat, other] });
+    expect(chats([from(chat)])).toEqual([chat]);
+  });
+
+  test("a deny entry of the wrong shape is reported and left alone", () => {
+    const text = JSON.stringify({ allow: [], deny: "x" });
+    writeFileSync(path, text);
+    expect(ask({ action: "set", chat, handle: chat, enabled: false }).ok).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(loadDenylist(path)).toEqual([]);
+  });
+
+  test("a conversation Messages files under several ids is quiet under all of them", () => {
+    const aliases = { [handle]: chat, "+15551239999": other };
+    expect(wholeConversations([chat], aliases).sort()).toEqual([chat, handle].sort());
+    expect(wholeConversations([handle], aliases).sort()).toEqual([chat, handle].sort());
+    expect(chats([from(handle), from(other)], { deny: wholeConversations([chat], aliases) })).toEqual([other]);
+  });
 });
