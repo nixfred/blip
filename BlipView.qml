@@ -7030,8 +7030,8 @@ FocusScope {
     var argv = SourceId.bridgeArgv(chat, "imsg-react", hostWidget.binDir).concat(request.args)
     // the dimmed pill says it is on its way; an earlier failure is old news
     if (root.note.indexOf("tapback: ") === 0) root.note = ""
-    hostWidget.takeTapbackFailure(chat)
     root.holdPlace(root.notePlace(root.bubbles) || root.topPlace())
+    hostWidget.takeTapbackFailure(chat)
     root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
     if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null
     // a tapback given is an emoji used (taking one back is not)

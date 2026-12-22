@@ -34,6 +34,11 @@ Rectangle {
     property var hostWidget: fakeHost
 @VIEW@
     function sendTapback(message, kind) { @SEND@ }
+    // (the conversation keeps its place: test-reload-place-ui.py)
+    property var bubbles: []
+    function notePlace(list) { return null }
+    function topPlace() { return null }
+    function holdPlace(place) {}
     function noteEmojiUse(emoji) { @NOTE@ }
     QtObject {
         id: fakeHost
