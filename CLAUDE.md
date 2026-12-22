@@ -409,6 +409,15 @@ what it is handed. Keep it that way.
   was clicked. `scripts/test-bubble-focus-ui.py` runs these handlers; its
   stand-in bubble carries the shipped pointer handlers, because without them a
   right press never reaches it and every case passes on broken code.
+- **A reload leaves the reader where they were, and so does a tapback** (Jon, 2026-12-22: "It should just stay
+  put"). A new list builds every row again, so `notePlace` remembers the message at the top of the view before
+  `bubbles` is set and `holdPlace` keeps the new row of the same guid there (`placeItem`, followed by `onYChanged`)
+  until the reader scrolls. The bottom-stick used to rule at the newest message whatever had landed, so the room a
+  tapback's pill needs pushed everything above it up; `sendTapback` takes the place first, and it holds until the
+  LAST message is another one. Three things to keep. Everything that moves the list on purpose clears `placeItem`.
+  `pushReload` must not pin over it: the watcher's ping comes a moment after every tapback. And a picture's height is
+  remembered (`pictureSizes`), or each one is a placeholder for a moment after every reload.
+  `scripts/test-reload-place-ui.py` runs the shipping functions.
 - **Message text never rides argv, on either machine.** Text and replies use
   `--text-stdin --text-stdin-bytes N`. Count UTF-8 bytes with
   `SendState.messageBytes`. BlipView hands `send-file.ts` a caption via
