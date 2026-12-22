@@ -4,7 +4,8 @@ import QtQuick.Shapes
 // The last bubble of a run, with the tail Messages gives it, in one outline: a received bubble's
 // fill lets the background through, so a tail laid on or against it would show where they meet.
 // Drawn for a sent message, whose tail is at the right, and turned for a received one.
-// The tail's points were measured on macOS 27, from the bubble's bottom corner.
+// The tail is fitted to the outline of two of Messages' own (macOS 27, to 0.03 of a point), as
+// points in from the bubble's side and down from its bottom.
 Shape {
   id: shape
   property bool mine: true
@@ -12,10 +13,11 @@ Shape {
   property real unit: 1            // one of Messages' points, at the desktop's text size
   property real corner: 16 * unit
   readonly property real r: Math.min(corner, width / 2, height / 2)
-  // where the tail's outer side leaves the corner's arc
-  readonly property real sideX: width - r + r * Math.sin(Math.PI * 0.24)
-  readonly property real sideY: height - r + r * Math.cos(Math.PI * 0.24)
-  readonly property real drop: 5 * unit
+  // Where the tail leaves the corner's arc: 3.1 above the bottom, wherever that is on this arc.
+  readonly property real sideX: width - r + Math.sqrt(Math.max(0, 2 * r * 3.1 * unit - 3.1 * 3.1 * unit * unit))
+  readonly property real sideY: height - 3.1 * unit
+  function inX(points: real): real { return width - points * unit }
+  function downY(points: real): real { return height + points * unit }
   preferredRendererType: Shape.CurveRenderer
   transform: Scale { origin.x: shape.width / 2; xScale: shape.mine ? 1 : -1 }
   ShapePath {
@@ -26,13 +28,26 @@ Shape {
     PathArc { x: shape.width; y: shape.r; radiusX: shape.r; radiusY: shape.r }
     PathLine { x: shape.width; y: shape.height - shape.r }
     PathArc { x: shape.sideX; y: shape.sideY; radiusX: shape.r; radiusY: shape.r }
-    PathQuad {
-      x: shape.width - 6 * shape.unit; y: shape.height + shape.drop
-      controlX: shape.width - 8.5 * shape.unit; controlY: shape.height
+    // down the outer side, out to the tip, round it, and back along the underside
+    PathCubic {
+      x: shape.inX(7.81); y: shape.downY(0.2)
+      control1X: shape.inX(5.91); control1Y: shape.downY(-3.07)
+      control2X: shape.inX(7.81); control2Y: shape.downY(-1.91)
     }
-    PathQuad {
-      x: shape.width - shape.r; y: shape.height
-      controlX: shape.width - 10 * shape.unit; controlY: shape.height + shape.drop
+    PathCubic {
+      x: shape.inX(6.35); y: shape.downY(3.8)
+      control1X: shape.inX(7.81); control1Y: shape.downY(1.85)
+      control2X: shape.inX(6.92); control2Y: shape.downY(3.07)
+    }
+    PathCubic {
+      x: shape.inX(7.62); y: shape.downY(4.89)
+      control1X: shape.inX(5.94); control1Y: shape.downY(4.32)
+      control2X: shape.inX(6.29); control2Y: shape.downY(5.48)
+    }
+    PathCubic {
+      x: shape.inX(16.7); y: shape.downY(0)
+      control1X: shape.inX(13.25); control1Y: shape.downY(2.41)
+      control2X: shape.inX(14.31); control2Y: shape.downY(0)
     }
     PathLine { x: shape.r; y: shape.height }
     PathArc { x: 0; y: shape.height - shape.r; radiusX: shape.r; radiusY: shape.r }

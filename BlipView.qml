@@ -5139,6 +5139,8 @@ FocusScope {
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
                 readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                // how far in from the bubble's side the time line starts: past a tail, as in Messages
+                readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
                 // the name, once for as long as they are the one writing, and again on a new day
                 readonly property var before: index > 0 ? root.bubbles[index - 1] : null
                 readonly property bool named: gutter > 0 && modelData.groupStart === true
@@ -5864,15 +5866,15 @@ FocusScope {
                   Text {
                     id: metaText
                     objectName: "blipBubbleMeta"
-                    Layout.rightMargin: bubbleRow.mine && !receiptText.visible && !retryText.visible ? Style.space(6) : 0
-                    Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + Style.space(11)
+                    Layout.rightMargin: bubbleRow.mine && !receiptText.visible && !retryText.visible ? bubbleRow.metaIn : 0
+                    Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + bubbleRow.metaIn
                     // beside a receipt the two share the column and no more: a row
                     // wider than the panel stretches the whole conversation (CLAUDE.md).
                     // Whole pixels, because the layout rounds each of the two up.
                     Layout.maximumWidth: Math.max(1, receiptText.visible
-                      ? Math.floor(content.width - Style.space(6) - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
+                      ? Math.floor(content.width - bubbleRow.metaIn - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
                       : retryText.visible
-                      ? Math.floor(Math.min(content.width * 0.78, content.width - 2 * Style.space(6) - Math.ceil(retryText.implicitWidth)))
+                      ? Math.floor(Math.min(content.width * 0.78, content.width - Style.space(6) - bubbleRow.metaIn - Math.ceil(retryText.implicitWidth)))
                       : content.width * 0.78)
                     wrapMode: Text.Wrap
                     text: [modelData.failed === true ? (modelData.failureReason === SendState.UNCONFIRMED ? "⚠ Delivery unconfirmed" : "⚠ Not Delivered") : "",
@@ -5897,7 +5899,7 @@ FocusScope {
                     visible: modelData.failed === true && !receiptText.visible && root.online && root.isLiveSendable(root.active)
                              && SendState.retryCandidate(modelData, String(root.active.chat), root.bubbles, root.pendingSends)
                     Layout.leftMargin: Style.space(6)
-                    Layout.rightMargin: bubbleRow.mine ? Style.space(6) : 0
+                    Layout.rightMargin: bubbleRow.mine ? bubbleRow.metaIn : 0
                     text: "Try again"
                     textFormat: Text.PlainText
                     color: root.accent
@@ -5925,7 +5927,7 @@ FocusScope {
                     objectName: "blipReceipt"
                     visible: bubbleRow.receipt !== ""
                     Layout.alignment: Qt.AlignBottom
-                    Layout.rightMargin: Style.space(6)
+                    Layout.rightMargin: bubbleRow.metaIn
                     Layout.maximumWidth: Math.max(1, content.width * 0.78)
                     text: (metaText.text !== "" ? " · " : "") + bubbleRow.receipt
                     textFormat: Text.PlainText

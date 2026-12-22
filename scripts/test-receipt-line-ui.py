@@ -88,6 +88,7 @@ Item {
           readonly property bool mine: modelData.from_me === true
           readonly property real gutter: 0
           readonly property bool tailed: true
+          @METAIN@
           @RECEIPT@
           property alias lineItem: statusLine
           Layout.fillWidth: true
@@ -165,7 +166,7 @@ Item {
       var m = meta(1), r = receipt(1), ln = row(1).lineItem
       compare(Math.round(r.mapToItem(ln, 0, 0).y), Math.round(m.mapToItem(ln, 0, 0).y))
       fuzzyCompare(r.mapToItem(ln, 0, 0).x, m.mapToItem(ln, m.width, 0).x, 1)
-      fuzzyCompare(r.mapToItem(content, r.width, 0).x, content.width - 6, 1)
+      fuzzyCompare(r.mapToItem(content, r.width, 0).x, content.width - 16, 1)   // past the tail
 
       show([them, bubble({ time: "9:42 AM", receipt: "Read 9:43 AM" })])
       compare(content.implicitHeight, tall)
@@ -268,7 +269,7 @@ Item {
 
     function test_an_incoming_time_is_where_it_was() {
       show([them])
-      fuzzyCompare(meta(0).mapToItem(content, 0, 0).x, 11, 1)   // under the bubble's words
+      fuzzyCompare(meta(0).mapToItem(content, 0, 0).x, 16, 1)   // past the tail
       verify(!receipt(0).visible)
     }
 
@@ -299,6 +300,7 @@ Item {
 }
 '''
 qml = qml.replace('@HELD@', line(r'^  readonly property bool receiptHeld: .*$'))
+qml = qml.replace('@METAIN@', line(r'^ +readonly property real metaIn: .*$').replace('Style.', 'tokens.'))
 qml = qml.replace('@RECEIPT@', line(r'^ +readonly property string receipt: .*$'))
 qml = qml.replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['stampMs', 'localDay', 'appendPendingBubble']))
 qml = qml.replace('@LINE@', block('                // timestamp under the last bubble of a run').replace('Style.', 'tokens.'))
