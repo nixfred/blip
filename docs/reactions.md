@@ -1,6 +1,6 @@
 # Reaction picker and native bridge
 
-Right-click an eligible message or press Ctrl+E with a history bubble selected.
+Right-click an eligible message or go to it with Page Up and j / k and press r or t.
 The six classic Tapbacks remain first; 1–6 or the arrow keys choose one. Down
 from them is the row of emoji used lately, chosen the same way; Down again
 leaves for the menu's own rows and Up comes back. With the catalogue open,

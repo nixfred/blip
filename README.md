@@ -536,7 +536,7 @@ permissions. Messages can briefly take focus on the Mac.
 
 ### Tapbacks
 
-Right-click a message, or select one with `Shift+PgUp` and press `Ctrl+E`.
+Right-click a message, or go to it with `PgUp` and `j` / `k` and press `r`.
 The classic reactions come first. Choose with keys `1` through `6` or the
 arrow keys and `Enter`. Pick your current reaction again to remove it.
 Press `↓` for recent emoji or choose **+** to search the catalogue.
@@ -561,7 +561,7 @@ for the CLI, custom emoji and verification details.
 
 ### Native replies
 
-With `replies=on`, select a bubble and press `Ctrl+R` or choose **Reply**.
+With `replies=on`, go to a message with `PgUp` and press `Ctrl+R` or choose **Reply**.
 Blip supports direct messages with plain text, a single picture or an
 attachment with a text caption. Links, app cards, voice messages and groups
 are outside this feature. `Ctrl+R` falls back to quoting when a native reply
@@ -926,11 +926,13 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
-| thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
 | picture | `Esc`, `Space`, `q` or a click · `Enter` | put it away · open it in the desktop's own viewer |
-| thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
-| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
-| thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
+| thread | `PgUp` (Fn+`↑` on a Mac keyboard) · `↑` at the very start of the draft | go to the messages, from any place in the draft: the topmost one on screen · the one just above the draft. The draft and its caret stay as they are |
+| messages | `j` / `k` · `↑` / `↓` | one message down or up. `↓` from the newest goes back to the draft |
+| messages | `PgUp` / `PgDn` · `Shift+PgUp` / `Shift+PgDn` · `Home` / `End` | a screen at a time · one message · the first or the last one loaded |
+| messages | `Enter` · `Esc` · `Tab` | back to the draft, with the caret where you left it |
+| messages | `Space` or `o` · `Ctrl+C` · `Ctrl+R` | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
+| messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |
 | anywhere | `Esc` | close |
