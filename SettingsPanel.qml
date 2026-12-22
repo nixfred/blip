@@ -21,7 +21,7 @@ Popup {
     if (v !== panel.value(key)) host.setSetting(key, v)
     return true
   }
-  function show() { flick.contentY = 0; open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
+  function show() { flick.contentY = 0; if (host) host.confError = ""; open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
   /** What the keyboard is on is kept in sight. */
   function reveal(item) {
     var y = item.mapToItem(flick.contentItem, 0, 0).y, room = 12 * unit

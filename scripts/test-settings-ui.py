@@ -93,6 +93,9 @@ Item {
       root.hostWidget.confPending = ({}); root.hostWidget.confError = "Could not save bridge.conf"
       compare(at("tapbacks").checked, false)
       compare(findChild(sheet.contentItem, "blipSettingsError").visible, true)
+      sheet.close(); tryCompare(sheet, "visible", false)
+      sheet.show()                                             // said once, not every time it opens
+      compare(findChild(sheet.contentItem, "blipSettingsError").visible, false)
     }
     function test_numbers_step_from_where_the_file_has_them() {
       press(at("scroll_gain-more")); press(at("scroll_gain-more"))
