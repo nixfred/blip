@@ -38,17 +38,19 @@ export function saveSetting(request: unknown, path = join(homedir(), ".config/bl
 }
 
 if (import.meta.main) {
-  let reply: SettingReply = { ok: false, error: "Could not read the change" };
-  try {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of process.stdin) {
-      size += chunk.length;
-      if (size > MAX_SETTING_BYTES) throw new Error("too large");
-      chunks.push(Buffer.from(chunk));
-    }
-    reply = saveSetting(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-  } catch { /* the reply says so */ }
-  process.stdout.write(JSON.stringify(reply) + "\n");
-  if (!reply.ok) process.exitCode = 1;
+  (async () => {
+    let reply: SettingReply = { ok: false, error: "Could not read the change" };
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of process.stdin) {
+        size += chunk.length;
+        if (size > MAX_SETTING_BYTES) throw new Error("too large");
+        chunks.push(Buffer.from(chunk));
+      }
+      reply = saveSetting(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    } catch { /* the reply says so */ }
+    process.stdout.write(JSON.stringify(reply) + "\n");
+    if (!reply.ok) process.exitCode = 1;
+  })();
 }
