@@ -159,11 +159,12 @@ Panel {
       // modal share sheet when opened from the conversation list.
       blocked: view.editorActive || view.shareUrl !== ""
       onCloseRequested: if (!view.unwind()) root.close()
-      onTabRequested: function(direction) { root.switchPanel(direction) }
+      // (through Blip's own buttons and search field first)
+      onTabRequested: function(direction) { view.tabTo(direction) }
       // (the catcher sends one or the other: dx for Left, Right, h and l)
-      onMoveRequested: function(dx, dy) { view.moveCursor(dy, dx) }
-      onActivateRequested: view.activateCursor()
-      onReturnRequested:   view.activateCursor()
+      onMoveRequested: function(dx, dy) { view.leaveButton(); view.moveCursor(dy, dx) }
+      onActivateRequested: if (!view.pressFocused()) view.activateCursor()
+      onReturnRequested:   if (!view.pressFocused()) view.activateCursor()
       onTextKey: function(text) { view.handleTextKey(text) }
 
       BlipView {
@@ -178,7 +179,11 @@ Panel {
         foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
         urgent: root.bar ? root.bar.urgent : Commons.Color.urgent
         themeFont: root.bar ? root.bar.fontFamily : Style.font.family
+        cardInset: panel.padding
+        cardRadius: Style.cornerRadius
         onNavigationFocusRequested: view.navigationKeys.forceActiveFocus()
+        // (with no other panel on the bar, Tab comes round to the list)
+        onTabbedOut: function(direction) { if (!root.switchPanel(direction)) view.navigationKeys.forceActiveFocus() }
       }
     }
     // Stepped aside for the map, the card still takes clicks, and the first one brings the keyboard
