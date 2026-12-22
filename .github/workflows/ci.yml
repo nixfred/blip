@@ -60,6 +60,8 @@ jobs:
           python3 scripts/test-audio-loader.py
       - name: Group avatars are drawn as Messages draws them
         run: python3 scripts/test-group-avatar-ui.py
+      - name: A notification carries its conversation's avatar (synthetic QtTest, real avatar)
+        run: python3 scripts/test-toast-avatar-ui.py
       - name: Searchable reaction picker (synthetic QtTest)
         run: python3 scripts/test-reaction-ui.py
       - name: Conversation menu actions and disabled rows (synthetic QtTest)

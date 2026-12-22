@@ -44,6 +44,7 @@ save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL 
 send-state.ts                       shared recipient validation, UTF-8 sizes and retry policy → SendState.mjs
 send-file.ts                        local file + caption → imsg-send --file-stdin --text-stdin-bytes N
                                     checks the captured group GUID again against the latest local cache.
+ToastAvatar.qml                     the avatar a desktop notification carries: ThreadAvatar drawn to a file beside the photos.
 avatar.ts                           handle → ~/.cache/blip/avatars (imsg avatar; JPEG/PNG magic
                                     checked; .none negative marker; 7-day TTL). `--batch`: handles on
                                     stdin, one JSON line each, disk before Mac. `--retry` trusts a .none
@@ -434,6 +435,14 @@ what it is handed. Keep it that way.
   alone), then re-run and click Allow in time.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
+- **A desktop notification carries its conversation's own avatar** (Jon, 2026-12-22), the one the list draws: a
+  person's photo or monogram, a group's photo or its people, never the last speaker for a group. A notification
+  takes a picture only from a file, so `ToastAvatar.qml` draws `ThreadAvatar` in the bar's window, out of sight,
+  and saves it as `toast-<digest of the chat id>.png` beside the photos. Three things to keep. The notification
+  waits at most `patience` for it: with no bar on screen nothing is drawn and the grab never answers, so it then
+  goes out with the last drawing, the person's photo, or none. `settled()` asks for an ANSWER for every photo, not
+  only that none is loading, or the first notification after a restart shows initials for everybody. And the
+  offscreen platform draws no shader, so the round edge is looked at in a real compositor.
 - **Desktop notifications use fixed labels.** `notify-send` exposes arguments
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
