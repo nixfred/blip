@@ -6506,7 +6506,7 @@ FocusScope {
               anchors.fill: parent
               color: Style.controlFill(composeField.activeFocus, composeField.hovered, root.foreground, root.mineFill)
               borderSpec: composeField._composeBorder
-              radius: Style.cornerRadius
+              radius: composeSlot.oneLine / 2   // round ends, like the buttons; the same corners on a longer draft
             }
 
             // A long draft reads back with the wheel (#62). The caret keeps what
@@ -6607,8 +6607,8 @@ FocusScope {
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
-                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder)
-                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder)
+                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder) + Style.space(4)
+                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder) + Style.space(4)
                 topPadding: Style.spacing.inputPaddingY + Border.top(_composeBorder)
                 bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_composeBorder)
                 // While a typed `:name` shows its matches, the picker gets
