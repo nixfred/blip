@@ -217,7 +217,7 @@ describe("message menu: tapbacks", () => {
     expect(menu).toMatch(/if \(menu\.tapbacksShown\)\s*\{?\s*menu\.currentIndex = 0/);
     expect(menu).toContain("onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()");
     expect(menu).toContain("    activeFocusOnTab: menu.tapbacksShown");
-    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("MenuItem {"));
+    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("\n  MessageRow {"));
     // a marked cell is a classic, or one of the emoji used lately in the row under the strip
     expect(picker).toContain("var kind = !marked ? TapbackActions.tapbackForKey(event.text)");
     expect(picker).toContain(": cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || \"\")");

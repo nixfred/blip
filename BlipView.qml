@@ -551,7 +551,7 @@ FocusScope {
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
-    if (note === "copied" || note === "sent to LocalSend" || note === "saved"
+    if (note === "copied" || note === "sent to LocalSend" || note === "saved" || noteOfSaving(note)
         || note.indexOf("Saved ") === 0 || note === "Opened audio externally"
         || note.indexOf("Replied message is older") === 0
         || note === "Send the first message before adding attachments") {
@@ -1304,7 +1304,11 @@ FocusScope {
     if (event.matches(StandardKey.Copy)) { if (b) copyBubble(b); return true }
     if (event.modifiers & Qt.ControlModifier) {
       if (key === Qt.Key_F) { startThreadSearch(); return true }
-      if (key === Qt.Key_R) { if (b) replyToBubble(b); return true }
+      // the menu's letters, without opening it
+      var shift = !!(event.modifiers & Qt.ShiftModifier), once = b && !event.isAutoRepeat
+      if (key === Qt.Key_R) { if (once) saveBubble(b, shift ? "day" : "hour"); return true }
+      if (key === Qt.Key_S) { if (once) saveBubble(b, "star"); return true }
+      if (key === Qt.Key_Q) { if (once) { if (shift) replyToBubble(b); else if (canQuoteBubble(b)) quoteBubble(b) } return true }
       if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
       return false
     }
@@ -1431,10 +1435,10 @@ FocusScope {
     leaveBubbles()
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
-  /** Ctrl+R: a native reply where the Mac can send one, otherwise a "> quote". */
+  /** Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
   function replyToBubble(b) {
     if (root.canReplyTo(b)) root.startReply(b)
-    else root.quoteBubble(b)
+    else if (root.canQuoteBubble(b)) root.quoteBubble(b)
   }
   // ---- undo send: unsend=on in bridge.conf, the Mac's imsg-unsend. The menu
   // offers it; the tool refuses past two minutes before it touches Messages.
@@ -1461,6 +1465,34 @@ FocusScope {
     root.note = "Undoing send…"
     if (!hostWidget.runUnsend(chat, argv)) root.note = ""
   }
+  function canQuoteBubble(b) {
+    return !!b && MessageActions.quoteText(b) !== "" && root.online && root.isSendable(root.active)
+  }
+  function canSaveBubble(b) { return !!b && !b.retracted && Inbox.validId(b.guid) }
+  // Saving and reminding, from the menu or its keys. The keys show nothing of their own, so the
+  // status line says what happened, once the saved list has it and not before.
+  property var askedSave: null
+  function savedRow(guid) { return savedMessages.find(function(r) { return r.guid === guid }) || null }
+  function saveBubble(b, action) {
+    if (!canSaveBubble(b) || !root.hostWidget) return
+    var row = savedRow(b.guid), due = !!row && row.due > 0
+    // as the menu's rows read: with a reminder set, r cancels it and there is no R
+    if (action === "hour" && due) action = "clear"
+    if (action === "day" && due) { root.note = "Reminder already set"; return }
+    askedSave = { guid: b.guid, action: action, starred: !!row && row.starred }
+    root.hostWidget.saveItem(b.guid, action)
+  }
+  onSavedMessagesChanged: {
+    var ask = askedSave
+    if (!ask) return
+    var row = savedRow(ask.guid), due = !!row && row.due > 0, starred = !!row && row.starred
+    if (ask.action === "star" ? starred === ask.starred : due === (ask.action === "clear")) return
+    askedSave = null
+    root.note = ask.action === "star" ? (starred ? "saved" : "Removed from Saved")
+      : ask.action === "clear" ? "Reminder cancelled"
+      : ask.action === "hour" ? "Reminder set for 1 hour" : "Reminder set for 24 hours"
+  }
+  function noteOfSaving(note) { return note === "Removed from Saved" || note.indexOf("Reminder ") === 0 }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
     composeField.cursorPosition = composeField.length
@@ -2938,7 +2970,7 @@ FocusScope {
   Timer {
     id: noteTimer
     interval: 2600
-    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved"
+    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved" || root.noteOfSaving(root.note)
       || root.note.indexOf("Saved ") === 0 || root.note === "Opened audio externally"
       || root.note.indexOf("Replied message is older") === 0
       || root.note === "Send the first message before adding attachments") root.note = ""
@@ -6934,7 +6966,7 @@ FocusScope {
           Layout.fillWidth: true
           text: root.note
           textFormat: Text.PlainText
-          readonly property bool calm: root.note === "copied" || root.note.indexOf("sending…") === 0
+          readonly property bool calm: root.note === "copied" || root.noteOfSaving(root.note) || root.note.indexOf("sending…") === 0
             || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
             || root.note.indexOf("files attached") > 0 || root.note === "saved"
             || root.note.indexOf("Saved ") === 0 || root.note === "Creating group…"
@@ -7152,11 +7184,11 @@ FocusScope {
   }
   MessageMenu {
     id: messageMenu
-    canSaveMessage: !!root.messageContext && !root.messageContext.retracted && Inbox.validId(root.messageContext.guid)
+    canSaveMessage: root.canSaveBubble(root.messageContext)
     messageSaved: !!root.selectedSave && root.selectedSave.starred
     reminderSet: !!root.selectedSave && root.selectedSave.due > 0
     onSaveMessage: function(action) {
-      if (root.messageContext && root.hostWidget) root.hostWidget.saveItem(root.messageContext.guid, action)
+      if (root.messageContext) root.saveBubble(root.messageContext, action === "clear" ? "hour" : action)
     }
     objectName: "blipMessageMenu"
     font.family: root.fontFamily
@@ -7170,8 +7202,7 @@ FocusScope {
     palette.highlightedText: "#ffffff"
     canReply: root.canReplyTo(root.messageContext)
     onReplyRequested: if (root.messageContext) root.startReply(root.messageContext)
-    canQuote: root.messageContext !== null && MessageActions.quoteText(root.messageContext) !== ""
-              && root.online && root.isSendable(root.active)
+    canQuote: root.canQuoteBubble(root.messageContext)
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)

@@ -39,6 +39,7 @@ CASE = r'''import QtQuick
 import QtQuick.Controls
 import QtTest
 import "MessageActions.mjs" as MessageActions
+import "Inbox.mjs" as Inbox
 Item {
   id: root
   width: 400; height: 400
@@ -69,9 +70,19 @@ Item {
   function openBubble(b) { act("open", b) }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
+  function quoteBubble(b) { act("quote", b); leaveBubbles() }
+  function canQuoteBubble(b) { return b.text !== "" }
+  // the host keeps the saved list; here it answers when the test says so
+  property string note: ""
+  property var savedMessages: []
+  property var hostWidget: QtObject {
+    property var asked: []
+    function saveItem(guid, action) { asked = asked.concat([action + ":" + guid]) }
+  }
   function scrollConversation(d) { flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + d)) }
   @FUNCTIONS@
   @KEYS@
+  @SAVED@
   Menu {
     id: messageMenu
     property bool keyHints: false
@@ -115,6 +126,7 @@ Item {
       flick.contentY = flick.contentHeight - flick.height
       composeField.text = "hello there"; composeField.cursorPosition = 5
       composeField.forceActiveFocus(); root.did = []
+      root.askedSave = null; root.savedMessages = []; root.hostWidget.asked = []; root.note = ""
     }
     function cleanup() { messageMenu.close(); tryCompare(messageMenu, "visible", false) }
     function inDraft(at) { return composeField.activeFocus && composeField.cursorPosition === at && root.bubbleCursor === -1 && composeField.text === "hello there" }
@@ -180,7 +192,32 @@ Item {
       keyClick(Qt.Key_Space); keyClick("o"); keyClick(Qt.Key_C, Qt.ControlModifier)
       compare(root.did, ["open:m14", "open:m14", "copy:m14"])
       keyClick("x"); compare(composeField.text, "hello there")
-      keyClick(Qt.Key_R, Qt.ControlModifier); compare(root.did[3], "reply:m14"); verify(composeField.activeFocus)
+      keyClick(Qt.Key_Q, Qt.ControlModifier); compare(root.did[3], "quote:m14"); verify(composeField.activeFocus)
+      keyClick(Qt.Key_PageUp); keyClick(Qt.Key_Q, Qt.ControlModifier | Qt.ShiftModifier)
+      compare(root.did[4], "reply:m14")
+    }
+    function test_saving_and_reminding_say_so_once_it_is_done() {
+      var ctrl = Qt.ControlModifier, both = Qt.ControlModifier | Qt.ShiftModifier
+      keyClick(Qt.Key_PageUp)
+      keyClick(Qt.Key_R, ctrl); compare(root.hostWidget.asked, ["hour:m14"])
+      root.savedMessages = []; compare(root.note, "")       // the list came back without it: not done yet
+      root.savedMessages = [{ guid: "m14", due: 5, starred: false }]; compare(root.note, "Reminder set for 1 hour")
+      keyClick(Qt.Key_R, both); compare(root.hostWidget.asked.length, 1); compare(root.note, "Reminder already set")
+      keyClick(Qt.Key_R, ctrl); compare(root.hostWidget.asked[1], "clear:m14")
+      root.savedMessages = []; compare(root.note, "Reminder cancelled")
+      keyClick(Qt.Key_R, both); compare(root.hostWidget.asked[2], "day:m14")
+      root.savedMessages = [{ guid: "m14", due: 9, starred: false }]; compare(root.note, "Reminder set for 24 hours")
+      keyClick(Qt.Key_S, ctrl); compare(root.hostWidget.asked[3], "star:m14")
+      root.savedMessages = [{ guid: "m14", due: 9, starred: true }]; compare(root.note, "saved")
+      keyClick(Qt.Key_S, ctrl)
+      root.savedMessages = [{ guid: "m14", due: 9, starred: false }]; compare(root.note, "Removed from Saved")
+      compare(root.bubbleCursor, 14); verify(historyKeys.activeFocus)   // still on it for the next key
+      compare(composeField.text, "hello there")
+    }
+    function test_a_withdrawn_message_is_not_saved() {
+      root.bubbles = [{ guid: "gone", text: "", retracted: true }]
+      keyClick(Qt.Key_PageUp); keyClick(Qt.Key_S, Qt.ControlModifier); keyClick(Qt.Key_Q, Qt.ControlModifier)
+      compare(root.hostWidget.asked, []); compare(root.did, [])
     }
     function test_a_reload_keeps_the_message_and_the_keyboard() {
       keyClick(Qt.Key_PageUp)
@@ -218,7 +255,8 @@ def main():
         "@FUNCTIONS@": "\n  ".join(function(n) for n in (
             "enterBubbles", "takeHistoryKeys", "settleHistoryKeys", "historyKey", "moveBubbleCursor", "pageBubbles",
             "revealBubbleCursor", "clearBubbleCursor", "restoreBubbleCursor", "leaveBubbles", "selectedBubble",
-            "edgeVisible", "repeaterItems", "openMessageMenuAt")),
+            "edgeVisible", "repeaterItems", "openMessageMenuAt", "canSaveBubble", "savedRow", "saveBubble")),
+        "@SAVED@": "property var askedSave: null\n  " + handler("onSavedMessagesChanged: {", "property var askedSave"),
         "@KEYS@": "Item " + braces(VIEW, VIEW.index("{", keys)),
         "@CLOSED@": handler("onClosed: {", "id: messageMenu"),
         "@BOUNDARY@": function("moveAtBoundary", INPUT),
@@ -231,6 +269,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="blip-message-keys-") as directory:
         folder = Path(directory)
         shutil.copy2(REPO / "MessageActions.mjs", folder)
+        shutil.copy2(REPO / "Inbox.mjs", folder)
         # what a cut function names from the theme
         (folder / "tst_message_keys.qml").write_text(case.replace(
             "  width: 400; height: 400\n",

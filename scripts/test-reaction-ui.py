@@ -357,6 +357,47 @@ Rectangle {
             tryCompare(menu, "visible", false)
             menu.tapbacksShown = strip; menu.linkUrl = ""; menu.canSaveMessage = save; menu.keyHints = false
         }
+        function test_the_menus_letters_data() {
+            return [{ tag: "c", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy" },
+                    { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
+                    { tag: "Q", key: Qt.Key_Q, mod: Qt.ShiftModifier, row: "Reply", did: "reply" },
+                    { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
+                    { tag: "r", key: Qt.Key_R, mod: 0, row: "Remind me in 1 hour", did: "hour" },
+                    { tag: "R", key: Qt.Key_R, mod: Qt.ShiftModifier, row: "Remind me in 24 hours", did: "day" },
+                    { tag: "with ctrl", key: Qt.Key_R, mod: Qt.ControlModifier, row: "Remind me in 1 hour", did: "hour", shows: "r" },
+                    { tag: "from a row", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy", down: true, shows: "c" }]
+        }
+        function test_the_menus_letters(row) {
+            picker.visible = false
+            var was = [menu.canReply, menu.canQuote, menu.canCopy, menu.canSaveMessage]
+            menu.canReply = menu.canQuote = menu.canCopy = menu.canSaveMessage = true
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var item = shownRows()[row.row] || shownRows()["Bookmark message"]
+            compare(findChild(item, "letter").text, row.shows || row.tag)
+            var did = []
+            var copy = function() { did.push("copy") }, quote = function() { did.push("quote") }
+            var reply = function() { did.push("reply") }, save = function(action) { did.push(action) }
+            menu.copyRequested.connect(copy); menu.quoteRequested.connect(quote)
+            menu.replyRequested.connect(reply); menu.saveMessage.connect(save)
+            if (row.down) keyClick(Qt.Key_Up)
+            keyClick(row.key, row.mod)
+            menu.copyRequested.disconnect(copy); menu.quoteRequested.disconnect(quote)
+            menu.replyRequested.disconnect(reply); menu.saveMessage.disconnect(save)
+            compare(did, [row.did])
+            tryCompare(menu, "visible", false)
+            menu.canReply = was[0]; menu.canQuote = was[1]; menu.canCopy = was[2]; menu.canSaveMessage = was[3]
+        }
+        function test_letters_are_typed_in_the_catalogues_search() {
+            picker.visible = false
+            var was = menu.canSaveMessage; menu.canSaveMessage = true
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var inner = findChild(menu, "blipReactionPicker"), search = findChild(inner, "reactionEmojiSearch")
+            keyClick(Qt.Key_0); tryVerify(function() { return search.activeFocus })
+            keyClick("s"); keyClick("r"); compare(search.text, "sr"); verify(menu.opened)
+            menu.close(); menu.canSaveMessage = was
+        }
         function test_the_grid_in_the_menu_is_the_seven_the_keys_count() {
             picker.visible = false
             menu.popup(root, 20, 20)
