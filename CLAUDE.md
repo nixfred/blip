@@ -35,6 +35,8 @@ map-window.ts                       the map as a window of its own: the desktop'
                                     Bun only; address on stdin.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
+QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
+                                    away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
@@ -702,6 +704,10 @@ what it is handed. Keep it that way.
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
   and came back when the map closed; and with the card at the display's left, four runs of four put the
   map 16 px right of it, 902x634, where before the window was moved on appearing three of three were under it.
+- **A picture opens in Blip, everything else in the desktop's app** (Jon, 2026-12-21: it "should be dismissable by
+  pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
+  false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
+  for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My

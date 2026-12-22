@@ -21,12 +21,19 @@ Popup {
   readonly property real roomH: (parent ? parent.height : 0) - Style.space(48) - topPadding - bottomPadding
     - caption.implicitHeight - column.spacing
   // Its own size, or as much of it as there is room for. Never enlarged.
-  readonly property real shrink: picture.implicitWidth > 0 && picture.implicitHeight > 0
-    ? Math.min(1, roomW * dpr / picture.implicitWidth, roomH * dpr / picture.implicitHeight) : 0
-  readonly property real shownW: Math.round(picture.implicitWidth * shrink / dpr)
-  readonly property real shownH: Math.round(picture.implicitHeight * shrink / dpr)
+  readonly property real pictureW: knownW > 0 && knownH > 0 ? knownW : picture.implicitWidth
+  readonly property real pictureH: knownW > 0 && knownH > 0 ? knownH : picture.implicitHeight
+  readonly property real shrink: pictureW > 0 && pictureH > 0
+    ? Math.min(1, roomW * dpr / pictureW, roomH * dpr / pictureH) : 0
+  readonly property real shownW: Math.round(pictureW * shrink / dpr)
+  readonly property real shownH: Math.round(pictureH * shrink / dpr)
+  // the picture's own size in pixels, when the fetch said (0 when it did not)
+  property real knownW: 0
+  property real knownH: 0
 
-  function show(url, title, moves) {
+  function show(url, title, moves, w, h) {
+    knownW = Number(w) || 0
+    knownH = Number(h) || 0
     name = String(title || "")
     animated = moves === true
     source = String(url || "")
@@ -47,6 +54,7 @@ Popup {
   focus: true
   padding: Style.space(10)
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+  onOpened: column.forceActiveFocus()
   onClosed: source = ""     // a large photo is not kept in memory
   background: Rectangle {
     radius: Style.space(12)
@@ -75,8 +83,10 @@ Popup {
         width: look.shownW
         height: look.shownH
         source: look.animated ? "" : look.source
-        // no more pixels than the screen can show: a 48-megapixel photo is 190 MB drawn whole
-        sourceSize: Qt.size(Math.max(1, Math.round(look.roomW * look.dpr)), Math.max(1, Math.round(look.roomH * look.dpr)))
+        // No more pixels than the screen can show: a 48-megapixel photo is 190 MB drawn whole.
+        // Only for a picture known to be larger, because Qt ENLARGES a smaller one to this size.
+        sourceSize: look.knownW > 0 && look.knownH > 0 && look.shrink < 1
+          ? Qt.size(Math.round(look.shownW * look.dpr), Math.round(look.shownH * look.dpr)) : undefined
         autoTransform: true
         asynchronous: true
         cache: false

@@ -3154,7 +3154,7 @@ FocusScope {
               else root.note = "Audio format unavailable — right-click to save"
             } else if (!String(d.path || "").endsWith(".bin") && root.openableMime(d.renderMime || root.fetchJobMime)) {
               if (root.surfaceOpen && root.isImageMime(d.renderMime || root.fetchJobMime))
-                quickLook.show(d.url, root.fetchJobName, d.animated === true)
+                quickLook.show(d.url, root.fetchJobName, d.animated === true, d.pixelWidth, d.pixelHeight)
               else root.openInViewer(String(d.url || ""))
             } else {
               root.note = "saved, not opened (" + (root.fetchJobMime || "unknown type") + "): " + String(d.path || "")
