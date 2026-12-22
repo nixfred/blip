@@ -539,7 +539,8 @@ permissions. Messages can briefly take focus on the Mac.
 Right-click a message, or go to it with `PgUp` and `j` / `k` and press `r`.
 The classic reactions come first. Choose with keys `1` through `6` (`0` opens every emoji) or the
 arrow keys and `Enter`. Pick your current reaction again to remove it.
-Press `↓` for recent emoji or choose **+** to search the catalogue.
+Press `↓` for recent emoji or choose **+** to search the catalogue. `↑` from
+the reactions goes round to the last row of the menu.
 
 The menu offers reactions on delivered messages with a message identifier,
 including photos, attachments, voice messages, links and app cards. Pending,

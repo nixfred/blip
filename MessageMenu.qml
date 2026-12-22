@@ -33,6 +33,8 @@ Menu {
         event.accepted = true
         return
       }
+      // (a held Up stops at the top, it does not go round)
+      if (event.key === Qt.Key_Up && !event.isAutoRepeat && menu.upToLast()) event.accepted = true
     }
     ScrollIndicator.vertical: ScrollIndicator {}
   }
@@ -40,6 +42,14 @@ Menu {
     color: menu.palette.window
     border.color: Qt.alpha(menu.palette.windowText, 0.25)
     radius: 14
+  }
+  /** Up with nothing above is the last row: the reminders are a long way down from the tapbacks. */
+  function upToLast() {
+    function row(i) { var it = menu.itemAt(i); return !!it && it.visible && it.enabled && it.text !== undefined }
+    if (menu.currentIndex > 0 && menu.tapbacksShown) return false
+    for (var i = 0; i < menu.currentIndex; i++) if (row(i)) return false
+    for (var last = menu.count - 1; last > menu.currentIndex; last--) if (row(last)) { menu.currentIndex = last; return true }
+    return false
   }
   property string linkUrl: ""
   /** A street address: the only `geo:` links a bubble holds are the ones address-links.ts makes. */

@@ -93,7 +93,7 @@ Control {
     Row {
       visible: picker.showClassics
       width: parent.width
-      height: visible ? 44 : 0
+      height: visible ? 40 : 0
       spacing: 2
       Repeater {
         model: 7
@@ -104,14 +104,14 @@ Control {
           readonly property var entry: more ? null : TapbackActions.TAPBACKS[index]
           readonly property bool selected: !more && picker.currentKind === entry.kind
           width: (column.width - 12) / 7
-          height: 44
+          height: 40
           enabled: !picker.busy
           hoverEnabled: true
           Accessible.name: more ? "More emoji" : (selected ? "Remove " : "React with ") + entry.kind
           ToolTip.visible: hovered
           ToolTip.text: Accessible.name
           background: Rectangle {
-            radius: width / 2
+            radius: 8   // one marker for both rows
             color: classic.selected ? Qt.alpha(picker.palette.highlight, 0.3)
               : classic.hovered && !classic.more ? Qt.alpha(picker.palette.windowText, 0.10) : "transparent"
             border.width: picker.activeFocus && picker.cursor === classic.index ? 2 : 0
@@ -268,7 +268,8 @@ Control {
         width: parent.width
         height: 220
         clip: true
-        cellWidth: width / 7
+        // whole pixels: a seventh of 302 comes out a hair too wide, and six fitted where the keys count seven
+        cellWidth: Math.floor(width / 7)
         cellHeight: 42
         model: picker.expanded ? EmojiPicker.composerEmoji(search.text, categories.currentText || "All", picker.lead) : []
         currentIndex: -1

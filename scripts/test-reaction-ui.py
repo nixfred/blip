@@ -120,7 +120,7 @@ Rectangle {
             var row = findChild(picker, "reactionRecentRow")
             compare(row.visible, false)
             compare(row.height, 0)
-            tryCompare(picker, "implicitHeight", 44)       // the strip alone, once the last case's grid is folded away
+            tryCompare(picker, "implicitHeight", 40)       // the strip alone, once the last case's grid is folded away
             var bare = picker.implicitHeight
             picker.first = ["🚀"]
             verify(row.visible)
@@ -330,6 +330,43 @@ Rectangle {
             compare(asked, ["emoji:🎉"])
             tryVerify(function() { return !menu.visible })
             menu.keyHints = false
+        }
+        function test_in_the_menu_up_from_the_top_is_the_last_row_data() {
+            return [{ tag: "tapbacks", strip: true, link: "" }, { tag: "opened with the mouse", strip: true, mouse: true, link: "" },
+                    { tag: "a link, no tapbacks", strip: false, link: "https://example.com" }]
+        }
+        function test_in_the_menu_up_from_the_top_is_the_last_row(row) {
+            picker.visible = false
+            var strip = menu.tapbacksShown, save = menu.canSaveMessage
+            menu.tapbacksShown = row.strip; menu.linkUrl = row.link; menu.canSaveMessage = true
+            menu.keyHints = !row.mouse
+            menu.popup(root, 20, 120)
+            tryVerify(function() { return menu.opened })
+            var rows = shownRows()
+            keyClick(Qt.Key_Up)
+            tryVerify(function() { return menu.itemAt(menu.currentIndex) === rows["Remind me in 24 hours"] })
+            verify(rows["Remind me in 24 hours"].activeFocus)
+            keyClick(Qt.Key_Up)                      // from there it is an ordinary list
+            compare(menu.itemAt(menu.currentIndex), rows["Remind me in 1 hour"])
+            keyClick(Qt.Key_Down)
+            var asked = [], take = function(action) { asked.push(action) }
+            menu.saveMessage.connect(take)
+            keyClick(Qt.Key_Return)
+            menu.saveMessage.disconnect(take)
+            compare(asked, ["day"])
+            tryCompare(menu, "visible", false)
+            menu.tapbacksShown = strip; menu.linkUrl = ""; menu.canSaveMessage = save; menu.keyHints = false
+        }
+        function test_the_grid_in_the_menu_is_the_seven_the_keys_count() {
+            picker.visible = false
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var inner = findChild(menu, "blipReactionPicker"), grid = findChild(inner, "reactionEmojiGrid")
+            inner.toggleCatalogue()
+            tryVerify(function() { return grid.itemAtIndex(7) !== null })
+            compare(grid.itemAtIndex(6).y, grid.itemAtIndex(0).y)
+            verify(grid.itemAtIndex(7).y > grid.itemAtIndex(0).y)
+            menu.close()
         }
         // ---- the grid, every way, and back out the way in ----
         function openGrid(query) {
