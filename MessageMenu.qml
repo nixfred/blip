@@ -196,7 +196,7 @@ Menu {
     onTriggered: menu.shareRequested(menu.linkUrl)
   }
   MenuItem {
-    text: menu.messageSaved ? "Remove bookmark" : "Bookmark message"
+    text: menu.messageSaved ? "Unsave message" : "Save message"
     visible: menu.canSaveMessage
     height: visible ? implicitHeight : 0
     enabled: visible

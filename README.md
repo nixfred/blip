@@ -42,7 +42,7 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
 - Click the unread count beside **Blip** to filter the list. The grid button in a conversation opens
   **Photos**, **Files** and **Links**. Open an attachment or choose the row
   to see its context. The gallery shows up to 120 matching messages.
-- **Bookmark message** or **Remind me** in a message's menu. Choose one
+- **Save message** or **Remind me** in a message's menu. Choose one
   hour or 24 hours. Open them from the `⋯` menu on that desktop.
   Blip checks due reminders every 30 seconds while running and catches up
   on startup. A generic notification keeps the message off the lock screen.
