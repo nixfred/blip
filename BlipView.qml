@@ -6,6 +6,7 @@ import "TrackLinks.mjs" as TrackLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
+import "SmsDraft.mjs" as SmsDraft
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "ListKeys.mjs" as ListKeys
@@ -1098,6 +1099,37 @@ FocusScope {
       root.navigationFocusRequested()
     })
     return true
+  }
+
+  // Validate everything before changing the active thread, visibility or read state.
+  function canOpenSmsDraft(t, body) {
+    if (!t || !SmsDraft.validDraftBody(body) || !root.isSendable(t)
+        || root.historyOpen || root.contactsOpen || root.newMode || root.editOpen
+        || root.blockedList.indexOf(String(t.chat)) >= 0
+        || root.blockedList.indexOf(String(t.handle || "")) >= 0) return false
+    var chat = String(t.chat)
+    return SmsDraft.canPrefillDraft(root.drafts[chat], root.attachCount, !!root.replyTarget)
+        && (!root.isShowing(t) || SmsDraft.canPrefillDraft(composeField.text, root.attachCount, !!root.replyTarget))
+  }
+  function openSmsDraft(t, body) {
+    if (!root.canOpenSmsDraft(t, body)) return false
+    if (root.isShowing(t)) {
+      root.endLanding()
+      peekTimer.stop()
+      composeField.text = body
+      composeField.cursorPosition = composeField.length
+      root.commitPeek()
+      root.focusDefault()
+    } else {
+      // The ordinary thread open loads its draft from this shared in-memory
+      // cache. There is no second validation that could refuse after the switch.
+      root.drafts[String(t.chat)] = body
+      root.openThread(t)
+    }
+    return true
+  }
+  function prefillSmsDraft(chat, body) {
+    return root.inThread && String(root.active.chat) === chat && root.openSmsDraft(root.active, body)
   }
 
   function isShowing(t) { return inThread && String(active.chat) === String(t.chat) }

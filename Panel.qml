@@ -84,9 +84,13 @@ Panel {
     root.anchorItem = null
     root.anchorItem = seat
   }
-  function open() {
+  function open(preparedSmsDraft) {
     if (!panel.visible) root.seatAnchor()
-    if (view.resumable) view.resume()
+    // The accepted SMS draft already selected its thread; do not reset or
+    // resume another conversation. All opens still share one show path.
+    if (preparedSmsDraft === true) {
+      if (!opened && hostWidget) hostWidget.refresh(true, false)
+    } else if (view.resumable) view.resume()
     else { view.resetToList(); view.land() }
     controller.show()
   }
@@ -122,6 +126,12 @@ Panel {
     return false
   }
   function openThread(t) { view.openThread(t) }
+  function openSmsDraft(thread, body) {
+    if (!view.openSmsDraft(thread, body)) return false
+    root.open(true)
+    Qt.callLater(view.focusDefault)
+    return true
+  }
   function markAllRead() { view.markAllRead() }
   function pushReload() { view.pushReload() }
   function cityStatus() { return view.cityStatus() }

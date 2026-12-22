@@ -1107,7 +1107,7 @@ a browser, a contact card or a QR-code reader, or running
 `xdg-open sms:+15551234567`, opens the panel on that conversation, or on a new
 one if you have never written to that number.
 
-A link opens a conversation and nothing more. Nothing is sent, and the link's
+A link opens a conversation and nothing more by default. Nothing is sent, and the link's
 `body` is dropped, so the field starts empty: message text stays off argv. The
 link has to name one phone number or short code. A national number gets
 `country_code=` the way a number typed into New Conversation does. A link to
@@ -1118,6 +1118,16 @@ the default with `xdg-mime`. Remove the key and re-run it to take the entry out
 again. The key also gates the IPC behind the handler, `smslink`, which needs no
 `automation=on`: with the key on, any local process can make Blip show a
 conversation, and showing one marks it read.
+
+Optionally set `sms_link_bodies=on` alongside `sms_links=on` in
+`bridge.conf` to prefill a single link body into an empty, editable draft.
+The body travels over a private local Unix socket, never a second argv or a
+file. Blip never sends it automatically, never replaces an existing draft,
+and refuses bodies that would invoke the `/attach` command. If an otherwise
+valid draft is refused by the composer, the current conversation and its read
+state stay unchanged. If the socket is
+unavailable before delivery, the ordinary number-only handler still works.
+A missing confirmation is not retried.
 
 ## Design notes worth knowing
 

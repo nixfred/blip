@@ -941,7 +941,7 @@ describe("QML safety invariants", () => {
     expect(seat).toContain("if (!seat) return");
     expect(seat.indexOf("root.anchorItem = null")).toBeGreaterThan(0);
     expect(seat.indexOf("root.anchorItem = seat")).toBeGreaterThan(seat.indexOf("root.anchorItem = null"));
-    const at = panelQml.indexOf("  function open() {");
+    const at = panelQml.indexOf("  function open(preparedSmsDraft) {");
     const open = panelQml.slice(at, panelQml.indexOf("\n  }", at));
     // the panel takes its screen from its anchor, so not while its window is mapped (open or fading)
     expect(open).toContain("if (!panel.visible) root.seatAnchor()");
