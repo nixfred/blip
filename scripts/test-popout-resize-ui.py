@@ -12,6 +12,7 @@ import tempfile
 
 HARNESS = '''import QtQuick
 import QtTest
+import QtQuick.Shapes
 import "Style.js" as Style
 import "PanelSize.mjs" as PanelSize
 Item {

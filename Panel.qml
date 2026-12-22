@@ -1,6 +1,7 @@
 import "AddressLinks.mjs" as AddressLinks
 import "PanelSize.mjs" as PanelSize
 import QtQuick
+import QtQuick.Shapes
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
@@ -240,27 +241,34 @@ Panel {
       }
       onReleased: if (root.resized) saveDebounce.restart()
       onCanceled: if (root.resized) saveDebounce.restart()
-      // drawn for the bottom right, turned for the others
-      Item {
+      // Three lines across the corner, each from one side of it to the other: 45 degrees, one step
+      // apart and centred on its diagonal. Drawn for the bottom right, turned for the others.
+      Shape {
+        id: gripLines
+        readonly property real step: Style.space(4)
+        readonly property real far: width - Style.space(4)
         anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        // seldom wanted, and all there is to say that a shell's window can be resized: there, but faint
+        opacity: resizeGrip.containsMouse || resizeGrip.pressed ? 0.8 : 0.15
+        Behavior on opacity { NumberAnimation { duration: 120 } }
         transform: Scale {
           origin.x: resizeGrip.width / 2
           origin.y: resizeGrip.height / 2
           xScale: resizeGrip.onLeft ? -1 : 1
           yScale: resizeGrip.onTop ? -1 : 1
         }
-        Repeater {
-          model: 3
-          Rectangle {
-            required property int index
-            width: Style.space(3 + index * 4)
-            height: Math.max(1, Style.space(1))
-            x: resizeGrip.width - width - Style.space(3)
-            y: resizeGrip.height - Style.space(4 + index * 4)
-            rotation: -45
-            color: view.foreground
-            opacity: resizeGrip.containsMouse || resizeGrip.pressed ? 0.8 : 0.35
-          }
+        ShapePath {
+          strokeColor: view.foreground
+          strokeWidth: gripLines.step * 0.375
+          fillColor: "transparent"
+          capStyle: ShapePath.RoundCap
+          PathMove { x: gripLines.far; y: gripLines.far - 1 * gripLines.step }
+          PathLine { x: gripLines.far - 1 * gripLines.step; y: gripLines.far }
+          PathMove { x: gripLines.far; y: gripLines.far - 2 * gripLines.step }
+          PathLine { x: gripLines.far - 2 * gripLines.step; y: gripLines.far }
+          PathMove { x: gripLines.far; y: gripLines.far - 3 * gripLines.step }
+          PathLine { x: gripLines.far - 3 * gripLines.step; y: gripLines.far }
         }
       }
       hoverEnabled: true
