@@ -29,6 +29,8 @@ PopupCard {
       PopupMenuRow {
         required property var modelData
         text: modelData.text
+        enabled: modelData.off !== true
+        opacity: enabled ? 1 : 0.4
         onTriggered: { menu.open = false; menu.host.barMenuPick(modelData.pick) }
       }
     }

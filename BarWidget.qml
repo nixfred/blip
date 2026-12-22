@@ -26,7 +26,7 @@ import "TypingState.mjs" as TypingState
 // (~/.config/blip/allowlist.json) — chat.db is mostly bank alerts and 2FA codes,
 // and none of that deserves an interruption.
 //
-// Left-click = panel · double-click = the app window · middle-click = refresh · right-click = mark all read.
+// Left-click = panel · double-click = the app window · middle-click = the app window too · right-click = a menu.
 BarWidget {
   id: root
   moduleName: "nixfred.blip"
@@ -602,17 +602,33 @@ BarWidget {
   // ---- the bar icon's right-click menu (BarMenu.qml)
   readonly property bool canMarkRead: root.online && (root.unread > 0 || root.readPush !== "off" && root.macUnread !== 0)
   function barMenuEntries() {
-    var rows = [{ text: "Open Blip", pick: "open" }, { text: "Open app window", pick: "app" }]
-    if (root.leader && root.canMarkRead) rows.push({ text: "Mark all as read", pick: "read" })
-    return rows.concat([{ text: "Settings", pick: "settings" }])
+    return [{ text: "Open Blip", pick: "open" }, { text: "Open app window", pick: "app" },
+            // always there, dimmed when nothing is unread: a row that comes and goes looks missing
+            { text: "Mark all as read", pick: "read", off: !root.leaderWidget().canMarkRead },
+            { text: "Refresh", pick: "refresh" }, { text: "Settings", pick: "settings" }]
   }
   function barMenuPick(pick) {
     var here = root.ownScreen ? String(root.ownScreen.name) : ""
     if (pick === "open") root.openOn(here)
     else if (pick === "settings") root.openSettings(here)
-    else if (pick === "read") root.markAllRead()
-    else if (root.leader) root.showApp()
+    else if (pick === "read") { var w = root.leaderWidget(); if (w.leader) w.markAllRead() }
+    else if (pick === "refresh") root.askRefresh()
+    else root.askApp()
+  }
+  /** The widget that owns the collector. Every screen's bar is in this one process, so another
+   *  screen's menu asks it directly: the IPC `read` is for outside callers and needs automation=on. */
+  function leaderWidget() {
+    var list = root.bar && typeof root.bar.moduleWidgets === "function" ? root.bar.moduleWidgets(root.moduleName) : []
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].leader === true) return list[i]
+    return root
+  }
+  function askApp() {
+    if (root.leader) root.showApp()
     else Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "app"])
+  }
+  function askRefresh() {
+    if (root.leader) root.refresh(root.anySurfaceOpen(), false)
+    else Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "refresh"])
   }
   Loader {
     id: barMenu
@@ -2219,7 +2235,7 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\nclick: threads · double-click: app · middle: refresh · right: menu"
+    return parts.join("\n") + "\n\nClick: open Blip\nMiddle-click: app window\nRight-click: menu"
   }
 
   WidgetButton {
@@ -2237,17 +2253,10 @@ BarWidget {
     tooltipText: root.tooltip()
     onPressed: function(code) {
       if (code === Qt.RightButton && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
-      if (!root.leader && code !== Qt.LeftButton) {
-        // A follower bar (second monitor): only the leader owns the collector.
-        // A refresh or mark-all started HERE was a second collector racing the
-        // leader's over state.json (Astra #10). Ask the leader, like leftClick.
-        // `read` is automation-gated, so with automation=off this is a no-op.
-        Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call",
-                                 root.moduleName, code === Qt.RightButton ? "read" : "refresh"])
-        return
-      }
-      if (code === Qt.MiddleButton) root.refresh(root.anySurfaceOpen(), false)
-      else if (code === Qt.RightButton) root.markAllRead()
+      // A follower bar (second monitor) never starts a collector: a refresh or mark-all run HERE
+      // raced the leader's over state.json (Astra #10). Each of these asks the leader.
+      if (code === Qt.MiddleButton) root.askApp()
+      else if (code === Qt.RightButton) root.barMenuPick("read")
       else root.leftClick()
     }
 

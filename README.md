@@ -137,8 +137,8 @@ accepted. See the [migration notes](CHANGELOG.md).
   <img src="docs/img/blip-3-reply.png" width="48%" alt="A native reply in the panel with the original poster thumbnail and caption above the draft.">
 </p>
 
-**In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click for a menu with **Mark all as read** and **Settings**. Open the panel and your Mac's pinned
+**In the bar**, the badge counts unread messages. Middle-click to open the app window, or
+right-click for a menu with **Mark all as read**, **Refresh** and **Settings**. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 **In the window**, move through the sidebar with `j` and `k`. Previewing a
