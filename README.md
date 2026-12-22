@@ -141,6 +141,9 @@ accepted. See the [migration notes](CHANGELOG.md).
 right-click to mark everything read. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
+Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
+Double-click the line for the usual width.
+
 **In the window**, move through the sidebar with `j` and `k`. Previewing a
 thread leaves its blue dot alone. Press `Enter` to open it, `u` in the list
 to toggle read status, `/` to search or `n` to start a conversation. Blip

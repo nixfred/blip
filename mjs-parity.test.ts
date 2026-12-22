@@ -22,6 +22,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["read-sync-qml.ts", "ReadSync.mjs"],
   ["screen-leader.ts", "ScreenLeader.mjs"],
   ["send-state.ts", "SendState.mjs"],
+  ["sidebar-width.ts", "SidebarWidth.mjs"],
   ["source-id.ts", "SourceId.mjs"],
   ["stickers.ts", "Stickers.mjs"],
   ["tapback-actions.ts", "TapbackActions.mjs"],

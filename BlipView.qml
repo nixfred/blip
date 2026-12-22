@@ -7,6 +7,7 @@ import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "ListKeys.mjs" as ListKeys
+import "SidebarWidth.mjs" as SidebarWidth
 import "SourceId.mjs" as SourceId
 import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
@@ -291,6 +292,9 @@ FocusScope {
   readonly property var absentThread: ({ chat: "", handle: "", name: "", unread: 0, participants: [] })
   readonly property var pinnedThreads: root.threads.filter(function(t) { return t.pinned === true })
   readonly property var unpinnedThreads: root.threads.filter(function(t) { return t.pinned !== true })
+  // The conversations drawn as tiles: the pins, and in the rail every one of them.
+  readonly property var tiles: railed ? pinnedThreads.concat(unpinnedThreads) : pinnedThreads
+  readonly property int tileCount: pinnedThreads.length + (railed ? rowsBuilt : 0)
   readonly property bool online: hostWidget ? hostWidget.online : false
   /** The Mac is reachable but nobody is logged in at its screen: reading works, sending cannot. */
   readonly property bool macSignedOut: online && hostWidget ? hostWidget.macSession === "signed-out" : false
@@ -588,7 +592,7 @@ FocusScope {
   // a key used to be "one index on": Down walked the tiles left to right, row
   // after row. ListKeys.stepList says where each arrow goes instead.
   /** How many tiles the grid holds in a row. */
-  readonly property int pinColumns: 3
+  readonly property int pinColumns: railed ? 1 : 3
   /** The tiles: the pinned conversations that lead the list, which the cursor's first indexes address. */
   readonly property int pinCount: ListKeys.leadingPins(threads)
   /** Where the cursor was last PUT: by Left or Right, a click, the landing,
@@ -3745,9 +3749,15 @@ FocusScope {
   // when `omarchy display text size` goes up.
   property int sidebarWidth: Style.space(320)
   property real userSidebarWidth: 0
-  readonly property real effectiveSidebarWidth: userSidebarWidth > 0
-    ? Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), userSidebarWidth))
-    : sidebarWidth
+  readonly property real sidebarUnit: Style.space(100) / 100
+  readonly property real settledSidebarWidth: SidebarWidth.sidebarWidth(userSidebarWidth > 0 ? userSidebarWidth : sidebarWidth, width, sidebarUnit)
+  // The list as Messages has it pulled all the way in: a column of avatars with the names under
+  // them. Searching and New Message need a field, the unread filter its button and an offline Mac
+  // its words, so each has the list back at its narrowest for as long as it lasts.
+  readonly property bool railed: splitView && SidebarWidth.isRail(settledSidebarWidth, sidebarUnit)
+    && online && !searching && !searchShowing && !newMode && !unreadOnly
+  readonly property real effectiveSidebarWidth: railed ? settledSidebarWidth
+    : Math.max(settledSidebarWidth, Style.space(SidebarWidth.LEAST))
   readonly property bool listShowing: splitView || !inThread
 
   RowLayout {
@@ -3766,8 +3776,8 @@ FocusScope {
         anchors.fill: parent
         // Gutters for the app: the popout's card supplies its own padding,
         // the window's panes had text flush against the borders (Fred).
-        anchors.leftMargin: root.splitView ? Style.space(18) : 0
-        anchors.rightMargin: root.splitView ? Style.space(18) : 0
+        anchors.leftMargin: root.railed ? Style.space(8) : root.splitView ? Style.space(18) : 0
+        anchors.rightMargin: root.railed ? Style.space(8) : root.splitView ? Style.space(18) : 0
         anchors.topMargin: root.splitView ? Style.space(10) : 0
         anchors.bottomMargin: root.splitView ? Style.space(10) : 0
         spacing: Style.space(root.splitView ? 14 : 8)
@@ -3775,6 +3785,7 @@ FocusScope {
         // the middle come and go; the line they are on is always there, so nothing under it moves.
         RowLayout {
           id: titleLine
+          visible: !root.railed
           Layout.fillWidth: true
           spacing: Style.space(8)
           Text {
@@ -4287,7 +4298,7 @@ FocusScope {
             TextField {
               id: searchField
               Layout.fillWidth: true
-              visible: root.online && root.listShowing && !root.newMode
+              visible: root.online && root.listShowing && !root.newMode && !root.railed
               placeholderText: "Search"
               Accessible.name: "Search"
               leftPadding: horizontalPadding + searchGlyph.width + Style.space(7)
@@ -4371,7 +4382,7 @@ FocusScope {
               id: pinnedGrid
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.searchShowing && !root.newMode
-                       && root.pinnedThreads.length > 0
+                       && root.tileCount > 0
               columns: root.pinColumns
               columnSpacing: Style.space(8)
               rowSpacing: Style.space(10)
@@ -4380,17 +4391,20 @@ FocusScope {
 
               Repeater {
                 id: pinnedRepeater
-                model: pinnedGrid.visible ? root.pinnedThreads : []
+                // the COUNT, as in the rows below: a new list on every refresh would rebuild every tile
+                model: pinnedGrid.visible ? root.tileCount : 0
                 delegate: Rectangle {
                   id: pinnedTile
-                  required property var modelData
+                  required property int index
+                  readonly property var modelData: root.tiles[index] || root.absentThread
                   // pinned threads sit first in root.threads, so the cursor
-                  // walks these tiles before the rows below
-                  readonly property bool hasCursor: root.cursorChat === String(modelData.chat)
+                  // walks these tiles before the rows below. (No cursor is "", and so is the chat
+                  // of a tile that is briefly past the end of the list: it must not claim the cursor.)
+                  readonly property bool hasCursor: root.cursorChat !== "" && root.cursorChat === String(modelData.chat)
                   readonly property bool selected: root.splitView && root.isShowing(modelData)
                   onHasCursorChanged: if (hasCursor) root.cursorRow = pinnedTile
                   Layout.fillWidth: true
-                  Layout.preferredWidth: Math.max(1, (pinnedGrid.width - pinnedGrid.columnSpacing * 2) / 3)
+                  Layout.preferredWidth: Math.max(1, (pinnedGrid.width - pinnedGrid.columnSpacing * (root.pinColumns - 1)) / root.pinColumns)
                   implicitHeight: pinnedColumn.implicitHeight + Style.space(12)
                   radius: Style.cornerRadius
                   color: selected ? root.selectedFill
@@ -4416,13 +4430,13 @@ FocusScope {
 
                     ThreadAvatar {
                       id: pinnedAvatar
-                      pinned: true
+                      pinned: !root.railed
                       Layout.alignment: Qt.AlignHCenter
                       thread: modelData
                       group: root.isGroupId(String(modelData.chat || ""))
                       // Messages' own rule: a list 239, 320 and 399 wide has pins of 46, 73 and 88. From the
                       // pane's known width, not the tile's: hidden layouts defer their first measurement.
-                      room: ((root.splitView ? root.effectiveSidebarWidth : root.width + 2 * Style.spacing.popupPadding)
+                      room: root.railed ? Infinity : ((root.splitView ? root.effectiveSidebarWidth : root.width + 2 * Style.spacing.popupPadding)
                         - Style.space(40)) / 3 - Style.space(20)
                       avatarFiles: root.avatarFiles
                       foreground: root.foreground
@@ -4625,7 +4639,7 @@ FocusScope {
               spacing: 0
               Repeater {
                 id: chronologicalRepeater
-                model: root.online && root.listShowing && !root.searchShowing && !root.newMode ? root.rowsBuilt : 0
+                model: root.online && root.listShowing && !root.searchShowing && !root.newMode && !root.railed ? root.rowsBuilt : 0
                 delegate: Rectangle {
                   id: threadRow
                   required property int index
@@ -4829,7 +4843,8 @@ FocusScope {
         onPositionChanged: function(mouse) {
           if (!pressed) return
           var dx = mapToItem(root, mouse.x, 0).x - startX
-          root.userSidebarWidth = Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), startW + dx))
+          // (where the list settles, so that a drag begins again from what is on screen)
+          root.userSidebarWidth = SidebarWidth.sidebarWidth(startW + dx, root.width, root.sidebarUnit)
         }
         onDoubleClicked: root.userSidebarWidth = 0
       }
@@ -6923,6 +6938,11 @@ FocusScope {
    *  Opened from the keyboard, its first row is marked. */
   function openMore(byKey) {
     if (moreMenu.visible) { moreMenu.close(); return }
+    if (root.railed) {   // no button to hang it from
+      moreMenu.popup(root, Style.space(8), Style.space(8))
+      if (byKey) moreMenu.currentIndex = moreMenu.offersMark ? 0 : 2
+      return
+    }
     moreMenu.popup(moreBtn, Math.max(-moreBtn.mapToItem(root, 0, 0).x, moreBtn.width - moreMenu.width),
       moreBtn.height + Style.space(6))
     if (byKey) moreMenu.currentIndex = moreMenu.offersMark ? 0 : 2

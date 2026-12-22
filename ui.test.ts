@@ -872,6 +872,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('import "ListKeys.mjs" as ListKeys');
     const grid = panel.slice(panel.indexOf("id: pinnedGrid"), panel.indexOf("id: pinnedRepeater"));
     expect(grid).toContain("columns: root.pinColumns");
+    // both kinds of delegate can be past the end of the list for a moment, with "" for a chat
+    expect(panel.split('readonly property bool hasCursor: root.cursorChat !== "" && root.cursorChat === String(modelData.chat)')).toHaveLength(3);
     expect(panel).toContain("readonly property int pinCount: ListKeys.leadingPins(threads)");
     // The column Up and Down aim for is worked out when a key asks. The landing puts the cursor
     // while the list is arriving, before the tiles are counted: a column stored then was 0.
@@ -941,7 +943,7 @@ describe("QML safety invariants", () => {
     // a frame-gap probe: 441-627 ms of blocked GUI thread, which froze the
     // card's 140 ms fade half-way (the panel "hung slightly transparent").
     expect(panel).toContain(
-      "model: root.online && root.listShowing && !root.searchShowing && !root.newMode ? root.rowsBuilt : 0");
+      "model: root.online && root.listShowing && !root.searchShowing && !root.newMode && !root.railed ? root.rowsBuilt : 0");
     expect(panel).toContain("readonly property int rowsBuilt: Math.min(rowBudget, unpinnedThreads.length)");
     // the COUNT, never a slice: a Repeater handed a new array destroys and
     // rebuilds every delegate, which is the cost being avoided
@@ -1326,7 +1328,7 @@ test("a conversation's avatar is drawn, and sized, in one place", () => {
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
   expect(uses).toHaveLength(2);
-  expect(uses.filter((use) => use.includes("pinned: true"))).toHaveLength(1);
+  expect(uses.filter((use) => use.includes("pinned: !root.railed"))).toHaveLength(1);
   for (const use of uses) expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
   expect(uses[0]).not.toContain("pinnedGrid.width");
   // one rule for both hosts, and it is the one the three screenshots of Messages agree on
