@@ -195,8 +195,9 @@ describe("QML safety invariants", () => {
   });
 
   test("group rows and tiles show the GROUP's photo, never the last speaker's", () => {
-    const bind = 'root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")';
-    expect(panel.split(bind).length - 1).toBe(2);   // list row + pinned tile
+    const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
+    expect(avatar).toContain('group ? String(thread.chat) : String(thread.handle || thread.chat || "")');
+    expect(panel.split('group: root.isGroupId(String(modelData.chat || ""))').length - 1).toBe(2);   // list row + pinned tile
     expect(panel).not.toContain('if (!root.isGroupId(String(modelData.chat || ""))) root.requestAvatar(avatarHandle)');
     expect(panel).not.toContain('if (handle === "" || isGroupId(handle)) return');
     expect(panel).toContain('avatarProc.command = ["bun", root.avatarScript, "--batch", "--retry"]');
@@ -1314,20 +1315,25 @@ test("search queries never ride argv", () => {
   expect(panel).toContain("searchProc.write(JSON.stringify({ query: q, threads:");
 });
 
-// The pinned avatar sits in a ColumnLayout, which sizes it from Layout hints;
-// a width: binding there is overridden by the layout's first measurement.
-test("pinned avatars size through Layout hints, not width bindings", () => {
-  const start = panel.indexOf("id: pinnedAvatar");
-  expect(start).toBeGreaterThan(-1);
-  const avatar = panel.slice(start, panel.indexOf("radius: width / 2", start));
-  expect(avatar).toContain(
-    "readonly property real avatarSize: Math.min(Style.space(88), Math.max(Style.space(56),");
-  expect(avatar).toContain("implicitWidth: avatarSize");
-  expect(avatar).toContain("implicitHeight: avatarSize");
-  expect(avatar).toContain("Layout.preferredWidth: avatarSize");
-  expect(avatar).not.toContain("pinnedGrid.width");
-  expect(avatar).toContain("Layout.preferredHeight: avatarSize");
-  expect(avatar).not.toContain(" width: Math.min(");
+// One component draws a conversation's avatar and holds its two sizes, so a pin or a row cannot come
+// out different in the popout and in the window. Both sit in a layout, which sizes them from their
+// implicit size; a width: binding there is overridden by the layout's first measurement.
+test("a conversation's avatar is drawn, and sized, in one place", () => {
+  const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
+  expect(avatar).toContain("Style.space(pinned ? 88 : 40)");
+  expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
+  expect(avatar).not.toMatch(/^  (width|height):/m);
+  const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
+  expect(uses).toHaveLength(2);
+  expect(uses.filter((use) => use.includes("pinned: true"))).toHaveLength(1);
+  for (const use of uses) expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
+  expect(uses[0]).not.toContain("pinnedGrid.width");
+  // one rule for both hosts, and it is the one the three screenshots of Messages agree on
+  expect(uses[0]).toMatch(/- Style\.space\(40\)\) \/ 3 - Style\.space\(20\)/);
+  const pin = (list: number) => Math.floor(Math.min(88, (list - 40) / 3 - 20));
+  expect([239, 320, 399].map(pin)).toEqual([46, 73, 88]);
+  // what it is made of is nobody else's
+  expect(panel).not.toMatch(/\b(GroupAvatar|Monogram) \{/);
 });
 
 // Drafts: text typed but not sent is kept per conversation across a thread

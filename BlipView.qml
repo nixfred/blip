@@ -4280,76 +4280,21 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Style.space(4)
 
-                    Rectangle {
+                    ThreadAvatar {
                       id: pinnedAvatar
+                      pinned: true
                       Layout.alignment: Qt.AlignHCenter
-                      // Hidden layouts defer their first measurement. Derive
-                      // the size from the pane's known width and supply both
-                      // implicit size and layout hints before the first open.
-                      readonly property real avatarSize: Math.min(Style.space(88), Math.max(Style.space(56),
-                        ((root.splitView ? root.effectiveSidebarWidth - Style.space(36) : root.width)
-                          - pinnedGrid.columnSpacing * 2) / 3 * (root.splitView ? 0.62 : 0.56)))
-                      implicitWidth: avatarSize
-                      implicitHeight: avatarSize
-                      Layout.preferredWidth: avatarSize
-                      Layout.preferredHeight: avatarSize
-                      radius: width / 2
-                      // Behind a group's people it is only a hint, as in Messages: they carry the avatar.
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, pinnedAvatarComposite.active ? 0.07 : pinnedAvatarImg.status === Image.Ready ? 0.18 : 0)
-                      readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
-                      Component.onCompleted: root.requestAvatar(avatarHandle)
-                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
-
-                      Image {
-                        id: pinnedAvatarImg
-                        anchors.fill: parent
-                        visible: false
-                        source: root.avatarFiles[pinnedAvatar.avatarHandle] || ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectCrop
-                        autoTransform: true
-                        sourceSize.width: 192
-                        sourceSize.height: 192
-                        onStatusChanged: if (status === Image.Error && pinnedAvatar.avatarHandle !== "") {
-                          root.setAvatar(pinnedAvatar.avatarHandle, "")
-                        }
-                      }
-                      Item {
-                        id: pinnedAvatarMask
-                        anchors.fill: parent
-                        visible: false
-                        layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: width / 2 }
-                      }
-                      MultiEffect {
-                        anchors.fill: parent
-                        source: pinnedAvatarImg
-                        visible: pinnedAvatarImg.status === Image.Ready
-                        maskEnabled: true
-                        maskSource: pinnedAvatarMask
-                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
-                        maskSpreadAtMin: 1
-                      }
-                      Loader {
-                        id: pinnedAvatarComposite
-                        anchors.fill: parent
-                        active: pinnedAvatarImg.status !== Image.Ready
-                          && root.isGroupId(String(modelData.chat || ""))
-                          && (modelData.participants || []).length > 0
-                        sourceComponent: GroupAvatar {
-                          participants: modelData.participants || []
-                          speakers: modelData.speakers || []
-                          avatarFiles: root.avatarFiles
-                          fontFamily: root.fontFamily
-                          onRequestAvatar: handle => root.requestAvatar(handle)
-                        }
-                      }
-                      Monogram {
-                        anchors.fill: parent
-                        visible: pinnedAvatarImg.status !== Image.Ready && !pinnedAvatarComposite.active
-                        name: String(modelData.name || "")
-                        fontFamily: root.fontFamily
-                      }
+                      thread: modelData
+                      group: root.isGroupId(String(modelData.chat || ""))
+                      // Messages' own rule: a list 239, 320 and 399 wide has pins of 46, 73 and 88. From the
+                      // pane's known width, not the tile's: hidden layouts defer their first measurement.
+                      room: ((root.splitView ? root.effectiveSidebarWidth : root.width + 2 * Style.spacing.popupPadding)
+                        - Style.space(40)) / 3 - Style.space(20)
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
 
                       // The unread dot. Pinned threads live ONLY here — the list
                       // below is unpinnedThreads — so this is the one place a
@@ -4598,69 +4543,15 @@ FocusScope {
 
                     // avatar circle — the contact's photo when Contacts has one,
                     // initials otherwise (the iMessage sidebar look)
-                    Rectangle {
+                    ThreadAvatar {
                       id: avatarCircle
-                      // Messages' sidebar avatar is large relative to the row;
-                      // Keep ordinary avatars legible beside two preview lines.
-                      width: Style.space(40); height: width; radius: width / 2
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, avatarCircleComposite.active ? 0.07 : avatarImg.status === Image.Ready ? 0.18 : 0)
-                      // A group binds to ITS OWN chat id (its Messages group photo); a DM to
-                      // the person. Binding a group to `handle` showed whoever spoke last —
-                      // their cached contact photo one minute, initials the next.
-                      readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
-                      Component.onCompleted: root.requestAvatar(avatarHandle)
-                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
-                      Image {
-                        id: avatarImg
-                        anchors.fill: parent
-                        visible: false
-                        source: root.avatarFiles[avatarCircle.avatarHandle] || ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectCrop
-                        autoTransform: true
-                        sourceSize.width: 96
-                        sourceSize.height: 96
-                        // a stale/corrupt cache file → initials, and no retry this session
-                        onStatusChanged: if (status === Image.Error && avatarCircle.avatarHandle !== "") {
-                          root.setAvatar(avatarCircle.avatarHandle, "")
-                        }
-                      }
-                      Item {
-                        id: avatarMask
-                        anchors.fill: parent
-                        visible: false
-                        layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: width / 2 }
-                      }
-                      MultiEffect {
-                        anchors.fill: parent
-                        source: avatarImg
-                        visible: avatarImg.status === Image.Ready
-                        maskEnabled: true
-                        maskSource: avatarMask
-                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
-                        maskSpreadAtMin: 1
-                      }
-                      Loader {
-                        id: avatarCircleComposite
-                        anchors.fill: parent
-                        active: avatarImg.status !== Image.Ready
-                          && root.isGroupId(String(modelData.chat || ""))
-                          && (modelData.participants || []).length > 0
-                        sourceComponent: GroupAvatar {
-                          participants: modelData.participants || []
-                          speakers: modelData.speakers || []
-                          avatarFiles: root.avatarFiles
-                          fontFamily: root.fontFamily
-                          onRequestAvatar: handle => root.requestAvatar(handle)
-                        }
-                      }
-                      Monogram {
-                        anchors.fill: parent
-                        visible: avatarImg.status !== Image.Ready && !avatarCircleComposite.active
-                        name: String(modelData.name || "")
-                        fontFamily: root.fontFamily
-                      }
+                      thread: modelData
+                      group: root.isGroupId(String(modelData.chat || ""))
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
                     }
 
                     ColumnLayout {
