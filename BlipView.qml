@@ -6447,7 +6447,7 @@ FocusScope {
           Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
-          // The three buttons are circles of one size, centred on the draft's LAST line: a line is
+          // The two buttons are circles of one size, centred on the draft's LAST line: a line is
           // taller than they are, so on the row's bottom edge they hung below its middle.
           Button {
             id: attachBtn
@@ -6682,7 +6682,8 @@ FocusScope {
             }
           }
 
-          // As Messages draws it: a plain smiley in the circle the other two have, always there.
+          // As Messages draws it: a plain smiley in the circle the + has, always there. Nothing
+          // follows it: Enter sends, as on the Mac, and every way to attach a file ends in the draft.
           Rectangle {
             id: emojiBtn
             Layout.preferredWidth: composeSlot.buttonSize
@@ -6710,32 +6711,6 @@ FocusScope {
             }
             HoverHandler { id: emojiHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: root.openEmojiPicker() }
-          }
-          // send button — the blue arrow circle (lit when text OR a file is queued)
-          Rectangle {
-            Layout.alignment: Qt.AlignBottom
-            Layout.bottomMargin: composeSlot.buttonInset
-            Layout.preferredWidth: composeSlot.buttonSize
-            Layout.preferredHeight: composeSlot.buttonSize
-            readonly property bool armed: root.online && root.isSendable(root.active)
-                                         && (composeField.text.trim() !== "" || root.attachCount > 0)
-            radius: height / 2
-            color: armed
-              ? (sendHover.hovered ? Qt.lighter(root.mineFill, 1.12) : root.mineFill)
-              : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
-            Accessible.role: Accessible.Button
-            Accessible.name: "Send message"
-            Text {
-              anchors.centerIn: parent
-              text: "↑"
-              textFormat: Text.PlainText
-              color: parent.armed ? "#ffffff" : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: root.fontBody
-              font.bold: true
-            }
-            HoverHandler { id: sendHover; enabled: parent.armed; cursorShape: Qt.PointingHandCursor }
-            TapHandler { enabled: parent.armed; onTapped: root.send() }
           }
         }
 
