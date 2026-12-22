@@ -4889,11 +4889,23 @@ FocusScope {
             model: [conversationHero, backButton, galleryButton, facetimeButton, conversationActions, newButton]
             Rectangle {
               required property Item modelData
-              visible: modelData.visible
+              // (not `visible`: the mask is a hidden item, and one said to be visible is not drawn in it)
+              opacity: modelData.visible ? 1 : 0
               x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
               radius: height / 2
               color: shapes.color
             }
+          }
+        }
+        // what scrolls away goes into the card's own colour before it reaches the edge
+        Rectangle {
+          visible: root.headerFloats
+          x: 0; y: -flick.overhang
+          width: parent.width; height: flick.overhang + parent.height
+          gradient: Gradient {
+            GradientStop { position: 0; color: Commons.Color.background }
+            GradientStop { position: 0.45; color: Qt.alpha(Commons.Color.background, 0.72) }
+            GradientStop { position: 1; color: Qt.alpha(Commons.Color.background, 0) }
           }
         }
         GlassShapes { color: Commons.Color.background }
@@ -4911,7 +4923,8 @@ FocusScope {
           source: underHeader
           autoPaddingEnabled: false
           blurEnabled: true
-          blur: 1; blurMax: Style.space(12)
+          blur: 1; blurMax: Style.space(32)
+          opacity: 0.6   // the name is read over it
           maskEnabled: true
           maskSource: glassMask
           maskThresholdMin: 0.5
@@ -5251,7 +5264,8 @@ FocusScope {
         Flickable {
           id: flick
           // Under the header, and up to the edge of the card or the window: nothing is cut off short of it.
-          readonly property real overhang: root.headerFloats ? root.cardInset + conversationColumn.anchors.topMargin : 0
+          readonly property real overhang: root.headerFloats
+            ? root.cardInset + conversationColumn.anchors.topMargin - Style.space(2) : 0   // (the border is the card's)
           readonly property real headRoom: root.headerFloats ? overhang + conversationHeader.height + Style.space(6) : 0
           Layout.topMargin: -overhang
           Layout.fillWidth: true
