@@ -6447,14 +6447,20 @@ FocusScope {
           Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
+          // The three buttons are circles of one size, centred on the draft's LAST line: a line is
+          // taller than they are, so on the row's bottom edge they hung below its middle.
           Button {
+            id: attachBtn
             text: "+"
-            fontSize: root.fontBody
+            fontSize: root.fontTitle
             horizontalPadding: 0
             verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
+            radius: height / 2
+            background: Qt.alpha(root.foreground, 0.15)
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
+            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
             Accessible.name: "Attach files"
             tooltipText: "Attach files"
@@ -6470,13 +6476,14 @@ FocusScope {
             Layout.preferredWidth: 0
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredHeight: {
-              // a line is tall enough for an emoji, so typing one does not move the draft
-              var line = Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
-              var pad = composeField.topPadding + composeField.bottomPadding
-              var h = composeField.contentHeight + pad
-              return Math.round(Math.min(Math.max(h, line + pad), line * 5 + pad))
-            }
+            // a line is tall enough for an emoji, so typing one does not move the draft
+            readonly property real line: Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
+            readonly property real pad: composeField.topPadding + composeField.bottomPadding
+            readonly property real oneLine: Math.round(line + pad)
+            // of the same parity as the line, or the middle of one is half a pixel off the other's
+            readonly property real buttonSize: Style.space(28) + (oneLine - Style.space(28)) % 2
+            readonly property real buttonInset: Math.max(0, (oneLine - buttonSize) / 2)
+            Layout.preferredHeight: Math.round(Math.min(Math.max(composeField.contentHeight + pad, line + pad), line * 5 + pad))
             clip: true
 
             // The border belongs to the SLOT, not the field: inside composeFlick
@@ -6670,9 +6677,11 @@ FocusScope {
             fontSize: Math.round(root.fontEmoji * 1.2)
             horizontalPadding: 0
             verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
+            radius: height / 2
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
+            Layout.bottomMargin: composeSlot.buttonInset + 1   // the glyph sits low in its line
             enabled: root.online && root.inThread && root.isSendable(root.active)
             Accessible.name: "Choose emoji"
             tooltipText: "Choose emoji"
@@ -6681,11 +6690,12 @@ FocusScope {
           // send button — the blue arrow circle (lit when text OR a file is queued)
           Rectangle {
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
+            Layout.bottomMargin: composeSlot.buttonInset
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             readonly property bool armed: root.online && root.isSendable(root.active)
                                          && (composeField.text.trim() !== "" || root.attachCount > 0)
-            radius: Style.space(14)
+            radius: height / 2
             color: armed
               ? (sendHover.hovered ? Qt.lighter(root.mineFill, 1.12) : root.mineFill)
               : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
