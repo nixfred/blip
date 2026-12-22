@@ -194,32 +194,44 @@ Panel {
     }
     MouseArea {
       id: resizeGrip
-      anchors.right: parent.right
-      anchors.bottom: parent.bottom
+      objectName: "blipResizeGrip"
+      // On the corner that moves. Omarchy holds a card to the display's edge on the side its icon is
+      // on, and to the bar; a grip on a held corner cannot follow the pointer. Kept through a drag.
+      readonly property string heldX: PanelSize.heldEnd(panel.barPos === "left" ? "start" : panel.barPos === "right" ? "end" : "",
+        panel.sectionAlign, panel.cardOrigin.x, panel.contentWidth, panel.screenW, panel.margin)
+      readonly property string heldY: PanelSize.heldEnd(panel.barPos === "top" ? "start" : panel.barPos === "bottom" ? "end" : "",
+        panel.sectionAlign, panel.cardOrigin.y, panel.contentHeight, panel.screenH, panel.margin)
+      property string dragX: ""
+      property string dragY: ""
+      function settle() { if (!pressed) { dragX = heldX; dragY = heldY } }
+      onHeldXChanged: settle()
+      onHeldYChanged: settle()
+      onPressedChanged: settle()
+      Component.onCompleted: settle()
+      readonly property bool onLeft: dragX === "end"
+      readonly property bool onTop: dragY === "end"
       // The parent is inset by popup padding; extend into that padding so
       // the grip sits against the card's inner border, not the content edge.
-      anchors.rightMargin: -panel.padding
-      anchors.bottomMargin: -panel.padding
+      x: onLeft ? -panel.padding : parent.width + panel.padding - width
+      y: onTop ? -panel.padding : parent.height + panel.padding - height
       width: Style.space(20); height: Style.space(20)
       Accessible.name: "Resize Blip"
       z: 100
-      cursorShape: Qt.SizeFDiagCursor
+      cursorShape: onLeft === onTop ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
       preventStealing: true
       property point startPoint
       property real startWidth
       property real startHeight
-      property real widthMultiplier: 1
       onPressed: function(mouse) {
         startPoint = mapToItem(null, mouse.x, mouse.y)
         startWidth = panel.contentWidth
         startHeight = panel.contentHeight
-        widthMultiplier = panel.cardOrigin.x <= panel.margin + 1 ? 1 : 2
       }
       onPositionChanged: function(mouse) {
         if (!pressed) return
         var point = mapToItem(null, mouse.x, mouse.y)
-        var size = PanelSize.fitSize(startWidth + (point.x-startPoint.x)*widthMultiplier,
-          startHeight + point.y-startPoint.y, panel.screenW, panel.screenH,
+        var size = PanelSize.fitSize(startWidth + (point.x-startPoint.x)*PanelSize.growth(dragX),
+          startHeight + (point.y-startPoint.y)*PanelSize.growth(dragY), panel.screenW, panel.screenH,
           panel.availableCardWidth, panel.availableCardHeight)
         root.resized = true
         root.preferredWidth = size.width
@@ -227,17 +239,27 @@ Panel {
       }
       onReleased: if (root.resized) saveDebounce.restart()
       onCanceled: if (root.resized) saveDebounce.restart()
-      Repeater {
-        model: 3
-        Rectangle {
-          required property int index
-          width: Style.space(3 + index * 4)
-          height: Math.max(1, Style.space(1))
-          x: resizeGrip.width - width - Style.space(3)
-          y: resizeGrip.height - Style.space(4 + index * 4)
-          rotation: -45
-          color: view.foreground
-          opacity: resizeGrip.containsMouse || resizeGrip.pressed ? 0.8 : 0.35
+      // drawn for the bottom right, turned for the others
+      Item {
+        anchors.fill: parent
+        transform: Scale {
+          origin.x: resizeGrip.width / 2
+          origin.y: resizeGrip.height / 2
+          xScale: resizeGrip.onLeft ? -1 : 1
+          yScale: resizeGrip.onTop ? -1 : 1
+        }
+        Repeater {
+          model: 3
+          Rectangle {
+            required property int index
+            width: Style.space(3 + index * 4)
+            height: Math.max(1, Style.space(1))
+            x: resizeGrip.width - width - Style.space(3)
+            y: resizeGrip.height - Style.space(4 + index * 4)
+            rotation: -45
+            color: view.foreground
+            opacity: resizeGrip.containsMouse || resizeGrip.pressed ? 0.8 : 0.35
+          }
         }
       }
       hoverEnabled: true

@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {fitSize,parseSize} from './panel-size';
+import {fitSize,growth,heldEnd,parseSize} from './panel-size';
 import {sizeStore} from './panel-size-store';
 import {mkdtempSync,rmSync,writeFileSync,symlinkSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -24,4 +24,20 @@ test('size storage round-trips dimensions and rejects oversized files and symlin
   expect(()=>sizeStore(dir,[])).toThrow();
   expect(sizeStore(dir,['bad','600'])).toBeNull();
  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+test('the grip is on the side of the card that moves',()=>{
+ // the bar at the top: Omarchy holds a right-section card to the right edge, a left one to the left
+ expect(heldEnd('', 'end', 2560, 500, 3072, 12)).toBe('end');
+ expect(heldEnd('', 'start', 12, 500, 3072, 12)).toBe('start');
+ expect(heldEnd('', '', 1200, 500, 3072, 12)).toBe('');
+ // a card as wide as the display touches both edges, and is still held where its section is
+ expect(heldEnd('', 'end', 12, 500, 524, 12)).toBe('end');
+ // a bar across the axis holds the card whatever the section says
+ expect(heldEnd('end', 'start', 2000, 500, 3072, 12)).toBe('end');
+ // an Omarchy without the rule: the place says it
+ expect(heldEnd('', undefined, 12, 500, 3072, 12)).toBe('start');
+ expect(heldEnd('', undefined, 2560, 500, 3072, 12)).toBe('end');
+ expect(heldEnd('', undefined, 1200, 500, 3072, 12)).toBe('');
+ // the corner follows the pointer: leftwards grows a card held on the right, a middle one grows both ways
+ expect([growth('end'), growth('start'), growth('')]).toEqual([-1, 1, 2]);
 });

@@ -13,7 +13,21 @@ function fitSize(width, height, screenWidth, screenHeight, availableWidth, avail
     height: Math.round(Math.min(maxHeight, Math.max(Math.min(240, maxHeight), height)))
   };
 }
+function heldEnd(bar, align, origin, size, screen, margin) {
+  if (bar)
+    return bar;
+  if (align === "start" || align === "end")
+    return align;
+  if (origin <= margin + 1)
+    return "start";
+  return origin + size >= screen - margin - 1 ? "end" : "";
+}
+function growth(held) {
+  return held === "end" ? -1 : held === "start" ? 1 : 2;
+}
 export {
   parseSize,
+  heldEnd,
+  growth,
   fitSize
 };

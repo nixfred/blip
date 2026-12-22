@@ -287,6 +287,11 @@ what it is handed. Keep it that way.
   a second. `scripts/test-landing-ui.py` runs the shipping `open()` against a stand-in that reads its
   anchor once, as the panel does. Drop this when Omarchy's panel follows a dragged icon by itself, and
   test that with a drag, not with an edited file.
+- **The resize grip is on the corner that MOVES.** Omarchy holds a card to the display's edge on the side of its
+  icon's section (`sectionAlign`) and to the bar (`barPos`). With the grip on a held corner, dragging grew the card
+  at the far side and the pointer left the grip. `heldEnd` and `growth` (panel-size.ts) say which end is held on each
+  axis and how far a drag moves the size; the corner is fixed for the length of a drag. `scripts/test-popout-resize-ui.py`
+  drags the shipping grip with the card held in every way.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total

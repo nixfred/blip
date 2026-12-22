@@ -39,6 +39,8 @@ jobs:
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-landing-ui.py
+      - name: The popout's resize grip is on the corner that moves (synthetic QtTest, real grip)
+        run: python3 scripts/test-popout-resize-ui.py
       - name: Composer emoji keyboard regression
         run: python3 scripts/test-composer-emoji-ui.py
       - name: The draft's menu and its spelling suggestions (synthetic QtTest, the shipping field and menu)
