@@ -1438,6 +1438,21 @@ FocusScope {
     return "📎"
   }
 
+  // A button at the top: the composer's + and smiley over again, a filled circle with no outline. In
+  // the square with an outline that Omarchy's small button draws, the icon had 3 px around it.
+  component TopButton: PanelActionButton {
+    id: topButton
+    property string icon: ""
+    size: Style.space(28)
+    radius: height / 2
+    color: Qt.alpha(_hot || activeFocus ? root.accent : root.foreground, _hot || activeFocus ? 0.28 : 0.15)
+    focusable: true
+    foreground: root.foreground
+    hoverColor: root.accent
+    fontFamily: root.fontFamily
+    BarIcon { name: topButton.icon; color: root.foreground }
+  }
+
   /** "❤️👍" — the emoji string for a bubble's tapback pill. */
   function tapbackRow(list) {
     var s = ""
@@ -3966,19 +3981,14 @@ FocusScope {
               }
             }
           }
-          PanelActionButton {
+          TopButton {
             id: moreBtn
             objectName: "blipMore"
-            BarIcon { name: "more"; color: parent._hot ? root.accent : root.foreground }
+            icon: "more"
             tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openMore(activeFocus)
             // something in the menu wants a look: the bridge, or reads there was no room to show
             Rectangle {
@@ -3993,35 +4003,25 @@ FocusScope {
               border.color: Commons.Color.background
             }
           }
-          PanelActionButton {
+          TopButton {
             id: newBtn
             visible: root.online && !root.newMode && !root.searchShowing
             onVisibleChanged: if (!visible && focus) root.buttonGone()
-            BarIcon { name: "plus"; color: parent._hot ? root.accent : root.foreground }
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
-          PanelActionButton {
+          TopButton {
             id: appBtn
             visible: root.online && !root.splitView
-            BarIcon { name: "window"; color: parent._hot ? root.accent : root.foreground }
+            icon: "window"
             tooltipText: "Open the app window (o)"
             Accessible.role: Accessible.Button
             Accessible.name: "Open the app window"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openApp()
           }
         }
@@ -4211,6 +4211,9 @@ FocusScope {
             TextField {
               id: newField
               Layout.fillWidth: true
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
               visible: root.online && root.listShowing && root.newMode
               placeholderText: "name, number, or email"
               foreground: root.foreground
@@ -4295,6 +4298,9 @@ FocusScope {
             TextField {
               id: searchField
               Layout.fillWidth: true
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
               visible: root.online && root.listShowing && !root.newMode
               placeholderText: "Search"
               Accessible.name: "Search"
@@ -4973,17 +4979,13 @@ FocusScope {
         RowLayout {
           Layout.fillWidth: true
           spacing: Style.space(8)
-          PanelActionButton {
+          TopButton {
             visible: root.inThread && !root.splitView
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            BarIcon { name: "back"; color: parent._hot ? root.accent : root.foreground }
+            Layout.topMargin: Style.space(4)
+            icon: "back"
             tooltipText: "Back to messages (Esc)"
             Accessible.name: "Back to messages"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.back()
           }
           PanelHero {
@@ -5013,17 +5015,13 @@ FocusScope {
               onTapped: if (root.active) contactReview.review(root.active)
             }
           }
-          PanelActionButton {
+          TopButton {
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            BarIcon { name: "media"; color: parent._hot ? root.accent : root.foreground }
+            icon: "media"
             tooltipText: "Find messages, photos, files and links"
             Accessible.name: "Conversation gallery"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.showInbox("Photos", String(root.active.chat))
           }
           // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
@@ -5032,12 +5030,12 @@ FocusScope {
             id: facetimeButton
             objectName: "blipFaceTimeButton"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isLiveSendable(root.active))
-            readonly property real btnSize: Math.round(Math.max(Style.space(22), Style.font.icon + Style.spacing.sm * 2)) | 1
+            readonly property real btnSize: Style.space(28)
             implicitWidth: btnSize
             implicitHeight: btnSize
-            radius: Style.cornerRadius
+            radius: height / 2
             activeFocusOnTab: visible
             Accessible.role: Accessible.Button
             Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
@@ -5046,8 +5044,8 @@ FocusScope {
             Keys.onEnterPressed: root.startOrStopFaceTime()
             Keys.onSpacePressed: root.startOrStopFaceTime()
             color: (facetimeMouse.containsMouse || activeFocus)
-              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.16)
-              : "transparent"
+              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.28)
+              : Qt.alpha(root.foreground, 0.15)
             border.width: activeFocus ? 1 : 0
             border.color: root.facetimeRunning ? root.urgent : root.accent
             Behavior on color { ColorAnimation { duration: Style.duration(60) } }
@@ -5084,36 +5082,27 @@ FocusScope {
               fontFamily: root.fontFamily
             }
           }
-          PanelActionButton {
+          TopButton {
             id: conversationActions
             objectName: "blipConversationActions"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            BarIcon { name: "more"; color: parent._hot ? root.accent : root.foreground }
+            icon: "more"
             tooltipText: "Conversation actions"
             Accessible.name: "Conversation actions"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openContactMenu(root.active, conversationActions)
           }
           // The app's NEW button lives up here (where "Esc = back" used to be).
-          PanelActionButton {
+          TopButton {
             visible: root.splitView && !root.newMode
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            BarIcon { name: "plus"; color: parent._hot ? root.accent : root.foreground }
+            Layout.topMargin: Style.space(4)
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
         }

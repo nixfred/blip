@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import qs.Commons
 
-// An icon for the buttons at the top, put inside a PanelActionButton in place of its iconText. The
+// An icon for the buttons at the top, which BlipView's TopButton draws. The
 // font's own arrows and dots are hairlines beside the composer's + and smiley; these are drawn at
 // that weight: 2 px strokes, in the theme's colour. `name` is the file, icons/bar-<name>.svg.
 Item {
