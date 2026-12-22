@@ -45,6 +45,8 @@ BarWidget {
 
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string renameGroupScript:
+    decodeURIComponent(Qt.resolvedUrl("rename-group.ts").toString().replace(/^file:\/\//, ""))
   readonly property string blocklistScript:
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
@@ -1309,6 +1311,43 @@ BarWidget {
     threads = list
     unread = unreadChatCount(list)
     refresh(true, false, "", "", c)
+  }
+
+  // ---- a group's name (rename-group.ts). Here and not in the view: it takes about ten seconds
+  // on the Mac, and the popout may be closed and rebuilt before it has answered.
+  property bool renameBusy: false
+  property string renameTarget: ""
+  signal groupRenamed(string chat, string name, string problem)
+  function renameGroup(chat, name) {
+    if (renameBusy || renameProc.running) return false
+    renameBusy = true
+    renameTarget = String(chat)
+    renameProc.reply = ""
+    renameProc.stdinEnabled = true
+    renameProc.running = true
+    renameProc.write(JSON.stringify({ chat: renameTarget, name: String(name) }))
+    renameProc.stdinEnabled = false
+    return true
+  }
+  function finishRename() {
+    if (!renameBusy) return
+    var r = null
+    try { r = JSON.parse(renameProc.reply) } catch (e) {}
+    var done = r !== null && r.ok === true
+    var name = done ? String(r.name || "") : ""
+    renameBusy = false
+    if (name !== "") threads = threads.map(function(t) {
+      return String(t.chat) === renameTarget ? Object.assign({}, t, { name: name, named: true }) : t
+    })
+    groupRenamed(renameTarget, name, done ? "" : String((r && r.error) || "the rename did not finish"))
+    if (done) refresh(true)
+  }
+  Process {
+    id: renameProc
+    command: ["bun", root.renameGroupScript]
+    property string reply: ""
+    stdout: StdioCollector { onStreamFinished: renameProc.reply = text }
+    onRunningChanged: if (!running) Qt.callLater(root.finishRename)
   }
 
   function conversationAct(kind, chat) {

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("isDmChat", "macAddressable", "blipNotificationsAllowed", "menuIcon")
+FUNCTIONS = ("isDmChat", "macAddressable", "isGroupThread", "canRename", "blipNotificationsAllowed", "menuIcon")
 
 
 def function(source, name):
@@ -64,6 +64,7 @@ Rectangle {
   property bool toastAllowlistLoaded: true
   property bool toastAllowlistBusy: false
   property bool blocklistBusy: false
+  property bool online: true
   // what a row asked the rest of the view to do
   property var asked: []
   function note(what) { asked = asked.concat([what]) }
@@ -78,6 +79,7 @@ Rectangle {
   QtObject { id: contactReview; function review(t) { root.note("review") } }
   function markUnread(t) { note("unread"); name(t.chat) }
   function markContextRead(t) { note("read") }
+  QtObject { id: renameCard; function show(t) { root.note("rename"); root.name(t.chat) } }
   function requestBlock(t) { note("block") }
 @FUNCTIONS@
 @MENU@
@@ -85,8 +87,8 @@ Rectangle {
     name: "BlipConversationMenu"
     when: windowShown
     // a group under the id a thread carries for it, in both shapes that id comes in
-    readonly property var group: ({chat: "0123456789abcdef0123456789abcdef", handle: "+15550100002", name: "A, B & C", unread: 0})
-    readonly property var textGroup: ({chat: "chat900000000000000001", handle: "+15550100003", name: "D & E", unread: 0})
+    readonly property var group: ({chat: "0123456789abcdef0123456789abcdef", handle: "+15550100002", name: "A, B & C", unread: 0, service: "iMessage"})
+    readonly property var textGroup: ({chat: "chat900000000000000001", handle: "+15550100003", name: "D & E", unread: 0, service: "RCS"})
     readonly property var person: ({chat: "+15550100001", handle: "+15550100001", name: "A", unread: 0})
     // a sender that is a name: the Mac has no link that selects it
     readonly property var sender: ({chat: "TRAILBANK", handle: "TRAILBANK", name: "Trail Bank", unread: 0})
@@ -143,9 +145,10 @@ Rectangle {
       for (var g = 0; g < groups.length; g++) {
         open(groups[g])
         // what is a person's (Blip's own toasts, Block) is not a group's
-        compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts"])
+        compare(shown(), ["Review contact", "Pin", "Rename…", "Mark as Unread", "Hide Alerts"])
         var rows = shown()
         for (var i = 0; i < rows.length; i++) {
+          if (rows[i] === "Rename…") continue      // iMessage only, below
           compare(row(rows[i]).enabled, true, rows[i])
           compare(row(rows[i]).opacity, 1, rows[i])
         }
@@ -165,7 +168,7 @@ Rectangle {
       compare(root.asked, ["pin", "unread", "mute"])
       compare(root.named, [group.chat, group.chat, group.chat])
       open({chat: textGroup.chat, handle: textGroup.handle, name: textGroup.name, unread: 0, pinned: true, muted: true})
-      compare(shown(), ["Review contact", "Unpin", "Mark as Unread", "Show Alerts"])
+      compare(shown(), ["Review contact", "Unpin", "Rename…", "Mark as Unread", "Show Alerts"])
       mouseClick(row("Unpin"))
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["pin", "unread", "mute", "unpin"])
@@ -246,6 +249,22 @@ Rectangle {
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["review", "pin"])
     }
+    function test_a_group_is_renamed_where_messages_keeps_a_name_for_it() {
+      open(group)
+      over(row("Rename…"))
+      mouseClick(row("Rename…"))
+      tryVerify(function() { return !contactMenu.visible })
+      compare(root.asked, ["rename"])
+      compare(root.named, [group.chat])
+      open(textGroup)                        // RCS: shown, dimmed, and nothing on a click
+      compare(row("Rename…").enabled, false)
+      verify(row("Rename…").opacity <= 0.5)
+      mouseClick(row("Rename…"))
+      compare(root.asked, ["rename"])
+      contactMenu.close()
+      open(person)                           // a person's name is Contacts'
+      compare(row("Rename…"), null)
+    }
     function test_a_row_that_is_busy_looks_it_until_it_is_not() {
       root.toastAllowlistReady = false
       root.blocklistBusy = true
@@ -261,7 +280,7 @@ Rectangle {
     }
     function test_an_unread_conversation_is_offered_mark_as_read_group_or_not() {
       open({chat: group.chat, name: group.name, unread: 2})
-      compare(shown(), ["Review contact", "Pin", "Mark as Read", "Hide Alerts"])
+      compare(shown(), ["Review contact", "Pin", "Rename…", "Mark as Read", "Hide Alerts"])
       compare(row("Mark as Read").enabled, true)
       compare(row("Mark as Read").opacity, 1)
     }

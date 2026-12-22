@@ -289,4 +289,5 @@ panel (3 lenses × finding, against current main) confirmed 11 closed and
   SIP on via Accessibility actions and unified logs.)
 - **Sending read receipts** — `open imessage://` does not flip `is_read` on its
   own (`imsg-read` uses Messages' AX UI when `push_read` is enabled).
-- **Group add/rename** — AppleScript cannot.
+- **Adding people to a group** — AppleScript cannot. (Naming one works through
+  Messages' own sheet: `imsg-read --rename`.)

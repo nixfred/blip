@@ -316,6 +316,94 @@ class ReadTests(unittest.TestCase):
 
 
 
+class RenameTests(unittest.TestCase):
+    """--rename walks Messages' own sheet. Done is pressed once every step before it said ok."""
+    GROUP = "chat900000000000000001"
+
+    def run_rename(self, steps=None, name="Trail crew", names=("", "Trail crew"), selected=True):
+        asked, answers = [], iter(names)
+        last = [""]
+        def step(what, text="", **_):
+            asked.append(what)
+            return (steps or {}).get(what, "")
+        def now(_):
+            last[0] = next(answers, last[0])
+            return last[0]
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with patch.object(read, "group_name", side_effect=now), \
+             patch.object(read, "unread_on_mac", return_value=0), \
+             patch.object(read, "frontmost", return_value="Finder"), \
+             patch.object(read, "select_chat", return_value=""), \
+             patch.object(read, "wake_messages"), \
+             patch.object(read, "click", return_value=(True, "")) as click, \
+             patch.object(read, "selection_ids", return_value={self.GROUP}), \
+             patch.object(read, "selection_is", return_value=selected), \
+             patch.object(read, "keep_unread", return_value=""), \
+             patch.object(read, "settle_flag", side_effect=lambda probe, want, **_: probe()), \
+             patch.object(read, "restore_front") as restore, \
+             patch.object(read, "rename_step", side_effect=step), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                read.rename_action(self.GROUP, name)
+            except SystemExit as exc:
+                code = exc.code
+        self.assertNotIn("Trail crew", out.getvalue() + err.getvalue())   # the name is in no output
+        return asked, code, err.getvalue(), click, restore
+
+    def test_a_group_is_renamed_step_by_step_and_verified(self):
+        asked, code, _, click, restore = self.run_rename()
+        self.assertEqual((asked, code), (["edit", "item", "type", "done"], 0))
+        self.assertEqual([c.args[0] for c in click.call_args_list], ["Show Details", "Hide Details"])
+        restore.assert_called_once_with("Finder")
+
+    def test_the_name_it_has_already_touches_nothing(self):
+        asked, code, _, click, _ = self.run_rename(names=("Trail crew",))
+        self.assertEqual((asked, code), ([], 0))
+        click.assert_not_called()
+
+    def test_a_group_messages_offers_no_name_for_closes_the_menu_and_says_so(self):
+        asked, code, err, _, _ = self.run_rename({"item": "missing"})
+        self.assertEqual((asked, code), (["edit", "item", "dismiss"], 75))
+        self.assertIn("offers no name for this group", err)
+
+    def test_a_step_that_fails_cancels_the_sheet_and_never_presses_done(self):
+        asked, code, _, _, restore = self.run_rename({"type": "changed"})
+        self.assertEqual((asked, code), (["edit", "item", "type", "cancel"], 75))
+        restore.assert_called_once_with("Finder")
+
+    def test_another_conversation_selected_meanwhile_is_never_renamed(self):
+        for selected in (False, None):
+            asked, code, err, _, _ = self.run_rename(selected=selected)
+            self.assertEqual((asked, code), (["edit", "item", "type", "cancel"], 75))
+            self.assertIn("not renamed", err)
+
+    def test_done_without_a_new_name_in_chat_db_is_not_success(self):
+        _, code, err, _, _ = self.run_rename(names=("", ""))
+        self.assertEqual(code, 75)
+        self.assertIn("has not recorded", err)
+
+    def test_only_a_group_is_ever_renamed(self):
+        for handle in ("+15550100001", "pat@example.com", "TRAILBANK", ""):
+            with patch.object(read, "select_chat") as select, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    read.rename_action(handle, "x")
+                select.assert_not_called()
+
+    def test_a_name_is_one_line_of_plain_text(self):
+        self.assertEqual(read.name_from_stdin("  Trail crew \U0001f97e\n".encode()), "Trail crew \U0001f97e")
+        self.assertEqual(read.name_from_stdin(b""), "")
+        for bad in (b"a\nb", b"\xff", "a\u202eb".encode(), b"x" * 201):
+            with self.assertRaises(ValueError):
+                read.name_from_stdin(bad)
+
+    def test_the_name_reaches_osascript_on_stdin_only(self):
+        with patch.object(read, "messages_pid", return_value=4242), \
+             patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0, stdout=b"ok\n", stderr=b"")) as run:
+            self.assertEqual(read.rename_step("type", 'A "B"'), "")
+        self.assertEqual(run.call_args.args[0], ["osascript", "-l", "JavaScript", "-"])
+        self.assertIn(b'"name": "A \\"B\\""', run.call_args.kwargs["input"])
+
+
 class ClusterScopedUnread(unittest.TestCase):
     """The push's referee must count the whole conversation, not one chat row.
 

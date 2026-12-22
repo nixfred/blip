@@ -149,7 +149,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || renameCard.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -357,6 +357,7 @@ FocusScope {
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    renameCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -6988,6 +6989,16 @@ FocusScope {
     }
   }
 
+  RenameGroup { id: renameCard; view: root }
+  Connections {
+    target: root.hostWidget
+    ignoreUnknownSignals: true
+    // The title of an open conversation is its own copy of the row.
+    function onGroupRenamed(chat, name, problem) {
+      if (problem === "" && name !== "" && root.active && String(root.active.chat) === chat)
+        root.active = Object.assign({}, root.active, { name: name, named: true })
+    }
+  }
   ComposerMenu {
     id: composerMenu
     objectName: "blipComposerMenu"
@@ -7020,6 +7031,10 @@ FocusScope {
     var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
     return isDmChat(t) || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(c)
   }
+  function isGroupThread(t) {
+    return t !== null && t !== undefined && root.macAddressable(t) && !root.isDmChat(t)
+  }
+  function canRename(t) { return root.isGroupThread(t) && root.online && String(t.service || "") === "iMessage" }
   function blipNotificationsAllowed(t) {
     return t !== null && (root.toastAllowlist.indexOf(String(t.chat || "")) >= 0
       || root.toastAllowlist.indexOf(String(t.handle || "")) >= 0)
@@ -7182,6 +7197,19 @@ FocusScope {
         var t = root.contactContext
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.pinned ? "unpin" : "pin", t.chat)
       }
+    }
+    MenuItem {
+      // Off, not hidden, for a group Messages keeps no name for: it offers one for iMessage
+      // groups only (27.3; an RCS group's Edit menu has the background and nothing else).
+      objectName: "blipRenameGroup"
+      visible: root.isGroupThread(root.contactContext)
+      height: root.isGroupThread(root.contactContext) ? implicitHeight : 0
+      text: "Rename…"
+      icon.source: root.menuIcon("rename")
+      icon.color: root.foreground
+      enabled: visible && root.canRename(root.contactContext)
+      opacity: enabled ? 1 : 0.4
+      onTriggered: renameCard.show(root.contactContext)
     }
     MenuSeparator {}
     MenuItem {

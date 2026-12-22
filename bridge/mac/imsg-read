@@ -19,6 +19,7 @@ Going through Messages means the change syncs the way any read does.
     imsg-read --pin <handle>     pin a conversation (DM or group)
     imsg-read --unpin <handle>   unpin it
     imsg-read --mute <handle>    Hide Alerts
+    imsg-read --rename <group> --name-stdin   name a group, for everyone in it (empty: no name)
     imsg-read --unmute <handle>  Show Alerts
     imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
     imsg-read --status           report whether this Mac can do it at all
@@ -43,6 +44,7 @@ Needs Accessibility for whatever runs it. Over Blip's ssh key that is
 Access; `blip-check` reports it. Without the grant this exits 77 and says so,
 rather than failing silently.
 """
+import json
 import os
 import fcntl
 import plistlib
@@ -1274,6 +1276,214 @@ def select_chat(handle: str) -> str:
     return ""
 
 
+# ---- a group's name -------------------------------------------------------
+
+NAME_MAX = 200   # characters; Messages itself sets no limit worth finding
+
+# One step on Messages' own rename path (macOS 27.3, 2026-12-21): the details
+# panel's `Edit` button holds `Edit Name & Photo`, which opens a sheet with ONE
+# text field, the name, and Cancel and Done. The request is JSON in the source,
+# which osascript reads on stdin: a group's name never rides argv.
+RENAME_JS = r"""
+ObjC.import('ApplicationServices');
+function attr(el, name) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(name), ref) !== 0) return null;
+  try { return ObjC.unwrap(ObjC.castRefToObject(ref[0])); } catch (e) { return null; }
+}
+function kids(el) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $('AXChildren'), ref) !== 0) return [];
+  const arr = ObjC.castRefToObject(ref[0]), out = [];
+  for (let i = 0; i < Number(arr.count); i++) out.push(arr.objectAtIndex(i));
+  return out;
+}
+function walk(root) {
+  const stack = [root], out = [];
+  let budget = 1500;
+  while (stack.length && budget-- > 0) {
+    const el = stack.pop();
+    // the messages and the list are long, and nothing here is in them
+    if (/^(TranscriptCollectionView|ConversationList)$/.test(String(attr(el, 'AXIdentifier') || ''))) continue;
+    out.push(el);
+    for (const k of kids(el)) stack.push(k);
+  }
+  return out;
+}
+function named(nodes, role, name) {
+  return nodes.filter(n => attr(n, 'AXRole') === role
+    && (attr(n, 'AXDescription') === name || attr(n, 'AXTitle') === name));
+}
+function press(nodes) {
+  if (nodes.length !== 1) return nodes.length ? 'ambiguous' : 'missing';
+  return $.AXUIElementPerformAction(nodes[0], $('AXPress')) === 0 ? 'ok' : 'refused';
+}
+function main(req) {
+  const app = $.AXUIElementCreateApplication(req.pid);
+  const wins = kids(app).filter(k => attr(k, 'AXRole') === 'AXWindow');
+  const sheets = [];
+  for (const w of wins) for (const k of kids(w)) if (attr(k, 'AXRole') === 'AXSheet') sheets.push(k);
+  const all = [];
+  if (req.step === 'edit' || req.step === 'item' || req.step === 'dismiss') for (const w of wins) all.push(...walk(w));
+  if (req.step === 'edit') return press(named(all, 'AXMenuButton', 'Edit'));
+  if (req.step === 'item') return press(named(all, 'AXMenuItem', 'Edit Name & Photo'));
+  if (req.step === 'dismiss') {   // the Edit button's menu, left open when it has no such item
+    for (const b of named(all, 'AXMenuButton', 'Edit')) for (const m of walk(b).slice(1))
+      if ($.AXUIElementPerformAction(m, $('AXCancel')) === 0) return 'ok';
+    return 'ok';
+  }
+  if (sheets.length !== 1) return sheets.length ? 'ambiguous' : 'missing';
+  const nodes = walk(sheets[0]);
+  const fields = nodes.filter(n => attr(n, 'AXRole') === 'AXTextField');
+  if (fields.length !== 1) return fields.length ? 'ambiguous' : 'missing';
+  if (req.step === 'cancel') return press(named(nodes, 'AXButton', 'Cancel'));
+  if (req.step === 'done') {
+    // the field must still hold exactly what was asked for
+    if (String(attr(fields[0], 'AXValue') || '') !== req.name) return 'changed';
+    const done = named(nodes, 'AXButton', 'Done');
+    if (done.length === 1 && attr(done[0], 'AXEnabled') !== true) return 'refused';
+    return press(done);
+  }
+  if (req.step === 'type') {
+    // Setting the value alone leaves Done disabled: Messages counts only typing as a
+    // change. So one letter too many, and a real Backspace, sent to Messages alone.
+    const settle = t => $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, t, false);
+    $.AXUIElementPerformAction(fields[0], $('AXPress'));
+    settle(0.4);
+    if ($.AXUIElementSetAttributeValue(fields[0], $('AXValue'), $(req.name + 'x')) !== 0) return 'refused';
+    settle(0.3);
+    if (attr(fields[0], 'AXFocused') !== true) return 'refused';
+    for (const down of [true, false])
+      $.CGEventPostToPid(req.pid, $.CGEventCreateKeyboardEvent($(), 51, down));
+    settle(0.6);
+    return String(attr(fields[0], 'AXValue') || '') === req.name ? 'ok' : 'changed';
+  }
+  return 'unknown';
+}
+"""
+
+
+def rename_step(step: str, name: str = "", tries: int = 15, pause: float = 0.2) -> str:
+    """Take one step, waiting for what it acts on to appear."""
+    pid = messages_pid()
+    if not pid:
+        return "Messages is not running"
+    source = RENAME_JS + "\nmain(" + json.dumps({"step": step, "pid": pid, "name": name}) + ");\n"
+    out = "missing"
+    for attempt in range(tries):
+        try:
+            done = subprocess.run(["osascript", "-l", "JavaScript", "-"], input=source.encode(),
+                                  capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return "timed out"
+        # stderr can quote the source, which holds the name: never repeat it
+        out = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else "failed"
+        if out != "missing":
+            break
+        if attempt + 1 < tries:
+            subprocess.run(["sleep", str(pause)], capture_output=True)
+    return "" if out == "ok" else out
+
+
+def group_name(handle: str) -> Optional[str]:
+    """The name Messages keeps for a group, "" when it has none, None when unknown."""
+    try:
+        con = open_db()
+        try:
+            row = con.execute("SELECT display_name FROM chat WHERE chat_identifier = ? AND style = 43 "
+                              "ORDER BY ROWID DESC LIMIT 1", (handle,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return None
+    return None if row is None else str(row[0] or "")
+
+
+def name_from_stdin(raw: bytes) -> str:
+    """One line of text. An empty name takes the name away: the group then
+    goes by its members, as a group nobody named does."""
+    try:
+        name = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise ValueError("the name is not valid text") from None
+    if len(name) > NAME_MAX:
+        raise ValueError(f"a group name can be {NAME_MAX} characters at most")
+    if re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]", name):
+        raise ValueError("a group name is one line of plain text")
+    return name
+
+
+def rename_action(handle: str, name: str) -> None:
+    """Rename a group in Messages, for everyone in it, and check chat.db says so.
+
+    Never a DM: that name belongs to Contacts. Until Done is pressed nothing has
+    changed, and any step that fails cancels the sheet; Done is pressed only
+    with the conversation asked for still the selected one."""
+    if not re.fullmatch(r"chat[0-9]{1,40}|[a-fA-F0-9]{32}", handle):
+        sys.stderr.write("imsg-read: only a group can be renamed\n")
+        sys.exit(64)
+    now = group_name(handle)
+    if now is None:
+        sys.stderr.write("imsg-read: Messages has no such group\n")
+        sys.exit(64)
+    if now == name:
+        print("renamed")
+        return
+    before = unread_on_mac(handle)
+    prev = frontmost()
+    selected = opened = sheet = pressed = False
+    why = lost = ""
+    try:
+        why = select_chat(handle)
+        if why:
+            sys.stderr.write(f"imsg-read: {why}\n")
+            sys.exit(64)
+        selected = True
+        wake_messages()
+        # The item reads Hide Details when the panel is open already.
+        opened, err = click("Show Details")
+        why = err or rename_step("edit")
+        if not why:
+            why = rename_step("item", tries=5)
+            if why:
+                rename_step("dismiss", tries=1)
+        if not why:
+            sheet = True
+            why = rename_step("type", name)
+        if not why and selection_is(selection_ids(handle)) is not True:
+            why = NOT_SELECTED
+        if not why:
+            why = rename_step("done", name)
+            pressed = not why
+        got = None
+        if pressed:
+            sheet = False
+            got = settle_flag(lambda: group_name(handle) == name, True, tries=30, pause=0.5)
+    finally:
+        if sheet:
+            rename_step("cancel", tries=2)
+        if opened:
+            click("Hide Details")
+        lost = keep_unread(handle, before) if selected else ""
+        if lost:
+            sys.stderr.write(f"imsg-read: its unread state on the Mac may not have survived "
+                             f"opening it ({lost})\n")
+        restore_front(prev)
+    if why:
+        # Measured 2026-12-21 on 27.3: an iMessage group has the item, an RCS
+        # group's Edit menu holds Edit Background and nothing else.
+        plain = {"missing": "Messages on the Mac offers no name for this group (iMessage groups have one)",
+                 "refused": "Messages did not accept the new name",
+                 "ambiguous": "Messages' details panel was not the expected one",
+                 "changed": "the name field changed before it was saved"}.get(why, why)
+        sys.stderr.write(f"imsg-read: not renamed: {plain}\n")
+        sys.exit(75)
+    if got is not True:
+        sys.stderr.write("imsg-read: Done was pressed, but Messages has not recorded the new name\n")
+        sys.exit(75)
+    print("renamed")
+
+
 def main() -> None:
     argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help"):
@@ -1407,6 +1617,18 @@ def main() -> None:
             sys.stderr.write(f"imsg-read: {argv[0]} needs a handle\n")
             sys.exit(64)
         conversation_action(argv[0], argv[1])
+        return
+
+    if argv[0] == "--rename":
+        if len(argv) != 3 or argv[2] != "--name-stdin":
+            sys.stderr.write("imsg-read: --rename needs a group and --name-stdin\n")
+            sys.exit(64)
+        try:
+            name = name_from_stdin(sys.stdin.buffer.read(4 * NAME_MAX + 64))
+        except ValueError as exc:
+            sys.stderr.write(f"imsg-read: {exc}\n")
+            sys.exit(64)
+        rename_action(argv[1], name)
         return
 
     if argv[0] == "--block":
