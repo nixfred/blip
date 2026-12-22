@@ -268,7 +268,26 @@ FocusScope {
   property bool unreadOnly: false
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
   readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
-  readonly property bool historyOpen: inbox.visible
+  readonly property bool historyOpen: inbox.visible || settingsSheet.visible
+  function closeSheets() { inbox.close(); settingsSheet.close() }
+  /** bridge.conf, drawn (SettingsPanel.qml): from the ⋯ menu, the bar icon's menu, or Ctrl+comma. */
+  function showSettings() {
+    if (settingsSheet.visible) return
+    inbox.close()
+    if (typeof root.dismissTransients === "function") root.dismissTransients()
+    settingsSheet.show()
+  }
+  Shortcut {
+    sequence: "Ctrl+,"
+    context: Qt.WindowShortcut
+    enabled: root.surfaceOpen && root.blockConfirmTarget === null && root.shareUrl === ""
+    onActivated: root.showSettings()
+  }
+  SettingsPanel {
+    id: settingsSheet
+    view: root
+    palette.window: Commons.Color.background
+  }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
@@ -1774,7 +1793,7 @@ FocusScope {
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
-    if (!surfaceOpen && root.historyOpen) inbox.close()
+    if (!surfaceOpen && root.historyOpen) root.closeSheets()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -3714,7 +3733,7 @@ FocusScope {
   /** A button that went away with the keyboard on it (its last unread was read). */
   function buttonGone() { Qt.callLater(function() { if (!root.editorActive && !root.focusedButton()) root.keysHome() }) }
   function catchEscape() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
@@ -3724,7 +3743,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
     if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
     if (contactReview.opened) { contactReview.back(); return true }
@@ -7128,6 +7147,12 @@ FocusScope {
         font.family: root.fontFamily
         font.pixelSize: root.fontCaption
       }
+    }
+    MenuItem {
+      objectName: "blipSettingsRow"
+      text: "Settings"
+      icon.source: root.menuIcon("gear"); icon.color: root.foreground
+      onTriggered: root.showSettings()
     }
   }
   function menuIcon(name) { return Qt.resolvedUrl("icons/" + name + ".svg") }

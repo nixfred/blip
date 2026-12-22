@@ -64,6 +64,9 @@ blocklist.ts                        local blocklist (~/.config/blip/blocklist.js
                                     (com.apple.cmfsyncagent.plist) and `imsg-read --block` syncs blocks to Apple Messages.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
+settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
+                                    settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
+                                    is the bar icon's right-click menu.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -863,6 +866,17 @@ what it is handed. Keep it that way.
   true, which would have silently hidden the GA Power SMS from 99123 that took
   a day to make arrive at all. A default that hides messages is not a
   preference.
+- **The Settings sheet is bridge.conf, drawn** (Jon, 2026-12-22). It is not a second config system: it holds no
+  value of its own. BarWidget keeps the file's text (`confText`, from the FileView every key is already read
+  from), the sheet asks `settingValue` what a line means, and a change is one key through `settings-store.ts`,
+  which reads the file again, changes that line and no other byte, and replaces it whole. Five things to keep.
+  `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over
+  every spelling: a new key goes in both. Only keys in `SECTIONS` can be written, each only to a value it
+  accepts; `host`, `key`, `python`, `remote_bin` and `bin_dir` are not among them. A key written twice is
+  changed in both places, because two readers take the first and the others the last. What was asked for shows
+  at once (`confPending`) until the file has been read back, and a refusal takes it away again. And the text
+  names the Mac: no IPC, no log. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
+  Omarchy Blip still runs on; where it is missing, a right-click marks all read as it used to.
 - **An iMessage-app card is text, in the payload, not in the text column.**
   Ask to Buy, Fitness sharing, Find My and friends store U+FFFD as the message
   text and an MSMessage archive in `payload_data`; `ldtext` there is the

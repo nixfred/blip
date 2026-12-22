@@ -43,6 +43,8 @@ BarWidget {
   readonly property string collectorPath:
     decodeURIComponent(Qt.resolvedUrl("collector.ts").toString().replace(/^file:\/\//, ""))
 
+  readonly property string settingsScript:
+    decodeURIComponent(Qt.resolvedUrl("settings-store.ts").toString().replace(/^file:\/\//, ""))
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string blocklistScript:
@@ -527,6 +529,95 @@ BarWidget {
         })
       }
     }
+  }
+
+  // ---- the Settings sheet's half: bridge.conf as it stands, and one key at a time into it. The sheet
+  // draws confText and nothing else, so an edit made in an editor shows up in it like one of its own.
+  // The text names the Mac: it stays in memory, and no IPC or log ever has it.
+  property string confText: ""
+  property var confPending: ({})
+  property string confError: ""
+  function setSetting(key, value) {
+    var next = Object.assign({}, root.confPending)
+    next[key] = value
+    root.confPending = next
+    root.confError = ""
+    settingsProc.pump()
+  }
+  /** The file has been read: what was asked for is in it, or was refused. */
+  function confRead(text) {
+    root.confText = text
+    if (!settingsProc.busy) root.confPending = ({})
+  }
+  Process {
+    id: settingsProc
+    command: ["bun", root.settingsScript]
+    property bool busy: false
+    property string key: ""
+    property string value: ""
+    property var written: ({})
+    property string reply: ""
+    function pump() {
+      if (busy) return
+      for (var k in root.confPending) {
+        if (written[k] === root.confPending[k]) continue
+        busy = true; key = k; value = root.confPending[k]; reply = ""
+        stdinEnabled = true
+        running = true
+        write(JSON.stringify({ key: key, value: value }))
+        stdinEnabled = false
+        return
+      }
+      written = ({})
+      bridgeConf.reload()      // the watch says so too; this is for a file that was not there to watch
+    }
+    function finish() {
+      if (!busy) return
+      var said = null
+      try { said = JSON.parse(reply) } catch (e) { }
+      busy = false
+      if (said && said.ok === true) { var w = Object.assign({}, written); w[key] = value; written = w }
+      else {
+        root.confError = said && said.error ? String(said.error) : "Could not save bridge.conf"
+        if (root.confPending[key] === value) { var p = Object.assign({}, root.confPending); delete p[key]; root.confPending = p }
+      }
+      pump()
+    }
+    stdout: StdioCollector { onStreamFinished: settingsProc.reply = text }
+    // after the reply has been read, and when bun is not there to exit
+    onRunningChanged: if (!running) Qt.callLater(settingsProc.finish)
+  }
+  function openSettingsFile() { Quickshell.execDetached(["omarchy-launch-editor", root.home + "/.config/blip/bridge.conf"]) }
+  function openSettings(screenName) {
+    if (!root.leader) {
+      Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "settingson", screenName])
+      return
+    }
+    var p = panelLoader.item
+    if (!p) return
+    if (!p.opened) root.anchorPanel(p, screenName)
+    p.showSettings()
+  }
+
+  // ---- the bar icon's right-click menu (BarMenu.qml)
+  readonly property bool canMarkRead: root.online && (root.unread > 0 || root.readPush !== "off" && root.macUnread !== 0)
+  function barMenuEntries() {
+    var rows = [{ text: "Open Blip", pick: "open" }, { text: "Open app window", pick: "app" }]
+    if (root.leader && root.canMarkRead) rows.push({ text: "Mark all as read", pick: "read" })
+    return rows.concat([{ text: "Settings", pick: "settings" }])
+  }
+  function barMenuPick(pick) {
+    var here = root.ownScreen ? String(root.ownScreen.name) : ""
+    if (pick === "open") root.openOn(here)
+    else if (pick === "settings") root.openSettings(here)
+    else if (pick === "read") root.markAllRead()
+    else if (root.leader) root.showApp()
+    else Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "app"])
+  }
+  Loader {
+    id: barMenu
+    Component.onCompleted: setSource("BarMenu.qml", { host: root, anchorItem: button, bar: root.bar })
+    onLoaded: item.bar = Qt.binding(function() { return root.bar })
   }
 
   // Local desktop-toast preferences outlive either view, just like tapbacks.
@@ -1999,6 +2090,8 @@ BarWidget {
     onFileChanged: reload()
     onLoaded: {
       var t = text()
+      root.confRead(t)
+      root.reloadToastAllowlist()      // notify= is the helper's to read
       root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
@@ -2022,7 +2115,7 @@ BarWidget {
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.reloadToastAllowlist(); root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2068,6 +2161,8 @@ BarWidget {
     function toggle(): void { root.toggle() }
     function toggleon(screen: string): void { root.toggleOn(screen) }
     function openon(screen: string): void { root.openOn(screen) }
+    function settings(): void { root.openSettings(root.ownScreen ? String(root.ownScreen.name) : "") }
+    function settingson(screen: string): void { root.openSettings(screen) }
     function notified(chat: string): string { return root.openNotified(chat) }
     function smslink(number: string): string { return root.openSmsLink(number) }
     // Qt 6.8 reserves the token "goto". Escape the first o so Quickshell
@@ -2124,7 +2219,7 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\nclick: threads · double-click: app · middle: refresh · right: mark all read"
+    return parts.join("\n") + "\nclick: threads · double-click: app · middle: refresh · right: menu"
   }
 
   WidgetButton {
@@ -2141,6 +2236,7 @@ BarWidget {
     useActiveColor: false
     tooltipText: root.tooltip()
     onPressed: function(code) {
+      if (code === Qt.RightButton && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
       if (!root.leader && code !== Qt.LeftButton) {
         // A follower bar (second monitor): only the leader owns the collector.
         // A refresh or mark-all started HERE was a second collector racing the

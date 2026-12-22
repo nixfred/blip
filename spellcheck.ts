@@ -13,8 +13,8 @@ const USER_DICTS = join(homedir(), ".local/share/blip/dictionaries");
  *  #51 shipped; a name hunspell cannot find it skips itself, as long as one loads. */
 export function dictionaries(path = CONF_PATH): string[] {
   try {
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const m = /^\s*spell\s*=\s*([A-Za-z0-9_, -]+?)\s*$/.exec(line);
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const m = /^\s*spell\s*=\s*([A-Za-z0-9_, -]+?)\s*$/.exec(line.replace(/#.*$/, ""));
       if (!m) continue;
       if (/^(off|no|false|0)$/i.test(m[1]!)) return [];
       const names = m[1]!.split(",").map(n => n.trim()).filter(Boolean);

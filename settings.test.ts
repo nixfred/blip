@@ -1,0 +1,140 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mapWindowWanted } from "./address-links";
+import { parseSharedCity, parseSharedPlace } from "./city-policy";
+import { notifyAll, preferImessagePolicy, pushReadPolicy } from "./collector";
+import { facetimeOn } from "./facetime-actions";
+import { previewsEnabled } from "./linkpreview";
+import { saveSetting } from "./settings-store";
+import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSetting } from "./settings";
+import { dictionaries } from "./spellcheck";
+import { confOn, confValue, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
+import { typingOn } from "./typing-state";
+
+let dir: string;
+let path: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "blip-settings-")); path = join(dir, "bridge.conf"); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+const rows = SECTIONS.flatMap((s) => s.rows);
+const onOff = (b: boolean) => (b ? "on" : "off");
+
+describe("the sheet says what each key's own reader does", () => {
+  const read: Record<string, (conf: string, file: string) => string> = {
+    notify: (_, f) => (notifyAll(f) ? "all" : "allowed"),
+    push_read: (_, f) => pushReadPolicy(f),
+    prefer_imessage: (_, f) => onOff(preferImessagePolicy(f)),
+    link_previews: (_, f) => onOff(previewsEnabled(f)),
+    spell: (_, f) => dictionaries(f).join(",") || "off",
+    otp_autofill: (c) => onOff(confOn(c, "otp_autofill")),
+    tapbacks: (c) => onOff(tapbacksOn(c)),
+    replies: (c) => onOff(repliesOn(c)),
+    unsend: (c) => onOff(unsendOn(c)),
+    facetime: (c) => onOff(facetimeOn(c)),
+    typing: (c) => onOff(typingOn(c)),
+    shared_city: (c) => onOff(parseSharedCity(c)),
+    shared_place: (c) => onOff(parseSharedPlace(c)),
+    map_window: (c) => onOff(mapWindowWanted(confValue(c, "map_window"))),
+    smooth_scroll: (c) => onOff(confOn(c, "smooth_scroll")),
+    touchpad_momentum: (c) => onOff(confOn(c, "touchpad_momentum")),
+    sms_links: (c) => onOff(confOn(c, "sms_links")),
+    automation: (c) => onOff(confOn(c, "automation")),
+  };
+  const values = ["on", "off", "ON", "yes", "no", "true", "false", "1", "0", "all", "allowed", "thread", "chat", "browser", "nonsense", ""];
+  for (const [key, reader] of Object.entries(read)) test(key, () => {
+    const texts = ["host=example\n", ...values.flatMap((v) => [`${key}=${v}\n`, `  ${key} = ${v}   # why\n`, `#${key}=${v}\n`]),
+      `${key}=on\n${key}=off\n`, `${key}=off\n${key}=on\n`];
+    if (key !== "spell") texts.push(`${key}="off"\n`, `${key}='on'\n`);
+    for (const text of texts) {
+      writeFileSync(path, text);
+      expect([text, settingValue(text, key)]).toEqual([text, reader(text, path)]);
+    }
+  });
+  test("every switch and choice has a reader above, or is the bridge shim's own", () => {
+    const shim = readFileSync(new URL("./bridge/linux/blip-shim", import.meta.url), "utf8");
+    for (const row of rows.filter((r) => r.kind === "switch" || r.kind === "choice")) {
+      if (read[row.key]) continue;
+      if (row.key === "ui_font") continue;
+      expect(shim).toContain(`case "\${${row.key},,}" in on|yes|true|1)`);
+    }
+  });
+});
+
+test("numbers are read as the view reads them, and a press goes to the next stop", () => {
+  expect(settingValue("scroll_gain=.5", "scroll_gain")).toBe("0.5");
+  expect(settingValue("scroll_gain=99", "scroll_gain")).toBe("10");
+  expect(settingValue("scroll_gain=-1", "scroll_gain")).toBe("1");
+  expect(settingValue("scroll_accel=0.5", "scroll_accel")).toBe("1");
+  expect(settingValue("ui_font_size=40", "ui_font_size")).toBe("24");
+  expect(settingValue("", "ui_font_size")).toBe("0");
+  expect(nextStop("scroll_gain", "0.33", 1)).toBe("0.4");
+  expect(nextStop("scroll_gain", "0.33", -1)).toBe("0.3");
+  expect(nextStop("scroll_gain", "10", 1)).toBe("10");
+  expect(nextStop("ui_font_size", "0", 1)).toBe("13");
+  expect(nextStop("ui_font_size", "0", -1)).toBe("11");
+  for (const row of rows) if (row.stops) for (const n of row.stops) expect(acceptSetting(row.key, String(n))).toBe(String(n));
+});
+
+describe("changing one key", () => {
+  const conf = "# mine\nhost=me@example\nkey='/x y'   # keep\n\nscroll_gain = 0.25  # slow\r\nfuture_key=7\nno newline";
+  test("leaves every other byte alone", () => {
+    expect(withSetting(conf, "scroll_gain", "0.5")).toBe(conf.replace("0.25", "0.5"));
+    expect(withSetting(conf, "notify", "all")).toBe(conf + "\nnotify=all\n");
+    expect(withSetting("", "notify", "all")).toBe("notify=all\n");
+    expect(withSetting("#notify=allowed\nnotify=allowed\nnotify=x\n", "notify", "all")).toBe("#notify=allowed\nnotify=all\nnotify=all\n");
+  });
+  test("every value the sheet can write reads back as itself", () => {
+    for (const row of rows) {
+      const values = row.kind === "switch" ? ["on", "off"] : row.choices?.map((c) => c.value)
+        ?? row.stops?.map(String).concat(row.fallback) ?? (row.key === "spell" ? ["off", "en_US,nb_NO"] : ["1", "44"]);
+      for (const value of values) for (const before of ["", conf, `${row.key}=on # x\n${row.key}="off"\n`]) {
+        expect(acceptSetting(row.key, value)).toBe(value);
+        expect([row.key, settingValue(withSetting(before, row.key, value), row.key)]).toEqual([row.key, value]);
+      }
+    }
+  });
+  test("nothing else is ever written", () => {
+    for (const [key, value] of [["host", "evil"], ["remote_bin", "/x"], ["key", "/x"], ["bin_dir", "/x"], ["__proto__", "on"],
+      ["notify", "all\nhost=evil"], ["tapbacks", "maybe"], ["scroll_gain", "7.7"], ["spell", "en_US;rm"], ["spell", "en\nhost=x"],
+      ["country_code", "1234"], ["notify", 1], [null, "on"]] as const) {
+      writeFileSync(path, conf);
+      expect(saveSetting({ key, value }, path).ok).toBe(false);
+      expect(readFileSync(path, "utf8")).toBe(conf);
+    }
+    for (const request of [null, [], "x"]) expect(saveSetting(request, path).ok).toBe(false);
+  });
+});
+
+test("saves privately and whole, through a link, and writes nothing when nothing changes", () => {
+  const real = join(dir, "dotfiles.conf");
+  writeFileSync(real, "host=a\n");
+  symlinkSync(real, path);
+  expect(saveSetting({ key: "tapbacks", value: "on" }, path)).toEqual({ ok: true });
+  expect(lstatSync(path).isSymbolicLink()).toBe(true);
+  expect(readFileSync(real, "utf8")).toBe("host=a\ntapbacks=on\n");
+  expect(statSync(real).mode & 0o777).toBe(0o600);
+  const before = statSync(real).ino;
+  expect(saveSetting({ key: "tapbacks", value: "on" }, path)).toEqual({ ok: true });
+  expect(statSync(real).ino).toBe(before);
+  expect(readdirSync(dir).sort()).toEqual(["bridge.conf", "dotfiles.conf"]);
+});
+
+test("the command takes one change on stdin", () => {
+  const conf = join(dir, ".config/blip/bridge.conf");
+  mkdirSync(join(dir, ".config/blip"), { recursive: true });
+  const run = (input: string) => spawnSync(process.execPath, [join(import.meta.dir, "settings-store.ts")],
+    { env: { ...process.env, HOME: dir }, input, encoding: "utf8", timeout: 10000 });
+  expect(JSON.parse(run('{"key":"notify","value":"all"}').stdout)).toEqual({ ok: true });
+  expect(readFileSync(conf, "utf8")).toBe("notify=all\n");
+  for (const bad of ["{", "", " ".repeat(2000)]) expect(JSON.parse(run(bad).stdout).ok).toBe(false);
+  expect(existsSync(conf)).toBe(true);
+});
+
+test("the built module is this one", async () => {
+  const built = await import("./Settings.mjs");
+  expect(built.SECTIONS).toEqual(SECTIONS);
+  expect(built.settingValue("notify=all", "notify")).toBe("all");
+  expect(settingFor("host")).toBeNull();
+});

@@ -138,7 +138,7 @@ accepted. See the [migration notes](CHANGELOG.md).
 </p>
 
 **In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click to mark everything read. Open the panel and your Mac's pinned
+right-click for a menu with **Mark all as read** and **Settings**. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 **In the window**, move through the sidebar with `j` and `k`. Previewing a
@@ -406,6 +406,16 @@ rests before it lifts, leaves the list where it is, and a finger back on the
 touchpad ends the coast. The finger's own movement is still applied at once;
 only what comes after the lift is animated. `status` reports it as
 `touchpad_momentum=on`.
+
+### Settings
+
+Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu, or with
+`Ctrl+,`. A change takes effect at once; there is no Save button.
+
+The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
+one line of that file and leaves your comments and every other line alone. An edit made in your editor
+shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
+`bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it.
 
 ### Notifications
 
