@@ -139,12 +139,13 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: view.inThread ? view.composeEditor : view.navigationKeys
+    readonly property real sizeUnit: Style.space(100) / 100
     readonly property var fittedSize: PanelSize.fitSize(
       root.preferredWidth || Style.space(352),
       root.preferredHeight || panel.fittedContentHeight(
         view.contactsOpen || view.inThread ? Style.space(640) : Math.max(view.contentHeightHint,
           (view.newMode || view.searching) ? Style.space(280) : 0), Style.space(640)),
-      panel.screenW, panel.screenH, panel.availableCardWidth, panel.availableCardHeight)
+      panel.screenW, panel.screenH, panel.availableCardWidth, panel.availableCardHeight, panel.sizeUnit)
     contentWidth: fittedSize.width
     contentHeight: fittedSize.height
 
@@ -232,7 +233,7 @@ Panel {
         var point = mapToItem(null, mouse.x, mouse.y)
         var size = PanelSize.fitSize(startWidth + (point.x-startPoint.x)*PanelSize.growth(dragX),
           startHeight + (point.y-startPoint.y)*PanelSize.growth(dragY), panel.screenW, panel.screenH,
-          panel.availableCardWidth, panel.availableCardHeight)
+          panel.availableCardWidth, panel.availableCardHeight, panel.sizeUnit)
         root.resized = true
         root.preferredWidth = size.width
         root.preferredHeight = size.height

@@ -30,6 +30,7 @@ Item {
     property string barPos: "top"
     property var sectionAlign: "end"
     property real icon: 800
+    property real sizeUnit: 1
     readonly property int margin: 10
     readonly property int strip: 30
     readonly property int padding: 14
@@ -66,6 +67,18 @@ Item {
         if (inner) return inner
       }
       return null
+    }
+    function test_the_widest_card_follows_the_text_size() {
+      panel.barPos = "top"; panel.sectionAlign = "start"
+      for (var unit of [1, 1.3]) {
+        panel.sizeUnit = unit
+        root.preferredWidth = 360; root.preferredHeight = 400
+        waitForRendering(panel)
+        var grip = find(panel)
+        mouseDrag(grip, grip.width / 2, grip.height / 2, 400, 0)
+        compare(root.preferredWidth, 500 * unit)
+      }
+      panel.sizeUnit = 1
     }
     function test_the_free_corner_follows_the_pointer_data() {
       return [

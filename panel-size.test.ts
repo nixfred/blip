@@ -11,6 +11,12 @@ test('panel sizes cap width at 500px and height at 80% of the current display',(
  expect(fitSize(500,600,1920,1080,1880,1000)).toEqual({width:500,height:600});
  for (const value of [null,[],{}, {width:'500',height:600},{width:NaN,height:3},{width:20000,height:600}]) expect(parseSize(value)).toBeNull();
 });
+test('the limits grow and shrink with the desktop text size, and the display still wins',()=>{
+ expect(fitSize(900,600,1920,1080,1880,1000,1.5)).toEqual({width:750,height:600});
+ expect(fitSize(100,100,1920,1080,1880,1000,1.5)).toEqual({width:420,height:360});
+ expect(fitSize(500,600,1920,1080,1880,1000,.75)).toEqual({width:375,height:600});
+ expect(fitSize(900,1500,600,400,580,380,1.5)).toEqual({width:580,height:320});
+});
 test('size storage round-trips dimensions and rejects oversized files and symlinks',()=>{
  const dir=mkdtempSync(join(tmpdir(),'blip-size-'));
  try {

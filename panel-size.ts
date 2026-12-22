@@ -6,12 +6,13 @@ export function parseSize(value: unknown): PanelSize | null {
   return Number.isInteger(width) && Number.isInteger(height) && width >= 1 && height >= 1
     && width <= 16384 && height <= 16384 ? {width,height} : null;
 }
-export function fitSize(width:number,height:number,screenWidth:number,screenHeight:number,availableWidth:number,availableHeight:number): PanelSize {
-  const maxWidth = Math.max(1, Math.floor(Math.min(500, screenWidth || width, availableWidth || width)));
+/** `unit` is one of these limits' pixels at the desktop's text size, so larger text gets a card with room for as many words. */
+export function fitSize(width:number,height:number,screenWidth:number,screenHeight:number,availableWidth:number,availableHeight:number,unit=1): PanelSize {
+  const maxWidth = Math.max(1, Math.floor(Math.min(500 * unit, screenWidth || width, availableWidth || width)));
   const maxHeight = Math.max(1, Math.floor(Math.min((screenHeight || height) * .8, availableHeight || height)));
   return {
-    width: Math.round(Math.min(maxWidth, Math.max(Math.min(280,maxWidth),width))),
-    height: Math.round(Math.min(maxHeight, Math.max(Math.min(240,maxHeight),height))),
+    width: Math.round(Math.min(maxWidth, Math.max(Math.min(280 * unit,maxWidth),width))),
+    height: Math.round(Math.min(maxHeight, Math.max(Math.min(240 * unit,maxHeight),height))),
   };
 }
 /** Which end of the card stays put along one axis as its size changes: "start" (left, top), "end"

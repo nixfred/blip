@@ -763,7 +763,9 @@ what it is handed. Keep it that way.
   pinned avatars' 56..88 bounds did exactly that until they were wrapped.
   BlipWindow's saved-size guard compares against `win.minimumSize`, not the
   literal, so a size saved at a smaller base-size is not restored below the
-  scaled minimum. At the default base-size 12 every `Style.space(n)` is `n`.
+  scaled minimum. The popout's limits (280 to 500 wide, 240 high) are plain numbers in `fitSize` and take the
+  scale as `unit`. 500 and not Messages' 400: that is the widest its LIST gets, and the popout is also where
+  a conversation is read (Jon, 2026-12-22). At the default base-size 12 every `Style.space(n)` is `n`.
 - **Blip toast permission is local, not Messages Hide Alerts.** Conversation
   menus use `toast-allowlist.ts` to update the existing `allowlist.json`.
   Matching stays exact chat OR handle, as in `selectToasts`; disabling removes
