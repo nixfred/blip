@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { parseUiFontSize, scaleFontPx } from "./ui-font";
 import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadMomentum, parseTouchpadScrollGain } from "./scroll-gain";
 
@@ -1957,6 +1957,19 @@ test("a sheet dims Blip's card and nothing outside it", () => {
   expect(scrims.length).toBe(4);
   for (const scrim of scrims) expect(scrim).toContain("anchors.margins: -root.cardInset");
   expect(read("./Panel.qml")).toContain("cardInset: panel.padding");
+});
+
+test("an empty section says what goes there, with an icon that ships", () => {
+  const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
+  for (const [section, icon] of [["Saved", "bookmark"], ["Reminders", "reminder"], ["Photos", "photo"],
+    ["Files", "file"], ["Links", "link"], ["Find", "find"]]) {
+    expect(inbox).toContain(`"${section}": ["${icon}", `);
+    expect(existsSync(new URL(`./icons/${icon}.svg`, import.meta.url))).toBe(true);
+  }
+  // the words in it are the message menu's own
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain('"Save message"');
+  expect(inbox).toContain("choose Save message");
 });
 
 test("the conversation search field is drawn in the theme", () => {
