@@ -1541,7 +1541,10 @@ to whatever has focus otherwise.
 
 - **Naming a group** (2026-12-21, macOS 27.3): Conversation > Show Details, the panel's Edit button, `Edit Name & Photo`,
   and a sheet with ONE text field, Cancel and Done. Setting the field's AXValue leaves Done disabled: Messages counts
-  only typing as a change, so `imsg-read --rename` sets one letter too many and sends Messages one real Backspace. Done
+  only typing as a change, so `imsg-read --rename` sets one letter too many and sends Messages one real Backspace. That Backspace needs its flags
+  cleared: made after a menu action it can carry Command, and then it empties the field (a real group, 2026-12-23: the
+  tool refused, as it should). And with something typed, Cancel is answered by an alert: `cancel` presses Discard
+  Changes too, or the alert stays up and blocks every later action in Messages. Done
   is pressed only while the field holds exactly the name and the group is still the selected conversation; any other end
   cancels the sheet, and `chat.display_name` is the referee. iMessage groups only: an RCS group's Edit menu has the
   background and nothing else, so the menu row is dimmed there. The name rides stdin on both machines and is in no log.

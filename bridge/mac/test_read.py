@@ -446,6 +446,12 @@ class RenameTests(unittest.TestCase):
              patch.object(read, "cluster_ids", return_value=[old, live]):
             self.assertEqual([read.group_name(old), read.group_name(live)], ["New name", "New name"])
 
+    def test_the_backspace_is_bare_and_a_cancel_answers_the_alert(self):
+        js = read.RENAME_JS   # both found on a real group: Command-Backspace emptied the field, the alert blocked Messages
+        self.assertLess(js.index("CGEventSetFlags(key, 0)"), js.index("CGEventPostToPid(req.pid, key)"))
+        self.assertIn("'Discard Changes'", js)
+        self.assertLess(js.index("req.step === 'cancel'"), js.index("'AXTextField'"))   # the alert has no field
+
     def test_only_a_group_is_ever_renamed(self):
         for handle in ("+15550100001", "pat@example.com", "TRAILBANK", ""):
             with patch.object(read, "select_chat") as select, contextlib.redirect_stderr(io.StringIO()):

@@ -1381,9 +1381,18 @@ function main(req) {
   }
   if (sheets.length !== 1) return sheets.length ? 'ambiguous' : 'missing';
   const nodes = walk(sheets[0]);
+  if (req.step === 'cancel') {
+    // With something typed Messages asks first, and that alert left up blocks everything behind it.
+    const discard = () => named(walk(sheets[0]), 'AXButton', 'Discard Changes');
+    if (!discard().length) {
+      const said = press(named(nodes, 'AXButton', 'Cancel'));
+      if (said !== 'ok') return said;
+      $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0.8, false);
+    }
+    return discard().length ? press(discard()) : 'ok';
+  }
   const fields = nodes.filter(n => attr(n, 'AXRole') === 'AXTextField');
   if (fields.length !== 1) return fields.length ? 'ambiguous' : 'missing';
-  if (req.step === 'cancel') return press(named(nodes, 'AXButton', 'Cancel'));
   if (req.step === 'done') {
     // the field must still hold exactly what was asked for
     if (String(attr(fields[0], 'AXValue') || '') !== req.name) return 'changed';
@@ -1404,8 +1413,11 @@ function main(req) {
     const range = $.NSMutableData.dataWithLength(16), bytes = range.mutableBytes, end = req.name.length + 1;
     bytes[0] = end & 255; bytes[1] = end >> 8;
     $.AXUIElementSetAttributeValue(fields[0], $('AXSelectedTextRange'), $.AXValueCreate(4, range.bytes));  // a CFRange
-    for (const down of [true, false])
-      $.CGEventPostToPid(req.pid, $.CGEventCreateKeyboardEvent(null, 51, down));
+    for (const down of [true, false]) {
+      const key = $.CGEventCreateKeyboardEvent(null, 51, down);
+      $.CGEventSetFlags(key, 0);   // it can come with Command held, and then it empties the field
+      $.CGEventPostToPid(req.pid, key);
+    }
     settle(0.6);
     return String(attr(fields[0], 'AXValue') || '') === req.name ? 'ok' : 'changed';
   }
