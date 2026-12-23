@@ -42,7 +42,7 @@ FocusScope {
 
   PinnedShortcuts {
     pins: root.pinnedThreads
-    active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""
+    active: root.surfaceOpen && !root.contactsOpen && !root.historyOpen && !eventCard.visible && root.shareUrl === ""
     onChosen: function(thread) {
       if (root.blockConfirmTarget !== null || root.blockedDrawerOpen) return
       if (root.newMode) root.exitNew()
@@ -303,7 +303,7 @@ FocusScope {
   Shortcut {
     sequence: "Ctrl+/"
     context: Qt.WindowShortcut
-    enabled: root.surfaceOpen && root.blockConfirmTarget === null && root.shareUrl === ""
+    enabled: root.surfaceOpen && !eventCard.visible && root.blockConfirmTarget === null && root.shareUrl === ""
     onActivated: if (shortcutSheet.visible) shortcutSheet.close(); else root.showShortcuts()
   }
   ShortcutsPanel {
@@ -400,6 +400,7 @@ FocusScope {
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    trackMenu.close()
     renameCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
@@ -1120,6 +1121,7 @@ FocusScope {
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    trackMenu.close()
     // Enter on the row already peeked commits it (the compose field's focus
     // handler marks it read) without reloading what is on screen — unless the
     // peeked load failed, in which case reload it.
@@ -1593,8 +1595,10 @@ FocusScope {
     if (!e || e.busy || !hostWidget) return
     var i = MessageActions.bubbleIndexByGuid(root.bubbles, e.guid)
     if (i < 0 || String(root.bubbles[i].text || "").trim() === words) { endEdit(); return }
+    var bytes = SendState.messageBytes(words)
+    if (bytes < 0) { root.note = "Use valid text with at most 4000 characters"; return }
     var argv = SourceId.bridgeArgv(e.chat, "imsg-edit", hostWidget.binDir)
-      .concat(["--guid", e.guid, "--yes", "--text-stdin", "--text-stdin-bytes", String(SendState.messageBytes(words))])
+      .concat(["--guid", e.guid, "--yes", "--text-stdin", "--text-stdin-bytes", String(bytes)])
     if (!hostWidget.runEdit(e.chat, argv, words)) { root.note = "edit: Messages is busy, try again in a moment"; return }
     root.editWords = words
     root.editing = { chat: e.chat, guid: e.guid, busy: true }
@@ -3934,7 +3938,7 @@ FocusScope {
     if (text === "?") { showShortcuts(); return true }
     // Shift+U is every conversation, u the one under the cursor. Shift itself is asked, never the
     // letter's case: Caps Lock must not turn one into the other.
-    if ((text === "u" || text === "U") && (modifiers & Qt.ShiftModifier) && !searching && !newMode) { markAllRead(); return true }
+    if ((text === "u" || text === "U") && (modifiers & Qt.ShiftModifier) && !(modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && !searching && !newMode) { markAllRead(); return true }
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
@@ -5753,7 +5757,7 @@ FocusScope {
               list: flick
               rows: bubbleRepeater
               held: root.replyRows
-              target: root.replyRows.find(function(i) { return String(root.bubbles[i].guid) === String(root.replyTarget ? root.replyTarget.guid : "") }) ?? -1
+              target: MessageActions.bubbleIndexByGuid(root.bubbles, root.replyTarget ? root.replyTarget.guid : "")
               headRoom: flick.headRoom
               unit: Style.space(100) / 100
               surface: Commons.Color.background
@@ -6146,9 +6150,9 @@ FocusScope {
                         Rectangle { anchors.fill: parent; radius: Style.space(16); visible: !chipRow.tailed }
                         // Messages cuts the tail out of the picture's own height, so nothing is cropped.
                         Loader {
-                          active: chipRow.tailed
+                          active: chipRow.showImage && chipRow.tailed
                           width: parent.width
-                          height: parent.height - Style.space(5)
+                          height: Math.max(0, parent.height - Style.space(5))
                           sourceComponent: BubbleShape { objectName: "blipPictureTail"; mine: bubbleRow.mine; unit: Style.space(100) / 100 }
                         }
                       }
@@ -6180,6 +6184,8 @@ FocusScope {
                       failed: chipRow.attId === "" || chipRow.failed
                       animated: chipRow.imageMetrics.animated === true
                       animationUnavailable: chipRow.imageMetrics.animationUnavailable === true
+                      pixelWidth: Number(chipRow.imageMetrics.pixelWidth || 0)
+                      pixelHeight: Number(chipRow.imageMetrics.pixelHeight || 0)
                       playing: root.surfaceOpen && chipRow.y + bubbleRow.y + height >= flick.contentY && chipRow.y + bubbleRow.y <= flick.contentY + flick.height
                       textColor: root.dim
                       fontSize: root.fontCaption
@@ -6254,7 +6260,7 @@ FocusScope {
                       Loader {
                         z: -1
                         anchors.fill: parent
-                        active: chipRow.tailed
+                        active: parent.visible && chipRow.tailed
                         sourceComponent: BubbleShape { objectName: "blipFileTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(14); unit: Style.space(100) / 100 }
                       }
                       Text {
@@ -6771,6 +6777,8 @@ FocusScope {
                         failed: attachmentId === "" || root.attFiles[attachmentId] === ""
                         animated: (root.attMetrics[attachmentId] || {}).animated === true
                         animationUnavailable: (root.attMetrics[attachmentId] || {}).animationUnavailable === true
+                        pixelWidth: Number((root.attMetrics[attachmentId] || {}).pixelWidth || 0)
+                        pixelHeight: Number((root.attMetrics[attachmentId] || {}).pixelHeight || 0)
                         playing: root.surfaceOpen && bubbleRow.y + height >= flick.contentY && bubbleRow.y <= flick.contentY + flick.height
                         compact: true
                         textColor: root.dim

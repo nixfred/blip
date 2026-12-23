@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.2.1" src="https://img.shields.io/badge/version-3.2.1-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.3.0" src="https://img.shields.io/badge/version-3.3.0-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.2.1
+# Blip 3.3.0
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -1232,7 +1232,7 @@ The 273,000-message history stays on the Mac where it lives.
 
 ## What it can't do
 
-- **Send message edits or outgoing typing indicators.** Blip *displays* message
+- **Send outgoing typing indicators.** Blip *displays* message
   edits and can show read-only incoming typing indicators (`typing=on`), plus
   opt-in tapbacks (direct and group messages, `tapbacks=on`), inline replies
   (`replies=on`), Undo Send (`unsend=on`), Edit (`edit=on`), and FaceTime Web Links

@@ -17,7 +17,8 @@ Item {
   property var job: null               // { thread, group, path, done, at }
   property var drawn: ({})             // paths this session has written
   readonly property var files: host ? host.avatarCache : ({})
-  x: -4000
+  x: -10000
+  y: -10000
   width: 96; height: 96
 
   /** done(path) once, with "" when there is nothing to show. One at a time, as the notifications are. */

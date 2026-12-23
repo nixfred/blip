@@ -81,8 +81,11 @@ function eventFolder(base: string): string {
   const folder = join(base, "blip", "events");
   own(folder);
   for (const name of readdirSync(folder)) {
+    if (!/^event-[0-9a-f-]{36}\.ics$/.test(name)) continue;
     const path = join(folder, name);
-    if (/^event-[0-9a-f-]{36}\.ics$/.test(name) && Date.now() - statSync(path).mtimeMs > DAY_MS) rmSync(path, { force: true });
+    try {
+      if (Date.now() - lstatSync(path).mtimeMs > DAY_MS) rmSync(path, { force: true });
+    } catch {}
   }
   return folder;
 }

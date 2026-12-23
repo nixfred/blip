@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { CACHE_DIR, bakeOrientation, cacheFileName, rewrapCaf, exifOrientation, fetchAttachment, imageMetrics, isAnimatedMime, isImageMime, jpegtranArgs, lruEvictions, sanitizeName, wantsJpeg } from "./fetch";
 import { extFor, existingLocalFile, firstFileUri, gcDrafts, localFileFromPayload, pickFileType, pickImageType, snapshotClipboard } from "./paste";
 import { CAPTION_MAX_BYTES, parseSendFileCli, resolveTarget, sendFile } from "./send-file";
+import { fileSendReceipt } from "./send-state";
 import { linkHost, linkify, normalizeLink, selectThread } from "./thread";
 import {
   decodeEntities,
@@ -337,7 +338,10 @@ describe("a file as a native reply", () => {
   };
   test("goes to imsg-reply with its caption on stdin, never argv", () => {
     const { result, calls } = go({ stdout: '{"ok": true, "result": "sent"}' });
-    expect(result).toEqual({ ok: true, online: true, error: "", fileSent: true, captionSent: true });
+    expect(result).toEqual({ ok: true, online: true, error: "" });
+    const uncaptioned = go({ caption: "", stdout: '{"ok": true, "result": "sent"}' }).result;
+    expect(uncaptioned).toEqual({ ok: true, online: true, error: "" });
+    expect(fileSendReceipt(JSON.stringify(uncaptioned))).toEqual({ ok: true, error: "" });
     expect(calls[0].cmd.endsWith("/imsg-reply")).toBe(true);
     expect(calls[0].args).toEqual(["--guid", "AB-12", "--file-stdin", `--name=blip-reply-file-${process.pid}.gif`,
       "--yes", "--file-bytes", "6", "--text-stdin-bytes", "6"]);

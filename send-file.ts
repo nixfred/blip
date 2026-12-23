@@ -137,7 +137,7 @@ function replyResult(res: { status: number | null; stdout?: unknown; stderr?: un
   const online = code !== 69 && code !== 255 && code !== -1 && !res.error && !res.signal;
   let sent = false;
   try { const d = JSON.parse(String(res.stdout || "")); sent = d?.ok === true && d.result === "sent"; } catch (_) { sent = false; }
-  if (online && code === 0 && sent) return { ok: true, online: true, error: "", fileSent: true, captionSent: captioned };
+  if (online && code === 0 && sent) return { ok: true, online: true, error: "" };
   const refused = online && replyCanRestore(code);
   const said = String(res.stderr || "");
   const why = /unrecognized arguments/.test(said) ? "The Mac's reply tool is older than this Blip. Run blip-setup."

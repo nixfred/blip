@@ -363,7 +363,7 @@ describe("QML safety invariants", () => {
         rows++;
       });
     }
-    expect(rows).toBe(9);
+    expect(rows).toBe(10);
   });
 
   test("pin, mark as unread and hide alerts are offered for every conversation the Mac can select", () => {
@@ -1587,7 +1587,7 @@ test("a thread response taken before a local send or failure cannot replace bubb
    expect(source).toContain('model: 9');
    expect(source).toContain('if (thread) root.chosen(thread)');
    expect(panel).toContain('pins: root.pinnedThreads');
-   expect(panel).toContain('active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""');
+   expect(panel).toContain('active: root.surfaceOpen && !root.contactsOpen && !root.historyOpen && !eventCard.visible && root.shareUrl === ""');
    expect(panel).toContain('String(root.active.chat) === String(thread.chat)) root.focusDefault()');
  });
 // A picture-only or link-card-only message has no text bubble, so its tapback

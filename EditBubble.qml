@@ -68,7 +68,7 @@ Rectangle {
   TextEdit {
     id: input
     x: 11 * edit.unit; y: 7 * edit.unit
-    width: tick.x - x - 6 * edit.unit
+    width: Math.max(1, tick.x - x - 6 * edit.unit)
     textFormat: TextEdit.PlainText
     wrapMode: TextEdit.Wrap
     readOnly: edit.busy

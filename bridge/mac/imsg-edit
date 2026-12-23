@@ -114,7 +114,6 @@ WHY = {
     "no-editor": "Messages did not open the message for editing; nothing was changed",
     "editor-elsewhere": "Messages opened a different message for editing; nothing was changed",
     "fill-failed": "Messages did not take the new words; nothing was changed",
-    "unsaved": "Messages did not save the edit; nothing was changed",
     "no-pid": "Messages is not running",
 }
 

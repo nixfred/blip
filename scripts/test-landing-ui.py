@@ -119,6 +119,7 @@ Item {
     QtObject { id: moreMenu; function close() {} }
     QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
     QtObject { id: messageMenu; function close() {} }
+    QtObject { id: trackMenu; property bool visible: false; function close() { visible = false } }
     property var blockConfirmTarget: null
     property bool blockedDrawerOpen: false
     property var blockedList: []

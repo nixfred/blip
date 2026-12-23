@@ -178,7 +178,7 @@ const JOIN = /^(?:[\s,]*|[\s,]*(?:[-–—@]|\b(?:at|on|from|around|by|starting)
  *  event when there is one day to choose from: "Wednesday 12/30, at the rink from 5-5:50". */
 export function findWhens(text: string, ts: string, dayFirst = false): DateSpan[] {
   const sentAt = new Date(ts);
-  if (Number.isNaN(sentAt.getTime()) || !text || text.length > MAX_TEXT || !/\d|day|noon|night|tomorrow|tmrw/i.test(text)) return [];
+  if (Number.isNaN(sentAt.getTime()) || !text || text.length > MAX_TEXT || !/\d|day|noon|night|tomorrow|tmrw|mon|tue|wed|thu|fri|sat|sun/i.test(text)) return [];
   const sent = dayOf(sentAt);
   let dates = findDates(text, sent, dayFirst);
   let times = findTimes(text).filter((t) => !dates.some((d) => t.start < d.end && d.start < t.end));

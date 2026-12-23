@@ -29,7 +29,7 @@ import "TypingState.mjs" as TypingState
 // (~/.config/blip/allowlist.json) — chat.db is mostly bank alerts and 2FA codes,
 // and none of that deserves an interruption.
 //
-// Left-click = panel · double-click = the app window · middle-click = the app window too · right-click = a menu.
+// Left-click = panel · double-click = the app window · middle-click = refresh (or app window with bar_clicks=menu) · right-click = mark all read (or menu with bar_clicks=menu).
 BarWidget {
   id: root
   moduleName: "nixfred.blip"
@@ -582,10 +582,12 @@ BarWidget {
     root.confText = text
     if (!settingsProc.busy) root.confPending = ({})
   }
+  Timer { id: settingsUnheard; interval: 1000; onTriggered: settingsProc.finish() }
   Process {
     id: settingsProc
     command: ["bun", root.settingsScript]
     property bool busy: false
+    property bool heard: false
     property string key: ""
     property string value: ""
     property var written: ({})
@@ -594,7 +596,8 @@ BarWidget {
       if (busy) return
       for (var k in root.confPending) {
         if (written[k] === root.confPending[k]) continue
-        busy = true; key = k; value = root.confPending[k]; reply = ""
+        busy = true; heard = false; key = k; value = root.confPending[k]; reply = ""
+        settingsUnheard.stop()
         stdinEnabled = true
         running = true
         write(JSON.stringify({ key: key, value: value }))
@@ -606,6 +609,7 @@ BarWidget {
     }
     function finish() {
       if (!busy) return
+      settingsUnheard.stop()
       var said = null
       try { said = JSON.parse(reply) } catch (e) { }
       busy = false
@@ -616,9 +620,18 @@ BarWidget {
       }
       pump()
     }
-    stdout: StdioCollector { onStreamFinished: settingsProc.reply = text }
-    // after the reply has been read, and when bun is not there to exit
-    onRunningChanged: if (!running) Qt.callLater(settingsProc.finish)
+    stdout: StdioCollector {
+      onStreamFinished: {
+        settingsProc.reply = text
+        settingsProc.heard = true
+        if (!settingsProc.running) Qt.callLater(settingsProc.finish)
+      }
+    }
+    // wait for both process exit and stdout completion (1s fallback if stdout never closes)
+    onRunningChanged: if (!running) {
+      if (heard) Qt.callLater(settingsProc.finish)
+      else settingsUnheard.restart()
+    }
   }
   function openSettingsFile() { Quickshell.execDetached(["omarchy-launch-editor", root.home + "/.config/blip/bridge.conf"]) }
   function openSettings(screenName) {
@@ -2202,7 +2215,6 @@ BarWidget {
     onLoaded: {
       var t = text()
       root.confRead(t)
-      root.reloadToastAllowlist()      // notify= is the helper's to read
       root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
