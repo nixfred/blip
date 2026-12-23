@@ -34,6 +34,7 @@ Item {
   property int fontTitle: 16
   property int fontBody: 14
   property int fontBodySmall: 12
+  property int fontCaption: 10
   property int homes: 0
   property var added: []
   function focusDefault() { homes++ }
@@ -90,6 +91,51 @@ Item {
       card.askedFor.running = false                       // a helper that never started says nothing
       tryCompare(card, "error", "The event could not be made")
     }
+    readonly property string rinks: '{"places":[{"name":"Rink One","detail":"1 Other St, Troy","value":"Rink One, 1 Other St, Troy"},{"name":"Rink Two","detail":"","value":"Rink Two"}]}'
+    function looking() {
+      card.show(practice, "Practice", "")
+      card.whoAsks.say('{"app":"Agenda","places":true}')
+      part("blipEventPlace").forceActiveFocus()
+    }
+    function test_places_are_looked_up_after_a_pause_and_picked_by_key() {
+      looking()
+      type("ri"); wait(600); compare(card.lookedUp.running, false)      // two letters are no place
+      type("nk"); compare(card.lookedUp.running, false)
+      tryCompare(card.lookedUp, "running", true)
+      compare(card.lookedUp.command, ["bun", "place-search.ts"]); compare(card.lookedUp.wrote, "rink")
+      card.lookedUp.say(rinks)
+      compare(part("blipEventPlaces").visible, true)
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Up); keyClick(Qt.Key_Return)
+      compare(part("blipEventPlace").text, "Rink One, 1 Other St, Troy")
+      compare(part("blipEventPlaces").visible, false)
+      wait(600); compare(card.lookedUp.running, false)                  // the pick is not looked up again
+      compare(card.askedFor.running, false)                             // and Enter picked, it did not send
+      keyClick(Qt.Key_Return); compare(JSON.parse(card.askedFor.wrote).place, "Rink One, 1 Other St, Troy")
+    }
+    function test_esc_takes_the_list_first_and_a_click_picks() {
+      looking()
+      type("rink"); tryCompare(card.lookedUp, "running", true); card.lookedUp.say(rinks)
+      keyClick(Qt.Key_Escape)
+      compare(part("blipEventPlaces").visible, false); compare(card.visible, true); compare(part("blipEventPlace").text, "rink")
+      type("s"); tryCompare(card.lookedUp, "running", true); card.lookedUp.say(rinks)
+      waitForRendering(card.contentItem)
+      mouseClick(findChild(part("blipEventPlaces"), "blipEventPlace1"))
+      compare(part("blipEventPlace").text, "Rink Two"); compare(part("blipEventPlace").activeFocus, true)
+      keyClick(Qt.Key_Escape); tryCompare(card, "visible", false)
+    }
+    function test_a_late_answer_is_not_shown_and_off_asks_nothing() {
+      looking()
+      type("rink"); tryCompare(card.lookedUp, "running", true)
+      type("s"); card.lookedUp.say(rinks)
+      compare(part("blipEventPlaces").visible, false)
+      tryCompare(card.lookedUp, "running", true); compare(card.lookedUp.wrote, "rinks")
+      keyClick(Qt.Key_Tab); card.lookedUp.say(rinks)
+      compare(part("blipEventPlaces").visible, false)                   // the keyboard has moved on
+      card.close(); tryCompare(card, "visible", false)
+      card.show(practice, "Practice", ""); card.whoAsks.say('{"app":"Agenda","places":false}')
+      part("blipEventPlace").forceActiveFocus(); type("rink"); wait(600)
+      compare(card.lookedUp.running, false)
+    }
     function test_only_an_event_link_opens_it() {
       card.show("https://example.com", "x", "")
       compare(card.visible, false)
@@ -114,7 +160,7 @@ def main():
         # the stand-in button is a Control, whose background is an item: keep the colour elsewhere
         card = folder / "EventCard.qml"
         card.write_text((REPO / "EventCard.qml").read_text().replace("background: card.view.accent", "background2: card.view.accent")
-                        .replace("  required property var view\n", "  required property var view\n  property alias whoAsks: who\n  property alias askedFor: add\n", 1))
+                        .replace("  required property var view\n", "  required property var view\n  property alias whoAsks: who\n  property alias askedFor: add\n  property alias lookedUp: look\n", 1))
         (folder / "tst_event.qml").write_text(CASE)
         done = subprocess.run(
             [runner, "-input", str(folder / "tst_event.qml"), "-import", directory, "-platform", "offscreen"],

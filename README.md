@@ -186,7 +186,10 @@ from the message, the place if it names one, the day and the hours. Change
 what you like, and the event goes to the calendar app your desktop opens `.ics`
 files with (`xdg-mime default <app>.desktop text/calendar` chooses one), which
 asks which calendar to put it in. With no calendar app it is saved to
-Downloads as a file any calendar can import. English, for now.
+Downloads as a file any calendar can import. English, for now. With
+`place_search=on` in `~/.config/blip/bridge.conf` the location is suggested as
+you type; what you type there then goes to `photon.komoot.io`, a free search
+over OpenStreetMap, so it is off by default.
 
 **SMS and RCS.** Conversations your iPhone forwards to Messages can appear
 alongside iMessage, including short codes. Blip shows [delivery and read
