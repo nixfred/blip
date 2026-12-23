@@ -132,7 +132,7 @@ Item {
     function inSight(key) {
       at(key); wait(1)                                         // the page has its places
       var it = at(key), p = it.mapToItem(list(), 0, 0)
-      verify(it.enabled || key === "shared_place", key + " is not on its page")
+      verify(it.enabled || !!Settings.settingFor(key).needs, key + " is not on its page")
       verify(p.x >= 0 && p.x + it.width <= list().width + 0.5, key + " ends at " + (p.x + it.width) + " of " + list().width)
       verify(p.y >= 0 && p.y + it.height <= list().height + 0.5, key + " is at " + p.y + " of " + list().height)
     }

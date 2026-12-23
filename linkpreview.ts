@@ -11,8 +11,10 @@
  *   bun linkpreview.ts <url>
  *     → {"ok":true,"title":"…","summary":"…","host":"…","image":"file://…"}
  *
- * The fetch happens HERE, on the Linux box, never on the Mac: the Mac's job
- * is chat.db and AppleScript. It contacts the site directly — the same thing
+ * The fetch happens HERE, on the Linux box, not on the Mac: the Mac's job
+ * is chat.db and AppleScript. The one exception is opt-in: with `mac_link_cards=on`
+ * a link the reader sent, and a post on X, is asked of the Mac first (`macCard`).
+ * It contacts the site directly — the same thing
  * Messages.app does when it builds a preview — so it is off by default for
  * nobody, and off entirely with `link_previews=off` in bridge.conf.
  *
@@ -28,6 +30,7 @@
  */
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import * as http from "node:http";
 import * as https from "node:https";
@@ -40,6 +43,7 @@ import {
 import { join } from "node:path";
 import { sweepStale } from "./avatar";
 import { pathToFileURL } from "node:url";
+import { shimPath } from "./shim-path";
 
 const HOME = process.env.HOME ?? homedir();
 export const PREVIEW_DIR = join(process.env.XDG_CACHE_HOME ?? join(HOME, ".cache"), "blip", "linkpreview");
@@ -66,6 +70,7 @@ export interface Preview {
   summary: string;
   image: string;   // file:// url, "" when the page has no usable image
   error: string;
+  icon?: boolean;  // the image is the page's icon or a post's author: drawn small
   post?: boolean;  // a post on X: the summary is what it says, the title who wrote it
 }
 
@@ -269,6 +274,54 @@ export function postEmbedUrl(url: string): string {
   return m ? `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(`https://x.com/${m[1]}/status/${m[2]}`)}` : "";
 }
 
+/** The post itself, without what the sharer's app hung on the link. */
+export function postUrl(url: string): string {
+  const embed = postEmbedUrl(url);
+  return embed ? new URL(embed).searchParams.get("url") ?? "" : "";
+}
+
+export const MAC_TIMEOUT_MS = 30000;
+const MAC_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The card Messages itself would have made, from the Mac's `link-card`: Apple's own framework, which sites answer in
+ *  full (X gives it the author's photo and the picture). null when the Mac has none, is away, or is older than the tool.
+ *  Opt-in (`mac_link_cards=on`), and not for any address: link-card holds every host and redirect to the rules above, but
+ *  what a page's own scripts do there cannot be watched, so fetchPreview asks only about links the reader sent, and posts on X. The address goes on stdin. */
+export function macCard(url: string, cmd = shimPath("link-card"), timeout = MAC_TIMEOUT_MS):
+  Promise<{ title: string; summary: string; bytes: Uint8Array | null; ext: string; icon: boolean } | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const child = spawn(cmd, [], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => { child.kill(); resolve(null); }, timeout);
+    const none = () => { clearTimeout(timer); resolve(null); };
+    child.on("error", none);
+    child.stdin.on("error", () => {});
+    child.stdout.on("data", (c: Buffer) => {
+      total += c.length;
+      if (total > MAC_MAX_BYTES) { child.kill(); none(); } else chunks.push(c);
+    });
+    child.on("close", (code) => {
+      if (code !== 0) return none();
+      clearTimeout(timer);
+      try {
+        const d = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        const tidy = (v: unknown, most: number) => String(v ?? "").replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ")
+          .replace(/ *\n */g, "\n").replace(/ {2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, most);
+        let bytes: Uint8Array | null = null, ext = "", icon = false;
+        for (const key of ["image", "icon"]) {
+          const b = Buffer.from(String(d[key] ?? ""), "base64");
+          ext = b.length > IMAGE_MAX_BYTES ? "" : sniffImage(b);
+          if (ext) { bytes = b; icon = key === "icon"; break; }
+        }
+        const title = tidy(d.title, 300), summary = tidy(d.summary, 800);
+        resolve(d.ok === true && (title || summary) ? { title, summary, bytes, ext, icon } : null);
+      } catch { resolve(null); }
+    });
+    child.stdin.end(url);
+  });
+}
+
 /** That answer as a card: the words, their line breaks kept, and "Name (@handle)" as Messages writes it. */
 export function parsePost(json: string): { title: string; summary: string; image: string } | null {
   let d: { author_name?: unknown; author_url?: unknown; html?: unknown } | null;
@@ -304,14 +357,23 @@ export function sniffImage(b: Uint8Array): string {
 
 /** `link_previews=off` in bridge.conf turns this off. Parsed, never sourced. */
 export function previewsEnabled(path = CONF_PATH): boolean {
-  let enabled = true;
+  return switchOn("link_previews", true, path);
+}
+
+/** `mac_link_cards=on` lets the Mac make the cards `macCard` is about. The shim refuses the tool without it too. */
+export function macCardsEnabled(path = CONF_PATH): boolean {
+  return switchOn("mac_link_cards", false, path);
+}
+
+function switchOn(key: string, fallback: boolean, path: string): boolean {
+  let enabled = fallback;
   try {
     for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
       const line = raw.replace(/#.*$/, "");
-      const m = /^\s*link_previews\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(line);
-      if (m) enabled = !/^(off|no|false|0)$/i.test(m[1]!);
+      const m = /^\s*([a-z_]+)\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(line);
+      if (m && m[1] === key) enabled = fallback ? !/^(off|no|false|0)$/i.test(m[2]!) : /^(on|yes|true|1)$/i.test(m[2]!);
     }
-  } catch { /* no conf: previews on */ }
+  } catch { /* no conf: as it comes */ }
   return enabled;
 }
 
@@ -512,14 +574,16 @@ export async function fetchPinned(
   return null;
 }
 
-export async function fetchPreview(url: string): Promise<Preview> {
+/** `mine`: the reader sent this link. */
+export async function fetchPreview(url: string, mine = false): Promise<Preview> {
   let u = url.trim();
   if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(u) && /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]|$)/i.test(u)) {
     u = `https://${u}`;
   }
   if (!previewsEnabled()) return fail(u, "link previews are off (bridge.conf)");
-  const why = await safeUrl(u);
+  const why = postUrl(u) ? "" : await safeUrl(u);   // (a post is asked of X by name, never of an address)
   if (why) return fail(u, why);
+  const mac = macCardsEnabled() ? postUrl(u) || (mine ? u : "") : "";   // what the Mac is asked for
 
   mkdirSync(PREVIEW_DIR, { recursive: true, mode: 0o700 });
   const base = join(PREVIEW_DIR, previewKey(u));
@@ -528,10 +592,33 @@ export async function fetchPreview(url: string): Promise<Preview> {
   if (fresh(metaFile, PREVIEW_TTL_MS)) {
     try {
       const kept = JSON.parse(readFileSync(metaFile, "utf8")) as Preview;
-      if (!emptyShell(u, kept)) return { ...kept, url: u, error: "" };
+      // A post without a picture came from the embed service while the Mac was away: ask again before long.
+      const whole = !mac || !kept.post || !!kept.image || fresh(metaFile, PREVIEW_NONE_TTL_MS);
+      if (whole && !emptyShell(u, kept)) return { ...kept, url: u, error: "" };
     } catch { /* refetch */ }
   }
   if (fresh(noneFile, PREVIEW_NONE_TTL_MS)) return fail(u, "no card");
+
+  const keep = (made: { title: string; summary: string }, picture: string, extra: Partial<Preview>): Preview => {
+    const out: Preview = { ok: true, url: u, host: hostOf(u), title: made.title, summary: made.summary, image: picture, error: "", ...extra };
+    // The URL came out of a message; the cache file is named by its hash so the
+    // URL itself never lands on disk. The caller re-attaches it (Astra #6).
+    writeAtomic(metaFile, JSON.stringify({ ...out, url: "" }));
+    sweepStale(PREVIEW_DIR, PREVIEW_TTL_MS * 2);   // bounded: expired cards, images and markers go (Astra B#8)
+    const now = new Date();
+    utimesSync(metaFile, now, now);
+    return out;
+  };
+
+  const made = mac ? await macCard(mac) : null;
+  if (made && !emptyShell(u, made)) {
+    let picture = "";
+    if (made.bytes) {
+      writeAtomic(`${base}.${made.ext}`, made.bytes);
+      picture = pathToFileURL(`${base}.${made.ext}`).href;
+    }
+    return keep(made, picture, { ...(postUrl(u) ? { post: true } : {}), ...(made.icon ? { icon: true } : {}) });
+  }
 
   const htmlOpts = {
     timeout: FETCH_TIMEOUT_MS,
@@ -580,15 +667,7 @@ export async function fetchPreview(url: string): Promise<Preview> {
     writeAtomic(noneFile, "");
     return fail(u, "no card");
   }
-  const out: Preview = { ok: true, url: u, host: hostOf(u), title: card.title, summary: card.summary, image, error: "",
-                         ...(post ? { post: true } : {}) };
-  // The URL came out of a message; the cache file is named by its hash so the
-  // URL itself never lands on disk. The caller re-attaches it (Astra #6).
-  writeAtomic(metaFile, JSON.stringify({ ...out, url: "" }));
-  sweepStale(PREVIEW_DIR, PREVIEW_TTL_MS * 2);   // bounded: expired cards, images and markers go (Astra B#8)
-  const now = new Date();
-  utimesSync(metaFile, now, now);
-  return out;
+  return keep(card, image, post ? { post: true } : {});
 }
 
 if (import.meta.main) {
@@ -596,8 +675,9 @@ if (import.meta.main) {
     try {
       // `--stdin`: the URL is message content and never rides argv (BlipView).
       const arg = process.argv[2] ?? "";
-      const url = arg === "--stdin" ? (await Bun.stdin.text()).trim() : arg;
-      console.log(JSON.stringify(await fetchPreview(url)));
+      // A second line, "mine", says the reader sent the link.
+      const [url = "", whose = ""] = arg === "--stdin" ? (await Bun.stdin.text()).split("\n") : [arg];
+      console.log(JSON.stringify(await fetchPreview(url.trim(), whose.trim() === "mine")));
     } catch (e) {
       console.log(JSON.stringify(fail(process.argv[2] ?? "", String(e))));
     }

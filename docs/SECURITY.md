@@ -134,6 +134,27 @@ before Messages is touched. The log holds outcome codes only.
 inside fifteen minutes. It types only into the field Messages opened for that message,
 after reading that message's own words there, and never into the draft.
 
+## Optional link cards made by the Mac
+
+The confined key can invoke `link-card`. That widens `blip-dispatch`'s TOOLS set with the one tool that makes the Mac
+open a web page: it asks Apple's LinkPresentation framework for a link's title, words and picture. The Linux shim
+refuses it (exit 78) unless `mac_link_cards=on` is in `bridge.conf`, and with `link_previews=off`. That is an opt-in,
+not a boundary against someone who already holds the key, so the tool keeps its own rules on the Mac:
+
+- Only http(s) on its usual port, without credentials. `localhost`, names without a dot, `.local`, `.internal`, `.lan`,
+  `.ts.net` and the like are refused.
+- Every address the name resolves to must be public. Loopback, private, link-local (cloud metadata), CGNAT and tailnet
+  addresses are refused, also written inside an IPv6 one.
+- Redirects are followed by the tool first, at most five, each held to the same rules and connected to at the address
+  that was checked. Only the address at the end is given to the framework, and
+  only when it answered with a page.
+- The card is dropped when the page the framework ended on is not public, or does not say.
+
+What is left: the framework makes its own request, and may run the page's scripts. A hostile public page could answer
+it differently than it answered the check, and so make the Mac send a request into its own network. Nothing from a
+private page the framework ended on comes back. Blip itself asks only for links its owner sent and for posts on X. The
+tool needs no permission, opens no window, and never touches Messages or `chat.db`.
+
 ## Optional incoming typing indicators
 
 The confined key can invoke `imsg-typing`. That adds one read-only tool to

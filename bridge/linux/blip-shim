@@ -31,7 +31,7 @@ CONF="${BLIP_BRIDGE_CONF:-$HOME/.config/blip/bridge.conf}"
 # remote_bin is expanded by the MAC's shell, so keep it literal here — a bare
 # ~ or $HOME in bridge.conf would expand to the Linux home (it did).
 host=""; remote_bin='$HOME/.blip/bin'; python="python3"; key="$HOME/.ssh/blip_ed25519"
-hide_spam=""; hide_unknown=""; tapbacks=""; replies=""; unsend=""; edit=""; facetime=""; typing=""
+hide_spam=""; hide_unknown=""; tapbacks=""; replies=""; unsend=""; edit=""; facetime=""; typing=""; link_previews=""; mac_link_cards=""
 # Parsed, not sourced: the file is data. Known keys only, quotes stripped.
 if [[ -r "$CONF" ]]; then
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -52,6 +52,8 @@ if [[ -r "$CONF" ]]; then
       edit) edit="$v" ;;
       facetime) facetime="$v" ;;
       typing) typing="$v" ;;
+      link_previews) link_previews="$v" ;;
+      mac_link_cards) mac_link_cards="$v" ;;
     esac
   done < "$CONF"
 fi
@@ -69,8 +71,8 @@ fi
 
 tool="$(basename "$0")"
 case "$tool" in
-  imsg|imsg-send|imsg-read|imsg-react|imsg-reply|imsg-unsend|imsg-edit|imsg-facetime|imsg-typing|contacts|contact-save|tcc-check|blip-check) ;;
-  *) echo "blip-shim: unknown tool name '$tool' (install as imsg, imsg-send, imsg-read, imsg-react, imsg-reply, imsg-unsend, imsg-edit, imsg-facetime, imsg-typing, contacts, or contact-save)" >&2; exit 64 ;;
+  imsg|imsg-send|imsg-read|imsg-react|imsg-reply|imsg-unsend|imsg-edit|imsg-facetime|imsg-typing|contacts|contact-save|link-card|tcc-check|blip-check) ;;
+  *) echo "blip-shim: unknown tool name '$tool' (install as imsg, imsg-send, imsg-read, imsg-react, imsg-reply, imsg-unsend, imsg-edit, imsg-facetime, imsg-typing, contacts, contact-save, or link-card)" >&2; exit 64 ;;
 esac
 # Tapbacks drive Messages' own buttons through Accessibility, by names Apple
 # localizes and may rename: opt-in, refused before anything reaches the Mac.
@@ -108,6 +110,17 @@ if [[ "$tool" == imsg-typing ]]; then
   case "${typing,,}" in
     on|yes|true|1) ;;
     *) echo "imsg-typing: typing indicators are off — set typing=on in $CONF to enable" >&2; exit 78 ;;
+  esac
+fi
+
+# The one tool that makes the MAC open a web page: its own opt-in, and off with every other preview.
+if [[ "$tool" == link-card ]]; then
+  case "${link_previews,,}" in
+    off|no|false|0) echo "link-card: link previews are off in $CONF" >&2; exit 78 ;;
+  esac
+  case "${mac_link_cards,,}" in
+    on|yes|true|1) ;;
+    *) echo "link-card: the Mac makes no cards — set mac_link_cards=on in $CONF to enable" >&2; exit 78 ;;
   esac
 fi
 

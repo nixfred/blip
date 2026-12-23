@@ -87,6 +87,10 @@ address is refused. For a post on X, whose page says nothing without JavaScript,
 (`publish.x.com`) is asked instead, by the post's author and number only. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
+With `mac_link_cards=on` (default off) the Mac makes two kinds of card itself, with the framework Messages uses: for a
+link you sent, and for a post on X, asked for by its author and number only. The site then sees the Mac, and the page's
+scripts may run there. Nobody else's link is opened on the Mac. The address crosses on stdin and is in no log.
+
 Message previews, pending sends and drafts live in memory on Linux. A
 desktop notification shows the sender and **New message**.
 Your notification daemon can retain that label, the sender and the
@@ -159,7 +163,7 @@ missing. Blip never asks for Contacts, Camera, Microphone, or Location.
 
 ## What crosses the network
 
-Ssh between the two machines, plus — when `link_previews` is on — an HTTPS fetch of a linked page and its preview image, made from the Linux box to that site (see above), and — when `place_search=on` (default off) — manually typed location text plus whole-degree timezone city coordinates sent to `photon.komoot.io` while editing a calendar event's location field: message queries and previews, ordered
+Ssh between the two machines, plus — when `link_previews` is on — an HTTPS fetch of a linked page and its preview image, made from the Linux box to that site (see above), or from the Mac with `mac_link_cards=on` (default off), and — when `place_search=on` (default off) — manually typed location text plus whole-degree timezone city coordinates sent to `photon.komoot.io` while editing a calendar event's location field: message queries and previews, ordered
 conversation-pin metadata, bounded contact-review summaries, attachment bytes you request, and files you send.
 Push notifications use a
 content-free "something changed" ping — a watcher on the Mac emits a

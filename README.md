@@ -240,7 +240,8 @@ history.
 Linux caches metadata, avatars, attachments and link previews. Fetching a
 preview can contact the linked site; a post on X is read from X's own embed
 service. Set `link_previews=off` to disable that
-lookup. See the [storage inventory](docs/PRIVACY.md) and
+lookup. With `mac_link_cards=on` (off by default) the Mac makes the card for a
+link you sent or a post on X, with the framework Messages uses for its own. See the [storage inventory](docs/PRIVACY.md) and
 [security notes](docs/SECURITY.md).
 
 ## Install
@@ -855,7 +856,7 @@ plus `blip-bridged` in `~/bin`, backing up anything it displaced as
 
 ```bash
 rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/imsg-reply \
-  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
+  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save ~/bin/link-card \
   ~/bin/blip-bridged
 ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```

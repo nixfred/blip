@@ -7,7 +7,7 @@ import { mapWindowWanted } from "./address-links";
 import { parseSharedCity, parseSharedPlace } from "./city-policy";
 import { notifyAll, preferImessagePolicy, pushReadPolicy } from "./collector";
 import { facetimeOn } from "./facetime-actions";
-import { previewsEnabled } from "./linkpreview";
+import { macCardsEnabled, previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
 import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSetting } from "./settings";
 import { dictionaries } from "./spellcheck";
@@ -27,6 +27,7 @@ describe("the sheet says what each key's own reader does", () => {
     push_read: (_, f) => pushReadPolicy(f),
     prefer_imessage: (_, f) => onOff(preferImessagePolicy(f)),
     link_previews: (_, f) => onOff(previewsEnabled(f)),
+    mac_link_cards: (_, f) => onOff(macCardsEnabled(f)),
     spell: (_, f) => dictionaries(f).join(",") || "off",
     otp_autofill: (c) => onOff(confOn(c, "otp_autofill")),
     tapbacks: (c) => onOff(tapbacksOn(c)),

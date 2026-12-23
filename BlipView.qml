@@ -1972,9 +1972,11 @@ FocusScope {
   // for the rest, so a bare URL still shows its picture and title.
   property var linkCards: ({})       // url → {title,summary,image,host}, null = none
   property var previewQueue: []
-  function requestPreview(url) {
+  property var previewMine: ({})     // url → true: a link the reader sent, whose card the Mac may make
+  function requestPreview(url, mine) {
     url = String(url || "")
     if (url === "" || !/^https?:\/\//i.test(url)) return
+    if (mine === true) previewMine[url] = true
     if (linkCards[url] !== undefined || previewQueue.indexOf(url) >= 0) return
     previewQueue.push(url)
     pumpPreview()
@@ -1989,7 +1991,7 @@ FocusScope {
     previewProc.command = ["bun", root.previewScript, "--stdin"]
     previewProc.stdinEnabled = true
     previewProc.running = true
-    previewProc.write(previewProc.url)
+    previewProc.write(previewProc.url + (previewMine[previewProc.url] ? "\nmine" : ""))
     previewProc.stdinEnabled = false
   }
   Process {
@@ -2036,7 +2038,7 @@ FocusScope {
       try {
         var d = JSON.parse(raw.trim())
         if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
-                                    image: String(d.image || ""), url: String(d.url || u), post: d.post === true }
+                                    image: String(d.image || ""), url: String(d.url || u), icon: d.icon === true, post: d.post === true }
       } catch (e) {}
       var m = Object.assign({}, root.linkCards)
       m[u] = card
@@ -6303,8 +6305,8 @@ FocusScope {
                   readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
                   // URL-only messages hide textBubbleRow, so the link card carries the pill.
                   readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
-                  Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl)
-                  onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
+                  Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl, bubbleRow.mine)
+                  onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl, bubbleRow.mine)
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
                   Layout.leftMargin: bubbleRow.gutter
@@ -6346,7 +6348,7 @@ FocusScope {
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
                       // Only an icon to show (a post's author): small beside the title, as in
                       // Messages, and what a post says comes first.
-                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
+                      readonly property bool small: link.icon === true
                       readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
                       radius: Style.space(16)
                       color: bubbleRow.tailOn === "card" ? "transparent" : fill

@@ -163,7 +163,7 @@ describe("QML safety invariants", () => {
   });
 
   test("a bare URL asks linkpreview.ts and renders the same card", () => {
-    expect(panel).toContain("function requestPreview(url)");
+    expect(panel).toContain("function requestPreview(url, mine)");
     expect(panel).toContain("root.previewScript");
     expect(panel).toContain("readonly property var fetched:");
     expect(panel).toContain("linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))");
@@ -1292,7 +1292,7 @@ test("the watch restart restores the leader binding, never a bare true", () => {
 // A URL out of a message is message content: stdin to the preview fetcher, never argv.
 test("link preview URLs never ride argv", () => {
   expect(panel).toContain('["bun", root.previewScript, "--stdin"]');
-  expect(panel).toContain("previewProc.write(previewProc.url)");
+  expect(panel).toContain('previewProc.write(previewProc.url + (previewMine[previewProc.url] ? "\\nmine" : ""))');
   expect(panel).not.toContain("root.previewScript, previewProc.url]");
 });
 

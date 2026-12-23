@@ -77,6 +77,7 @@ var SECTIONS = [
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
+    toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
     toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on.")
   ] }
 ];
