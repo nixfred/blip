@@ -158,6 +158,7 @@ Popup {
           required property var modelData
           objectName: "blipSetting-" + choice.row.key + "-" + modelData.value
           text: modelData.label
+          pad: (panel.width < 320 * panel.unit ? 6 : 11) * panel.unit   // three side by side in the smallest popout
           on: panel.value(choice.row.key) === modelData.value
           Accessible.name: choice.row.label + ": " + text
           onClicked: panel.put(choice.row.key, modelData.value)
