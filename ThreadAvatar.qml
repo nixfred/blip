@@ -2,14 +2,14 @@ import QtQuick
 import QtQuick.Effects
 import qs.Commons
 
-// A conversation's avatar: its photo, a group's people, or a monogram. The one place it is drawn
-// and the one place its size is, for a pinned tile and for a row, in the popout and in the window.
+// An avatar: a photo, a group's people, or a monogram. The one place it is drawn and the one place
+// its size is, for a pinned tile, a row and a message's sender, in the popout and in the window.
 // What the caller puts inside (the unread dot, the moon) lies over it.
 Rectangle {
   id: avatar
   property var thread: null
   property bool group: false
-  property bool pinned: false
+  property string use: "row"             // "pin", "row" or "sender"
   property real room: Infinity          // what a pinned tile has for it: a pin grows with the list, up to its size
   property var avatarFiles: ({})
   property color foreground: "white"
@@ -18,13 +18,14 @@ Rectangle {
   signal photoFailed(string handle)
 
   // Messages' own, measured on macOS 27: a row is always 40, a pin grows with the list up to 88
-  readonly property real size: Math.floor(Math.min(Style.space(pinned ? 88 : 40), room))
+  readonly property var sizes: ({ pin: 88, row: 40, sender: 28 })
+  readonly property real size: Math.floor(Math.min(Style.space(sizes[use]), room))
   // A group binds to ITS OWN chat id (its Messages group photo); a DM to the person. Binding a group
   // to `handle` showed whoever spoke last, their contact photo one minute and initials the next.
   readonly property string avatarHandle: !thread ? "" : group ? String(thread.chat) : String(thread.handle || thread.chat || "")
 
   implicitWidth: size
-  implicitHeight: size   // never width: both callers are in a layout, which would override it
+  implicitHeight: size   // never width: a layout, where most of these are, would override it
   radius: width / 2
   // Behind a group's people it is only a hint, as in Messages: they carry the avatar.
   color: Qt.rgba(foreground.r, foreground.g, foreground.b, people.active ? 0.07 : photo.status === Image.Ready ? 0.18 : 0)
@@ -39,8 +40,8 @@ Rectangle {
     asynchronous: true
     fillMode: Image.PreserveAspectCrop
     autoTransform: true
-    sourceSize.width: avatar.pinned ? 192 : 96
-    sourceSize.height: avatar.pinned ? 192 : 96
+    sourceSize.width: avatar.use === "pin" ? 192 : 96
+    sourceSize.height: avatar.use === "pin" ? 192 : 96
     // a stale or corrupt cache file: initials, and no retry this session
     onStatusChanged: if (status === Image.Error && avatar.avatarHandle !== "") avatar.photoFailed(avatar.avatarHandle)
   }

@@ -1307,7 +1307,7 @@ test("share-sheet Escape, search generations, bounded sender labels", () => {
   // draft under it). #39 adds the bubble selection as a middle step.
   expect(panel).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()');
   expect(panel).toContain("if (q !== newQueryRan) { newResults = []; newCursor = 0 }");
-  expect(panel.split("Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))").length - 1).toBe(2);
+  expect(panel.split("Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))").length - 1).toBe(2);
   expect(widget).toContain('return "code expired"');
 });
 
@@ -1322,12 +1322,12 @@ test("search queries never ride argv", () => {
 // implicit size; a width: binding there is overridden by the layout's first measurement.
 test("a conversation's avatar is drawn, and sized, in one place", () => {
   const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
-  expect(avatar).toContain("Style.space(pinned ? 88 : 40)");
+  expect(avatar).toContain("({ pin: 88, row: 40, sender: 28 })");
   expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
-  expect(uses).toHaveLength(2);
-  expect(uses.filter((use) => use.includes("pinned: true"))).toHaveLength(1);
+  expect(uses).toHaveLength(3);   // a tile, a row, and beside a message in a group
+  expect(uses.filter((use) => use.includes('use: "pin"'))).toHaveLength(1);
   for (const use of uses) expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
   expect(uses[0]).not.toContain("pinnedGrid.width");
   // one rule for both hosts, and it is the one the three screenshots of Messages agree on
@@ -1536,11 +1536,11 @@ test("tapbacks render on every bubble shape (text, link card, picture, sticker, 
   // text bubble, link card, picture, sticker, audio, file chip, and the one nobody sees that the room is read off
   expect(panel.split("TapbackPill {").length - 1).toBe(7);
   expect(panel).toContain('TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }');
-  expect(panel).toContain("readonly property real pillRise: pillMeter.room");
+  expect(panel).toContain("readonly property real pillRise: pillMeter.rise");
   // the pill is placed from the corner it sits on, and the room over a row is that same rise, in all three rows
   expect(panel).toContain("anchors.topMargin: -rise");
   expect(panel).not.toMatch(/\(\s*(?:\w+\.)?(?:pillHere|shownTapbacks\.length > 0)\s*\?\s*Style\.space/);
-  expect(panel).toContain("+ (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)");
+  expect(panel).toContain("Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0))");
   expect(panel).not.toContain("tapbacks: bubbleRow.modelData.tapbacks");
   expect(panel).toContain("readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible");
   expect(panel).toContain("readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0");
@@ -1951,4 +1951,14 @@ describe("QML lifecycle hardening and interface polish", () => {
   });
 });
 
-
+test("a group's messages say who wrote them once a run, in a lane the bubble never leaves", () => {
+  // every kind of row a received message can be made of starts beside the avatar, or it lies under it
+  const row = panel.slice(panel.indexOf("id: bubbleRow\n"), panel.indexOf("id: typingBubbleRow"));
+  expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(8);
+  expect(row).toContain("readonly property real maxInner: Math.round(bubbleRow.lane * 0.78)");
+  expect(row).toContain("visible: bubbleRow.gutter > 0 && modelData.groupEnd === true");
+  expect(row).toContain('before.sender !== modelData.sender');
+  // one outline: a tail laid against a translucent bubble shows the join
+  expect(row).toContain('color: bubbleRow.tailed ? "transparent" : fill');
+  expect(row).not.toMatch(/bottom(Left|Right)Radius/);
+});
