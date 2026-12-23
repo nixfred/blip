@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.2.0" src="https://img.shields.io/badge/version-3.2.0-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.2.1" src="https://img.shields.io/badge/version-3.2.1-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.2.0
+# Blip 3.2.1
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -364,7 +364,9 @@ Blip uses the first available family in this list.
 Blip ships no fonts. If neither SF Pro nor Inter is available, `blip-setup`
 offers to install Inter. Set `ui_font=theme` to always use the Omarchy font.
 Set `ui_font_size=14` to override the desktop text size. Values from 9 to 24
-set bubble text in pixels.
+set bubble text in pixels. Set `avatar_size=56` (32 to 88, default 56) to
+customize contact picture size, or adjust **Photo size** (`-` / `+`) directly
+inside the `⋯` menu.
 
 ### Clock and dates
 
