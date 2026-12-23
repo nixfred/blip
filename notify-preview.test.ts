@@ -28,17 +28,21 @@ test("what a message says comes along only when it is asked for", () => {
   const out = labelToasts(toasts(rows), [], {}, rows);
   expect(out.map((t) => t.preview)).toEqual(["See you at noon", "Photo", "x".repeat(300)]);
   expect(JSON.stringify(labelToasts(toasts(rows), [], {}, []))).not.toContain("noon");
+  expect(out.some((t) => "keep" in t)).toBe(false);
+  expect(labelToasts(toasts(rows), [], {}, rows, true).every((t) => t.keep === true)).toBe(true);
+  expect(labelToasts(toasts(rows), [], {}, [], true).some((t) => "keep" in t)).toBe(false);   // a fixed label is no preview
 });
 
 test("notify_preview is off unless bridge.conf says on", () => {
   const home = mkdtempSync(join(tmpdir(), "blip-np-")), conf = join(home, "bridge.conf");
   try {
-    for (const [text, want] of [["", false], ["notify_preview=on\n", true], ["notify_preview = 'ON' # yes\n", true],
-      ["notify_preview=yes\n", true], ["notify_preview=on\nnotify_preview=off\n", false],
-      ["notify_preview=off\n", false], ["#notify_preview=on\n", false], ["notify=all\n", false]] as const) {
+    for (const [text, want] of [["", "off"], ["notify_preview=on\n", "on"], ["notify_preview = 'ON' # yes\n", "on"],
+      ["notify_preview=yes\n", "on"], ["notify_preview=on\nnotify_preview=off\n", "off"],
+      ["notify_preview=off\n", "off"], ["notify_preview=keep\n", "keep"], ["notify_preview = Keep # yes\n", "keep"], ["notify_preview=kept\n", "off"],
+      ["#notify_preview=on\n", "off"], ["notify=all\n", "off"]] as const) {
       writeFileSync(conf, text);
       expect(notifyPreview(conf)).toBe(want);
     }
-    expect(notifyPreview(join(home, "none"))).toBe(false);
+    expect(notifyPreview(join(home, "none"))).toBe("off");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

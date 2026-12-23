@@ -1195,10 +1195,13 @@ test("desktop notifications never pass previews, codes or extracted domains to n
   // notify_preview=on: the words go to the helper on stdin, and its fall-back is the fixed label
   const says = run({...inbound, preview:"private fixture"}, "/cache/toast-0.png", true);
   expect(says.args).toEqual(["/usr/bin/python3", "-I", "/blip/notify-preview.py"]);
-  expect(JSON.parse(says.said)).toEqual({title:"Example", body:"private fixture", picture:"/cache/toast-0.png"});
+  expect(JSON.parse(says.said)).toEqual({title:"Example", body:"private fixture", picture:"/cache/toast-0.png", keep:false, open:""});
   expect(says.unsaid.preview).toBe("");
   expect(JSON.parse(run({...inbound, group:"Trail Crew", preview:"private fixture"}, "", true).said))
-    .toEqual({title:"Trail Crew", body:"Example: private fixture", picture:""});
+    .toEqual({title:"Trail Crew", body:"Example: private fixture", picture:"", keep:false, open:""});
+  // notify_preview=keep: it may be kept, and then it knows the way back
+  const kept = JSON.parse(run({...inbound, preview:"private fixture", keep:true}, "", true).said);
+  expect([kept.keep, JSON.parse(kept.open).slice(-2)[0]]).toEqual([true, "notified"]);
   // never for a code or a failure, whatever the collector sent
   expect(run({...inbound, chat:"", code:"123456", at:Date.now(), preview:"private fixture"}).said).toBe("");
   expect(run({...inbound, failureCode:25, preview:"private fixture"}).said).toBe("");

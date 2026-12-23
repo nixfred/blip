@@ -1779,12 +1779,15 @@ BarWidget {
       reopen = ["--hint=string:omarchy-exec-argv:" + JSON.stringify(
         ["qs", "-p", root.shellRoot, "ipc", "call",
          root.moduleName, "notified", chatArg])]
+    var again = notifyProc.toastCode === "" && reopen.length > 0 ? reopen[0].replace("--hint=string:omarchy-exec-argv:", "") : ""
     if (reopen.length > 0 && notifyProc.toastCode === "") root.rememberToasted(chatArg)
 
-    // notify_preview=on: what the message says, on stdin, to a helper that asks for it not to be kept.
+    // notify_preview: what the message says, on stdin, to a helper. It asks for it not to be kept unless
+    // the file says keep; a kept one gets the way back too, as the fixed label has.
     var said = notifyProc.toastCode === "" && t.failureCode === undefined ? String(t.preview || "") : ""
     notifyProc.said = said === "" ? "" : JSON.stringify(
-      { title: title, body: (t.group ? String(t.name || t.chat || "") + ": " : "") + said, picture: picture })
+      { title: title, body: (t.group ? String(t.name || t.chat || "") + ": " : "") + said, picture: picture,
+        keep: t.keep === true, open: t.keep === true ? again : "" })
     notifyProc.unsaid = said === "" ? null : Object.assign({}, t, { preview: "" })
     notifyProc.stdinEnabled = said !== ""
     notifyProc.command = said !== "" ? ["/usr/bin/python3", "-I", root.collectorPath.replace(/collector\.ts$/, "notify-preview.py")] : [

@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
-"""One desktop notification that carries message text (`notify_preview=on`).
+"""One desktop notification that carries message text (`notify_preview=on` or `keep`).
 
 notify-send takes its text as arguments, which any local program can read, so this takes JSON on stdin and calls the
-notification service itself. `transient` asks the service not to keep it: Omarchy then writes it to no file. Waits
+notification service itself. `transient` asks the service not to keep it: Omarchy then writes it to no file. With
+`keep` it is left out, and `open` is what a click on the kept notification runs. Waits
 until the notification closes and prints `default` when it was clicked, as `notify-send --wait` does.
 Exit 3: nothing was shown, and the caller sends its fixed label. Errors never quote the input.
 """
@@ -27,7 +28,7 @@ def escape(text):
 
 
 def request(raw):
-    """stdin → (title, body, picture), or None."""
+    """stdin → (title, body, hints), or None."""
     try:
         given = json.loads(raw)
     except ValueError:
@@ -38,7 +39,12 @@ def request(raw):
     picture = given.get("picture")
     if not title or not body:
         return None
-    return title, escape(body), picture if isinstance(picture, str) and picture.startswith("/") else ""
+    hints = {} if given.get("keep") is True else {"transient": True}
+    if isinstance(picture, str) and picture.startswith("/"):
+        hints["image-path"] = picture
+    if given.get("keep") is True and isinstance(given.get("open"), str) and given["open"].startswith("["):
+        hints["omarchy-exec-argv"] = given["open"]
+    return title, escape(body), hints
 
 
 def main():
@@ -50,7 +56,7 @@ def main():
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     except Exception:
         return 3
-    title, body, picture = asked
+    title, body, wanted = asked
     loop, shown = GLib.MainLoop(), {"id": None, "clicked": False}
     name = "org.freedesktop.Notifications"
     path = "/org/freedesktop/Notifications"
@@ -67,9 +73,7 @@ def main():
 
     # Signals are delivered by the loop, so none is lost between the answer and `shown`.
     bus.signal_subscribe(name, name, None, path, None, Gio.DBusSignalFlags.NONE, heard)
-    hints = {"transient": GLib.Variant("b", True)}
-    if picture:
-        hints["image-path"] = GLib.Variant("s", picture)
+    hints = {key: GLib.Variant("b" if value is True else "s", value) for key, value in wanted.items()}
     try:
         answer = bus.call_sync(name, path, name, "Notify",
                                GLib.Variant("(susssasa{sv}i)", ("Blip", 0, "mail-message-new", title, body,

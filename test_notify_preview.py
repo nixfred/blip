@@ -54,20 +54,26 @@ class Request(unittest.TestCase):
 
     def test_a_body_is_text_and_never_markup(self):
         self.assertEqual(tool.request(json.dumps({"title": "Ava", "body": "<b>hi</b> & <img src=x>"})),
-                         ("Ava", "&lt;b&gt;hi&lt;/b&gt; &amp; &lt;img src=x&gt;", ""))
+                         ("Ava", "&lt;b&gt;hi&lt;/b&gt; &amp; &lt;img src=x&gt;", {"transient": True}))
 
     def test_controls_and_overrides_go_and_lines_and_emoji_stay(self):
-        self.assertEqual(tool.request(json.dumps({"title": "A\nB\u202e", "body": "one\ntwo\x07 👩\u200d🚀"})), ("A B", "one\ntwo 👩\u200d🚀", ""))
+        self.assertEqual(tool.request(json.dumps({"title": "A\nB\u202e", "body": "one\ntwo\x07 👩\u200d🚀"})), ("A B", "one\ntwo 👩\u200d🚀", {"transient": True}))
 
     def test_a_long_body_is_cut_and_a_picture_is_a_path(self):
-        title, body, picture = tool.request(json.dumps({"title": "A", "body": "x" * 900, "picture": "https://example.com/a.png"}))
-        self.assertEqual((len(body), body[-1], picture), (300, "…", ""))
+        title, body, hints = tool.request(json.dumps({"title": "A", "body": "x" * 900, "picture": "https://example.com/a.png"}))
+        self.assertEqual((len(body), body[-1], hints), (300, "…", {"transient": True}))
+
+    def test_only_a_clear_keep_is_kept(self):
+        way = '["qs","ipc"]'
+        self.assertEqual(tool.request(json.dumps({"title": "A", "body": "b", "keep": True, "open": way}))[2], {"omarchy-exec-argv": way})
+        for keep in (False, None, 1, "yes"):
+            self.assertEqual(tool.request(json.dumps({"title": "A", "body": "b", "keep": keep, "open": way}))[2], {"transient": True})
 
 
 @unittest.skipUnless(desktop(), "no private bus or PyGObject here")
 class RoundTrip(unittest.TestCase):
-    def ask(self, how, title="Trail Crew"):
-        given = json.dumps({"title": title, "body": "Ava Brooks: see you at noon", "picture": "/tmp/face.png"})
+    def ask(self, how, title="Trail Crew", **more):
+        given = json.dumps({**more, "title": title, "body": "Ava Brooks: see you at noon", "picture": "/tmp/face.png"})
         done = subprocess.run(["dbus-run-session", "--", "/usr/bin/python3", "-c", SERVICE, str(HERE / "notify-preview.py"), how],
                               input=given, capture_output=True, text=True, timeout=30, env=os.environ)
         return json.loads(done.stdout)
@@ -78,6 +84,10 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual((title, body, actions), ("Trail Crew", "Ava Brooks: see you at noon", ["default", "Open"]))
         self.assertEqual(hints, {"transient": True, "image-path": "/tmp/face.png"})
         self.assertEqual((seen["out"], seen["code"]), ("default\n", 0))
+
+    def test_a_kept_one_is_not_transient_and_knows_the_way_back(self):
+        hints = self.ask("close", keep=True, open='["qs"]')["args"][6]
+        self.assertEqual(hints, {"image-path": "/tmp/face.png", "omarchy-exec-argv": '["qs"]'})
 
     def test_closed_by_itself(self):
         seen = self.ask("close")

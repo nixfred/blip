@@ -93,7 +93,9 @@ keeps previews, verification digits and extracted domains out of notification
 arguments and history. With `notify_preview=on` (off by default) a notification
 says what the message says, up to 300 characters. The text goes to a helper on
 stdin, and the notification is marked `transient`: Omarchy keeps no record of
-it. Another notification daemon may treat that mark differently. Updating Blip leaves older notification history intact.
+it. Another notification daemon may treat that mark differently. With
+`notify_preview=keep` the mark is left out, so Omarchy writes the text to its
+private history file, where it stays for up to 24 hours. Updating Blip leaves older notification history intact.
 
 The read-action log at `~/.local/state/blip/push-read.log` contains timestamps,
 the action and target, exit codes and status. Setup verifies the bridge using
