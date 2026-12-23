@@ -463,6 +463,8 @@ FocusScope {
     var urls = allUrls(t)
     return urls.length > 0 ? urls[0] : ""
   }
+  /** A message that is one link and nothing else. */
+  function onlyUrl(t) { return /^\S+$/.test(String(t || "").trim()) && firstUrl(t) !== "" }
   /** Every link in a message, in order, exactly as linkify() anchors them
    *  (same pattern, same trailing-punctuation rule; www. and bare domains get https://). */
   function allUrls(t) {
@@ -6133,6 +6135,10 @@ FocusScope {
                       readonly property string imgUrl: linkRow.appleHasMeta
                         ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
+                      // Only an icon to show (a post's author): small beside the title, as in
+                      // Messages, and what a post says comes first.
+                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
+                      readonly property bool post: small && link.post === true && String(link.summary || "") !== ""
                       radius: Style.space(14)
                       clip: true
                       color: bubbleRow.mine ? root.mineFill : root.theirsFill
@@ -6142,7 +6148,7 @@ FocusScope {
                         spacing: 0
                         Image {
                           id: linkImage
-                          visible: linkCard.imgUrl !== "" && status === Image.Ready
+                          visible: !linkCard.small && linkCard.imgUrl !== "" && status === Image.Ready
                           Layout.fillWidth: true
                           // Link artwork is often portrait or square. Preserve
                           // its natural aspect ratio instead of clipping every
@@ -6150,52 +6156,82 @@ FocusScope {
                           Layout.preferredHeight: visible && implicitWidth > 0
                             ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
                             : 0
-                          source: linkCard.imgUrl
+                          source: linkCard.small ? "" : linkCard.imgUrl
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
                           autoTransform: true
                           sourceSize.width: 960
                           sourceSize.height: 960
                         }
-                        ColumnLayout {
+                        Text {
+                          visible: linkCard.post
                           Layout.fillWidth: true
                           Layout.margins: Style.space(10)
-                          spacing: Style.space(2)
-                          Text {
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            text: String(linkCard.link.title || "")
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBody
-                            font.bold: true
+                          Layout.bottomMargin: 0
+                          text: linkCard.post ? String(linkCard.link.summary) : ""
+                          textFormat: Text.PlainText
+                          wrapMode: Text.Wrap
+                          maximumLineCount: 12
+                          elide: Text.ElideRight
+                          color: bubbleRow.mine ? root.mineText : root.theirsText
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBody
+                        }
+                        RowLayout {
+                          Layout.fillWidth: true
+                          Layout.margins: Style.space(10)
+                          spacing: Style.space(10)
+                          Image {
+                            objectName: "blipLinkIcon"
+                            visible: linkCard.small && status === Image.Ready
+                            Layout.preferredWidth: Style.space(36)
+                            Layout.preferredHeight: Style.space(36)
+                            source: linkCard.small ? linkCard.imgUrl : ""
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectFit
+                            autoTransform: true
+                            sourceSize.width: 144
+                            sourceSize.height: 144
                           }
-                          Text {
+                          ColumnLayout {
                             Layout.fillWidth: true
-                            visible: text !== ""
-                            text: String(linkCard.link.summary || "")
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            opacity: 0.85
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBodySmall
-                          }
-                          Text {
-                            Layout.fillWidth: true
-                            text: root.linkHost(String(linkCard.link.url || ""))
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            opacity: 0.6
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBodySmall
+                            spacing: Style.space(2)
+                            Text {
+                              Layout.fillWidth: true
+                              visible: text !== ""
+                              text: String(linkCard.link.title || "")
+                              textFormat: Text.PlainText
+                              wrapMode: Text.Wrap
+                              maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBody
+                              font.bold: true
+                            }
+                            Text {
+                              Layout.fillWidth: true
+                              visible: text !== "" && !linkCard.post
+                              text: String(linkCard.link.summary || "")
+                              textFormat: Text.PlainText
+                              wrapMode: Text.Wrap
+                              maximumLineCount: 2
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              opacity: 0.85
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBodySmall
+                            }
+                            Text {
+                              Layout.fillWidth: true
+                              text: root.linkHost(String(linkCard.link.url || ""))
+                              textFormat: Text.PlainText
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              opacity: 0.6
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBodySmall
+                            }
                           }
                         }
                       }
@@ -6227,8 +6263,9 @@ FocusScope {
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
                            // a message that is ONLY the URL (with or without https://) shows just the card,
-                           // like Messages — for Apple's card and for ours
-                           !(modelData.link && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === String(modelData.link.url || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "")) &&
+                           // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
+                           // always the one that was sent (a shared post's "?s=42" is gone from it).
+                           !(modelData.link && root.onlyUrl(modelData.text)) &&
                            !(!modelData.link && !!linkRow.fetched
                              && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
                   spacing: 0

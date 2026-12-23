@@ -101,6 +101,19 @@ class AppCards(unittest.TestCase):
         con.execute("INSERT INTO m VALUES ('snippet', NULL)")
         self.assertEqual(self.text(con.execute("SELECT * FROM m").fetchone()), "snippet")
 
+    def test_a_link_card_says_when_its_picture_is_only_an_icon(self) -> None:
+        def card(**pictures) -> bytes:
+            objs = ["$null", {"richLinkMetadata": plistlib.UID(2)},
+                    {"URL": plistlib.UID(3), "title": plistlib.UID(4),
+                     **{k: {"richLinkImageAttachmentSubstituteIndex": n} for k, n in pictures.items()}},
+                    "https://x.com/avabrooks/status/2134000000000000001", "Ava Brooks (@avabrooks)"]
+            return plistlib.dumps({"$version": 100000, "$archiver": "NSKeyedArchiver", "$top": {"root": plistlib.UID(1)},
+                                   "$objects": objs}, fmt=plistlib.FMT_BINARY)
+        parse = load_imsg()._parse_rich_link
+        self.assertEqual([parse(card(icon=0))[k] for k in ("image_index", "icon")], [0, True])
+        self.assertEqual([parse(card(icon=0, image=1))[k] for k in ("image_index", "icon")], [1, False])
+        self.assertEqual([parse(card())[k] for k in ("image_index", "icon")], [None, False])
+
 
 if __name__ == "__main__":
     unittest.main()
