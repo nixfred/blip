@@ -3888,8 +3888,9 @@ FocusScope {
               readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
               visible: root.online && !root.newMode && (root.unread > 0 || on)
               anchors.verticalCenter: parent.verticalCenter
-              width: implicitWidth
+              width: Math.min(implicitWidth, titleState.width)
               height: implicitHeight
+              clip: true
               implicitWidth: Math.ceil(unreadPillText.implicitWidth) + Style.space(16)
               implicitHeight: Math.ceil(pillFont.height) + Style.space(6)
               radius: height / 2
@@ -3908,6 +3909,9 @@ FocusScope {
               Text {
                 id: unreadPillText
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(6)))
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
                 text: root.unread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
                 textFormat: Text.PlainText
                 color: unreadPill.on ? root.mineText : root.foreground
