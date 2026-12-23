@@ -5761,7 +5761,8 @@ FocusScope {
                           sourceSize: shrink < 1 ? Qt.size(Math.max(1, Math.round(pw * shrink)), Math.max(1, Math.round(ph * shrink))) : undefined
                           // Nothing animates off-screen or while hidden: a thread full
                           // of GIFs would otherwise decode frames nobody is looking at.
-                          playing: visible && root.surfaceOpen && root.inThread
+                          // Asked of the row: this item is hidden (the mask draws it), so its own `visible` is false.
+                          playing: attImage.visible && attImage.animated && root.surfaceOpen && root.inThread
                             && bubbleRow.y + chipRow.y + height >= flick.contentY
                             && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
                           onStatusChanged: if (status === Image.Error) attImage.forget()

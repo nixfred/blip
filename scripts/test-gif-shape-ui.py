@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A moving picture keeps its shape: the shipping AnimatedImage of a conversation, and StickerImage.qml.
+"""A moving picture moves, and keeps its shape: the shipping AnimatedImage of a conversation, and StickerImage.qml.
 
 Qt makes an AnimatedImage exactly its `sourceSize`, so a decode ceiling of 800 x 800 drew every GIF as a square.
 Real GIFs are drawn and Qt is asked what it painted. Nothing reaches a bridge.
@@ -61,7 +61,10 @@ Item {
     function forget() { failed = true }
     function remember() {}
     width: 320; height: 80
+    // hidden, as in the view: a MultiEffect draws it with round corners
+    Item { anchors.fill: parent; visible: false
     @SHIPPING@
+    }
   }
   StickerImage { id: sticker; width: 160; height: 160; animated: true }
   TestCase {
@@ -83,6 +86,16 @@ Item {
       show(row.file, row.w, row.h)
       compare(Math.round(attAnimated.paintedWidth), 320)
       compare(Math.round(attAnimated.paintedHeight), 80)
+    }
+    function test_a_gif_plays_while_it_is_on_screen() {
+      show("small.gif", 48, 12)
+      verify(attAnimated.playing)
+      var seen = attAnimated.currentFrame
+      tryVerify(function() { return attAnimated.currentFrame !== seen })
+      flick.contentY = 2000; verify(!attAnimated.playing)
+      flick.contentY = 0; verify(attAnimated.playing)
+      root.surfaceOpen = false; verify(!attAnimated.playing)
+      root.surfaceOpen = true; verify(attAnimated.playing)
     }
     function test_a_large_gif_is_decoded_no_larger_than_800() {
       show("large.gif", 1600, 400)
