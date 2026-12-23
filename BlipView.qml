@@ -5480,7 +5480,16 @@ FocusScope {
                 // that, and the width the message has left.
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
-                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
+                // An emoji alone and a sticker have no bubble for one to be on.
+                readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
+                readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
+                  : textBubbleRow.visible ? (bubble.jumbo ? "" : "text")
+                  : linkRow.visible ? "card"
+                  : lastFile && !lastFile.sticker ? "file" : ""
+                readonly property bool tailed: tailOn !== ""
+                // A picture's tail is cut out of the picture; any other hangs below its row.
+                readonly property bool tailInside: tailOn === "file" && root.isImageMime(lastFile.mime) && !!root.attFiles[String(lastFile.id || "")]
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
                 readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
                 // the name, once for as long as they are the one writing, and again on a new day
@@ -5630,6 +5639,8 @@ FocusScope {
                         convGlide.shift(d)
                     }
                     readonly property string attId: String(modelData.id || "")
+                    readonly property bool tailed: bubbleRow.tailOn === "file" && index === bubbleRow.modelData.attachments.length - 1
+                    readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
                     // the pill lands here when neither the text bubble nor link card carries it
                     readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible
                                                      && bubbleRow.shownTapbacks.length > 0
@@ -5771,7 +5782,14 @@ FocusScope {
                         anchors.fill: parent
                         visible: false
                         layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: Style.space(14) }
+                        Rectangle { anchors.fill: parent; radius: Style.space(16); visible: !chipRow.tailed }
+                        // Messages cuts the tail out of the picture's own height, so nothing is cropped.
+                        Loader {
+                          active: chipRow.tailed
+                          width: parent.width
+                          height: parent.height - Style.space(5)
+                          sourceComponent: BubbleShape { objectName: "blipPictureTail"; mine: bubbleRow.mine; unit: Style.space(100) / 100 }
+                        }
                       }
                       MultiEffect {
                         anchors.fill: parent
@@ -5839,7 +5857,7 @@ FocusScope {
                       resetToken: root.audioResetToken
                       loading: root.fetchingId === chipRow.attId || root.fetchQueue.some(function(job) { return job.id === chipRow.attId })
                       failed: chipRow.attId === "" || chipRow.failed || (!!chipRow.fileUrl && (chipRow.imageMetrics.audio || {}).playable !== true)
-                      fillColor: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      fillColor: chipRow.tailed ? "transparent" : chipRow.fill
                       textColor: bubbleRow.mine ? root.mineText : root.theirsText
                       fontFamily: root.fontFamily
                       fontSize: root.fontCaption
@@ -5854,6 +5872,12 @@ FocusScope {
                       onEscapeRequested: { root.focusedAudio = null; root.keysHome() }
                       onToggleRequested: root.toggleAudio(chipRow.modelData)
                       onContextRequested: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
+                      Loader {
+                        z: -1
+                        anchors.fill: parent
+                        active: chipRow.tailed
+                        sourceComponent: BubbleShape { objectName: "blipAudioTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(18); unit: Style.space(100) / 100 }
+                      }
                       TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                     } } }
                     Rectangle {
@@ -5862,8 +5886,14 @@ FocusScope {
                       Layout.preferredWidth: Math.min(Math.ceil(chipText.implicitWidth) + Style.space(18), Math.round(content.width * 0.78))
                       Layout.preferredHeight: Math.ceil(chipText.implicitHeight) + Style.space(12)
                       radius: Style.space(14)
-                      color: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      color: chipRow.tailed ? "transparent" : chipRow.fill
                       opacity: 0.85
+                      Loader {
+                        z: -1
+                        anchors.fill: parent
+                        active: chipRow.tailed
+                        sourceComponent: BubbleShape { objectName: "blipFileTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(14); unit: Style.space(100) / 100 }
+                      }
                       Text {
                         id: chipText
                         anchors.centerIn: parent
@@ -5925,14 +5955,19 @@ FocusScope {
                       convGlide.shift(d)
                   }
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  // Non-clipped wrapper: linkCard clips its rounded image, so
-                  // TapbackPill sits on this outer container and is never clipped.
+                  // The card, with its tail behind it and the pill in front.
                   Item {
                     id: linkCardWrap
                     Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
                     Layout.preferredHeight: linkCol.implicitHeight
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailOn === "card"
+                      sourceComponent: BubbleShape { objectName: "blipCardTail"; mine: bubbleRow.mine; color: linkCard.fill; unit: Style.space(100) / 100 }
+                    }
                     Rectangle {
                       id: linkCard
+                      readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
                       anchors.fill: parent
                       readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))
                       // Apple's preview is an attachment id fetched over ssh;
@@ -5944,9 +5979,16 @@ FocusScope {
                       // Messages, and what a post says comes first.
                       readonly property bool small: linkRow.appleHasMeta && link.icon === true
                       readonly property bool post: small && link.post === true && String(link.summary || "") !== ""
-                      radius: Style.space(14)
-                      clip: true
-                      color: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      radius: Style.space(16)
+                      color: bubbleRow.tailOn === "card" ? "transparent" : fill
+                      // the picture's top corners are the card's (`clip` cuts to a rectangle)
+                      Item {
+                        id: linkImageMask
+                        width: linkImage.width; height: linkImage.height
+                        visible: false
+                        layer.enabled: true
+                        Rectangle { anchors.fill: parent; topLeftRadius: linkCard.radius; topRightRadius: linkCard.radius }
+                      }
                       ColumnLayout {
                         id: linkCol
                         width: parent.width
@@ -5962,6 +6004,8 @@ FocusScope {
                             ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
                             : 0
                           source: linkCard.small ? "" : linkCard.imgUrl
+                          layer.enabled: visible
+                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask }
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
                           autoTransform: true
@@ -6091,14 +6135,14 @@ FocusScope {
                     Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
                     readonly property color fill: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
-                    color: bubbleRow.tailed ? "transparent" : fill
+                    color: bubbleRow.tailOn === "text" ? "transparent" : fill
                     border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
                     border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
 
                     // the last bubble of a run has the tail, and is drawn whole by BubbleShape
                     Loader {
                       anchors.fill: parent
-                      active: bubbleRow.tailed
+                      active: bubbleRow.tailOn === "text"
                       sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
                     }
 
@@ -6218,7 +6262,7 @@ FocusScope {
                     sourceComponent: ThreadAvatar {
                       objectName: "blipSender"
                       use: "sender"
-                      y: (bubbleRow.tailed ? Style.space(5) : 0) - height
+                      y: (bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(5) : 0) - height
                       thread: ({ handle: bubbleRow.modelData.sender, name: bubbleRow.modelData.name })
                       avatarFiles: root.avatarFiles
                       foreground: root.foreground
@@ -6234,7 +6278,7 @@ FocusScope {
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
-                  Layout.topMargin: bubbleRow.tailed ? Style.space(4) : 0   // clear of the tail
+                  Layout.topMargin: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||

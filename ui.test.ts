@@ -1966,7 +1966,7 @@ test("a group's messages say who wrote them once a run, in a lane the bubble nev
   expect(row).toContain("visible: bubbleRow.gutter > 0 && modelData.groupEnd === true");
   expect(row).toContain('before.sender !== modelData.sender');
   // one outline: a tail laid against a translucent bubble shows the join
-  expect(row).toContain('color: bubbleRow.tailed ? "transparent" : fill');
+  expect(row).toContain('color: bubbleRow.tailOn === "text" ? "transparent" : fill');
   expect(row).not.toMatch(/bottom(Left|Right)Radius/);
 });
 

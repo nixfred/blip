@@ -781,7 +781,9 @@ what it is handed. Keep it that way.
   The avatar hangs up from an Item of NO height under the last of the message, so it is level with the tail whether
   that is text, a picture or a card. The name is written once for as long as one person writes (`named`). The tail is
   `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
-  shows the join. A tapback stands in the name's own line when the name ends short of it (`besideName`).
+  shows the join. The lowest piece of the message has the tail (`tailOn`): text, a card, a file, or a picture, whose
+  tail is cut out of its own height (measured: Messages' picture keeps its proportions only with the tail counted).
+  A tapback stands in the name's own line when the name ends short of it (`besideName`).
 - **The window's list pulls in to a rail of avatars** (Jon, 2026-12-22), as in Messages. `sidebar-width.ts` has the
   widths, 400 at most, 240 at least and 92 as a rail, and a drag snaps between the last two. In the rail EVERY
   conversation is a pinned tile (`tiles`, `tileCount`) in a grid of one column, so the dot, the moon, the menu and the
