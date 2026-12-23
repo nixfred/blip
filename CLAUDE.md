@@ -788,6 +788,13 @@ what it is handed. Keep it that way.
   keys are the tiles' own, and `rowsBuilt` still bounds how many exist. What needs room takes it: `railed` is false
   while there is a search, a New Message, the unread filter or no Mac, and the list is 240 for that long. The width
   is kept in window.json (`sidebar`; 0 is the default 320, which a double-click on the divider gives back).
+- **The conversation's header lies OVER its messages** (Jon, 2026-12-22), as in Messages: the avatar in the middle, the
+  name in a pill under it, and the messages scroll up behind both. `flick` reaches up to the card's edge (`overhang`)
+  and its content starts `headRoom` down, so `contentY` 0 is still the beginning; whatever asks which bubbles are in
+  view adds `headRoom` to the top. The glass is ONE blurred strip of `flick`, masked by the shapes in `GlassShapes`:
+  a new button up there joins that list. Its mask is a hidden item, in which a child said to be `visible` is not drawn.
+  Something to say between the header and the messages (a call, an error) ends the floating (`headerFloats`). The pill
+  shows only what the name does not say (the place, SMS or RCS, alerts hidden); the rest is its tooltip.
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one

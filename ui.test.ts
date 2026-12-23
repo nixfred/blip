@@ -1329,7 +1329,7 @@ test("a conversation's avatar is drawn, and sized, in one place", () => {
   expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
-  expect(uses).toHaveLength(3);   // a tile, a row, and beside a message in a group
+  expect(uses).toHaveLength(4);   // a tile, a row, beside a message in a group, and the header
   expect(uses.filter((use) => use.includes('use: root.railed ? "row" : "pin"'))).toHaveLength(1);
   for (const use of uses) expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
   expect(uses[0]).not.toContain("pinnedGrid.width");
@@ -2006,4 +2006,20 @@ test("every icon at the top is drawn, at one weight, and ships", () => {
   for (const name of names) expect(existsSync(new URL(`./icons/bar-${name}.svg`, import.meta.url))).toBe(true);
   // the font's own are hairlines beside them
   expect(view).not.toMatch(/iconText: "[⋯+⇱←▦]"/);
+});
+
+test("the conversation's header lies over its messages, and what is under it does not count as seen", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  const header = view.slice(view.indexOf("id: conversationHeader\n"), view.indexOf("id: conversationColumn\n"));
+  expect(header).toContain('objectName: "blipHeaderAvatar"');
+  expect(header).toContain("sourceRect: Qt.rect(0, flick.overhang, conversationHeader.width, conversationHeader.height)");
+  // a shape said to be `visible` inside the hidden mask is not drawn, and the glass is empty
+  expect(header).toContain("opacity: modelData.visible ? 1 : 0");
+  // room for it above the first message, and the keys keep the selected bubble clear of it
+  expect(view).toContain("Item { visible: flick.headRoom > 0; implicitHeight: flick.headRoom }");
+  expect(view.match(/it\.y - margin - flick\.headRoom - flick\.contentY/g)).toHaveLength(2);
+  expect(view).toContain("var top = fl.contentY + (fl.headRoom || 0)");
+  // a call's banner and an error stand between the header and the messages, in the open
+  expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
+  expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
 });
