@@ -947,7 +947,7 @@ export function notifyPreview(path = BRIDGE_CONF): boolean {
   try {
     for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
       const m = /^\s*notify_preview\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(raw.replace(/#.*$/, ""));
-      if (m) on = m[1]!.toLowerCase() === "on";
+      if (m) on = /^(on|yes|true|1)$/i.test(m[1]!);
     }
   } catch { /* no conf: the default */ }
   return on;

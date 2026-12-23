@@ -34,6 +34,7 @@ test("notify_preview is off unless bridge.conf says on", () => {
   const home = mkdtempSync(join(tmpdir(), "blip-np-")), conf = join(home, "bridge.conf");
   try {
     for (const [text, want] of [["", false], ["notify_preview=on\n", true], ["notify_preview = 'ON' # yes\n", true],
+      ["notify_preview=yes\n", true], ["notify_preview=on\nnotify_preview=off\n", false],
       ["notify_preview=off\n", false], ["#notify_preview=on\n", false], ["notify=all\n", false]] as const) {
       writeFileSync(conf, text);
       expect(notifyPreview(conf)).toBe(want);
