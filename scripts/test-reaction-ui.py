@@ -362,6 +362,7 @@ Rectangle {
                     { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
                     { tag: "Q", key: Qt.Key_Q, mod: Qt.ShiftModifier, row: "Reply", did: "reply" },
                     { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
+                    { tag: "e", key: Qt.Key_E, mod: 0, row: "Add to calendar…", did: "event" },
                     { tag: "r", key: Qt.Key_R, mod: 0, row: "Remind me in 1 hour", did: "hour" },
                     { tag: "R", key: Qt.Key_R, mod: Qt.ShiftModifier, row: "Remind me in 24 hours", did: "day" },
                     { tag: "with ctrl", key: Qt.Key_R, mod: Qt.ControlModifier, row: "Remind me in 1 hour", did: "hour", shows: "r" },
@@ -370,18 +371,21 @@ Rectangle {
         function test_the_menus_letters(row) {
             picker.visible = false
             var was = [menu.canReply, menu.canQuote, menu.canCopy, menu.canSaveMessage]
-            menu.canReply = menu.canQuote = menu.canCopy = menu.canSaveMessage = true
+            menu.canReply = menu.canQuote = menu.canCopy = menu.canSaveMessage = menu.canAddEvent = true
             menu.popup(root, 20, 20)
             tryVerify(function() { return menu.opened })
             var item = shownRows()[row.row] || shownRows()["Bookmark message"]
             compare(findChild(item, "letter").text, row.shows || row.tag)
             var did = []
+            var event = function() { did.push("event") }
+            menu.eventRequested.connect(event)
             var copy = function() { did.push("copy") }, quote = function() { did.push("quote") }
             var reply = function() { did.push("reply") }, save = function(action) { did.push(action) }
             menu.copyRequested.connect(copy); menu.quoteRequested.connect(quote)
             menu.replyRequested.connect(reply); menu.saveMessage.connect(save)
             if (row.down) keyClick(Qt.Key_Up)
             keyClick(row.key, row.mod)
+            menu.eventRequested.disconnect(event); menu.canAddEvent = false
             menu.copyRequested.disconnect(copy); menu.quoteRequested.disconnect(quote)
             menu.replyRequested.disconnect(reply); menu.saveMessage.disconnect(save)
             compare(did, [row.did])

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { dayComesFirst, findWhens } from "./date-find";
-import { clockText, eventHref, eventLinks, eventTitle, eventWhen, parseClock, shiftDay, whenFrom } from "./event-links";
+import { clockText, eventHref, eventLinks, eventTitle, eventWhen, firstAhead, parseClock, shiftDay, whenFrom } from "./event-links";
 import { linkify } from "./thread";
 
 const MONDAY = "2026-12-21T16:10:00Z";
@@ -80,6 +80,12 @@ describe("the link and the event", () => {
     expect(title("Friday: team photos & cake")).toBe("Team photos & cake");
     expect(title("tomorrow at 7")).toBe("Event with Ava Brooks");
     expect(eventTitle(linkify("at 5?", MONDAY), "")).toBe("");
+  });
+
+  test("with none clicked, the first that is not over", () => {
+    const links = ["blip-event:20261221", "blip-event:20261222T1700", "blip-event:20261230T1700-20261230T1750"];
+    const at = (now: string) => firstAhead(links, new Date(now).getTime());
+    expect(["2026-12-20T09:00:00", "2026-12-21T23:59:00", "2026-12-22T00:00:00", "2026-12-22T17:59:00", "2026-12-22T18:00:00", "2026-12-30T17:50:00"].map(at)).toEqual([0, 0, 1, 1, 2, 0]);
   });
 
   test("what is typed in the card", () => {

@@ -42,6 +42,18 @@ function eventLinks(html) {
       out.push(m[1]);
   return out;
 }
+function firstAhead(links, now) {
+  for (let i = 0;i < links.length; i++) {
+    const w = eventWhen(links[i]);
+    if (!w)
+      continue;
+    const end = w.start === "" ? w : whenFrom(w.day, w.start, w.end);
+    const last = w.start === "" ? shiftDay(w.day, 1) + "0000" : end.endDay + end.end;
+    if (new Date(Number(last.slice(0, 4)), Number(last.slice(4, 6)) - 1, Number(last.slice(6, 8)), Number(last.slice(8, 10)), Number(last.slice(10))).getTime() > now)
+      return i;
+  }
+  return 0;
+}
 var ASIDE = /^(?:(?:hey|hi|ok(?:ay)?|so|and|also|but|yes|yeah|sure|sounds good|fyi|just|please|reminder|don'?t forget(?: about)?|remember|are you|you|we|i|i'm|we're|we are|i am|there'?s|there is|it'?s|can|could|should|shall|would|will|do|does|did|want to|wanna|would like to|need to|have to|like to|let'?s|lets|how about|what about|any (?:concerns|thoughts|objections|issues|problems?) (?:with|about|on|to)|is|are|if|that|adding|scheduling|having|doing|setting up|set up|schedule|add|have|free|available|a|an|the|our|my|for)(?=[\s,:!-]|$)[\s,:!-]*)+/i;
 var TRAILS = /(?:[\s,;:.!?(–—-]|\b(?:on|at|from|by|for|is|are|the|this|next|to|and|of|starting|around|between|until|in)\b)+$/i;
 function eventTitle(html, name) {
@@ -101,6 +113,7 @@ export {
   shiftDay,
   parseClock,
   isEventLink,
+  firstAhead,
   eventWhen,
   eventTitle,
   eventLinks,

@@ -1338,6 +1338,7 @@ FocusScope {
     }
     else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
     else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
+    else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
     else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
              || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
@@ -1421,8 +1422,7 @@ FocusScope {
     // An address has nowhere to lead but the map, so it opens there at once.
     var places = AddressLinks.mapLinks(b.html)
     if (places.length > 0) { openLink(places[0]); return }
-    var whens = EventLinks.eventLinks(b.html)
-    if (whens.length > 0) openEvent(whens[0], b)
+    if (hasEvent(b)) openEvent("", b)
   }
   /** Ctrl+C on the selected bubble: its text, or — for a bubble that is only
    *  a picture — the first image attachment, as an image. */
@@ -1677,14 +1677,18 @@ FocusScope {
       focusWindowOf, "blip", u, windowOfClass])
   }
   /** A day or a time in a message: the card that makes an event of it. `b` is the message; a click
-   *  names only the link, and the first message on show that has it is the one. */
+   *  names only the link, and the newest message on show that has it is the one. No link ("") is the
+   *  message's first day or time that is not over; the card has the others beside it. */
   function openEvent(u, b) {
     for (var i = root.bubbles.length - 1; !b && i >= 0; i--) if (EventLinks.eventLinks(root.bubbles[i].html).indexOf(u) >= 0) b = root.bubbles[i]
     if (!b) return
-    var places = AddressLinks.mapLinks(b.html)
-    eventCard.show(u, EventLinks.eventTitle(b.html, root.active && !root.activeIsGroup ? root.active.name : ""),
-                   places.length > 0 ? AddressLinks.mapQuery(places[0]) : "")
+    var places = AddressLinks.mapLinks(b.html), whens = EventLinks.eventLinks(b.html)
+    eventCard.show(u !== "" ? u : whens[EventLinks.firstAhead(whens, Date.now())], EventLinks.eventTitle(b.html, root.active && !root.activeIsGroup ? root.active.name : ""),
+                   places.length > 0 ? AddressLinks.mapQuery(places[0]) : "", whens)
   }
+  function hasEvent(b) { return !!b && EventLinks.eventLinks(b.html).length > 0 }
+  /** The event card has closed: back to the message it was about, when one is selected. */
+  function leaveCard() { if (bubbleCursor >= 0) takeHistoryKeys(); else focusDefault() }
   /** The calendar has the event: bring its window forward, and take the popout off it. */
   function eventAdded(reply) {
     if (!reply.app) { root.note = "Saved to Downloads: " + String(reply.saved || ""); return }
@@ -7251,6 +7255,8 @@ FocusScope {
     onOpenAttachmentRequested: if (root.attachmentContext) root.openAttachment(root.attachmentContext)
     onCopyImageRequested: if (root.attachmentContext) root.copyAttachment(root.attachmentContext)
     onSaveAttachmentRequested: if (root.attachmentContext) root.saveAttachment(root.attachmentContext)
+    canAddEvent: root.hasEvent(root.messageContext)
+    onEventRequested: root.openEvent("", root.messageContext)
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
     tapbacksBusy: root.tapbacksBusy
     myTapback: TapbackActions.myTapback(root.messageContext)
@@ -7264,7 +7270,7 @@ FocusScope {
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null
-      if (keyHints) {
+      if (keyHints && !eventCard.visible) {
         historyKeys.forceActiveFocus()
         Qt.callLater(root.settleHistoryKeys)
       }

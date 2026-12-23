@@ -37,7 +37,7 @@ Item {
   property int fontCaption: 10
   property int homes: 0
   property var added: []
-  function focusDefault() { homes++ }
+  function leaveCard() { homes++ }
   EventCard { id: card; view: root; script: "calendar-event.ts"; onAdded: reply => root.added = root.added.concat([reply]) }
   TestCase {
     name: "BlipEventCard"
@@ -135,6 +135,25 @@ Item {
       card.show(practice, "Practice", ""); card.whoAsks.say('{"app":"Agenda","places":false}')
       part("blipEventPlace").forceActiveFocus(); type("rink"); wait(600)
       compare(card.lookedUp.running, false)
+    }
+    function test_every_day_in_the_message_is_there_to_change_to() {
+      var links = ["blip-event:20261225T1900", practice, "blip-event:20270102"]
+      card.show(practice, "Practice", "Rink One", links)
+      tryCompare(card, "opened", true)
+      compare(part("blipEventChoices").visible, true); compare(card.choice, 1)
+      compare(card.choiceText(links[0]), "Fri, Dec 25, 7:00 PM"); compare(card.choiceText(links[2]), "Sat, Jan 2")
+      type("Hockey 1")                                     // a bare digit is typed
+      keyClick(Qt.Key_1, Qt.ControlModifier)
+      compare(card.day, "20261225"); compare(part("blipEventStart").text, "7:00 PM"); compare(part("blipEventEnd").text, "8:00 PM")
+      compare(part("blipEventTitle").text, "Hockey 1"); compare(part("blipEventPlace").text, "Rink One")
+      keyClick(Qt.Key_4, Qt.ControlModifier); compare(card.choice, 0)
+      waitForRendering(card.contentItem)
+      mouseClick(part("blipEventChoice2"))
+      compare(card.when.start, ""); compare(card.when.day, "20270102")
+      compare(part("blipEventTitle").activeFocus, true)
+      keyClick(Qt.Key_Return); compare(JSON.parse(card.askedFor.wrote).day, "20270102")
+      card.askedFor.running = false; card.close(); tryCompare(card, "visible", false)
+      card.show(practice, "Practice", "", [practice]); compare(part("blipEventChoices").visible, false)
     }
     function test_only_an_event_link_opens_it() {
       card.show("https://example.com", "x", "")
