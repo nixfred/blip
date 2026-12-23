@@ -35,6 +35,7 @@ export const SECTIONS: Section[] = [
     { key: "notify", label: "Notify me about", kind: "choice", fallback: "allowed",
       hint: "A conversation's own menu stops or allows its notifications.",
       choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }] },
+    toggle("notify_preview", "Show what the message says", "Such a notification is not kept in the notification center."),
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
     toggle("hide_spam", "Hide spam"),
     toggle("hide_unknown", "Hide unknown senders"),
