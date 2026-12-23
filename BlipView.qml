@@ -149,7 +149,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -260,6 +260,8 @@ FocusScope {
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
   readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
   readonly property bool historyOpen: inbox.visible
+  // a picture opened from a conversation; Esc or Space puts it away
+  QuickLook { id: quickLook; view: root }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
@@ -1757,6 +1759,7 @@ FocusScope {
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
     if (!surfaceOpen && root.historyOpen) inbox.close()
+    if (!surfaceOpen) quickLook.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -1993,6 +1996,8 @@ FocusScope {
     if (!root.attFiles[id]) root.enqueueFetch(att, "preview", true)
     else root.openAttachment(att)
   }
+  /** The desktop's own viewer or player, for a file openableMime has let through. */
+  function openInViewer(url) { Quickshell.execDetached(["xdg-open", String(url)]) }
   function openAttachment(att) {
     if (String(att.mime || "").toLowerCase().indexOf("audio/") === 0 && audioPlayback.status !== Loader.Error) { root.toggleAudio(att); return }
     var id = String(att.id || "")
@@ -3148,7 +3153,9 @@ FocusScope {
                 root.playExternalAudio(d.audio.externalDemuxer, String(d.path || ""))
               else root.note = "Audio format unavailable — right-click to save"
             } else if (!String(d.path || "").endsWith(".bin") && root.openableMime(d.renderMime || root.fetchJobMime)) {
-              Quickshell.execDetached(["xdg-open", String(d.url || "")])
+              if (root.surfaceOpen && root.isImageMime(d.renderMime || root.fetchJobMime))
+                quickLook.show(d.url, root.fetchJobName, d.animated === true, d.pixelWidth, d.pixelHeight)
+              else root.openInViewer(String(d.url || ""))
             } else {
               root.note = "saved, not opened (" + (root.fetchJobMime || "unknown type") + "): " + String(d.path || "")
             }
