@@ -172,12 +172,17 @@ Item {
     function test_the_smallest_popout_turns_pages_and_cuts_nothing_off() {
       root.width = 252; root.height = 220
       wait(50)
+      compare(findChild(sheet.contentItem, "blipSettingsTitle").truncated, false)
       every(inSight)
       sheet.go(0, false); wait(20)
       var on = findChild(sheet.contentItem, "blipSettingsOn"), tabs = {}
       for (var i = 0; i < 60; i++) { tabs[sheet.tab] = true; mouseClick(on); wait(5); if (sheet.tab === 0 && sheet.page === 0) break }
       compare(Object.keys(tabs).length, Settings.SECTIONS.length)
       verify(i < 59)
+    }
+    function test_the_close_mark_closes() {
+      mouseClick(findChild(sheet.contentItem, "blipSettingsClose"))
+      tryCompare(sheet, "visible", false)
     }
     function test_open_file() {
       mouseClick(findChild(sheet.contentItem, "blipSettingsFile"))

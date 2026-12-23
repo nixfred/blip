@@ -298,13 +298,31 @@ Popup {
       Layout.margins: panel.edge
       Layout.bottomMargin: 8 * panel.unit
       spacing: 8 * panel.unit
-      Words { Layout.fillWidth: true; text: "Settings"; font.pixelSize: panel.view.fontTitle; font.bold: true; elide: Text.ElideRight }
+      Words { objectName: "blipSettingsTitle"; Layout.fillWidth: true; text: "Settings"; font.pixelSize: panel.view.fontTitle; font.bold: true; elide: Text.ElideRight }
       Pill {
         objectName: "blipSettingsFile"
         text: "Open file"
         onClicked: { panel.host.openSettingsFile(); panel.close() }
       }
-      Pill { id: closeButton; objectName: "blipSettingsClose"; text: "Close"; onClicked: panel.close() }
+      Pill {   // a mark, not a word: in a narrow popout the word cut the title off
+        id: closeButton
+        objectName: "blipSettingsClose"
+        implicitWidth: implicitHeight
+        Accessible.name: "Close"
+        onClicked: panel.close()
+        contentItem: Item {
+          Repeater {
+            model: [45, -45]
+            Rectangle {
+              required property int modelData
+              anchors.centerIn: parent
+              width: 13 * panel.unit; height: 2 * panel.unit; radius: height / 2
+              rotation: modelData; antialiasing: true
+              color: panel.view.foreground
+            }
+          }
+        }
+      }
     }
     Item {
       id: tabs
