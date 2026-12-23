@@ -279,7 +279,7 @@ and names `ffmpeg` and `mpv` as optional: voice messages need them)
 It writes `~/.config/blip/bridge.conf`, adds an ssh ControlMaster block
 (polling costs ~50 ms instead of a handshake), installs the bridge shim as
 `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`,
-`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
+`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-edit`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
 `~/bin/contacts`, `~/bin/contact-save` (set `bin_dir=~/.local/bin`
 in `bridge.conf`, or `BLIP_BIN_DIR`, before running it to install them
 somewhere else — Blip reads the same key to find them), copies the Mac tools to
@@ -552,6 +552,7 @@ permissions. Messages can briefly take focus on the Mac.
 | `tapbacks=on` | [Reactions](#tapbacks) to delivered messages in direct and group conversations |
 | `replies=on` | [Native inline replies](#native-replies) in direct conversations |
 | `unsend=on` | [Undo Send](#undo-send) for your own plain text in a direct chat, within two minutes |
+| `edit=on` | [Edit](#edit) your own plain text in a direct iMessage chat, within fifteen minutes |
 | `typing=on` | [Incoming typing indicators](#incoming-typing-indicators) for conversations visible to Messages |
 | `facetime=on` | [Creating FaceTime links](#facetime-web-links) in sendable direct and group chats |
 
@@ -614,6 +615,25 @@ one. Each run's outcome (code and exit status, never text) is appended to
 `~/.blip/unsend.log` on the Mac. Measured on macOS 27.0.1 (`Undo Send`); if
 Messages names it something else on another locale or version, the tool reports
 that and presses nothing.
+
+### Edit
+
+With `edit=on`, right-click a message you sent in the last fifteen minutes and choose
+**Edit**. The bubble becomes the field, as in Messages: `Enter` or ✓ saves, `Shift+Enter`
+starts a new line, `Esc` or ✕ gives it up. Your words stay there until `chat.db` has
+them, so a refusal loses nothing, and the draft is not touched.
+
+Apple allows five edits of one message. It works on what Undo Send works on: your own
+plain text in a 1:1, no groups, links or attachments. Someone on an older system gets the
+edit as a new message, as from any Mac.
+
+```sh
+printf 'new words' | imsg-edit --guid <message GUID> --text-stdin         # dry run
+printf 'new words' | imsg-edit --guid <message GUID> --text-stdin --yes
+```
+
+It needs the grants replies need. Outcomes (never text) go to `~/.blip/edit.log` on the
+Mac. Measured on macOS 27.3, in English: the bubble's action is `Edit`.
 
 ### Incoming typing indicators
 
@@ -812,7 +832,7 @@ plus `blip-bridged` in `~/bin`, backing up anything it displaced as
 
 ```bash
 rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/imsg-reply \
-  ~/bin/imsg-unsend ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
+  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
   ~/bin/blip-bridged
 ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```
@@ -1185,7 +1205,7 @@ The 273,000-message history stays on the Mac where it lives.
 - **Send message edits or outgoing typing indicators.** Blip *displays* message
   edits and can show read-only incoming typing indicators (`typing=on`), plus
   opt-in tapbacks (direct and group messages, `tapbacks=on`), inline replies
-  (`replies=on`), Undo Send (`unsend=on`), and FaceTime Web Links
+  (`replies=on`), Undo Send (`unsend=on`), Edit (`edit=on`), and FaceTime Web Links
   (`facetime=on`) through Messages'/FaceTime's own Accessibility actions with
   SIP on. Sending edits and broadcasting your own typing state have no clean
   SIP-on path and stay out. Issue #69 has the history.

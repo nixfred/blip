@@ -4032,6 +4032,9 @@ function repliesOn(conf) {
 function unsendOn(conf) {
   return confOn(conf, "unsend");
 }
+function editOn(conf) {
+  return confOn(conf, "edit");
+}
 function confValue(conf, key) {
   let v = "";
   const want = String(key || "").toLowerCase();
@@ -4232,47 +4235,57 @@ function tapbackFailure(code, stderr) {
 }
 var UNSEND_NOT_STARTED = "unsend: imsg-unsend did not start; re-run blip-setup";
 function unsendFailure(code, stderr) {
+  return actionFailure("unsend", code, stderr);
+}
+function editFailure(code, stderr) {
+  return actionFailure("edit", code, stderr);
+}
+function actionFailure(what, code, stderr) {
+  const tool = "imsg-" + what;
   if (code < 0)
-    return UNSEND_NOT_STARTED;
+    return what === "unsend" ? UNSEND_NOT_STARTED : what + ": " + tool + " did not start; re-run blip-setup";
   const err = String(stderr || "");
   const line = err.split(`
 `).map((l) => l.trim()).filter((l) => l !== "").pop() || "";
-  if (code === 255 || code === 69 && (err.includes(SHIM_UNREACHABLE) || !/^imsg-unsend:/m.test(err)))
-    return "unsend: Mac unreachable";
-  const why = line.replace(/^imsg-unsend:\s*/, "").slice(0, 200);
-  return "unsend: " + (why || "imsg-unsend exit " + code);
+  if (code === 255 || code === 69 && (err.includes(SHIM_UNREACHABLE) || !err.split(`
+`).some((l) => l.startsWith(tool + ":"))))
+    return what + ": Mac unreachable";
+  const why = (line.startsWith(tool + ":") ? line.slice(tool.length + 1).trim() : line).slice(0, 200);
+  return what + ": " + (why || tool + " exit " + code);
 }
 export {
-  EMOJI_GROUPS,
-  SETTLE_TRIES,
-  TAPBACKS,
-  TAPBACK_NOT_STARTED,
-  TAPBACK_STRIP,
-  UNSEND_NOT_STARTED,
-  canTapback,
-  clampTapbackCursor,
-  confOn,
-  confValue,
-  emojiKind,
-  initialTapbackCursor,
-  moveTapbackCursor,
-  moveTapbackCursorRows,
-  myTapback,
-  pendingAfterLoad,
-  pendingTapback,
-  reactionEmoji,
-  repliesOn,
-  searchReactionEmoji,
-  shownTapbacks,
-  stepTapbackRow,
-  tapbackArgs,
-  tapbackFailure,
-  tapbackForKey,
-  tapbackKind,
-  tapbackRequest,
-  tapbackSettled,
-  tapbacksOn,
-  unsendFailure,
+  validReactionEmoji,
   unsendOn,
-  validReactionEmoji
+  unsendFailure,
+  tapbacksOn,
+  tapbackSettled,
+  tapbackRequest,
+  tapbackKind,
+  tapbackForKey,
+  tapbackFailure,
+  tapbackArgs,
+  stepTapbackRow,
+  shownTapbacks,
+  searchReactionEmoji,
+  repliesOn,
+  reactionEmoji,
+  pendingTapback,
+  pendingAfterLoad,
+  myTapback,
+  moveTapbackCursorRows,
+  moveTapbackCursor,
+  initialTapbackCursor,
+  emojiKind,
+  editOn,
+  editFailure,
+  confValue,
+  confOn,
+  clampTapbackCursor,
+  canTapback,
+  UNSEND_NOT_STARTED,
+  TAPBACK_STRIP,
+  TAPBACK_NOT_STARTED,
+  TAPBACKS,
+  SETTLE_TRIES,
+  EMOJI_GROUPS
 };

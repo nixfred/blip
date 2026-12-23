@@ -55,6 +55,8 @@ Menu {
    *  link and attachment menus (textRowsShown). */
   property bool canUnsend: false
   property bool unsendBusy: false
+  /** Edit: the same messages, for fifteen minutes, and edit=on. */
+  property bool canEdit: false
   property bool canSaveMessage: false
   property bool messageSaved: false
   property bool reminderSet: false
@@ -63,6 +65,7 @@ Menu {
   signal quoteRequested()
   signal copyRequested()
   signal unsendRequested()
+  signal editRequested()
   signal openRequested(string url)
   signal copyLinkRequested(string url)
   signal shareRequested(string url)
@@ -164,6 +167,14 @@ Menu {
     enabled: visible && menu.canCopy
     opacity: enabled ? 1 : 0.4
     onTriggered: menu.copyRequested()
+  }
+  MenuItem {
+    text: "Edit"
+    visible: menu.canEdit && menu.textRowsShown
+    height: visible ? implicitHeight : 0
+    enabled: visible && !menu.unsendBusy
+    opacity: enabled ? 1 : 0.4
+    onTriggered: menu.editRequested()
   }
   MenuItem {
     text: "Undo Send"

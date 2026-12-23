@@ -67,6 +67,7 @@ ShellRoot {
     signal replyExited(var job, int code, string reason)
     signal facetimeUpdated(string chat, string phase, bool ok)
     signal unsendExited(string chat, int code, string reason)
+    signal editExited(string chat, int code, string reason)
     signal conversationBlocked(string chat)
     function refresh() {}
     function markAllRead() { readActions++ }

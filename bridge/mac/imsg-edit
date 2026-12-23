@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""imsg-edit: change the words of one message you sent, through Messages. Dry run unless --yes.
+
+    imsg-edit --guid GUID --text-stdin [--text-stdin-bytes N] [--yes]
+
+Edit is Messages' own action on the bubble (measured on macOS 27.3): the bubble becomes a
+field holding its words, and Return saves it. This asks for that action, puts the new words in
+that field, presses Return and then reads chat.db. It never writes chat.db.
+
+Refused before Messages is touched: what imsg-unsend refuses (not yours, withdrawn, a group,
+an attachment, a link, a card), a message fifteen minutes old or older, and one edited five
+times already. Those two limits are Apple's.
+
+Return is pressed only while the field that has the keyboard is not the draft, held the
+message's own words when it opened, and now holds exactly the new ones. Anything else is given
+up with Escape. chat.db is the referee: success is that row, stamped as edited anew. A Return
+chat.db does not record fails and is not pressed again.
+
+The new words arrive on stdin and are never in argv or a log. Enabled from Linux by edit=on in
+bridge.conf. The grants are the ones imsg-reply uses, and no prompt is raised.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def _load(name: str):
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(HERE, name))
+    spec = spec_from_loader(loader.name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+un = _load("imsg-unsend")
+rx = un.rx
+Stop = rx.Stop
+un.LOG = os.path.expanduser("~/.blip/edit.log")
+
+WINDOW_S = 15 * 60
+MAX_EDITS = 5
+MAX_CHARS = 4000
+ACTION = "Edit"
+CONFIRM_S = 15
+JXA_TIMEOUT = 30
+
+# Its answers hold no message text.
+JXA = r"""
+ObjC.import("Foundation");
+ObjC.import("CoreGraphics");
+const se = Application("System Events");
+const proc = se.processes.byName("Messages");
+let pid = 0;
+function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+function norm(s) { return String(s || "").replace(/\uFFFC/g, "").replace(/\s+/g, " ").trim(); }
+function attr(el, name) { return safe(() => el.attributes.byName(name).value(), null); }
+function value(el) { return String(safe(() => el.value(), "") || ""); }
+// to Messages' own process: System Events' keys reach nothing on some Macs
+function press(code) {
+  for (const down of [true, false]) {
+    const key = $.CGEventCreateKeyboardEvent(null, code, down);
+    $.CGEventSetFlags(key, 0);
+    $.CGEventPostToPid(pid, key);
+    delay(0.03);
+  }
+}
+// The field a bubble became: it has the keyboard and is not the draft.
+function editor() {
+  const el = attr(proc, "AXFocusedUIElement");
+  if (!el || ["AXTextField", "AXTextArea"].indexOf(String(attr(el, "AXRole"))) < 0) return null;
+  return String(attr(el, "AXIdentifier") || "") === "messageBodyField" ? null : el;
+}
+function giveUp(error) {
+  if (editor()) press(53);
+  return { ok: false, error: error };
+}
+function edit(q) {
+  let el = null;
+  for (let n = 0; n < q.polls && !el; n++) { el = editor(); if (!el) delay(0.25); }
+  if (!el) return { ok: false, error: "no-editor" };
+  if (norm(value(el)) !== q.old) return giveUp("editor-elsewhere");
+  try { el.value = q.text; } catch (e) { return giveUp("fill-failed"); }
+  delay(0.3);
+  const now = editor();
+  if (!now || value(now) !== q.text) return giveUp("fill-failed");
+  press(36);
+  for (let n = 0; n < q.polls; n++) {
+    delay(0.25);
+    if (!editor()) return { ok: true };
+  }
+  return giveUp("unsaved");
+}
+function run() {
+  const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  const q = JSON.parse(String(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding))));
+  pid = Number(q.pid);
+  return JSON.stringify(pid > 0 ? edit(q) : { ok: false, error: "no-pid" });
+}
+"""
+
+WHY = {
+    "no-editor": "Messages did not open the message for editing; nothing was changed",
+    "editor-elsewhere": "Messages opened a different message for editing; nothing was changed",
+    "fill-failed": "Messages did not take the new words; nothing was changed",
+    "unsaved": "Messages did not save the edit; nothing was changed",
+    "no-pid": "Messages is not running",
+}
+
+
+def jxa(request: dict) -> dict:
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", JXA],
+                           input=json.dumps(request, ensure_ascii=False).encode(),
+                           capture_output=True, timeout=JXA_TIMEOUT)
+        answer = json.loads(r.stdout) if r.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "timeout"}
+    except ValueError:
+        answer = None
+    return answer if isinstance(answer, dict) else {"ok": False, "error": "osascript"}
+
+
+def edits(row) -> int:
+    """How often it was edited: `ec` keeps every version of each part, the first one included."""
+    try:
+        versions = plistlib.loads(row["message_summary_info"] or b"").get("ec") or {}
+        return max([len(v) - 1 for v in versions.values()] or [0])
+    except (plistlib.InvalidFileException, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def read_text(stream, expected) -> str:
+    raw = stream.read(MAX_CHARS * 4 + 1)
+    if expected is not None and len(raw) != expected:
+        raise Stop("usage", rx.EX_USAGE, "the text did not arrive whole; nothing was changed")
+    try:
+        text = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise Stop("usage", rx.EX_USAGE, "the text is not UTF-8") from None
+    if not rx.norm(text) or len(text) > MAX_CHARS or any(ord(c) < 32 and c not in "\n\t" for c in text):
+        raise Stop("usage", rx.EX_USAGE, f"the new words must be 1 to {MAX_CHARS} plain characters")
+    return text
+
+
+def prepare(con, imsg, guid: str, text: str, self_handles: list, now: float) -> dict:
+    """The decision from chat.db alone. No Messages."""
+    row = un.fetch(con, guid)
+    if row is None:
+        raise Stop("no-such-message", rx.EX_UNSUPPORTED, "no message with that GUID")
+    sent = un.sent_of(con, imsg, row, self_handles)
+    if un.retracted(imsg, sent):
+        raise Stop("unsent", rx.EX_UNSUPPORTED, "that message was unsent; nothing was changed")
+    if row["style"] == 43:
+        raise Stop("unsupported", rx.EX_UNSUPPORTED, "groups are not supported yet")
+    remaining = WINDOW_S - un.age_s(sent["date"], now)
+    if remaining <= 0:
+        raise Stop("too-old", rx.EX_UNSUPPORTED, "that message is past the fifteen-minute window; nothing was changed")
+    if edits(sent) >= MAX_EDITS:
+        raise Stop("too-many", rx.EX_UNSUPPORTED, "that message was edited five times already; nothing was changed")
+    target = rx.resolve(con, imsg, guid, self_handles, allow_links=False, allow_attachments=False)
+    old = imsg.message_text(sent)
+    return {"would": "unchanged" if old == text else "edit", "sent_guid": sent["guid"], "target": target,
+            "old": rx.norm(old), "text": text, "remaining": remaining,
+            "floor": sent["date"] - un.NEIGHBOUR_NS}
+
+
+def stamps(con, prepared: dict) -> dict:
+    """guid → when it was last edited, for what you sent around the target."""
+    con.commit()
+    chats = prepared["target"]["chats"]
+    return {r["guid"]: r["date_edited"] or 0 for r in con.execute(
+        f"""SELECT m.guid AS guid, m.date_edited AS date_edited
+              FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
+             WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.is_from_me = 1 AND m.date >= ?""",
+        (*chats, prepared["floor"]))}
+
+
+def commit(con, imsg, prepared: dict, ui, perform=None, write=jxa, consent=None,
+           sleep=time.sleep, monotonic=time.monotonic) -> dict:
+    """Open the message for editing, save the new words once, then wait for chat.db."""
+    if prepared["would"] != "edit":
+        return {"ok": True, "result": "unchanged"}
+    why = (consent or rx.system_events_consent)()
+    if why:
+        raise Stop("consent", rx.EX_NOPERM, why)
+    why = ui.ensure_messages()
+    if why:
+        raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+    why = ui.accessibility()
+    if why:
+        raise Stop("accessibility", rx.EX_NOPERM, why)
+    press = perform or (lambda target, action, deadline=None: rx.perform(target, action, deadline=deadline))
+    prev = ui.frontmost()
+    started = monotonic()
+    try:
+        why = ui.select_chat(prepared["target"]["chat"])
+        if why:
+            raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+        before = stamps(con, prepared)
+        opened = press(prepared["target"], ACTION, deadline=monotonic() + min(rx.RUN_LIMIT, prepared["remaining"]))
+        if not opened.get("ok") and opened.get("error") not in rx.MAYBE_PERFORMED:
+            raise rx.failure(opened, ACTION)
+        saved = write({"pid": ui.messages_pid(), "old": prepared["old"], "text": prepared["text"], "polls": 16})
+        error = saved.get("error")
+        if not saved.get("ok") and error in WHY:
+            raise Stop(error, rx.EX_TEMPFAIL, WHY[error])
+        end = monotonic() + CONFIRM_S
+        while True:
+            after = stamps(con, prepared)
+            moved = {g for g, at in after.items() if at != before.get(g, 0)}
+            if prepared["sent_guid"] in moved:
+                return {"ok": True, "result": "edited", "seconds": round(monotonic() - started, 1)}
+            if monotonic() >= end:
+                break
+            sleep(un.POLL_S)
+        if moved:
+            raise Stop("stray", rx.EX_TEMPFAIL, "a different message was edited; it was not changed back")
+        raise Stop("no-row", rx.EX_TEMPFAIL, "the edit is unconfirmed; check Messages before trying again")
+    finally:
+        ui.restore_front(prev)
+
+
+def emit(result) -> int:
+    if isinstance(result, Stop):
+        un.log_outcome(str(result.result.get("code", "?")), result.exit_code)
+        if result.why:
+            sys.stderr.write(f"imsg-edit: {result.why}\n")
+        print(json.dumps(result.result, ensure_ascii=False))
+        return result.exit_code
+    un.log_outcome(str(result.get("result", "ok")), 0, result.get("seconds"))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="imsg-edit", allow_abbrev=False,
+                                     description="Change one message you sent. Dry run unless --yes.")
+    parser.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
+    parser.add_argument("--text-stdin", action="store_true", required=True, help="read the new words from stdin")
+    parser.add_argument("--text-stdin-bytes", type=int, metavar="N", help="require exactly N bytes of UTF-8")
+    parser.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return rx.EX_USAGE if exc.code else 0
+    try:
+        if not un.GUID.fullmatch(args.guid):
+            raise Stop("usage", rx.EX_USAGE, "that is not a message GUID")
+        text = read_text(sys.stdin.buffer, args.text_stdin_bytes)
+        imsg = rx.sibling("imsg")
+        try:
+            self_handles = rx.sibling("imsg-send").detect_self_handles()
+        except Exception:
+            self_handles = []
+        with closing(sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)) as con:
+            con.row_factory = sqlite3.Row
+            if not args.yes:
+                would = prepare(con, imsg, args.guid, text, self_handles, time.time())["would"]
+                return emit({"ok": True, "result": "dry-run", "would": would})
+            ui = rx.sibling("imsg-read")
+            with ui.messages_ui_lock():
+                return emit(commit(con, imsg, prepare(con, imsg, args.guid, text, self_handles, time.time()), ui))
+    except Stop as stop:
+        return emit(stop)
+    except TimeoutError as exc:
+        return emit(Stop("busy", rx.EX_TEMPFAIL, str(exc)))
+    except (sqlite3.Error, OSError) as exc:
+        return emit(Stop("unavailable", rx.EX_UNAVAILABLE, str(exc)))
+    except Exception as exc:
+        return emit(Stop("error", rx.EX_SOFTWARE, type(exc).__name__))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

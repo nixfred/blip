@@ -109,6 +109,11 @@ export function unsendOn(conf: string): boolean {
   return confOn(conf, "unsend");
 }
 
+/** `edit=`, the menu's half of the shim's gate on imsg-edit. */
+export function editOn(conf: string): boolean {
+  return confOn(conf, "edit");
+}
+
 /** Last-line-wins value for one `key=value` entry in bridge.conf: `#` comments
  *  and whitespace dropped, one pair of quotes stripped — matching blip-shim's
  *  parser verbatim so later overrides (e.g. `automation=off` after
@@ -336,11 +341,21 @@ export const UNSEND_NOT_STARTED = "unsend: imsg-unsend did not start; re-run bli
  *  split as tapbackFailure: 69 is the bridge being down only when the shim said
  *  so, or when the tool never ran. A Mac-local 69 names its reason on stderr. */
 export function unsendFailure(code: number, stderr: string): string {
-  if (code < 0) return UNSEND_NOT_STARTED;
+  return actionFailure("unsend", code, stderr);
+}
+
+/** The same line for an edit the Mac did not make. */
+export function editFailure(code: number, stderr: string): string {
+  return actionFailure("edit", code, stderr);
+}
+
+function actionFailure(what: string, code: number, stderr: string): string {
+  const tool = "imsg-" + what;
+  if (code < 0) return what === "unsend" ? UNSEND_NOT_STARTED : what + ": " + tool + " did not start; re-run blip-setup";
   const err = String(stderr || "");
   const line = err.split("\n").map((l) => l.trim()).filter((l) => l !== "").pop() || "";
-  if (code === 255 || (code === 69 && (err.includes(SHIM_UNREACHABLE) || !/^imsg-unsend:/m.test(err))))
-    return "unsend: Mac unreachable";
-  const why = line.replace(/^imsg-unsend:\s*/, "").slice(0, 200);
-  return "unsend: " + (why || "imsg-unsend exit " + code);
+  if (code === 255 || (code === 69 && (err.includes(SHIM_UNREACHABLE) || !err.split("\n").some((l) => l.startsWith(tool + ":")))))
+    return what + ": Mac unreachable";
+  const why = (line.startsWith(tool + ":") ? line.slice(tool.length + 1).trim() : line).slice(0, 200);
+  return what + ": " + (why || tool + " exit " + code);
 }

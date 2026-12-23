@@ -150,7 +150,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -723,6 +723,7 @@ FocusScope {
     // Esc was dead from then on. A tapback picked with the mouse did it every
     // time (the right-click left the keyboard on that bubble, and the tapback
     // landing is a reload), and so does a message arriving mid-selection.
+    if (editOpen && !editing.busy && bubbles.length > 0 && MessageActions.bubbleIndexByGuid(bubbles, editing.guid) < 0) endEdit()
     if (bubbleFocused) {
       bubbleFocused = false
       Qt.callLater(function() { if (!root.editorActive) root.keysHome() })
@@ -894,6 +895,7 @@ FocusScope {
    *  load still in flight is ignored when it lands, and a share sheet over it
    *  goes too (it belonged to the link you were looking at). */
   function clearThread() {
+    if (editing && !editing.busy) { editing = null; editWords = ""; editHasKeys = false }
     messageMenu.close()
     closeShare()
     peekTimer.stop()
@@ -1477,6 +1479,70 @@ FocusScope {
     var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
     root.note = "Undoing send…"
     if (!hostWidget.runUnsend(chat, argv)) root.note = ""
+  }
+  // ---- editing: edit=on, the Mac's imsg-edit. The bubble itself becomes the field
+  // (EditBubble.qml) and keeps the words until chat.db has them, so none are lost to a refusal.
+  // The draft is not touched. What is typed lives here: a reload builds every bubble again.
+  property var editing: null        // {chat, guid, busy}
+  property string editWords: ""
+  property int editCaret: -1
+  property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
+  readonly property bool editOpen: !!editing && inThread && !!active && String(active.chat) === editing.chat
+  function canEditTo(b) {
+    return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
+      && MessageActions.canEdit(b, root.activeIsGroup, Date.now())
+      && ["SMS", "RCS"].indexOf(root.sendServiceFor(root.active.chat)) < 0
+  }
+  function startEdit(b) {
+    if (root.unsendBusy || !canEditTo(b)) return
+    composeField.forceActiveFocus()   // a peeked conversation is being used now
+    root.editWords = String(b.text || "")
+    root.editCaret = -1
+    root.editHasKeys = true
+    root.note = ""
+    root.editing = { chat: String(root.active.chat), guid: String(b.guid), busy: false }
+  }
+  function endEdit() {
+    var had = root.editHasKeys
+    root.editing = null
+    root.editWords = ""
+    root.editHasKeys = false
+    if (had) root.keysHome()
+  }
+  function saveEdit(words) {
+    var e = root.editing
+    if (!e || e.busy || !hostWidget) return
+    var i = MessageActions.bubbleIndexByGuid(root.bubbles, e.guid)
+    if (i < 0 || String(root.bubbles[i].text || "").trim() === words) { endEdit(); return }
+    var argv = SourceId.bridgeArgv(e.chat, "imsg-edit", hostWidget.binDir)
+      .concat(["--guid", e.guid, "--yes", "--text-stdin", "--text-stdin-bytes", String(SendState.messageBytes(words))])
+    if (!hostWidget.runEdit(e.chat, argv, words)) { root.note = "edit: Messages is busy, try again in a moment"; return }
+    root.editWords = words
+    root.editing = { chat: e.chat, guid: e.guid, busy: true }
+    root.editHasKeys = false
+    root.keysHome()
+    root.note = "Saving edit…"
+  }
+  function editDone(chat, code, reason) {
+    var e = root.editing
+    if (!e || e.chat !== chat) return
+    var here = root.editOpen
+    if (code !== 0) {
+      root.editHasKeys = here && composeField.text === ""   // back into the words, unless a draft was begun
+      root.editing = { chat: e.chat, guid: e.guid, busy: false }
+      if (here) root.note = reason
+      return
+    }
+    var words = root.editWords
+    root.editing = null
+    root.editWords = ""
+    if (!here) return
+    if (root.note === "Saving edit…") root.note = ""
+    // the new words at once; the reload brings the Mac's own row
+    root.bubbles = root.bubbles.map(function(b) {
+      return b.guid === e.guid ? Object.assign({}, b, { text: words, html: "", edited: true }) : b
+    })
+    root.requestThreadLoad(chat)
   }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
@@ -3223,6 +3289,7 @@ FocusScope {
         if (ftWhy !== "") root.note = ftWhy
       }
     }
+    function onEditExited(chat, code, reason) { root.editDone(chat, code, reason) }
     function onUnsendExited(chat, code, reason) {
       if (!root.surfaceOpen || !root.inThread || !root.active || String(root.active.chat) !== chat) return
       if (code === 0) {
@@ -5602,7 +5669,7 @@ FocusScope {
                 // that, and the width the message has left.
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
-                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo && !bubble.editing
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
                 readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
                 // the name, once for as long as they are the one writing, and again on a new day
@@ -6178,10 +6245,11 @@ FocusScope {
                     readonly property bool jumbo: EmojiText.jumboEmoji(String(modelData.text || "")) > 0
                     readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
                     readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
-                    Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + padX * 2
-                    Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
+                    readonly property bool editing: root.editOpen && String(modelData.guid || "") === root.editing.guid
+                    Layout.preferredWidth: editing ? maxInner + Style.space(22) : Math.ceil(bubbleText.contentWidth) + padX * 2
+                    Layout.preferredHeight: editing && editor.item ? editor.item.implicitHeight : Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
-                    readonly property color fill: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    readonly property color fill: jumbo || editing ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
                     color: bubbleRow.tailed ? "transparent" : fill
                     border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
                     border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
@@ -6193,10 +6261,27 @@ FocusScope {
                       sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
                     }
 
+                    Loader {
+                      id: editor
+                      anchors.fill: parent
+                      active: bubble.editing
+                      sourceComponent: EditBubble {
+                        words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
+                        busy: !!root.editing && root.editing.busy
+                        foreground: root.foreground; accent: root.accent
+                        fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
+                        onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
+                        onKeysChanged: function(has) { root.editHasKeys = has }
+                        onSaveRequested: function(text) { root.saveEdit(text) }
+                        onCancelRequested: root.endEdit()
+                      }
+                    }
+
                     // TextEdit, not Text: read-only but selectable, so a message
                     // can be highlighted and Ctrl+C'd like any other text.
                     TextEdit {
                       id: bubbleText
+                      visible: !bubble.editing
                       x: bubble.padX; y: bubble.padY
                       width: bubble.maxInner
                       // html is pre-escaped + linkified in thread.ts (tested);
@@ -7269,6 +7354,8 @@ FocusScope {
     onAboutToShow: reactionFirst = root.emojiFirst
     onTapbackRequested: function(kind) { if (root.messageContext) root.sendTapback(root.messageContext, kind) }
     canUnsend: root.canUnsendTo(root.messageContext)
+    canEdit: root.canEditTo(root.messageContext)
+    onEditRequested: if (root.messageContext) { var b = root.messageContext; Qt.callLater(function() { root.startEdit(b) }) }
     unsendBusy: root.unsendBusy
     onUnsendRequested: if (root.messageContext) root.sendUnsend(root.messageContext)
     onClosed: {

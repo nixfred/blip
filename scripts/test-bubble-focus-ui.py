@@ -41,6 +41,7 @@ import "."
 import "MessageActions.mjs" as MessageActions
 Item {
   id: root
+  property bool editOpen: false; property bool editHasKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 420; height: 620
   property bool inThread: true
   property bool peeking: false

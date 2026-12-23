@@ -176,6 +176,10 @@ action on a message you sent, and only inside two minutes. The Mac's
 `~/.blip/unsend.log` holds outcome codes only.
 Native replies are opt-in too (`replies=on`): the Mac's `~/.blip/reply.log` holds outcome codes and durations only.
 
+Edit is opt-in (`edit=on`, default off). The new words go to the Mac on stdin and into
+Messages' own field; they are in no command line, log or file. `~/.blip/edit.log` holds
+outcome codes only.
+
 Tapbacks are the opt-in exception (`tapbacks=on`): they are Messages' own
 actions, performed through Accessibility, not a private API.
 
