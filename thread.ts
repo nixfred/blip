@@ -51,6 +51,8 @@ export function normalizeLink(l: ImsgMessage["link"]): LinkCard | null {
     title: String(l.title ?? "").trim(),
     summary: String(l.summary ?? "").trim(),
     image_id: /^[0-9]{1,18}$/.test(image_id) ? image_id : "",
+    ...(l.icon === true ? { icon: true } : {}),
+    ...(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/?#]+\/status\/\d+/i.test(url) ? { post: true } : {}),
   };
 }
 

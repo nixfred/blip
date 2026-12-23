@@ -1121,9 +1121,10 @@ def _chunked_in(con, sql_tmpl: str, ids: list, chunk: int = 500):
 
 def _parse_rich_link(blob: bytes) -> dict | None:
     """Decode a URL balloon's payload_data (NSKeyedArchiver plist wrapping an
-    LPLinkMetadata) into {url, title, summary, image_index}. image_index
+    LPLinkMetadata) into {url, title, summary, image_index, icon}. image_index
     indexes the message's .pluginPayloadAttachment rows (ROWID order), which
-    hold the preview PNGs. Best-effort: any oddity → None."""
+    hold the preview PNGs; icon says that picture is the page's icon (a post's
+    author), which Messages draws small. Best-effort: any oddity → None."""
     p = _unarchive(blob)
     if not p:
         return None
@@ -1147,11 +1148,11 @@ def _parse_rich_link(blob: bytes) -> dict | None:
     url = deref(md.get("URL")) or deref(md.get("originalURL"))
     title = deref(md.get("title"))
     summary = deref(md.get("summary"))
-    idx = None
+    idx, icon = None, False
     for key in ("image", "icon"):
         im = deref(md.get(key))
         if isinstance(im, dict) and isinstance(im.get("richLinkImageAttachmentSubstituteIndex"), int):
-            idx = im["richLinkImageAttachmentSubstituteIndex"]
+            idx, icon = im["richLinkImageAttachmentSubstituteIndex"], key == "icon"
             break
     if not isinstance(url, str) or not url:
         return None
@@ -1160,6 +1161,7 @@ def _parse_rich_link(blob: bytes) -> dict | None:
         "title": (title if isinstance(title, str) else "")[:300],
         "summary": (summary if isinstance(summary, str) else "")[:500],
         "image_index": idx,
+        "icon": icon,
     }
 
 
@@ -1383,6 +1385,8 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
                 continue
             ids = payload_ids.get(r["ROWID"], [])
             idx = link.pop("image_index")
+            if not link["icon"]:
+                del link["icon"]
             link["image_id"] = str(ids[idx]) if isinstance(idx, int) and 0 <= idx < len(ids) else (str(ids[0]) if ids else "")
             extras[r["ROWID"]]["link"] = link
 

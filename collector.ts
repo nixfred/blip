@@ -111,7 +111,13 @@ export interface ImsgMessage {
   link?: LinkCard | null;
 }
 
-export interface LinkCard { url: string; title: string; summary: string; image_id: string }
+export interface LinkCard {
+  url: string; title: string; summary: string; image_id: string;
+  /** The picture is the page's icon, not a picture of the page: drawn small, as Messages does. */
+  icon?: boolean;
+  /** A post on X: `summary` is what it says, so it comes first. */
+  post?: boolean;
+}
 
 export interface Thread {
   chat: string;

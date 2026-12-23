@@ -679,6 +679,11 @@ describe("rich-link cards", () => {
     expect(normalizeLink({ url: "javascript:alert(1)", title: "x", summary: "", image_id: "1" })).toBeNull();
     expect(normalizeLink({ url: "https://a.b/c", title: " T ", summary: "", image_id: "1 OR 1" })).toEqual({ url: "https://a.b/c", title: "T", summary: "", image_id: "" });
     expect(normalizeLink(null)).toBeNull();
+    // an icon is said to be one, and only a post's own page is a post
+    const post = { url: "https://x.com/avabrooks/status/2134000000000000001", title: "Ava", summary: "Hello.", image_id: "7" };
+    expect(normalizeLink({ ...post, icon: true })).toEqual({ ...post, icon: true, post: true });
+    expect(normalizeLink({ ...post, url: "https://x.com/avabrooks" })).toEqual({ ...post, url: "https://x.com/avabrooks" });
+    expect(normalizeLink({ ...post, url: "https://notx.com/a/status/1" })).not.toHaveProperty("post");
     expect(linkHost("https://www.Omarchy.org/x?y=1")).toBe("omarchy.org");
   });
 });
