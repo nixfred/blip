@@ -950,6 +950,7 @@ what it is handed. Keep it that way.
   which reads the file again, changes that line and no other byte, and replaces it whole. Seven things to keep.
   It never scrolls (Fred's rule for every settings surface, 2026-12-23): a tab each for `SECTIONS`, and `deal()` turns
   what does not fit into another page, by the rows' real heights; at the popout's own size every tab is one page.
+  A tab is words on a line with the one in front underlined, and only an answer is a filled pill (Jon: they looked alike).
   The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_clicks=menu`.
   `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over
   every spelling: a new key goes in both. Only keys in `SECTIONS` can be written, each only to a value it

@@ -83,6 +83,7 @@ Popup {
     id: pill
     property bool on: false
     property real pad: 11 * panel.unit
+    property color rest: Qt.alpha(panel.view.foreground, 0.08)
     implicitHeight: 26 * panel.unit
     implicitWidth: Math.ceil(contentItem.implicitWidth) + pad * 2
     activeFocusOnTab: enabled
@@ -101,9 +102,43 @@ Popup {
     }
     background: Rectangle {
       radius: height / 2
-      color: pill.on ? panel.view.accent : Qt.alpha(panel.view.foreground, pill.hovered ? 0.18 : 0.08)
+      color: pill.on ? panel.view.accent : pill.hovered ? Qt.alpha(panel.view.foreground, 0.18) : pill.rest
       border.width: pill.visualFocus ? 2 : 0
       border.color: pill.on ? panel.view.foreground : panel.view.accent
+    }
+  }
+  /** A tab is words on a line, the one in front underlined: a filled pill is an answer, not a place. */
+  component Tab: AbstractButton {
+    id: tabButton
+    property bool on: false
+    implicitHeight: 30 * panel.unit
+    implicitWidth: Math.ceil(boldest.implicitWidth)
+    activeFocusOnTab: true
+    focusPolicy: Qt.StrongFocus
+    Keys.onReturnPressed: click()
+    Keys.onEnterPressed: click()
+    Accessible.role: Accessible.PageTab
+    Accessible.name: text
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
+    Words { id: boldest; visible: false; text: tabButton.text; font.weight: Font.DemiBold }   // so nothing shifts when it is chosen
+    contentItem: Words {
+      text: tabButton.text
+      font.weight: tabButton.on ? Font.DemiBold : Font.Normal
+      color: tabButton.on || tabButton.hovered ? panel.view.foreground : panel.view.dim
+      horizontalAlignment: Text.AlignHCenter
+      verticalAlignment: Text.AlignVCenter
+    }
+    background: Rectangle {
+      radius: 6 * panel.unit
+      color: "transparent"
+      border.width: tabButton.visualFocus ? 2 : 0
+      border.color: panel.view.accent
+      Rectangle {
+        visible: tabButton.on
+        anchors.bottom: parent.bottom
+        width: parent.width; height: 2 * panel.unit; radius: height / 2
+        color: panel.view.accent
+      }
     }
   }
   component OnOff: AbstractButton {
@@ -151,13 +186,16 @@ Popup {
       id: choice
       required property var row
       objectName: "blipSetting-" + row.key
-      spacing: 4 * panel.unit
+      padding: 2 * panel.unit
+      // one control with the answer filled in, not buttons beside each other
+      Rectangle { parent: choice.parent; z: -1; width: choice.width; height: choice.height; radius: height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
       Repeater {
         model: choice.row.choices
         Pill {
           required property var modelData
           objectName: "blipSetting-" + choice.row.key + "-" + modelData.value
           text: modelData.label
+          rest: "transparent"
           pad: (panel.width < 320 * panel.unit ? 6 : 11) * panel.unit   // three side by side in the smallest popout
           on: panel.value(choice.row.key) === modelData.value
           Accessible.name: choice.row.label + ": " + text
@@ -273,20 +311,25 @@ Popup {
       readonly property bool narrow: tabRow.implicitWidth > width
       Layout.fillWidth: true
       Layout.leftMargin: panel.edge; Layout.rightMargin: panel.edge; Layout.bottomMargin: 8 * panel.unit
-      implicitHeight: 26 * panel.unit
+      implicitHeight: 30 * panel.unit
+      Rectangle {
+        visible: !tabs.narrow
+        anchors.bottom: parent.bottom
+        width: parent.width; height: 1
+        color: Qt.alpha(panel.view.foreground, 0.12)
+      }
       Row {
         id: tabRow
         visible: !tabs.narrow
-        spacing: 6 * panel.unit
+        spacing: 20 * panel.unit
         Repeater {
           model: Settings.SECTIONS
-          Pill {
+          Tab {
             required property var modelData
             required property int index
             objectName: "blipSettingsTab-" + index
             text: modelData.title
             on: panel.tab === index
-            Accessible.role: Accessible.PageTab
             onClicked: panel.go(index, false)
           }
         }
