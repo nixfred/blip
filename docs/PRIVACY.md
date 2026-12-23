@@ -81,7 +81,8 @@ contacts the site, so the site (and anyone who sent you a link) can tell the
 page was loaded, exactly as Messages.app's own preview does on the Mac. No
 cookies are sent, no JavaScript runs, only http(s) is followed, at most three
 redirects, and a host that resolves into your LAN or to a cloud metadata
-address is refused. Turn it off with `link_previews=off` in
+address is refused. For a post on X, whose page says nothing without JavaScript, X's own embed service
+(`publish.x.com`) is asked instead, by the post's author and number only. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
 Message previews, pending sends and drafts live in memory on Linux. A

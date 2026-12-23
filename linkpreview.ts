@@ -66,6 +66,7 @@ export interface Preview {
   summary: string;
   image: string;   // file:// url, "" when the page has no usable image
   error: string;
+  post?: boolean;  // a post on X: the summary is what it says, the title who wrote it
 }
 
 const fail = (url: string, error: string): Preview =>
@@ -259,6 +260,36 @@ export function parseCard(html: string, base: string): { title: string; summary:
     if (image && !/^https?:/i.test(image)) image = "";
   }
   return { title: title.slice(0, 200), summary: summary.slice(0, 400), image };
+}
+
+/** A post on X → what X's own public embed service says about it. The page itself is an empty shell titled "X" for
+ *  anything but a browser that runs scripts. Only the post's number and author go along, never the rest of the link. */
+export function postEmbedUrl(url: string): string {
+  const m = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,20})\/status\/(\d{1,20})(?:[/?#]|$)/i.exec(url.trim());
+  return m ? `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(`https://x.com/${m[1]}/status/${m[2]}`)}` : "";
+}
+
+/** That answer as a card: the words, their line breaks kept, and "Name (@handle)" as Messages writes it. */
+export function parsePost(json: string): { title: string; summary: string; image: string } | null {
+  let d: { author_name?: unknown; author_url?: unknown; html?: unknown } | null;
+  try { d = JSON.parse(json); } catch { return null; }
+  if (!d || typeof d !== "object" || typeof d.html !== "string") return null;
+  const handle = /^https:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,20})$/i.exec(String(d.author_url ?? ""))?.[1] ?? "";
+  const name = String(d.author_name ?? "").replace(/\s+/g, " ").trim();
+  if (!handle && !name) return null;
+  const words = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(d.html)?.[1] ?? "";
+  const summary = words.split(/<br\s*\/?>/i)
+    .map((line) => decodeEntities(line.replace(/<[^>]*>/g, "")))
+    .join("\n")
+    // the post's own picture, or a page it links to, is a bare short link at the end
+    .replace(/(?:\s*(?:pic\.(?:x|twitter)\.com|https:\/\/t\.co)\/\w+)+\s*$/i, "")
+    .trim();
+  return { title: (name && handle ? `${name} (@${handle})` : name || `@${handle}`).slice(0, 200), summary: summary.slice(0, 600), image: "" };
+}
+
+/** X's empty page: a card that says only "X" says nothing. */
+export function emptyShell(url: string, card: { title: string; summary: string }): boolean {
+  return /^(?:mobile\.)?(?:x|twitter)\.com$/.test(hostOf(url)) && /^(?:x|twitter)?$/i.test(card.title.trim()) && !card.summary;
 }
 
 /** PNG / JPEG / GIF / WebP → its extension. "" for anything else. */
@@ -495,7 +526,10 @@ export async function fetchPreview(url: string): Promise<Preview> {
   const metaFile = `${base}.json`;
   const noneFile = `${base}.none`;
   if (fresh(metaFile, PREVIEW_TTL_MS)) {
-    try { return { ...(JSON.parse(readFileSync(metaFile, "utf8")) as Preview), url: u, error: "" }; } catch { /* refetch */ }
+    try {
+      const kept = JSON.parse(readFileSync(metaFile, "utf8")) as Preview;
+      if (!emptyShell(u, kept)) return { ...kept, url: u, error: "" };
+    } catch { /* refetch */ }
   }
   if (fresh(noneFile, PREVIEW_NONE_TTL_MS)) return fail(u, "no card");
 
@@ -505,8 +539,14 @@ export async function fetchPreview(url: string): Promise<Preview> {
     truncate: true,
     acceptContentType: (ct: string) => /^(text\/html|application\/xhtml)/.test(ct),
   };
-  let got = await fetchPinned(u, { ...htmlOpts, userAgent: UA });
-  let card = got ? parseCard(new TextDecoder("utf-8", { fatal: false }).decode(got.body), got.url || u) : null;
+  const embed = postEmbedUrl(u);
+  const said = embed ? await fetchPinned(embed, {
+    timeout: FETCH_TIMEOUT_MS, cap: HTML_MAX_BYTES, userAgent: UA,
+    acceptContentType: (ct) => ct.startsWith("application/json"),
+  }) : null;
+  const post = said ? parsePost(new TextDecoder("utf-8", { fatal: false }).decode(said.body)) : null;
+  let got = said && post ? said : await fetchPinned(u, { ...htmlOpts, userAgent: UA });
+  let card = post ? post : got ? parseCard(new TextDecoder("utf-8", { fatal: false }).decode(got.body), got.url || u) : null;
   if (!card || (!card.title && !card.summary && !card.image)) {
     const retry = await fetchPinned(u, { ...htmlOpts, userAgent: PREVIEW_UA });
     if (retry) {
@@ -514,7 +554,7 @@ export async function fetchPreview(url: string): Promise<Preview> {
       card = parseCard(new TextDecoder("utf-8", { fatal: false }).decode(retry.body), retry.url || u);
     }
   }
-  if (!got || !card) {
+  if (!got || !card || (!post && emptyShell(u, card))) {
     writeAtomic(noneFile, "");
     return fail(u, "no card");
   }
@@ -540,7 +580,8 @@ export async function fetchPreview(url: string): Promise<Preview> {
     writeAtomic(noneFile, "");
     return fail(u, "no card");
   }
-  const out: Preview = { ok: true, url: u, host: hostOf(u), title: card.title, summary: card.summary, image, error: "" };
+  const out: Preview = { ok: true, url: u, host: hostOf(u), title: card.title, summary: card.summary, image, error: "",
+                         ...(post ? { post: true } : {}) };
   // The URL came out of a message; the cache file is named by its hash so the
   // URL itself never lands on disk. The caller re-attaches it (Astra #6).
   writeAtomic(metaFile, JSON.stringify({ ...out, url: "" }));

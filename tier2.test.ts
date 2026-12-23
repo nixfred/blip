@@ -9,7 +9,10 @@ import {
   fetchPinned,
   hostOf,
   isPrivateAddress,
+  emptyShell,
   parseCard,
+  parsePost,
+  postEmbedUrl,
   previewsEnabled,
   previewKey,
   safeUrl,
@@ -935,6 +938,29 @@ describe("link previews for URLs Messages never decorated", () => {
                         "https://example.com/");
     expect(c.title).toBe("Just A Page");
     expect(c.image).toBe("");
+  });
+
+  test("a post on X is asked of X's embed service, by its author and number only", () => {
+    const want = "https://publish.x.com/oembed?omit_script=1&dnt=true&url=https%3A%2F%2Fx.com%2Favabrooks%2Fstatus%2F2134000000000000001";
+    for (const u of ["https://x.com/avabrooks/status/2134000000000000001?a=secret", "http://www.twitter.com/avabrooks/status/2134000000000000001/photo/1",
+                     "https://mobile.twitter.com/avabrooks/status/2134000000000000001#m"]) expect(postEmbedUrl(u)).toBe(want);
+    for (const u of ["https://x.com/avabrooks", "https://x.com.evil.example/a/status/1", "https://evil.example/x.com/a/status/1", "https://x.com/a/status/1abc"])
+      expect(postEmbedUrl(u)).toBe("");
+  });
+
+  test("a post's card is its words, then who wrote it", () => {
+    const html = '<blockquote class="twitter-tweet"><p lang="en" dir="ltr">Snow &amp; sun<br><br>See <a href="https://x.com/hashtag/up">#up</a> &lt;b&gt; '
+      + '<a href="https://t.co/abc123">https://t.co/abc123</a> <a href="https://t.co/Def">pic.twitter.com/Def</a></p>&mdash; Ava</blockquote>';
+    const said = { author_name: "Ava Brooks", author_url: "https://x.com/avabrooks", html };
+    expect(parsePost(JSON.stringify(said))).toEqual({ title: "Ava Brooks (@avabrooks)", summary: "Snow & sun\n\nSee #up <b>", image: "" });
+    expect(parsePost(JSON.stringify({ ...said, author_url: "https://evil.example/a" }))!.title).toBe("Ava Brooks");
+    for (const bad of ["", "null", "[]", "{}", '{"html":"<p>x</p>"}']) expect(parsePost(bad)).toBeNull();
+  });
+
+  test("X's empty page is no card, and a page elsewhere called X is one", () => {
+    expect(emptyShell("https://x.com/a/status/1", { title: "X", summary: "" })).toBe(true);
+    expect(emptyShell("https://x.com/a", { title: "Ava on X", summary: "" })).toBe(false);
+    expect(emptyShell("https://example.com/", { title: "X", summary: "" })).toBe(false);
   });
 
   test("entities and whitespace are decoded once", () => {

@@ -217,7 +217,8 @@ previews in memory. Its desktop notifications identify the sender and say
 history.
 
 Linux caches metadata, avatars, attachments and link previews. Fetching a
-preview can contact the linked site. Set `link_previews=off` to disable that
+preview can contact the linked site; a post on X is read from X's own embed
+service. Set `link_previews=off` to disable that
 lookup. See the [storage inventory](docs/PRIVACY.md) and
 [security notes](docs/SECURITY.md).
 
