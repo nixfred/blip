@@ -772,10 +772,14 @@ what it is handed. Keep it that way.
   and a list row. Its colour is Messages' own on every theme, as the bubbles' blue is; the circle behind a
   group's people is only a hint. `scripts/test-group-avatar-ui.py` runs the shipping component. The offscreen platform draws no
   shader, so a photo's round edge has to be looked at in a real compositor.
-- **A conversation's avatar is `ThreadAvatar.qml`, and its sizes are there and nowhere else.** Messages' own, measured
-  on macOS 27: a row is 40, a message's sender 28, and a pin grows with the list up to 88 (46, 73 and 88 in one 239, 320 and
-  399 wide). The popout and the
-  window ask with the same rule, so lists of one width show pins of one size; each used to have a share of its own.
+- **A conversation's avatar is `ThreadAvatar.qml`, and its sizes are there and nowhere else.** `avatar-size.ts` /
+  `AvatarSize.mjs` owns the sizing (`avatar_size=32..88` in `bridge.conf`, default pin `56`, proportional row `28..44`
+  and sender `22..28`), with a live `- / px / +` stepper inside `moreMenu` (`avatar-size-store.ts` persists atomically
+  at `0600`). Pinned tiles still shrink to fit narrower sidebars via `room`.
+- **STANDING RULE: The running version MUST stay visibly rendered on the app header** (Fred, 2026-12-23). `BlipView.qml`'s
+  `titleLine` always displays `blipVersion` (`"v" + root.version` from `manifest.json`) directly beside `"Blip"` in both
+  the popout and the full app window. Never hide it inside a menu or tooltip only, and never gate it on `!root.splitView`.
+  Enforced by `ui.test.ts` and `scripts/test-title-line-ui.py`.
 - **A group's messages are drawn as Messages draws them** (Jon, 2026-12-22). `bubbleRow.gutter` is the room beside a
   received one for whoever wrote it; every row of the delegate starts at it and takes its width from `bubbleRow.lane`.
   The avatar hangs up from an Item of NO height under the last of the message, so it is level with the tail whether
@@ -922,7 +926,7 @@ what it is handed. Keep it that way.
   caption from dominating again and pins the anchor.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
-  `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
+  `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
   `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
