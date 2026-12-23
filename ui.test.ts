@@ -1438,7 +1438,7 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   expect(menu).toContain('text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"');
   expect(menu).toContain('text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"');
   expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink');
-  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
+  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
   // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
   const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
   expect(thread).toContain('import { findAddresses } from "./address-find";');
