@@ -11,7 +11,17 @@ var SECTIONS = [
       hint: "A conversation's own menu stops or allows its notifications.",
       choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }]
     },
-    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it.")
+    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("hide_spam", "Hide spam"),
+    toggle("hide_unknown", "Hide unknown senders"),
+    {
+      key: "bar_clicks",
+      label: "Bar icon's other buttons",
+      kind: "choice",
+      fallback: "read",
+      hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
+      choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }]
+    }
   ] },
   { title: "Messages", note: "Tapbacks, replies, Undo Send, FaceTime and typing also need Accessibility for Blip on the Mac.", rows: [
     {
@@ -28,16 +38,9 @@ var SECTIONS = [
     toggle("facetime", "FaceTime links"),
     toggle("typing", "Show when someone is typing"),
     toggle("prefer_imessage", "Prefer iMessage", "For anyone an iMessage has reached before."),
-    toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
-    toggle("hide_spam", "Hide spam"),
-    toggle("hide_unknown", "Hide unknown senders")
+    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" }
   ] },
-  { title: "Location and maps", rows: [
-    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
-    toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
-    toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" })
-  ] },
-  { title: "Text", rows: [
+  { title: "Look & scrolling", rows: [
     {
       key: "ui_font",
       label: "Font",
@@ -54,9 +57,7 @@ var SECTIONS = [
       from: 12,
       stops: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     },
-    { key: "spell", label: "Spelling", kind: "text", fallback: "en_US", hint: "Dictionaries, as in en_US,nb_NO, or off." }
-  ] },
-  { title: "Scrolling", rows: [
+    { key: "spell", label: "Spelling", kind: "text", fallback: "en_US", hint: "Dictionaries, as in en_US,nb_NO, or off." },
     { key: "scroll_gain", label: "Wheel speed", kind: "number", fallback: "1", stops: GAINS },
     {
       key: "scroll_accel",
@@ -64,17 +65,19 @@ var SECTIONS = [
       kind: "number",
       fallback: "1",
       none: "None",
-      hint: "How much further a fast spin moves than a slow notch.",
+      hint: "How much further a fast spin moves.",
       stops: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     },
     toggle("smooth_scroll", "Smooth wheel scrolling"),
     { key: "touchpad_scroll_gain", label: "Touchpad speed", kind: "number", fallback: "1", stops: GAINS },
     toggle("touchpad_momentum", "Touchpad momentum", "A list coasts on after a flick.")
   ] },
-  { title: "Numbers, links and scripts", rows: [
-    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
-    toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
-    toggle("automation", "Let scripts read and send", "Any program you run can then use your messages through Blip.")
+  { title: "Places & links", rows: [
+    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
+    toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
+    toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
+    toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
+    toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on.")
   ] }
 ];
 var BY_KEY = {};

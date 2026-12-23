@@ -1133,6 +1133,33 @@ class NativeEmojiPickerTests(unittest.TestCase):
         self.assertEqual(seen_route[1]["attachment"], base_target["attachment"])
         self.assertIs(seen_route[1]["app_card"], True)
 
+    def test_an_unlabelled_picture_in_the_picker_answers_only_for_a_picture(self):
+        # 27.3: a picture is one AXButton "Sticker" described "Message"; no label names it.
+        att = {"names": ["photo.png"], "count": 1, "picture": True, "audio": False}
+        cases = (
+            ("picture", "", att, 1, None, True),
+            ("two of them", "", att, 2, None, False),
+            ("beside a message", "", att, 1, "Message, invented test", False),
+            ("text wanted", "invented test", None, 1, None, False),
+            ("caption wanted", "my caption", att, 1, None, False),
+            ("a file wanted", "", dict(att, picture=False), 1, None, False),
+            ("nothing shown", "", att, 0, None, False),
+        )
+        for case, text, attachment, count, label, ok in cases:
+            for classic in (True, False):
+                with self.subTest(case=case, classic=classic):
+                    ax, q, cell, picker, labels, more, _ = self.scene(emoji="Heart" if classic else "🪿", recent=True)
+                    q.update(text=text, attachment=attachment)
+                    if classic:
+                        q.pop("emoji")
+                        q["action"] = cell["AXDescription"] = "Heart"
+                    shown = [dict(labels[0], AXRole="AXButton", AXDescription="Message") for _ in range(count)]
+                    if label:
+                        shown.append(dict(labels[0], AXDescription=label))
+                    ax.app["AXChildren"][0]["AXChildren"] = [picker, *shown, more]
+                    self.assertEqual(self.run_picker(ax, q)["ok"], ok)
+                    self.assertEqual(ax.pressed, [cell] if ok else [])
+
     def test_picker_context_matches_attachments_link_cards_and_app_cards(self):
         att = {"names": ["photo.png"], "count": 1, "picture": True, "audio": False}
         # Uncaptioned attachment: accepts generic and filename labels, rejects unrelated text.

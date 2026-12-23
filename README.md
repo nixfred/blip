@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.2.0" src="https://img.shields.io/badge/version-3.2.0-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.2.1" src="https://img.shields.io/badge/version-3.2.1-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.2.0
+# Blip 3.2.1
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -137,9 +137,13 @@ accepted. See the [migration notes](CHANGELOG.md).
   <img src="docs/img/blip-3-reply.png" width="48%" alt="A native reply in the panel with the original poster thumbnail and caption above the draft.">
 </p>
 
-**In the bar**, the badge counts unread messages. Middle-click to open the app window, or
-right-click for a menu with **Mark all as read**, **Refresh** and **Settings**. Open the panel and your Mac's pinned
+**In the bar**, the badge counts unread messages. Middle-click to refresh or
+right-click to mark everything read. With `bar_clicks=menu` a right-click opens a menu with those two and
+**Settings**, and a middle-click the app window. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
+
+Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
+Double-click the line for the usual width.
 
 **In the window**, move through the sidebar with `j` and `k`. Previewing a
 thread leaves its blue dot alone. Press `Enter` to open it, `u` in the list
@@ -347,7 +351,9 @@ Blip uses the first available family in this list.
 Blip ships no fonts. If neither SF Pro nor Inter is available, `blip-setup`
 offers to install Inter. Set `ui_font=theme` to always use the Omarchy font.
 Set `ui_font_size=14` to override the desktop text size. Values from 9 to 24
-set bubble text in pixels.
+set bubble text in pixels. Set `avatar_size=56` (32 to 88, default 56) to
+customize contact picture size, or adjust **Photo size** (`-` / `+`) directly
+inside the `⋯` menu.
 
 ### Clock and dates
 
@@ -409,13 +415,14 @@ only what comes after the lift is animated. `status` reports it as
 
 ### Settings
 
-Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu, or with
+Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
 `Ctrl+,`. A change takes effect at once; there is no Save button.
 
 The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
 one line of that file and leaves your comments and every other line alone. An edit made in your editor
 shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
-`bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it.
+`bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
+`automation`, which lets any program you run read and send your messages.
 
 ### Notifications
 
@@ -934,6 +941,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
 | thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
+| picture | `Esc`, `Space`, `q` or a click · `Enter` | put it away · open it in the desktop's own viewer |
 | thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
 | thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
@@ -941,7 +949,8 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | thread | `Esc` | back to list (or clear a text selection first) |
 | anywhere | `Esc` | close |
 
-Drag the diagonal lines in the menubar panel’s bottom-right corner to resize it.
+Drag the three lines in the menubar panel’s free corner to resize it: the bottom left when the icon is in
+the right section of a top bar, where Omarchy holds the panel to the display’s right edge.
 Its width and height are remembered across shell restarts in
 `$HOME/.local/state/blip/panel.json`. The panel stays within the current display
 and never exceeds 80% of that display’s logical height, including its border

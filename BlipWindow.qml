@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import qs.Commons
 import qs.Commons as Commons
+import "SidebarWidth.mjs" as SidebarWidth
 
 // Blip window — the "actual app": a Messages.app-style two-pane window.
 //
@@ -218,7 +219,8 @@ FloatingWindow {
   function saveWinState() {
     if (restoring) return
     saveSizeDebounce.stop()
-    var j = JSON.stringify({ visible: visible, width: Math.round(width), height: Math.round(height), workspace: savedWorkspace })
+    var j = JSON.stringify({ visible: visible, width: Math.round(width), height: Math.round(height), workspace: savedWorkspace,
+      sidebar: Math.round(view.userSidebarWidth) })
     // detached: a Process object drops writes while a previous one is alive,
     // and hideWindow() destroying this window mid-write lost the "hidden" state
     Quickshell.execDetached(["sh", "-c",
@@ -232,6 +234,7 @@ FloatingWindow {
       // base-size is too small for a larger one and falls back to the default.
       if (d && d.width >= win.minimumSize.width && d.height >= win.minimumSize.height) { implicitWidth = d.width; implicitHeight = d.height }
       if (d && typeof d.workspace === "string") savedWorkspace = d.workspace
+      if (d) view.userSidebarWidth = SidebarWidth.savedSidebar(d.sidebar)
       if (d && d.visible === true) { prepareRestore.sawExit = false; prepareRestore.running = true; return }
     } catch (e) {} // No saved window state on first run.
     Qt.callLater(function() { win.restoring = false; win.restoreReady = true; if (win.explicitShow) win.visible = true })
@@ -277,6 +280,7 @@ FloatingWindow {
       BlipView {
         id: view
         anchors.fill: parent
+        onUserSidebarWidthChanged: if (win.visible) saveSizeDebounce.restart()
         // Inset from the window edge: Hyprland rounds the corners, and text
         // flush to the border got clipped by the radius (Fred).
         anchors.margins: Style.space(12)

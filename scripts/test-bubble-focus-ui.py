@@ -65,6 +65,7 @@ Item {
   QtObject { id: contactMenu; property bool visible: false }
   QtObject { id: moreMenu; property bool visible: false }
   QtObject { id: composerMenu; property bool visible: false }
+  QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
   property var blockConfirmTarget: null
   property bool blockedDrawerOpen: false
 @FLAG@

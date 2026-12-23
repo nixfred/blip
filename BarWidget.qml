@@ -1,6 +1,7 @@
 import QtQuick
 import "Inbox.mjs" as Inbox
 import "AddressLinks.mjs" as AddressLinks
+import "AvatarSize.mjs" as AvatarSize
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
 import "SourceId.mjs" as SourceId
@@ -51,6 +52,16 @@ BarWidget {
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
     decodeURIComponent(Qt.resolvedUrl("facetime-launch.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string avatarSizeScript:
+    decodeURIComponent(Qt.resolvedUrl("avatar-size-store.ts").toString().replace(/^file:\/\//, ""))
+  /** User-configurable pinned avatar size in px (`avatar_size=32..88` in bridge.conf, default 56). */
+  property int avatarSize: AvatarSize.DEFAULT_AVATAR_SIZE
+  function setAvatarSize(next) {
+    var clamped = AvatarSize.clampAvatarSize(next)
+    if (clamped === root.avatarSize) return
+    root.avatarSize = clamped
+    Quickshell.execDetached(["bun", root.avatarSizeScript, String(clamped)])
+  }
   // Clock and date patterns from this widget's shell.json entry — Qt format
   // strings, exactly as Omarchy's clock takes `format`. Qt formats the list
   // with them and thread.ts formats the bubbles with the same strings, so the
@@ -535,6 +546,8 @@ BarWidget {
   // draws confText and nothing else, so an edit made in an editor shows up in it like one of its own.
   // The text names the Mac: it stays in memory, and no IPC or log ever has it.
   property string confText: ""
+  // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
+  readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
   property var confPending: ({})
   property string confError: ""
   function setSetting(key, value) {
@@ -2117,6 +2130,7 @@ BarWidget {
       var sf = TapbackActions.confValue(t, "ui_font_size")
       var n = /^\d+$/.test(sf) ? parseInt(sf, 10) : 0
       root.uiFontSize = (!isFinite(n) || n <= 0) ? 0 : Math.min(24, Math.max(9, n))
+      root.avatarSize = AvatarSize.parseAvatarSize(t)
       root.scrollGain = root.parseGain(t, "scroll_gain")
       root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
       root.scrollAccel = Math.max(1, root.parseGain(t, "scroll_accel"))
@@ -2130,8 +2144,9 @@ BarWidget {
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
+      root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.reloadToastAllowlist(); root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2235,7 +2250,7 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\n\nClick: open Blip\nMiddle-click: app window\nRight-click: menu"
+    return parts.join("\n") + "\n\nClick: open Blip\n" + (root.barMenus ? "Middle-click: app window\nRight-click: menu" : "Middle-click: refresh\nRight-click: mark all read")
   }
 
   WidgetButton {
@@ -2252,10 +2267,10 @@ BarWidget {
     useActiveColor: false
     tooltipText: root.tooltip()
     onPressed: function(code) {
-      if (code === Qt.RightButton && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
+      if (code === Qt.RightButton && root.barMenus && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
       // A follower bar (second monitor) never starts a collector: a refresh or mark-all run HERE
       // raced the leader's over state.json (Astra #10). Each of these asks the leader.
-      if (code === Qt.MiddleButton) root.askApp()
+      if (code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }
       else if (code === Qt.RightButton) root.barMenuPick("read")
       else root.leftClick()
     }

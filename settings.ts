@@ -3,7 +3,8 @@
  * The keys of ~/.config/blip/bridge.conf that Blip's Settings sheet shows. The FILE is the settings: this
  * says what a line in it means and how one line is changed, and keeps nothing of its own. Every key has a
  * reader elsewhere (settings.test.ts holds the two together). What connects to the Mac (host, key, python,
- * remote_bin, bin_dir) is left to the file: a slip there cuts Blip off.
+ * remote_bin, bin_dir) is left to the file: a slip there cuts Blip off. So is automation, which lets any
+ * program read and send: too much for one click (Fred, 2026-12-23).
  */
 export type Kind = "switch" | "choice" | "number" | "text";
 export interface Setting {
@@ -28,12 +29,18 @@ const GAINS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.
 const toggle = (key: string, label: string, hint?: string, more: Partial<Setting> = {}): Setting =>
   Object.assign({ key, label, hint, kind: "switch" as Kind, fallback: "off" }, more);   // QML's engine has no object spread
 
+/** One tab each. A tab never scrolls: SettingsPanel.qml turns what does not fit into another page. */
 export const SECTIONS: Section[] = [
   { title: "Notifications", rows: [
     { key: "notify", label: "Notify me about", kind: "choice", fallback: "allowed",
       hint: "A conversation's own menu stops or allows its notifications.",
       choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }] },
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("hide_spam", "Hide spam"),
+    toggle("hide_unknown", "Hide unknown senders"),
+    { key: "bar_clicks", label: "Bar icon's other buttons", kind: "choice", fallback: "read",
+      hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
+      choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }] },
   ] },
   { title: "Messages", note: "Tapbacks, replies, Undo Send, FaceTime and typing also need Accessibility for Blip on the Mac.", rows: [
     { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all",
@@ -45,34 +52,27 @@ export const SECTIONS: Section[] = [
     toggle("facetime", "FaceTime links"),
     toggle("typing", "Show when someone is typing"),
     toggle("prefer_imessage", "Prefer iMessage", "For anyone an iMessage has reached before."),
-    toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
-    toggle("hide_spam", "Hide spam"),
-    toggle("hide_unknown", "Hide unknown senders"),
+    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
   ] },
-  { title: "Location and maps", rows: [
-    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
-    toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
-    toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
-  ] },
-  { title: "Text", rows: [
+  { title: "Look & scrolling", rows: [
     { key: "ui_font", label: "Font", kind: "choice", fallback: "auto",
       choices: [{ value: "auto", label: "Messages" }, { value: "theme", label: "Omarchy" }] },
     { key: "ui_font_size", label: "Text size", kind: "number", fallback: "0", none: "Desktop", from: 12,
       stops: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] },
     { key: "spell", label: "Spelling", kind: "text", fallback: "en_US", hint: "Dictionaries, as in en_US,nb_NO, or off." },
-  ] },
-  { title: "Scrolling", rows: [
     { key: "scroll_gain", label: "Wheel speed", kind: "number", fallback: "1", stops: GAINS },
     { key: "scroll_accel", label: "Wheel acceleration", kind: "number", fallback: "1", none: "None",
-      hint: "How much further a fast spin moves than a slow notch.", stops: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+      hint: "How much further a fast spin moves.", stops: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
     toggle("smooth_scroll", "Smooth wheel scrolling"),
     { key: "touchpad_scroll_gain", label: "Touchpad speed", kind: "number", fallback: "1", stops: GAINS },
     toggle("touchpad_momentum", "Touchpad momentum", "A list coasts on after a flick."),
   ] },
-  { title: "Numbers, links and scripts", rows: [
-    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
+  { title: "Places & links", rows: [
+    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
+    toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
+    toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
+    toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
     toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
-    toggle("automation", "Let scripts read and send", "Any program you run can then use your messages through Blip."),
   ] },
 ];
 

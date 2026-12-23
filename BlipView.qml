@@ -7,6 +7,7 @@ import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "ListKeys.mjs" as ListKeys
+import "SidebarWidth.mjs" as SidebarWidth
 import "SourceId.mjs" as SourceId
 import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
@@ -149,7 +150,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -288,6 +289,8 @@ FocusScope {
     view: root
     palette.window: Commons.Color.background
   }
+  // a picture opened from a conversation; Esc or Space puts it away
+  QuickLook { id: quickLook; view: root }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
@@ -310,6 +313,9 @@ FocusScope {
   readonly property var absentThread: ({ chat: "", handle: "", name: "", unread: 0, participants: [] })
   readonly property var pinnedThreads: root.threads.filter(function(t) { return t.pinned === true })
   readonly property var unpinnedThreads: root.threads.filter(function(t) { return t.pinned !== true })
+  // The conversations drawn as tiles: the pins, and in the rail every one of them.
+  readonly property var tiles: railed ? pinnedThreads.concat(unpinnedThreads) : pinnedThreads
+  readonly property int tileCount: pinnedThreads.length + (railed ? rowsBuilt : 0)
   readonly property bool online: hostWidget ? hostWidget.online : false
   /** The Mac is reachable but nobody is logged in at its screen: reading works, sending cannot. */
   readonly property bool macSignedOut: online && hostWidget ? hostWidget.macSession === "signed-out" : false
@@ -393,6 +399,10 @@ FocusScope {
   readonly property bool canMarkAllRead: root.online && (root.unread > 0 || !hostWidget || hostWidget.readPush !== "off" && root.macHasUnread)
   /** The plugin's version, from the host (manifest.json). "" hides the tag. */
   readonly property string version: hostWidget && hostWidget.version ? String(hostWidget.version) : ""
+  /** User-configurable pinned avatar size (`avatar_size=32..88` in bridge.conf, default 56). */
+  readonly property int avatarSize: hostWidget && hostWidget.avatarSize ? hostWidget.avatarSize : 56
+  function setAvatarSize(next) { if (hostWidget && typeof hostWidget.setAvatarSize === "function") hostWidget.setAvatarSize(next) }
+  function stepAvatarSize(delta) { setAvatarSize(avatarSize + delta) }
 
   // ---- share sheet (right-click a link in a bubble, or a link card)
   property string shareUrl: ""        // "" = closed
@@ -609,7 +619,7 @@ FocusScope {
   // a key used to be "one index on": Down walked the tiles left to right, row
   // after row. ListKeys.stepList says where each arrow goes instead.
   /** How many tiles the grid holds in a row. */
-  readonly property int pinColumns: 3
+  readonly property int pinColumns: railed ? 1 : 3
   /** The tiles: the pinned conversations that lead the list, which the cursor's first indexes address. */
   readonly property int pinCount: ListKeys.leadingPins(threads)
   /** Where the cursor was last PUT: by Left or Right, a click, the landing,
@@ -784,14 +794,6 @@ FocusScope {
   property int reloadTries: 0            // post-send reloads still waiting for the row
   property string reloadChat: ""
 
-  function avatarInitials(thread) {
-    var n = String(thread.name || "")
-    if (/^[+0-9]/.test(n) || n === "") return "#"
-    var parts = n.trim().split(/\s+/).filter(function(p) { return p.length > 0 })
-    if (parts.length === 0) return "#"
-    return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase()
-  }
-
   readonly property bool contactsOpen: contactReview.opened
   readonly property bool inThread: active !== null && !contactReview.opened
   // last_ts and activity_ts of the open conversation as of its last load — the
@@ -850,11 +852,15 @@ FocusScope {
     active: root.surfaceOpen && root.inThread && !root.activeIsGroup
   }
 
+  // The header lies over the messages, unless something has to be said between the two.
+  readonly property bool headerFloats: inThread && !facetimeBanner.visible
+    && (listShowing || (toastAllowlistError === "" && blocklistError === ""))
+
   function cityStatus() {
     return { surfaceOpen: surfaceOpen, inThread: inThread, group: activeIsGroup,
       headerVisible: conversationHero.visible,
-      headerUsesCity: sharedCity.city !== "" && conversationHero.meta === sharedCity.city,
-      headerShowsLocationState: sharedCity.stateLabel !== "" && conversationHero.meta === sharedCity.stateLabel,
+      headerUsesCity: sharedCity.city !== "" && conversationHero.place === sharedCity.city,
+      headerShowsLocationState: sharedCity.stateLabel !== "" && conversationHero.place === sharedCity.stateLabel,
       lookup: sharedCity.diagnostic() }
   }
 
@@ -1323,7 +1329,7 @@ FocusScope {
       // one row of overlap, the way a pager turns a page.
       var it = bubbleCursorItem, margin = Style.space(6)
       scrollConversation(dy < 0 ? it.y + it.height + margin - flick.height - flick.contentY
-                                : it.y - margin - flick.contentY)
+                                : it.y - margin - flick.headRoom - flick.contentY)
       edge = edgeVisible(flick, items, dy)
     }
     if (edge < 0) return
@@ -1334,8 +1340,8 @@ FocusScope {
     var it = bubbleCursorItem   // set synchronously by the row's hasCursor binding
     if (!it) return
     var margin = Style.space(6)
-    if (it.y < flick.contentY + margin)
-      scrollConversation(it.y - margin - flick.contentY)
+    if (it.y < flick.contentY + flick.headRoom + margin)
+      scrollConversation(it.y - margin - flick.headRoom - flick.contentY)
     else if (it.y + it.height > flick.contentY + flick.height - margin)
       scrollConversation(it.y + it.height + margin - flick.height - flick.contentY)
   }
@@ -1459,6 +1465,21 @@ FocusScope {
     return "📎"
   }
 
+  // A button at the top: the composer's + and smiley over again, a filled circle with no outline. In
+  // the square with an outline that Omarchy's small button draws, the icon had 3 px around it.
+  component TopButton: PanelActionButton {
+    id: topButton
+    property string icon: ""
+    size: Style.space(28)
+    radius: height / 2
+    color: Qt.alpha(_hot || activeFocus ? root.accent : root.foreground, _hot || activeFocus ? 0.28 : 0.15)
+    focusable: true
+    foreground: root.foreground
+    hoverColor: root.accent
+    fontFamily: root.fontFamily
+    BarIcon { name: topButton.icon; color: root.foreground }
+  }
+
   /** "❤️👍" — the emoji string for a bubble's tapback pill. */
   function tapbackRow(list) {
     var s = ""
@@ -1480,28 +1501,44 @@ FocusScope {
   // than `reach`: a bubble at its full width leaves a fifth of the row free
   // beside it. What is left of such a pill lies along the bubble's top edge,
   // and less far down than a bubble's top padding, so it stays above the words.
+  //
+  // One tapback is a circle, and two dots go down from its outer end, as from a
+  // thought: Messages' shape, its places and sizes measured on macOS 27.
   component TapbackPill: Rectangle {
     id: pill
     property bool mine: false
     property var tapbacks: []
-    readonly property real overX: Style.space(12)
+    readonly property real overX: Style.space(16)
     readonly property real reach: Style.space(84)
     // how much of its width lies over what carries it, and how far down
     readonly property real over: Math.max(overX, width - reach)
-    readonly property real overY: over > overX ? Style.space(6) : Style.space(10)
-    // how far it stands over the top of what carries it, and the most any pill does
+    readonly property real overY: Style.space(6)
+    // how far it stands over the top of what carries it
     readonly property real rise: height - overY
-    readonly property real room: height - Style.space(6)
     visible: (tapbacks || []).length > 0
     // a tapback on its way (tapback-actions.ts shownTapbacks) draws dimmed
     opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1
-    width: Math.ceil(pillText.implicitWidth) + Style.space(12)
-    height: Math.ceil(pillText.implicitHeight) + Style.space(8)
+    width: Math.max(height, Math.ceil(pillText.implicitWidth) + Style.space(8))
+    height: Math.ceil(pillText.implicitHeight) + Style.space(10)
     radius: height / 2
-    color: mine ? Qt.darker(root.mineFill, 2.2) : root.mineFill
-    border.color: Qt.rgba(0, 0, 0, 0.5)
-    border.width: 2
+    // on our own message it is somebody else's, in the grey of their bubbles (solid: it lies over ours)
+    color: mine ? Qt.tint(Commons.Color.background, root.theirsFill) : root.mineFill
     z: 2
+    // a rim of the background parts it from the bubble, behind all of it, so the dots join on
+    Rectangle { z: -2; anchors.fill: parent; anchors.margins: -Style.space(1.5); radius: height / 2; color: Commons.Color.background }
+    Repeater {
+      model: [{ size: 8, x: 9, y: 12.6 }, { size: 4, x: 14.2, y: 19.2 }]
+      Rectangle {
+        required property var modelData
+        objectName: "blipTapbackDot"
+        z: -1
+        width: Style.space(modelData.size); height: width; radius: width / 2
+        color: pill.color
+        // from the middle of the pill's outer end, which is the left one on a sent message
+        x: (pill.mine ? pill.height / 2 - Style.space(modelData.x) : pill.width - pill.height / 2 + Style.space(modelData.x)) - width / 2
+        y: pill.height / 2 + Style.space(modelData.y) - height / 2
+      }
+    }
     anchors.top: parent.top
     anchors.topMargin: -rise
     anchors.right: mine ? parent.left : undefined
@@ -1521,7 +1558,7 @@ FocusScope {
   // line of emoji, so they are all as tall. The pill's place and the room come
   // from the same height, or the pill stands on the message above.
   TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }
-  readonly property real pillRise: pillMeter.room
+  readonly property real pillRise: pillMeter.rise
 
   // ---------------------------------------------------- attachment fetching
 
@@ -1794,6 +1831,7 @@ FocusScope {
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
     if (!surfaceOpen && root.historyOpen) root.closeSheets()
+    if (!surfaceOpen) quickLook.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -2030,6 +2068,8 @@ FocusScope {
     if (!root.attFiles[id]) root.enqueueFetch(att, "preview", true)
     else root.openAttachment(att)
   }
+  /** The desktop's own viewer or player, for a file openableMime has let through. */
+  function openInViewer(url) { Quickshell.execDetached(["xdg-open", String(url)]) }
   function openAttachment(att) {
     if (String(att.mime || "").toLowerCase().indexOf("audio/") === 0 && audioPlayback.status !== Loader.Error) { root.toggleAudio(att); return }
     var id = String(att.id || "")
@@ -3198,7 +3238,9 @@ FocusScope {
                 root.playExternalAudio(d.audio.externalDemuxer, String(d.path || ""))
               else root.note = "Audio format unavailable — right-click to save"
             } else if (!String(d.path || "").endsWith(".bin") && root.openableMime(d.renderMime || root.fetchJobMime)) {
-              Quickshell.execDetached(["xdg-open", String(d.url || "")])
+              if (root.surfaceOpen && root.isImageMime(d.renderMime || root.fetchJobMime))
+                quickLook.show(d.url, root.fetchJobName, d.animated === true, d.pixelWidth, d.pixelHeight)
+              else root.openInViewer(String(d.url || ""))
             } else {
               root.note = "saved, not opened (" + (root.fetchJobMime || "unknown type") + "): " + String(d.path || "")
             }
@@ -3548,7 +3590,7 @@ FocusScope {
    *  partly: a sliver of the neighbour above the cursor must not count, or
    *  the next PgUp steps one row instead of paging. */
   function edgeVisible(fl, items, dy) {
-    var top = fl.contentY, bottom = top + fl.height, partial = -1
+    var top = fl.contentY + (fl.headRoom || 0), bottom = fl.contentY + fl.height, partial = -1   // (headRoom: under the header is not in view)
     for (var k = 0; k < items.length; k++) {
       var i = dy < 0 ? k : items.length - 1 - k
       var it = items[i]
@@ -3774,9 +3816,15 @@ FocusScope {
   // when `omarchy display text size` goes up.
   property int sidebarWidth: Style.space(320)
   property real userSidebarWidth: 0
-  readonly property real effectiveSidebarWidth: userSidebarWidth > 0
-    ? Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), userSidebarWidth))
-    : sidebarWidth
+  readonly property real sidebarUnit: Style.space(100) / 100
+  readonly property real settledSidebarWidth: SidebarWidth.sidebarWidth(userSidebarWidth > 0 ? userSidebarWidth : sidebarWidth, width, sidebarUnit)
+  // The list as Messages has it pulled all the way in: a column of avatars with the names under
+  // them. Searching and New Message need a field, the unread filter its button and an offline Mac
+  // its words, so each has the list back at its narrowest for as long as it lasts.
+  readonly property bool railed: splitView && SidebarWidth.isRail(settledSidebarWidth, sidebarUnit)
+    && online && !searching && !searchShowing && !newMode && !unreadOnly
+  readonly property real effectiveSidebarWidth: railed ? settledSidebarWidth
+    : Math.max(settledSidebarWidth, Style.space(SidebarWidth.LEAST))
   readonly property bool listShowing: splitView || !inThread
 
   RowLayout {
@@ -3795,8 +3843,8 @@ FocusScope {
         anchors.fill: parent
         // Gutters for the app: the popout's card supplies its own padding,
         // the window's panes had text flush against the borders (Fred).
-        anchors.leftMargin: root.splitView ? Style.space(18) : 0
-        anchors.rightMargin: root.splitView ? Style.space(18) : 0
+        anchors.leftMargin: root.railed ? Style.space(8) : root.splitView ? Style.space(18) : 0
+        anchors.rightMargin: root.railed ? Style.space(8) : root.splitView ? Style.space(18) : 0
         anchors.topMargin: root.splitView ? Style.space(10) : 0
         anchors.bottomMargin: root.splitView ? Style.space(10) : 0
         spacing: Style.space(root.splitView ? 14 : 8)
@@ -3804,15 +3852,32 @@ FocusScope {
         // the middle come and go; the line they are on is always there, so nothing under it moves.
         RowLayout {
           id: titleLine
+          visible: !root.railed
           Layout.fillWidth: true
           spacing: Style.space(8)
-          Text {
-            text: "Blip"
-            textFormat: Text.PlainText
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: root.fontTitle
-            font.bold: true
+          RowLayout {
+            spacing: Style.space(5)
+            Text {
+              text: "Blip"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fontTitle
+              font.bold: true
+            }
+            // Standing rule (2026-12-23): the running version MUST stay visibly rendered on the app
+            // header in both the popout and the full window so updates are always verifiable at a glance.
+            Text {
+              id: versionLabel
+              objectName: "blipVersion"
+              visible: root.version !== ""
+              Layout.alignment: Qt.AlignBaseline
+              text: "v" + root.version
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontCaption
+            }
           }
           // What is unread and what to do about it. This takes the room the title and the buttons leave,
           // never more: a line wider than its column would push the whole list out of the pane. Short of
@@ -3842,8 +3907,9 @@ FocusScope {
               readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
               visible: root.online && !root.newMode && (root.unread > 0 || on)
               anchors.verticalCenter: parent.verticalCenter
-              width: implicitWidth
+              width: Math.min(implicitWidth, titleState.width)
               height: implicitHeight
+              clip: true
               implicitWidth: Math.ceil(unreadPillText.implicitWidth) + Style.space(16)
               implicitHeight: Math.ceil(pillFont.height) + Style.space(6)
               radius: height / 2
@@ -3862,6 +3928,9 @@ FocusScope {
               Text {
                 id: unreadPillText
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(6)))
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
                 text: root.unread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
                 textFormat: Text.PlainText
                 color: unreadPill.on ? root.mineText : root.foreground
@@ -3987,19 +4056,14 @@ FocusScope {
               }
             }
           }
-          PanelActionButton {
+          TopButton {
             id: moreBtn
             objectName: "blipMore"
-            iconText: "⋯"
+            icon: "more"
             tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openMore(activeFocus)
             // something in the menu wants a look: the bridge, or reads there was no room to show
             Rectangle {
@@ -4014,35 +4078,25 @@ FocusScope {
               border.color: Commons.Color.background
             }
           }
-          PanelActionButton {
+          TopButton {
             id: newBtn
             visible: root.online && !root.newMode && !root.searchShowing
             onVisibleChanged: if (!visible && focus) root.buttonGone()
-            iconText: "+"
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
-          PanelActionButton {
+          TopButton {
             id: appBtn
             visible: root.online && !root.splitView
-            iconText: "⇱"
+            icon: "window"
             tooltipText: "Open the app window (o)"
             Accessible.role: Accessible.Button
             Accessible.name: "Open the app window"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openApp()
           }
         }
@@ -4232,6 +4286,9 @@ FocusScope {
             TextField {
               id: newField
               Layout.fillWidth: true
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
               visible: root.online && root.listShowing && root.newMode
               placeholderText: "name, number, or email"
               foreground: root.foreground
@@ -4316,7 +4373,10 @@ FocusScope {
             TextField {
               id: searchField
               Layout.fillWidth: true
-              visible: root.online && root.listShowing && !root.newMode
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
+              visible: root.online && root.listShowing && !root.newMode && !root.railed
               placeholderText: "Search"
               Accessible.name: "Search"
               leftPadding: horizontalPadding + searchGlyph.width + Style.space(7)
@@ -4400,7 +4460,7 @@ FocusScope {
               id: pinnedGrid
               Layout.fillWidth: true
               visible: root.online && root.listShowing && !root.searchShowing && !root.newMode
-                       && root.pinnedThreads.length > 0
+                       && root.tileCount > 0
               columns: root.pinColumns
               columnSpacing: Style.space(8)
               rowSpacing: Style.space(10)
@@ -4409,17 +4469,20 @@ FocusScope {
 
               Repeater {
                 id: pinnedRepeater
-                model: pinnedGrid.visible ? root.pinnedThreads : []
+                // the COUNT, as in the rows below: a new list on every refresh would rebuild every tile
+                model: pinnedGrid.visible ? root.tileCount : 0
                 delegate: Rectangle {
                   id: pinnedTile
-                  required property var modelData
+                  required property int index
+                  readonly property var modelData: root.tiles[index] || root.absentThread
                   // pinned threads sit first in root.threads, so the cursor
-                  // walks these tiles before the rows below
-                  readonly property bool hasCursor: root.cursorChat === String(modelData.chat)
+                  // walks these tiles before the rows below. (No cursor is "", and so is the chat
+                  // of a tile that is briefly past the end of the list: it must not claim the cursor.)
+                  readonly property bool hasCursor: root.cursorChat !== "" && root.cursorChat === String(modelData.chat)
                   readonly property bool selected: root.splitView && root.isShowing(modelData)
                   onHasCursorChanged: if (hasCursor) root.cursorRow = pinnedTile
                   Layout.fillWidth: true
-                  Layout.preferredWidth: Math.max(1, (pinnedGrid.width - pinnedGrid.columnSpacing * 2) / 3)
+                  Layout.preferredWidth: Math.max(1, (pinnedGrid.width - pinnedGrid.columnSpacing * (root.pinColumns - 1)) / root.pinColumns)
                   implicitHeight: pinnedColumn.implicitHeight + Style.space(12)
                   radius: Style.cornerRadius
                   color: selected ? root.selectedFill
@@ -4443,77 +4506,22 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Style.space(4)
 
-                    Rectangle {
+                    ThreadAvatar {
                       id: pinnedAvatar
+                      use: root.railed ? "row" : "pin"
+                      pinCap: root.avatarSize
                       Layout.alignment: Qt.AlignHCenter
-                      // Hidden layouts defer their first measurement. Derive
-                      // the size from the pane's known width and supply both
-                      // implicit size and layout hints before the first open.
-                      readonly property real avatarSize: Math.min(Style.space(88), Math.max(Style.space(56),
-                        ((root.splitView ? root.effectiveSidebarWidth - Style.space(36) : root.width)
-                          - pinnedGrid.columnSpacing * 2) / 3 * (root.splitView ? 0.62 : 0.56)))
-                      implicitWidth: avatarSize
-                      implicitHeight: avatarSize
-                      Layout.preferredWidth: avatarSize
-                      Layout.preferredHeight: avatarSize
-                      radius: width / 2
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
-                      readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
-                      Component.onCompleted: root.requestAvatar(avatarHandle)
-                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
-
-                      Image {
-                        id: pinnedAvatarImg
-                        anchors.fill: parent
-                        visible: false
-                        source: root.avatarFiles[pinnedAvatar.avatarHandle] || ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectCrop
-                        autoTransform: true
-                        sourceSize.width: 192
-                        sourceSize.height: 192
-                        onStatusChanged: if (status === Image.Error && pinnedAvatar.avatarHandle !== "") {
-                          root.setAvatar(pinnedAvatar.avatarHandle, "")
-                        }
-                      }
-                      Item {
-                        id: pinnedAvatarMask
-                        anchors.fill: parent
-                        visible: false
-                        layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: width / 2 }
-                      }
-                      MultiEffect {
-                        anchors.fill: parent
-                        source: pinnedAvatarImg
-                        visible: pinnedAvatarImg.status === Image.Ready
-                        maskEnabled: true
-                        maskSource: pinnedAvatarMask
-                      }
-                      Loader {
-                        id: pinnedAvatarComposite
-                        anchors.fill: parent
-                        active: pinnedAvatarImg.status !== Image.Ready
-                          && root.isGroupId(String(modelData.chat || ""))
-                          && (modelData.participants || []).length > 0
-                        sourceComponent: GroupAvatar {
-                          participants: modelData.participants || []
-                          avatarFiles: root.avatarFiles
-                          foreground: root.foreground
-                          fontFamily: root.fontFamily
-                          onRequestAvatar: handle => root.requestAvatar(handle)
-                        }
-                      }
-                      Text {
-                        anchors.centerIn: parent
-                        visible: pinnedAvatarImg.status !== Image.Ready && !pinnedAvatarComposite.active
-                        text: root.avatarInitials(modelData)
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: root.fontBody
-                        font.bold: true
-                      }
+                      thread: modelData
+                      group: root.isGroupId(String(modelData.chat || ""))
+                      // Messages' own rule: a list 239, 320 and 399 wide has pins of 46, 73 and 88. From the
+                      // pane's known width, not the tile's: hidden layouts defer their first measurement.
+                      room: root.railed ? Infinity : ((root.splitView ? root.effectiveSidebarWidth : root.width + 2 * Style.spacing.popupPadding)
+                        - Style.space(40)) / 3 - Style.space(20)
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
 
                       // The unread dot. Pinned threads live ONLY here — the list
                       // below is unpinnedThreads — so this is the one place a
@@ -4710,7 +4718,7 @@ FocusScope {
               spacing: 0
               Repeater {
                 id: chronologicalRepeater
-                model: root.online && root.listShowing && !root.searchShowing && !root.newMode ? root.rowsBuilt : 0
+                model: root.online && root.listShowing && !root.searchShowing && !root.newMode && !root.railed ? root.rowsBuilt : 0
                 delegate: Rectangle {
                   id: threadRow
                   required property int index
@@ -4762,71 +4770,16 @@ FocusScope {
 
                     // avatar circle — the contact's photo when Contacts has one,
                     // initials otherwise (the iMessage sidebar look)
-                    Rectangle {
+                    ThreadAvatar {
                       id: avatarCircle
-                      // Messages' sidebar avatar is large relative to the row;
-                      // Keep ordinary avatars legible beside two preview lines.
-                      width: Style.space(40); height: width; radius: width / 2
-                      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
-                      // A group binds to ITS OWN chat id (its Messages group photo); a DM to
-                      // the person. Binding a group to `handle` showed whoever spoke last —
-                      // their cached contact photo one minute, initials the next.
-                      readonly property string avatarHandle: root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")
-                      Component.onCompleted: root.requestAvatar(avatarHandle)
-                      onAvatarHandleChanged: root.requestAvatar(avatarHandle)
-                      Image {
-                        id: avatarImg
-                        anchors.fill: parent
-                        visible: false
-                        source: root.avatarFiles[avatarCircle.avatarHandle] || ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectCrop
-                        autoTransform: true
-                        sourceSize.width: 96
-                        sourceSize.height: 96
-                        // a stale/corrupt cache file → initials, and no retry this session
-                        onStatusChanged: if (status === Image.Error && avatarCircle.avatarHandle !== "") {
-                          root.setAvatar(avatarCircle.avatarHandle, "")
-                        }
-                      }
-                      Item {
-                        id: avatarMask
-                        anchors.fill: parent
-                        visible: false
-                        layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: width / 2 }
-                      }
-                      MultiEffect {
-                        anchors.fill: parent
-                        source: avatarImg
-                        visible: avatarImg.status === Image.Ready
-                        maskEnabled: true
-                        maskSource: avatarMask
-                      }
-                      Loader {
-                        id: avatarCircleComposite
-                        anchors.fill: parent
-                        active: avatarImg.status !== Image.Ready
-                          && root.isGroupId(String(modelData.chat || ""))
-                          && (modelData.participants || []).length > 0
-                        sourceComponent: GroupAvatar {
-                          participants: modelData.participants || []
-                          avatarFiles: root.avatarFiles
-                          foreground: root.foreground
-                          fontFamily: root.fontFamily
-                          onRequestAvatar: handle => root.requestAvatar(handle)
-                        }
-                      }
-                      Text {
-                        anchors.centerIn: parent
-                        visible: avatarImg.status !== Image.Ready && !avatarCircleComposite.active
-                        text: root.avatarInitials(modelData)
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: root.fontCaption
-                        font.bold: true
-                      }
+                      pinCap: root.avatarSize
+                      thread: modelData
+                      group: root.isGroupId(String(modelData.chat || ""))
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
                     }
 
                     ColumnLayout {
@@ -4970,7 +4923,8 @@ FocusScope {
         onPositionChanged: function(mouse) {
           if (!pressed) return
           var dx = mapToItem(root, mouse.x, 0).x - startX
-          root.userSidebarWidth = Math.max(Style.space(220), Math.min(Math.min(Style.space(480), Math.max(Style.space(220), root.width - Style.space(340))), startW + dx))
+          // (where the list settles, so that a drag begins again from what is on screen)
+          root.userSidebarWidth = SidebarWidth.sidebarWidth(startW + dx, root.width, root.sidebarUnit)
         }
         onDoubleClicked: root.userSidebarWidth = 0
       }
@@ -4982,67 +4936,93 @@ FocusScope {
       visible: root.splitView || root.inThread
       Layout.fillHeight: true
       Layout.fillWidth: true
-      ColumnLayout {
-        anchors.fill: parent
-        // Gutters for the app: the popout's card supplies its own padding,
-        // the window's panes had text flush against the borders (Fred).
-        anchors.leftMargin: root.splitView ? Style.space(18) : 0
-        anchors.rightMargin: root.splitView ? Style.space(18) : 0
-        anchors.topMargin: root.splitView ? Style.space(10) : 0
-        anchors.bottomMargin: root.splitView ? Style.space(10) : 0
-        spacing: Style.space(8)
+      // The conversation's header lies OVER the messages, as in Messages: whose it is in the middle, the
+      // name in a pill under the avatar, and what scrolls up shows through the glass of both. `flick`
+      // leaves it room at the top (headRoom), and only the pill and the buttons take the pointer.
+      Item {
+        id: conversationHeader
+        objectName: "blipConversationHeader"
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.leftMargin: conversationColumn.anchors.leftMargin
+        anchors.rightMargin: conversationColumn.anchors.rightMargin
+        anchors.topMargin: conversationColumn.anchors.topMargin
+        height: conversationHero.y + conversationHero.height
+        z: 5
+
+        // The shapes that are glass, each where the thing it is under is.
+        component GlassShapes: Item {
+          id: shapes
+          property color color: "white"
+          anchors.fill: parent
+          Repeater {
+            model: [conversationHero, backButton, galleryButton, facetimeButton, conversationActions, newButton]
+            Rectangle {
+              required property Item modelData
+              // (not `visible`: the mask is a hidden item, and one said to be visible is not drawn in it)
+              opacity: modelData.visible ? 1 : 0
+              x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+              radius: height / 2
+              color: shapes.color
+            }
+          }
+        }
+        // what scrolls away goes into the card's own colour before it reaches the edge
+        Rectangle {
+          visible: root.headerFloats
+          x: 0; y: -flick.overhang
+          width: parent.width; height: flick.overhang + parent.height
+          gradient: Gradient {
+            GradientStop { position: 0; color: Commons.Color.background }
+            GradientStop { position: 0.45; color: Qt.alpha(Commons.Color.background, 0.72) }
+            GradientStop { position: 1; color: Qt.alpha(Commons.Color.background, 0) }
+          }
+        }
+        GlassShapes { color: Commons.Color.background }
+        ShaderEffectSource {
+          id: underHeader
+          visible: false
+          anchors.fill: parent
+          sourceItem: root.headerFloats && root.surfaceOpen ? flick : null
+          sourceRect: Qt.rect(0, flick.overhang, conversationHeader.width, conversationHeader.height)
+        }
+        GlassShapes { id: glassMask; visible: false; layer.enabled: true }
+        MultiEffect {
+          anchors.fill: parent
+          visible: underHeader.sourceItem !== null
+          source: underHeader
+          autoPaddingEnabled: false
+          blurEnabled: true
+          blur: 1; blurMax: Style.space(32)
+          opacity: 0.6   // the name is read over it
+          maskEnabled: true
+          maskSource: glassMask
+          maskThresholdMin: 0.5
+          maskSpreadAtMin: 1
+        }
+
         RowLayout {
-          Layout.fillWidth: true
+          id: headerButtons
+          width: parent.width
           spacing: Style.space(8)
-          PanelActionButton {
+          TopButton {
+            id: backButton
             visible: root.inThread && !root.splitView
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            iconText: "←"
+            Layout.topMargin: Style.space(4)
+            icon: "back"
             tooltipText: "Back to messages (Esc)"
             Accessible.name: "Back to messages"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.back()
           }
-          PanelHero {
-            id: conversationHero
-            Layout.fillWidth: true
-            title: root.inThread ? String(root.active.name || root.active.chat) : "Select a conversation"
-            meta: {
-              if (!root.inThread) return ""
-              var mutedTag = root.active.muted === true ? " · alerts hidden" : ""
-              if (root.activeIsGroup) {
-                var pc = (root.active.participants || []).length
-                var gbase = pc > 0 ? (pc + " people") : "group"
-                return (root.isSendable(root.active) ? gbase : (gbase + " · read-only (id unknown)")) + mutedTag
-              }
-              var svc = root.sendServiceFor(root.active.chat)
-              var svcTag = (svc === "SMS" || svc === "RCS") ? (" · " + svc) : ""
-              return (sharedCity.city || sharedCity.stateLabel || String(root.active.handle)) + svcTag + mutedTag
-            }
-            detail: root.inThread && root.loading ? "loading…"
-              : (root.splitView && root.peeking && root.inThread && Number(root.active.unread || 0) > 0
-                ? "Preview · Enter or click draft to mark read" : "")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            HoverHandler { enabled: root.inThread && root.activeIsGroup; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-              enabled: root.inThread && root.activeIsGroup
-              onTapped: if (root.active) contactReview.review(root.active)
-            }
-          }
-          PanelActionButton {
+          Item { Layout.fillWidth: true }
+          TopButton {
+            id: galleryButton
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            iconText: "▦"
+            icon: "media"
             tooltipText: "Find messages, photos, files and links"
             Accessible.name: "Conversation gallery"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.showInbox("Photos", String(root.active.chat))
           }
           // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
@@ -5051,12 +5031,12 @@ FocusScope {
             id: facetimeButton
             objectName: "blipFaceTimeButton"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isLiveSendable(root.active))
-            readonly property real btnSize: Math.round(Math.max(Style.space(22), Style.font.icon + Style.spacing.sm * 2)) | 1
+            readonly property real btnSize: Style.space(28)
             implicitWidth: btnSize
             implicitHeight: btnSize
-            radius: Style.cornerRadius
+            radius: height / 2
             activeFocusOnTab: visible
             Accessible.role: Accessible.Button
             Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
@@ -5065,8 +5045,8 @@ FocusScope {
             Keys.onEnterPressed: root.startOrStopFaceTime()
             Keys.onSpacePressed: root.startOrStopFaceTime()
             color: (facetimeMouse.containsMouse || activeFocus)
-              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.16)
-              : "transparent"
+              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.28)
+              : Qt.alpha(root.foreground, 0.15)
             border.width: activeFocus ? 1 : 0
             border.color: root.facetimeRunning ? root.urgent : root.accent
             Behavior on color { ColorAnimation { duration: Style.duration(60) } }
@@ -5103,42 +5083,180 @@ FocusScope {
               fontFamily: root.fontFamily
             }
           }
-          PanelActionButton {
+          TopButton {
             id: conversationActions
             objectName: "blipConversationActions"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            iconText: "⋯"
+            icon: "more"
             tooltipText: "Conversation actions"
             Accessible.name: "Conversation actions"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openContactMenu(root.active, conversationActions)
           }
           // The app's NEW button lives up here (where "Esc = back" used to be).
-          PanelActionButton {
+          TopButton {
+            id: newButton
             visible: root.splitView && !root.newMode
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            iconText: "+"
+            Layout.topMargin: Style.space(4)
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
         }
 
-        PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
-
+        Rectangle {
+          id: conversationHero
+          objectName: "blipConversationName"
+          readonly property string title: root.inThread ? String(root.active.name || root.active.chat) : "Select a conversation"
+          readonly property string service: {
+            var svc = root.inThread && !root.activeIsGroup ? root.sendServiceFor(root.active.chat) : ""
+            return svc === "SMS" || svc === "RCS" ? svc : ""
+          }
+          readonly property string place: root.activeIsGroup ? "" : (sharedCity.city || sharedCity.stateLabel || "")
+          // beside the name only what the name does not say; the rest is in the tooltip
+          readonly property string tag: !root.inThread ? "" : [place, service,
+            root.activeIsGroup && !root.isSendable(root.active) ? "read-only" : "",
+            root.active.muted === true ? "alerts hidden" : ""].filter(function(t) { return t !== "" }).join(" · ")
+          readonly property string about: {
+            if (!root.inThread) return ""
+            var pc = (root.active.participants || []).length
+            return [root.activeIsGroup ? (pc > 0 ? pc + " people" : "group") : String(root.active.handle || ""), place, service,
+              root.activeIsGroup && !root.isSendable(root.active) ? "read-only (id unknown)" : "",
+              root.active.muted === true ? "alerts hidden" : ""].filter(function(t) { return t !== "" }).join(" · ")
+          }
+          function press() { if (root.active) contactReview.review(root.active) }
+          y: root.inThread ? Style.space(36) : Style.space(4)      // the avatar's foot lies over its top edge
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Math.min(parent.width, Math.ceil(heroRow.implicitWidth) + Style.space(24))
+          height: Style.space(28)
+          radius: height / 2
+          color: !root.inThread ? "transparent"
+            : Qt.alpha(heroMouse.containsMouse || activeFocus ? root.accent : root.foreground, heroMouse.containsMouse || activeFocus ? 0.28 : 0.13)
+          border.width: root.inThread ? 1 : 0
+          border.color: activeFocus ? root.accent : Qt.alpha(root.foreground, 0.12)
+          activeFocusOnTab: root.inThread
+          Accessible.role: Accessible.Button
+          Accessible.name: title + (about !== "" ? ", " + about : "")
+          Accessible.onPressAction: press()
+          Keys.onReturnPressed: press()
+          Keys.onEnterPressed: press()
+          Keys.onSpacePressed: press()
+          MouseArea {
+            id: heroMouse
+            anchors.fill: parent
+            enabled: root.inThread
+            hoverEnabled: enabled
+            cursorShape: Qt.PointingHandCursor
+            onClicked: conversationHero.press()
+          }
+          PanelToolTip {
+            visible: heroMouse.containsMouse && conversationHero.about !== ""
+            text: conversationHero.about
+            fontFamily: root.fontFamily
+          }
+          Row {
+            id: heroRow
+            anchors.centerIn: parent
+            spacing: Style.space(6)
+            readonly property real room: conversationHeader.width - Style.space(24) - (heroMore.visible ? heroMore.implicitWidth + spacing : 0)
+            Text {
+              id: heroName
+              text: conversationHero.title
+              textFormat: Text.PlainText
+              width: Math.min(implicitWidth, heroRow.room - (heroTag.visible ? heroTag.width + heroRow.spacing : 0))
+              elide: Text.ElideRight
+              color: root.inThread ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBody
+              font.bold: true
+            }
+            Text {
+              id: heroTag
+              visible: text !== ""
+              text: conversationHero.tag
+              textFormat: Text.PlainText
+              width: Math.min(implicitWidth, heroRow.room * 0.45)
+              elide: Text.ElideRight
+              anchors.baseline: heroName.baseline
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontCaption
+            }
+            Text {
+              id: heroMore
+              visible: root.inThread
+              text: "›"
+              textFormat: Text.PlainText
+              anchors.baseline: heroName.baseline
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBody
+              font.bold: true
+            }
+          }
+        }
+        Loader {
+          active: root.inThread
+          anchors.horizontalCenter: parent.horizontalCenter
+          sourceComponent: Rectangle {
+            implicitWidth: headAvatar.size; implicitHeight: headAvatar.size
+            radius: width / 2
+            color: Commons.Color.background
+            ThreadAvatar {
+              id: headAvatar
+              objectName: "blipHeaderAvatar"
+              anchors.fill: parent
+              pinCap: root.avatarSize
+              thread: root.active
+              group: root.activeIsGroup
+              avatarFiles: root.avatarFiles
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onRequestAvatar: handle => root.requestAvatar(handle)
+              onPhotoFailed: handle => root.setAvatar(handle, "")
+            }
+          }
+        }
+        Rectangle {
+          visible: root.splitView && root.peeking && root.inThread && Number(root.active.unread || 0) > 0
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.top: conversationHero.bottom
+          anchors.topMargin: Style.space(4)
+          width: Math.min(parent.width, previewNote.implicitWidth + Style.space(16)); height: previewNote.implicitHeight + Style.space(6)
+          radius: height / 2
+          color: Commons.Color.background
+          border.width: 1; border.color: Qt.alpha(root.foreground, 0.12)
+          Text {
+            id: previewNote
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, conversationHeader.width - Style.space(16))
+            elide: Text.ElideRight
+            text: "Preview · Enter or click draft to mark read"
+            textFormat: Text.PlainText
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: root.fontCaption
+          }
+        }
+      }
+      ColumnLayout {
+        id: conversationColumn
+        anchors.fill: parent
+        // Gutters for the app: the popout's card supplies its own padding,
+        // the window's panes had text flush against the borders (Fred).
+        anchors.leftMargin: root.splitView ? Style.space(18) : 0
+        anchors.rightMargin: root.splitView ? Style.space(18) : 0
+        anchors.topMargin: root.splitView ? Style.space(10) : 0
+        // under the draft as much as the popout's card has, whatever the window's own inset gives of it
+        anchors.bottomMargin: root.splitView ? Math.max(0, Style.spacing.popupPadding - root.cardInset) : 0
+        spacing: Style.space(8)
+        // Said between the header and the messages, these need the header's room above them.
+        Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }
         Rectangle {
           id: facetimeBanner
           objectName: "blipFaceTimeBanner"
@@ -5215,6 +5333,11 @@ FocusScope {
         // ---------------------------------------------------- scroll body
         Flickable {
           id: flick
+          // Under the header, and up to the edge of the card or the window: nothing is cut off short of it.
+          readonly property real overhang: root.headerFloats
+            ? root.cardInset + conversationColumn.anchors.topMargin - Style.space(2) : 0   // (the border is the card's)
+          readonly property real headRoom: root.headerFloats ? overhang + conversationHeader.height + Style.space(6) : 0
+          Layout.topMargin: -overhang
           Layout.fillWidth: true
           Layout.fillHeight: true
           contentWidth: width
@@ -5294,8 +5417,8 @@ FocusScope {
               var step = 0
               if (p.y > flick.height - edge) {
                 step = Math.min(28, Math.max(4, Math.round((p.y - (flick.height - edge)) * 0.45)))
-              } else if (p.y < edge) {
-                step = -Math.min(28, Math.max(4, Math.round((edge - p.y) * 0.45)))
+              } else if (p.y < flick.headRoom + edge) {
+                step = -Math.min(28, Math.max(4, Math.round((flick.headRoom + edge - p.y) * 0.45)))
               }
               if (step !== 0) {
                 root.scrollConversation(step)
@@ -5344,6 +5467,9 @@ FocusScope {
             id: content
             width: parent.width
             spacing: root.inThread ? Style.space(2) : Style.space(6)
+
+            // what the header lies over, when the conversation is at its beginning
+            Item { visible: flick.headRoom > 0; implicitHeight: flick.headRoom }
 
             // ------------------------------------------- CONVERSATION
             RowLayout {
@@ -5394,6 +5520,17 @@ FocusScope {
                 // with a tapback on its way drawn in (tapback-actions.ts)
                 readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)
                 readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
+                // In a group, whoever wrote a received message is drawn beside it: the room for
+                // that, and the width the message has left.
+                readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
+                readonly property real lane: content.width - gutter
+                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                // how far in from the bubble's side the time line starts: past a tail, as in Messages
+                readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
+                // the name, once for as long as they are the one writing, and again on a new day
+                readonly property var before: index > 0 ? root.bubbles[index - 1] : null
+                readonly property bool named: gutter > 0 && modelData.groupStart === true
+                  && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
 
                 Layout.fillWidth: true
@@ -5416,15 +5553,16 @@ FocusScope {
 
                 // in a group, iMessage names the sender above each run of theirs
                 Text {
+                  id: senderName
                   Layout.alignment: Qt.AlignLeft
-                  Layout.leftMargin: Style.space(10)
+                  Layout.leftMargin: bubbleRow.gutter + Style.space(11)
                   Layout.topMargin: Style.space(6)
-                  visible: root.activeIsGroup && !bubbleRow.mine && modelData.groupStart === true
+                  visible: bubbleRow.named
                   text: String(modelData.name || "")
                   textFormat: Text.PlainText
                   // A name is untrusted width: unconstrained, a long one is the
                   // "delegate wider than the panel" bug (CLAUDE.md) — Astra A#10.
-                  Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))
+                  Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
                   elide: Text.ElideRight
                   color: root.dim
                   font.family: root.fontFamily
@@ -5434,13 +5572,14 @@ FocusScope {
                 // "You unsent a message" tombstone replaces a retracted bubble
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: modelData.retracted === true
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Text {
                     text: (bubbleRow.mine ? "You" : String(modelData.name || "They")) + " unsent a message"
                     textFormat: Text.PlainText
-                    Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))
+                    Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
                     elide: Text.ElideRight
                     color: root.dim
                     font.family: root.fontFamily
@@ -5454,6 +5593,7 @@ FocusScope {
                 // inline-reply context: the quoted snippet, dimmed, above the bubble
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: !modelData.retracted && String(modelData.replyText || "") !== ""
                   Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
                   spacing: 0
@@ -5547,6 +5687,7 @@ FocusScope {
                       root.isImageMime(chipRow.modelData.mime) &&
                       chipRow.fileUrl !== undefined && chipRow.fileUrl !== ""
                     Layout.fillWidth: true
+                    Layout.leftMargin: bubbleRow.gutter
                     Layout.topMargin: (index === 0 && bubbleRow.modelData.groupStart ? Style.space(6) : 0)
                                       + (pillHere ? root.pillRise : 0)
                     spacing: 0
@@ -5811,6 +5952,7 @@ FocusScope {
                   onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
                                     + (linkRow.pillHere ? root.pillRise : 0)
                   spacing: 0
@@ -5924,8 +6066,15 @@ FocusScope {
                   id: textBubbleRow
                   Layout.fillWidth: true
                   // a tapback pill stands over the top edge — leave it its room
-                  Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
-                                    + (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)
+                  Layout.leftMargin: bubbleRow.gutter
+                  // The name's own line is that room, when the name ends short of the pill.
+                  readonly property bool besideName: senderName.visible && !linkRow.visible
+                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && bubbleRow.shownTapbacks.length <= 1
+                    && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
+                  Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
+                                    + (bubbleRow.shownTapbacks.length === 0 ? 0
+                                      : Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0)))
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
                            // a message that is ONLY the URL (with or without https://) shows just the card,
@@ -5939,7 +6088,7 @@ FocusScope {
 
                   Rectangle {
                     id: bubble
-                    readonly property real maxInner: Math.round(content.width * 0.78) - Style.space(22)
+                    readonly property real maxInner: Math.round(bubbleRow.lane * 0.78) - Style.space(22)
                     // One to three emoji and nothing else: Messages draws them
                     // three times the size and without a bubble (emoji-text.ts
                     // decides which messages those are). The Rectangle stays, clear,
@@ -5950,18 +6099,17 @@ FocusScope {
                     Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + padX * 2
                     Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
-                    color: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    readonly property color fill: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    color: bubbleRow.tailed ? "transparent" : fill
                     border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
                     border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
 
-                    // iMessage squares off the corner nearest the sender on the
-                    // last bubble of a run — the "tail" without drawing a tail.
-                    // Per-corner radius (Qt 6.7+), NOT a second Rectangle over
-                    // the corner: theirsFill is translucent, and stacking two
-                    // copies of it double-alphas the overlap into a visibly
-                    // lighter square (seen on every received run-ending bubble).
-                    bottomLeftRadius: modelData.groupEnd === true && !bubbleRow.mine ? 0 : radius
-                    bottomRightRadius: modelData.groupEnd === true && bubbleRow.mine ? 0 : radius
+                    // the last bubble of a run has the tail, and is drawn whole by BubbleShape
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailed
+                      sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
+                    }
 
                     // TextEdit, not Text: read-only but selectable, so a message
                     // can be highlighted and Ctrl+C'd like any other text.
@@ -6067,11 +6215,36 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
+                // Whoever wrote it, beside the end of their run, level with the tail's tip. It hangs up
+                // from a line of no height: the last thing above may be text, a picture or a card.
+                Item {
+                  visible: bubbleRow.gutter > 0 && modelData.groupEnd === true
+                  Layout.topMargin: -bubbleRow.spacing
+                  implicitWidth: 1
+                  implicitHeight: 0
+                  Loader {
+                    active: parent.visible
+                    sourceComponent: ThreadAvatar {
+                      objectName: "blipSender"
+                      use: "sender"
+                      pinCap: root.avatarSize
+                      y: (bubbleRow.tailed ? Style.space(5) : 0) - height
+                      thread: ({ handle: bubbleRow.modelData.sender, name: bubbleRow.modelData.name })
+                      avatarFiles: root.avatarFiles
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      onRequestAvatar: handle => root.requestAvatar(handle)
+                      onPhotoFailed: handle => root.setAvatar(handle, "")
+                    }
+                  }
+                }
+
                 // timestamp under the last bubble of a run, same spacer trick;
                 // carries the "Edited" and "sent with <effect>" tags too, and the
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.topMargin: bubbleRow.tailed ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||
@@ -6081,16 +6254,16 @@ FocusScope {
                   Text {
                     id: metaText
                     objectName: "blipBubbleMeta"
-                    Layout.rightMargin: bubbleRow.mine && !receiptText.visible && !retryText.visible ? Style.space(6) : 0
-                    Layout.leftMargin: bubbleRow.mine ? 0 : Style.space(6)
+                    Layout.rightMargin: bubbleRow.mine && !receiptText.visible && !retryText.visible ? bubbleRow.metaIn : 0
+                    Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + bubbleRow.metaIn
                     // beside a receipt the two share the column and no more: a row
                     // wider than the panel stretches the whole conversation (CLAUDE.md).
                     // Whole pixels, because the layout rounds each of the two up.
                     Layout.maximumWidth: Math.max(1, receiptText.visible
-                      ? Math.floor(content.width - Style.space(6) - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
+                      ? Math.floor(content.width - bubbleRow.metaIn - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
                       : retryText.visible
-                      ? Math.floor(Math.min(content.width * 0.78, content.width - 2 * Style.space(6) - Math.ceil(retryText.implicitWidth)))
-                      : content.width * 0.78)
+                      ? Math.floor(Math.min(content.width * 0.78, content.width - Style.space(6) - bubbleRow.metaIn - Math.ceil(retryText.implicitWidth)))
+                      : Math.floor(Math.min(content.width * 0.78, content.width - (bubbleRow.mine ? 0 : bubbleRow.gutter) - bubbleRow.metaIn)))
                     wrapMode: Text.Wrap
                     text: [modelData.failed === true ? (modelData.failureReason === SendState.UNCONFIRMED ? "⚠ Delivery unconfirmed" : "⚠ Not Delivered") : "",
                            modelData.failed === true ? String(modelData.failureReason || "")
@@ -6114,7 +6287,7 @@ FocusScope {
                     visible: modelData.failed === true && !receiptText.visible && root.online && root.isLiveSendable(root.active)
                              && SendState.retryCandidate(modelData, String(root.active.chat), root.bubbles, root.pendingSends)
                     Layout.leftMargin: Style.space(6)
-                    Layout.rightMargin: bubbleRow.mine ? Style.space(6) : 0
+                    Layout.rightMargin: bubbleRow.mine ? bubbleRow.metaIn : 0
                     text: "Try again"
                     textFormat: Text.PlainText
                     color: root.accent
@@ -6142,7 +6315,7 @@ FocusScope {
                     objectName: "blipReceipt"
                     visible: bubbleRow.receipt !== ""
                     Layout.alignment: Qt.AlignBottom
-                    Layout.rightMargin: Style.space(6)
+                    Layout.rightMargin: bubbleRow.metaIn
                     Layout.maximumWidth: Math.max(1, content.width * 0.78)
                     text: (metaText.text !== "" ? " · " : "") + bubbleRow.receipt
                     textFormat: Text.PlainText
@@ -6158,6 +6331,7 @@ FocusScope {
 
                 RowLayout {
                   Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
                   visible: unplacedStickerFlow.stickers.length > 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Flow {
@@ -6197,6 +6371,7 @@ FocusScope {
             RowLayout {
               id: typingBubbleRow
               Layout.fillWidth: true
+              Layout.leftMargin: root.activeIsGroup ? Style.space(28 + 7) : 0   // under the group's messages
               Layout.topMargin: Style.space(6)
               Layout.bottomMargin: Style.space(2)
               visible: root.inThread && root.activeChatTyping
@@ -6465,17 +6640,36 @@ FocusScope {
           Layout.maximumWidth: parent.width
           visible: root.inThread
           // Match the popup's bottom inset above the composer as well.
-          Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
+          Layout.topMargin: Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
+          // The two buttons are circles of one size, centred on the draft's LAST line: a line is
+          // taller than they are, so on the row's bottom edge they hung below its middle.
           Button {
-            text: "+"
-            fontSize: root.fontBody
+            id: attachBtn
             horizontalPadding: 0
             verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
+            radius: height / 2
+            background: Qt.alpha(root.foreground, 0.15)
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
+            // Drawn, not typed: the font's own "+" is small and sits off the middle.
+            Repeater {
+              model: 2
+              Rectangle {
+                required property int index
+                readonly property real reach: 2 * Math.round(attachBtn.height * 0.23)
+                readonly property real stroke: 2 * Math.max(1, Math.round(attachBtn.height / 28))
+                anchors.centerIn: parent
+                width: index === 0 ? reach : stroke
+                height: index === 0 ? stroke : reach
+                radius: stroke / 2
+                color: root.foreground
+                opacity: attachBtn.enabled ? 1 : 0.4
+              }
+            }
+            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
             Accessible.name: "Attach files"
             tooltipText: "Attach files"
@@ -6491,13 +6685,14 @@ FocusScope {
             Layout.preferredWidth: 0
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredHeight: {
-              // a line is tall enough for an emoji, so typing one does not move the draft
-              var line = Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
-              var pad = composeField.topPadding + composeField.bottomPadding
-              var h = composeField.contentHeight + pad
-              return Math.round(Math.min(Math.max(h, line + pad), line * 5 + pad))
-            }
+            // a line is tall enough for an emoji, so typing one does not move the draft
+            readonly property real line: Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
+            readonly property real pad: composeField.topPadding + composeField.bottomPadding
+            readonly property real oneLine: Math.round(line + pad)
+            // of the same parity as the line, or the middle of one is half a pixel off the other's
+            readonly property real buttonSize: Style.space(28) + (oneLine - Style.space(28)) % 2
+            readonly property real buttonInset: Math.max(0, (oneLine - buttonSize) / 2)
+            Layout.preferredHeight: Math.round(Math.min(Math.max(composeField.contentHeight + pad, line + pad), line * 5 + pad))
             clip: true
 
             // The border belongs to the SLOT, not the field: inside composeFlick
@@ -6507,7 +6702,7 @@ FocusScope {
               anchors.fill: parent
               color: Style.controlFill(composeField.activeFocus, composeField.hovered, root.foreground, root.mineFill)
               borderSpec: composeField._composeBorder
-              radius: Style.cornerRadius
+              radius: composeSlot.oneLine / 2   // round ends, like the buttons; the same corners on a longer draft
             }
 
             // A long draft reads back with the wheel (#62). The caret keeps what
@@ -6608,8 +6803,8 @@ FocusScope {
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
-                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder)
-                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder)
+                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder) + Style.space(4)
+                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder) + Style.space(4)
                 topPadding: Style.spacing.inputPaddingY + Border.top(_composeBorder)
                 bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_composeBorder)
                 // While a typed `:name` shows its matches, the picker gets
@@ -6683,46 +6878,35 @@ FocusScope {
             }
           }
 
-          // The glyph is drawn large and the box is the send circle's, with no
-          // padding of its own: a Button's padding around a glyph this size made
-          // a box taller than the draft beside it.
-          Button {
-            text: "☺"
-            fontSize: Math.round(root.fontEmoji * 1.2)
-            horizontalPadding: 0
-            verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.online && root.inThread && root.isSendable(root.active)
-            Accessible.name: "Choose emoji"
-            tooltipText: "Choose emoji"
-            onClicked: root.openEmojiPicker()
-          }
-          // send button — the blue arrow circle (lit when text OR a file is queued)
+          // As Messages draws it: a plain smiley in the circle the + has, always there. Nothing
+          // follows it: Enter sends, as on the Mac, and every way to attach a file ends in the draft.
           Rectangle {
+            id: emojiBtn
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
-            readonly property bool armed: root.online && root.isSendable(root.active)
-                                         && (composeField.text.trim() !== "" || root.attachCount > 0)
-            radius: Style.space(14)
-            color: armed
-              ? (sendHover.hovered ? Qt.lighter(root.mineFill, 1.12) : root.mineFill)
-              : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
+            Layout.bottomMargin: composeSlot.buttonInset
+            enabled: root.online && root.inThread && root.isSendable(root.active)
+            opacity: enabled ? 1 : 0.4
+            radius: height / 2
+            color: Qt.alpha(root.foreground, emojiHover.hovered ? 0.24 : 0.15)
             Accessible.role: Accessible.Button
-            Accessible.name: "Send message"
-            Text {
+            Accessible.name: "Choose emoji"
+            Accessible.onPressAction: root.openEmojiPicker()
+            Image {
               anchors.centerIn: parent
-              text: "↑"
-              textFormat: Text.PlainText
-              color: parent.armed ? "#ffffff" : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: root.fontBody
-              font.bold: true
+              width: 2 * Math.round(emojiBtn.width * 0.27)   // even, as the circle is, so it sits in its middle
+              height: width
+              source: root.menuIcon("smiley")
+              sourceSize: Qt.size(width * 4, height * 4)
+              smooth: true
+              mipmap: true
+              layer.enabled: true
+              layer.smooth: true
+              layer.effect: MultiEffect { colorization: 1; colorizationColor: root.foreground }
             }
-            HoverHandler { id: sendHover; enabled: parent.armed; cursorShape: Qt.PointingHandCursor }
-            TapHandler { enabled: parent.armed; onTapped: root.send() }
+            HoverHandler { id: emojiHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.openEmojiPicker() }
           }
         }
 
@@ -7069,6 +7253,11 @@ FocusScope {
    *  Opened from the keyboard, its first row is marked. */
   function openMore(byKey) {
     if (moreMenu.visible) { moreMenu.close(); return }
+    if (root.railed) {   // no button to hang it from
+      moreMenu.popup(root, Style.space(8), Style.space(8))
+      if (byKey) moreMenu.currentIndex = moreMenu.offersMark ? 0 : 2
+      return
+    }
     moreMenu.popup(moreBtn, Math.max(-moreBtn.mapToItem(root, 0, 0).x, moreBtn.width - moreMenu.width),
       moreBtn.height + Style.space(6))
     if (byKey) moreMenu.currentIndex = moreMenu.offersMark ? 0 : 2
@@ -7153,6 +7342,82 @@ FocusScope {
       text: "Settings"
       icon.source: root.menuIcon("gear"); icon.color: root.foreground
       onTriggered: root.showSettings()
+    }
+    MenuSeparator {}
+    Item {
+      id: avatarSizeRow
+      objectName: "blipAvatarSizeRow"
+      implicitWidth: Math.max(Style.space(200), avatarSizeLayout.implicitWidth + Style.space(20))
+      implicitHeight: Style.space(32)
+      RowLayout {
+        id: avatarSizeLayout
+        anchors.fill: parent
+        anchors.leftMargin: Style.space(10)
+        anchors.rightMargin: Style.space(10)
+        spacing: Style.space(6)
+        Text {
+          text: "Photo size"
+          textFormat: Text.PlainText
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: root.fontBodySmall
+          Layout.fillWidth: true
+        }
+        Rectangle {
+          id: avatarSmallerBtn
+          objectName: "blipAvatarSmaller"
+          implicitWidth: Style.space(24); implicitHeight: Style.space(22)
+          radius: Style.space(5)
+          readonly property bool enabledBtn: root.avatarSize > 32
+          color: enabledBtn && smallerHover.hovered ? Qt.alpha(root.foreground, 0.16) : Qt.alpha(root.foreground, 0.08)
+          opacity: enabledBtn ? 1.0 : 0.4
+          Text {
+            anchors.centerIn: parent
+            text: "-"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fontBodySmall
+            font.bold: true
+          }
+          HoverHandler { id: smallerHover; cursorShape: parent.enabledBtn ? Qt.PointingHandCursor : Qt.ArrowCursor }
+          TapHandler { onTapped: if (parent.enabledBtn) root.stepAvatarSize(-4) }
+        }
+        Text {
+          id: avatarSizeValue
+          objectName: "blipAvatarSizeValue"
+          text: root.avatarSize + "px"
+          textFormat: Text.PlainText
+          color: valueHover.hovered ? root.accent : root.dim
+          font.family: root.fontFamily
+          font.pixelSize: root.fontCaption
+          Layout.minimumWidth: Style.space(32)
+          horizontalAlignment: Text.AlignHCenter
+          HoverHandler { id: valueHover; cursorShape: Qt.PointingHandCursor }
+          TapHandler { onTapped: root.setAvatarSize(56) }
+          PanelToolTip { visible: valueHover.hovered; text: "Reset photo size to default (56px)"; fontFamily: root.fontFamily }
+        }
+        Rectangle {
+          id: avatarLargerBtn
+          objectName: "blipAvatarLarger"
+          implicitWidth: Style.space(24); implicitHeight: Style.space(22)
+          radius: Style.space(5)
+          readonly property bool enabledBtn: root.avatarSize < 88
+          color: enabledBtn && largerHover.hovered ? Qt.alpha(root.foreground, 0.16) : Qt.alpha(root.foreground, 0.08)
+          opacity: enabledBtn ? 1.0 : 0.4
+          Text {
+            anchors.centerIn: parent
+            text: "+"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fontBodySmall
+            font.bold: true
+          }
+          HoverHandler { id: largerHover; cursorShape: parent.enabledBtn ? Qt.PointingHandCursor : Qt.ArrowCursor }
+          TapHandler { onTapped: if (parent.enabledBtn) root.stepAvatarSize(4) }
+        }
+      }
     }
   }
   function menuIcon(name) { return Qt.resolvedUrl("icons/" + name + ".svg") }

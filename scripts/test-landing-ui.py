@@ -67,6 +67,7 @@ Item {
     readonly property var allThreads: threads
     property int cursor: -1
     property bool splitView: false
+    property bool railed: false
     property bool peeking: false
     property var active: null
     property bool surfaceOpen: false
@@ -112,6 +113,7 @@ Item {
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
     QtObject { id: contactMenu; function close() {} }
+    QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
     QtObject { id: moreMenu; function close() {} }
     QtObject { id: messageMenu; function close() {} }
     property var blockConfirmTarget: null

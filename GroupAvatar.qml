@@ -2,32 +2,39 @@ import QtQuick
 import QtQuick.Effects
 import "GroupAvatar.mjs" as AvatarModel
 
+// A group without a photo of its own, drawn as Messages draws it: up to seven
+// people in circles of falling size, the one who wrote last the largest.
 // Custom group photos are rendered by the caller. This is the fallback only.
 Item {
   id: root
   property var participants: []
+  property var speakers: []
   property var avatarFiles: ({})
-  property color foreground: "white"
   property string fontFamily: "sans-serif"
-  readonly property var members: AvatarModel.members(Array.from(participants))
+  readonly property var members: AvatarModel.members(Array.from(participants), Array.from(speakers))
   signal requestAvatar(string handle)
 
   Repeater {
-    model: root.members
-    delegate: Rectangle {
-      required property var modelData
-      x: modelData.x * root.width
-      y: modelData.y * root.height
-      width: modelData.size * root.width
+    // The COUNT, not the list: every refresh of the conversations makes a new
+    // list, and a Repeater handed one builds every circle and photo again.
+    model: root.members.length
+    delegate: Item {
+      id: circle
+      required property int index
+      readonly property var person: root.members[index] || null
+      readonly property string handle: person ? person.handle : ""
+      readonly property bool hasPhoto: photo.status === Image.Ready
+      x: person ? person.x * root.width : 0
+      y: person ? person.y * root.height : 0
+      width: person ? person.size * root.width : 0
       height: width
-      radius: width / 2
-      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
-      Component.onCompleted: root.requestAvatar(modelData.handle)
+      Component.onCompleted: root.requestAvatar(handle)
+      onHandleChanged: root.requestAvatar(handle)
       Image {
         id: photo
         anchors.fill: parent
         visible: false
-        source: root.avatarFiles[modelData.handle] || ""
+        source: root.avatarFiles[circle.handle] || ""
         asynchronous: true
         autoTransform: true
         fillMode: Image.PreserveAspectCrop
@@ -43,19 +50,20 @@ Item {
       MultiEffect {
         anchors.fill: parent
         source: photo
-        visible: photo.status === Image.Ready
+        visible: circle.hasPhoto
         maskEnabled: true
         maskSource: mask
+        // Half-covered edge pixels stay half there. Cut hard, a circle this small is a square.
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1
       }
-      Text {
-        anchors.centerIn: parent
-        visible: photo.status !== Image.Ready
-        text: modelData.initials
-        textFormat: Text.PlainText
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: parent.width * .36
-        font.bold: true
+      // Not behind a photo: it would show as a rim around it.
+      Monogram {
+        objectName: "groupAvatarMonogram"
+        anchors.fill: parent
+        visible: !circle.hasPhoto
+        initials: circle.person ? circle.person.initials : ""
+        fontFamily: root.fontFamily
       }
     }
   }

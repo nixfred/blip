@@ -40,7 +40,6 @@ describe("the sheet says what each key's own reader does", () => {
     smooth_scroll: (c) => onOff(confOn(c, "smooth_scroll")),
     touchpad_momentum: (c) => onOff(confOn(c, "touchpad_momentum")),
     sms_links: (c) => onOff(confOn(c, "sms_links")),
-    automation: (c) => onOff(confOn(c, "automation")),
   };
   const values = ["on", "off", "ON", "yes", "no", "true", "false", "1", "0", "all", "allowed", "thread", "chat", "browser", "nonsense", ""];
   for (const [key, reader] of Object.entries(read)) test(key, () => {
@@ -56,7 +55,7 @@ describe("the sheet says what each key's own reader does", () => {
     const shim = readFileSync(new URL("./bridge/linux/blip-shim", import.meta.url), "utf8");
     for (const row of rows.filter((r) => r.kind === "switch" || r.kind === "choice")) {
       if (read[row.key]) continue;
-      if (row.key === "ui_font") continue;
+      if (row.key === "ui_font" || row.key === "bar_clicks") continue;   // read through settingValue itself
       expect(shim).toContain(`case "\${${row.key},,}" in on|yes|true|1)`);
     }
   });
@@ -137,4 +136,13 @@ test("the built module is this one", async () => {
   expect(built.SECTIONS).toEqual(SECTIONS);
   expect(built.settingValue("notify=all", "notify")).toBe("all");
   expect(settingFor("host")).toBeNull();
+});
+
+test("the bar icon's buttons do what they always did unless the file asks for the menu", () => {
+  for (const [conf, want] of [["", "read"], ["bar_clicks=menu\n", "menu"], ["bar_clicks = MENU # yes\n", "menu"], ["bar_clicks=read\n", "read"],
+    ["#bar_clicks=menu\n", "read"], ["bar_clicks=on\n", "read"]]) expect([conf, settingValue(conf!, "bar_clicks")]).toEqual([conf, want]);
+});
+test("automation is left to the file: the sheet neither shows it nor writes it", () => {
+  expect(settingFor("automation")).toBeNull();
+  expect(acceptSetting("automation", "on")).toBeNull();
 });

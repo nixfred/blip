@@ -175,7 +175,9 @@ def _child_delegate_sources() -> set[str]:
 # A synced directory — a work Exchange account, a Google export, a company
 # address book — can hold thousands of rows and outvote the one card the owner
 # typed themselves. Rank the sources instead of tallying them:
-#   0  the local store, "On My Mac": no backing account. The owner typed it.
+#   0  the local store, "On My Mac": the database beside Sources/, with no
+#      account. The owner typed it. (A Sources/ folder with no account is a
+#      removed account's leftover and is not read; see _ab_sources.)
 #   1  the owner's own iCloud (a CardDAV account owned by Apple ID settings).
 #   2  every other synced source.
 # Lowest rank that offers a name wins. WITHIN a rank the LARGEST source wins
@@ -217,15 +219,35 @@ def _record_count(path: str) -> int:
         return 0
 
 
+def _ab_local() -> str:
+    """The "On My Mac" store: the AddressBook folder's own database, beside
+    Sources/, not one of the folders inside it."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_AB_GLOB))),
+                        "AddressBook-v22.abcddb")
+
+
 def _rank_of(path: str, ranks: dict) -> int:
-    """A source directory with no account behind it is the local store."""
+    """The On My Mac store is rank 0. So is a source with no account behind it,
+    which _ab_sources only keeps when Accounts cannot be read: then every
+    source shares one rank and size decides."""
     return ranks.get(os.path.basename(os.path.dirname(path)), _RANK_LOCAL)
 
 
 def _ab_sources() -> list[str]:
     """Every AddressBook source db that belongs to the user, minus the
-    child-delegate mirrors, NEAREST SOURCE FIRST. The Sources/<id>/ folder name
-    IS the account id.
+    child-delegate mirrors and the leftovers of removed accounts, plus the On
+    My Mac store, NEAREST SOURCE FIRST. The Sources/<id>/ folder name IS the
+    account id.
+
+    A Sources/<id>/ folder with no account is NOT the owner's local book. It
+    is what an account leaves behind when it is removed: signing out of an
+    Apple ID and back in leaves the old iCloud copy there, frozen, and
+    Contacts.app shows none of it (2026-12-20, macOS 27.3: Contacts' container
+    list held exactly the three folders with an account). Ranked as the local
+    store, such a copy named people over the live iCloud book. The local store
+    is the database beside Sources/. Leftovers are dropped only when Accounts
+    names at least one source, so an unreadable or unfamiliar Accounts
+    database reads every source, as before, instead of none.
 
     Order matters beyond names: cmd_avatar takes the first source that has a
     photo, so glob order let a synced directory's stock headshot beat the one
@@ -237,6 +259,12 @@ def _ab_sources() -> list[str]:
         p for p in sorted(glob(_AB_GLOB))
         if os.path.basename(os.path.dirname(p)) not in skip
     ]
+    owned = [p for p in paths if os.path.basename(os.path.dirname(p)) in ranks]
+    if owned:
+        paths = owned
+    local = _ab_local()
+    if os.path.isfile(local):
+        paths.append(local)
     return sorted(paths, key=lambda p: (_rank_of(p, ranks), -_record_count(p), p))
 
 
@@ -2298,6 +2326,37 @@ def cmd_chats(con, args):
         print(f"{fmt_ts_local(r['last_date'])}  {r['n']:>5}  {r['service_name']:>8}  {name}")
 
 
+GROUP_SPEAKERS = 7        # as many people as Messages draws in a group's avatar
+GROUP_SPEAKER_ROWS = 400  # newest received rows read for them
+
+
+def group_speakers(con, chat_rowid) -> list:
+    """Handles of the people who wrote in a group last, newest first. Messages
+    gives the largest circle of a group's avatar to whoever wrote last. A
+    tapback, a join and a rename are not writing. The walk is newest first
+    along Apple's (chat_id, message_date) index and stops when it has enough
+    people, so a long conversation costs what a short one does."""
+    speakers = []
+    try:
+        for row in con.execute(
+            """SELECT h.id AS handle
+                 FROM chat_message_join j
+                 JOIN message m ON m.ROWID = j.message_id
+                 LEFT JOIN handle h ON h.ROWID = m.handle_id
+                WHERE j.chat_id = ? AND m.is_from_me = 0
+                  AND m.item_type = 0 AND m.associated_message_type = 0
+                ORDER BY j.message_date DESC LIMIT ?""",
+            (chat_rowid, GROUP_SPEAKER_ROWS),
+        ):
+            if row["handle"] and row["handle"] not in speakers:
+                speakers.append(row["handle"])
+                if len(speakers) == GROUP_SPEAKERS:
+                    break
+    except sqlite3.OperationalError:
+        return []  # a schema without these columns: the client keeps its own order
+    return speakers
+
+
 def cmd_groups(con, args):
     """Group chats with the metadata a sender needs: the bare chat_identifier
     that appears in message rows, the full GUID that AppleScript's `chat id`
@@ -2307,7 +2366,7 @@ def cmd_groups(con, args):
     silently DMs one person."""
     rows = con.execute(
         """
-        SELECT c.chat_identifier, c.guid,
+        SELECT c.ROWID AS cid, c.chat_identifier, c.guid,
                -- display_name can be blanked by an iCloud re-sync; the latest
                -- rename event (message.group_title) is the durable name.
                COALESCE(NULLIF(c.display_name, ''),
@@ -2358,6 +2417,7 @@ def cmd_groups(con, args):
                         "guid": r["guid"],
                         "name": r["display_name"] or "",
                         "participants": participant_lists[index],
+                        "speakers": group_speakers(con, r["cid"]),
                         "participant_names": {
                             handle: (
                                 contact_names.get(handle, {}).get("name")
@@ -2500,7 +2560,7 @@ def _contacts_generation() -> tuple:
     Mac's region from the global preferences. Every SQLite file is fingerprinted
     with its WAL, and nothing here opens a database — stat() only, per request.
     """
-    books = tuple((p, _sqlite_generation(p)) for p in sorted(glob(_AB_GLOB)))
+    books = tuple((p, _sqlite_generation(p)) for p in sorted(glob(_AB_GLOB)) + [_ab_local()])
     return (books, _sqlite_generation(_ACCOUNTS_DB), _file_generation(_GLOBAL_PREFS))
 
 
@@ -3019,10 +3079,29 @@ def cmd_attachment(con, args):
 def cmd_read_state(con, args):
     predicate = chat_filter_predicate(con, args)
     rows = read_state(con, predicate, include_deleted=not HIDE_DELETED)
+    spam = spam_chat_ids(con)
     for row in rows:
         row["oldest"] = fmt_ts(row["oldest"]) if row["oldest"] is not None else ""
         row["latest"] = fmt_ts(row["latest"]) if row["latest"] is not None else ""
+        # Blip: Messages keeps these in its Spam list, where no link selects them,
+        # so a per-conversation read push can never land (2026-12-21). Additive key.
+        ids = {i.lower() for i in (row["chat"], *row.get("aliases", [])) if i}
+        if spam and ids and ids <= spam:
+            row["spam"] = True
     print(json.dumps({"version": 1, "chats": rows}))
+
+
+def spam_chat_ids(con) -> set:
+    """Every chat_identifier Messages keeps entirely under Spam (`is_filtered = 2`)."""
+    if not _chat_has_col(con, "is_filtered"):
+        return set()
+    rows = con.execute(
+        "SELECT lower(chat_identifier) FROM chat"
+        " WHERE chat_identifier IS NOT NULL AND chat_identifier != ''"
+        " GROUP BY lower(chat_identifier)"
+        " HAVING MIN(COALESCE(is_filtered, -1)) = 2 AND MAX(COALESCE(is_filtered, -1)) = 2"
+    )
+    return {r[0] for r in rows}
 
 
 def gui_session_alive():

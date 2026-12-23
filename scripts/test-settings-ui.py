@@ -48,12 +48,19 @@ Item {
   TestCase {
     name: "BlipSettings"
     when: windowShown
-    function at(name) { var it = findChild(sheet.contentItem, "blipSetting-" + name); verify(it !== null, name); return it }
+    /** The tab and page a key is on, brought up as a hand would. */
+    function find(key) {
+      Settings.SECTIONS.forEach(function(s, i) { if (s.rows.some(function(r) { return r.key === key }) && sheet.tab !== i) sheet.go(i, false) })
+      var n = Settings.SECTIONS[sheet.tab].rows.findIndex(function(r) { return r.key === key })
+      tryVerify(function() { return sheet.pageOf[n] !== undefined })
+      sheet.page = sheet.pageOf[n]
+    }
+    function at(name) { find(name.split("-")[0]); var it = findChild(sheet.contentItem, "blipSetting-" + name); verify(it !== null, name); return it }
     function list() { return findChild(sheet.contentItem, "blipSettingsList") }
-    function press(it) { sheet.reveal(it); wait(20); mouseClick(it) }
+    function press(it) { wait(20); mouseClick(it) }
     function type(text) { for (var i = 0; i < text.length; i++) keyClick(text[i]) }
     function init() {
-      root.width = 800; root.height = 640
+      root.width = 500; root.height = 560                      // the popout, as it comes
       root.hostWidget.confText = "host=example\nnotify=all\nscroll_gain=0.25\nlink_previews=off\n"
       root.hostWidget.confPending = ({}); root.hostWidget.confError = ""; root.hostWidget.asked = []
       root.hostWidget.opened = 0; root.homes = 0
@@ -122,34 +129,55 @@ Item {
       press(at("shared_city"))
       compare(at("shared_place").enabled, true)
     }
-    function test_the_keyboard_reaches_every_control_in_sight_and_escape_leaves() {
-      var seen = {}
-      for (var i = 0; i < 80; i++) {
-        keyClick(i % 2 ? Qt.Key_Tab : Qt.Key_Down)
-        var it = root.Window.window.activeFocusItem
-        if (seen[it]) break
-        seen[it] = true
-        if (String(it.objectName).indexOf("blipSetting-") !== 0) continue
-        var y = it.mapToItem(list(), 0, 0).y
-        verify(y >= 0 && y + it.height <= list().height, it.objectName + " is at " + y)
-        if (it.objectName === "blipSetting-tapbacks") keyClick(Qt.Key_Space)
-        if (it.objectName === "blipSetting-replies") keyClick(Qt.Key_Return)
+    function inSight(key) {
+      at(key); wait(1)                                         // the page has its places
+      var it = at(key), p = it.mapToItem(list(), 0, 0)
+      verify(it.enabled || key === "shared_place", key + " is not on its page")
+      verify(p.x >= 0 && p.x + it.width <= list().width + 0.5, key + " ends at " + (p.x + it.width) + " of " + list().width)
+      verify(p.y >= 0 && p.y + it.height <= list().height + 0.5, key + " is at " + p.y + " of " + list().height)
+    }
+    function every(what) { Settings.SECTIONS.forEach(function(s) { s.rows.forEach(function(r) { what(r.key) }) }) }
+    function test_every_tab_is_one_page_and_nothing_scrolls() {
+      for (var i = 0; i < Settings.SECTIONS.length; i++) {
+        mouseClick(findChild(sheet.contentItem, "blipSettingsTab-" + i))
+        tryCompare(sheet, "tab", i); wait(20)
+        compare(sheet.pageOf.length, Settings.SECTIONS[i].rows.length + (Settings.SECTIONS[i].note ? 1 : 0))
+        compare(sheet.pages, 1, Settings.SECTIONS[i].title)
       }
-      verify(Object.keys(seen).length > 30, "only " + Object.keys(seen).length)
+      every(inSight)
+    }
+    function test_the_keyboard_reaches_every_control_and_escape_leaves() {
+      for (var tab = 0; tab < Settings.SECTIONS.length; tab++) {
+        sheet.go(tab, false); wait(20)
+        findChild(sheet.contentItem, "blipSettingsClose").forceActiveFocus()
+        var seen = []
+        for (var i = 0; i < 40; i++) {
+          keyClick(i % 2 ? Qt.Key_Tab : Qt.Key_Down)
+          var it = root.Window.window.activeFocusItem, name = String(it.objectName)
+          if (name === "blipSettingsClose") break
+          if (name.indexOf("blipSetting-") !== 0) continue
+          seen.push(name.split("-")[1])
+          if (name === "blipSetting-tapbacks") keyClick(Qt.Key_Space)
+          if (name === "blipSetting-replies") keyClick(Qt.Key_Return)
+        }
+        Settings.SECTIONS[tab].rows.forEach(function(r) { if (!r.needs) verify(seen.indexOf(r.key) >= 0, r.key) })
+      }
       compare(root.hostWidget.asked, ["tapbacks=on", "replies=on"])
+      keyClick(Qt.Key_PageDown); compare(sheet.tab, 0)           // on from the last tab is the first
+      keyClick(Qt.Key_PageUp); compare(sheet.tab, Settings.SECTIONS.length - 1)
       keyClick(Qt.Key_Escape)
       tryCompare(sheet, "visible", false)
       compare(root.homes, 1)
     }
-    function test_it_fits_the_narrowest_popout() {
+    function test_the_smallest_popout_turns_pages_and_cuts_nothing_off() {
       root.width = 252; root.height = 220
-      wait(20)
-      var keys = []
-      Settings.SECTIONS.forEach(function(s) { s.rows.forEach(function(r) { keys.push(r.key) }) })
-      keys.forEach(function(key) {
-        var it = at(key), x = it.mapToItem(list(), 0, 0).x
-        verify(x >= 0 && x + it.width <= list().width, key + " ends at " + (x + it.width) + " of " + list().width)
-      })
+      wait(50)
+      every(inSight)
+      sheet.go(0, false); wait(20)
+      var on = findChild(sheet.contentItem, "blipSettingsOn"), tabs = {}
+      for (var i = 0; i < 60; i++) { tabs[sheet.tab] = true; mouseClick(on); wait(5); if (sheet.tab === 0 && sheet.page === 0) break }
+      compare(Object.keys(tabs).length, Settings.SECTIONS.length)
+      verify(i < 59)
     }
     function test_open_file() {
       mouseClick(findChild(sheet.contentItem, "blipSettingsFile"))

@@ -22,10 +22,10 @@ function qmlFunction(name: string) {
 
 describe("QML safety invariants", () => {
   test("both new-message buttons are recognizable without a fullwidth glyph", () => {
-    const buttons = [...panel.matchAll(/PanelActionButton \{([^{}]*onClicked: root\.startNew\(\)[^{}]*)\}/g)];
+    const buttons = [...panel.matchAll(/TopButton \{([^{}]*onClicked: root\.startNew\(\)[^{}]*)\}/g)];
     expect(buttons).toHaveLength(2);
     for (const [, button] of buttons) {
-      expect(button).toContain('iconText: "+"');
+      expect(button).toContain('icon: "plus"');
       expect(button).toContain("Accessible.role: Accessible.Button");
       expect(button).toContain('Accessible.name: "New message"');
       expect(button).toContain("Accessible.onPressAction: clicked()");
@@ -195,8 +195,9 @@ describe("QML safety invariants", () => {
   });
 
   test("group rows and tiles show the GROUP's photo, never the last speaker's", () => {
-    const bind = 'root.isGroupId(String(modelData.chat || "")) ? String(modelData.chat) : String(modelData.handle || modelData.chat || "")';
-    expect(panel.split(bind).length - 1).toBe(2);   // list row + pinned tile
+    const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
+    expect(avatar).toContain('group ? String(thread.chat) : String(thread.handle || thread.chat || "")');
+    expect(panel.split('group: root.isGroupId(String(modelData.chat || ""))').length - 1).toBe(2);   // list row + pinned tile
     expect(panel).not.toContain('if (!root.isGroupId(String(modelData.chat || ""))) root.requestAvatar(avatarHandle)');
     expect(panel).not.toContain('if (handle === "" || isGroupId(handle)) return');
     expect(panel).toContain('avatarProc.command = ["bun", root.avatarScript, "--batch", "--retry"]');
@@ -873,6 +874,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('import "ListKeys.mjs" as ListKeys');
     const grid = panel.slice(panel.indexOf("id: pinnedGrid"), panel.indexOf("id: pinnedRepeater"));
     expect(grid).toContain("columns: root.pinColumns");
+    // both kinds of delegate can be past the end of the list for a moment, with "" for a chat
+    expect(panel.split('readonly property bool hasCursor: root.cursorChat !== "" && root.cursorChat === String(modelData.chat)')).toHaveLength(3);
     expect(panel).toContain("readonly property int pinCount: ListKeys.leadingPins(threads)");
     // The column Up and Down aim for is worked out when a key asks. The landing puts the cursor
     // while the list is arriving, before the tiles are counted: a column stored then was 0.
@@ -942,7 +945,7 @@ describe("QML safety invariants", () => {
     // a frame-gap probe: 441-627 ms of blocked GUI thread, which froze the
     // card's 140 ms fade half-way (the panel "hung slightly transparent").
     expect(panel).toContain(
-      "model: root.online && root.listShowing && !root.searchShowing && !root.newMode ? root.rowsBuilt : 0");
+      "model: root.online && root.listShowing && !root.searchShowing && !root.newMode && !root.railed ? root.rowsBuilt : 0");
     expect(panel).toContain("readonly property int rowsBuilt: Math.min(rowBudget, unpinnedThreads.length)");
     // the COUNT, never a slice: a Repeater handed a new array destroys and
     // rebuilds every delegate, which is the cost being avoided
@@ -1228,7 +1231,9 @@ test("a long draft scrolls with the wheel, a short one passes it on", () => {
 test("follower bars ask the leader for what their clicks and menu do", () => {
   const press = widget.slice(widget.indexOf("onPressed: function(code) {"), widget.indexOf("id: content", widget.indexOf("onPressed: function(code) {")));
   expect(press).not.toMatch(/root\.(refresh|markAllRead|showApp)\(/);
-  expect(press).toContain("code === Qt.MiddleButton) root.askApp()");
+  expect(press).toContain("code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }");
+  expect(press).toContain("code === Qt.RightButton && root.barMenus && barMenu.item)");   // else it marks all read, as it always has
+  expect(widget).toContain('readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"');
   const menu = widget.slice(widget.indexOf("function barMenuPick("), widget.indexOf("id: barMenu"));
   expect(menu).toContain("var w = root.leaderWidget(); if (w.leader) w.markAllRead()");
   expect(menu).toContain("if (root.leader) root.showApp()");
@@ -1313,7 +1318,7 @@ test("share-sheet Escape, search generations, bounded sender labels", () => {
   // draft under it). #39 adds the bubble selection as a middle step.
   expect(panel).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()');
   expect(panel).toContain("if (q !== newQueryRan) { newResults = []; newCursor = 0 }");
-  expect(panel.split("Layout.maximumWidth: Math.max(1, bubbleRow.width - Style.space(40))").length - 1).toBe(2);
+  expect(panel.split("Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))").length - 1).toBe(2);
   expect(widget).toContain('return "code expired"');
 });
 
@@ -1323,20 +1328,46 @@ test("search queries never ride argv", () => {
   expect(panel).toContain("searchProc.write(JSON.stringify({ query: q, threads:");
 });
 
-// The pinned avatar sits in a ColumnLayout, which sizes it from Layout hints;
-// a width: binding there is overridden by the layout's first measurement.
-test("pinned avatars size through Layout hints, not width bindings", () => {
-  const start = panel.indexOf("id: pinnedAvatar");
-  expect(start).toBeGreaterThan(-1);
-  const avatar = panel.slice(start, panel.indexOf("radius: width / 2", start));
-  expect(avatar).toContain(
-    "readonly property real avatarSize: Math.min(Style.space(88), Math.max(Style.space(56),");
-  expect(avatar).toContain("implicitWidth: avatarSize");
-  expect(avatar).toContain("implicitHeight: avatarSize");
-  expect(avatar).toContain("Layout.preferredWidth: avatarSize");
-  expect(avatar).not.toContain("pinnedGrid.width");
-  expect(avatar).toContain("Layout.preferredHeight: avatarSize");
-  expect(avatar).not.toContain(" width: Math.min(");
+// One component draws a conversation's avatar and holds its two sizes, so a pin or a row cannot come
+// out different in the popout and in the window. Both sit in a layout, which sizes them from their
+// implicit size; a width: binding there is overridden by the layout's first measurement.
+test("a conversation's avatar is drawn, and sized, in one place", () => {
+  const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
+  expect(avatar).toContain("AvatarSize.avatarSizes(pinCap)");
+  expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
+  expect(avatar).not.toMatch(/^  (width|height):/m);
+  const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
+  expect(uses).toHaveLength(4);   // a tile, a row, beside a message in a group, and the header
+  expect(uses.filter((use) => use.includes('use: root.railed ? "row" : "pin"'))).toHaveLength(1);
+  for (const use of uses) {
+    expect(use).toContain("pinCap: root.avatarSize");
+    expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
+  }
+  expect(uses[0]).not.toContain("pinnedGrid.width");
+  // room cap still shrinks pins smoothly on narrow sidebars
+  expect(uses[0]).toMatch(/- Style\.space\(40\)\) \/ 3 - Style\.space\(20\)/);
+  // what it is made of is nobody else's
+  expect(panel).not.toMatch(/\b(GroupAvatar|Monogram) \{/);
+});
+
+test("standing rule: running version stays visibly rendered on the app header", () => {
+  const titleStart = panel.indexOf("id: titleLine\n");
+  const titleEnd = panel.indexOf("id: titleState\n", titleStart);
+  const titleHeader = panel.slice(titleStart, titleEnd);
+  expect(titleHeader).toContain('objectName: "blipVersion"');
+  expect(titleHeader).toContain('text: "v" + root.version');
+  expect(titleHeader).toContain('visible: root.version !== ""');
+  expect(titleHeader).not.toContain("!root.splitView");
+});
+
+test("custom contact picture sizing wires bridge.conf and the in-app stepper", () => {
+  expect(widget).toContain('import "AvatarSize.mjs" as AvatarSize');
+  expect(widget).toContain("root.avatarSize = AvatarSize.parseAvatarSize(t)");
+  expect(widget).toContain("function setAvatarSize(next)");
+  expect(panel).toContain('objectName: "blipAvatarSizeRow"');
+  expect(panel).toContain("root.stepAvatarSize(-4)");
+  expect(panel).toContain("root.stepAvatarSize(4)");
+  expect(panel).toContain("root.setAvatarSize(56)");
 });
 
 // Drafts: text typed but not sent is kept per conversation across a thread
@@ -1537,11 +1568,11 @@ test("tapbacks render on every bubble shape (text, link card, picture, sticker, 
   // text bubble, link card, picture, sticker, audio, file chip, and the one nobody sees that the room is read off
   expect(panel.split("TapbackPill {").length - 1).toBe(7);
   expect(panel).toContain('TapbackPill { id: pillMeter; visible: false; tapbacks: [{ emoji: "👍" }] }');
-  expect(panel).toContain("readonly property real pillRise: pillMeter.room");
+  expect(panel).toContain("readonly property real pillRise: pillMeter.rise");
   // the pill is placed from the corner it sits on, and the room over a row is that same rise, in all three rows
   expect(panel).toContain("anchors.topMargin: -rise");
   expect(panel).not.toMatch(/\(\s*(?:\w+\.)?(?:pillHere|shownTapbacks\.length > 0)\s*\?\s*Style\.space/);
-  expect(panel).toContain("+ (bubbleRow.shownTapbacks.length > 0 ? root.pillRise : 0)");
+  expect(panel).toContain("Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0))");
   expect(panel).not.toContain("tapbacks: bubbleRow.modelData.tapbacks");
   expect(panel).toContain("readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible");
   expect(panel).toContain("readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0");
@@ -1956,6 +1987,18 @@ describe("QML lifecycle hardening and interface polish", () => {
   });
 });
 
+test("a group's messages say who wrote them once a run, in a lane the bubble never leaves", () => {
+  // every kind of row a received message can be made of starts beside the avatar, or it lies under it
+  const row = panel.slice(panel.indexOf("id: bubbleRow\n"), panel.indexOf("id: typingBubbleRow"));
+  expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(8);
+  expect(row).toContain("readonly property real maxInner: Math.round(bubbleRow.lane * 0.78)");
+  expect(row).toContain("visible: bubbleRow.gutter > 0 && modelData.groupEnd === true");
+  expect(row).toContain('before.sender !== modelData.sender');
+  // one outline: a tail laid against a translucent bubble shows the join
+  expect(row).toContain('color: bubbleRow.tailed ? "transparent" : fill');
+  expect(row).not.toMatch(/bottom(Left|Right)Radius/);
+});
+
 test("a sheet dims Blip's card and nothing outside it", () => {
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
   // Qt's own dimming fills the popup's window, and the popout's window is the whole screen
@@ -1983,4 +2026,29 @@ test("an empty section says what goes there, with an icon that ships", () => {
 test("the conversation search field is drawn in the theme", () => {
   const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
   expect(inbox).toMatch(/Ui\.TextField \{\n      id: field\n      foreground: view\.foreground/);
+});
+
+test("every icon at the top is drawn, at one weight, and ships", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  const names = [...view.matchAll(/TopButton \{[^{}]*icon: "([a-z]+)"/g)].map((m) => m[1]);
+  expect(names.sort()).toEqual(["back", "media", "more", "more", "plus", "plus", "window"]);
+  for (const name of names) expect(existsSync(new URL(`./icons/bar-${name}.svg`, import.meta.url))).toBe(true);
+  // the font's own are hairlines beside them
+  expect(view).not.toMatch(/iconText: "[⋯+⇱←▦]"/);
+});
+
+test("the conversation's header lies over its messages, and what is under it does not count as seen", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  const header = view.slice(view.indexOf("id: conversationHeader\n"), view.indexOf("id: conversationColumn\n"));
+  expect(header).toContain('objectName: "blipHeaderAvatar"');
+  expect(header).toContain("sourceRect: Qt.rect(0, flick.overhang, conversationHeader.width, conversationHeader.height)");
+  // a shape said to be `visible` inside the hidden mask is not drawn, and the glass is empty
+  expect(header).toContain("opacity: modelData.visible ? 1 : 0");
+  // room for it above the first message, and the keys keep the selected bubble clear of it
+  expect(view).toContain("Item { visible: flick.headRoom > 0; implicitHeight: flick.headRoom }");
+  expect(view.match(/it\.y - margin - flick\.headRoom - flick\.contentY/g)).toHaveLength(2);
+  expect(view).toContain("var top = fl.contentY + (fl.headRoom || 0)");
+  // a call's banner and an error stand between the header and the messages, in the open
+  expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
+  expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
 });
