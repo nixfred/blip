@@ -12,39 +12,59 @@ function initials(value) {
   const words = name.split(/\s+/);
   return (firstCodePoint(words[0]) + (words.length > 1 ? firstCodePoint(words[words.length - 1]) : "")).toUpperCase();
 }
-function members(value) {
+var MOST = 7;
+var FOUR = [[0.358, 0.358, 0.48], [0.745, 0.582, 0.364], [0.431, 0.766, 0.297], [0.729, 0.265, 0.23]];
+var SEVEN = [
+  [0.356, 0.358, 0.476],
+  [0.721, 0.635, 0.336],
+  [0.745, 0.312, 0.25],
+  [0.264, 0.723, 0.219],
+  [0.522, 0.837, 0.171],
+  [0.466, 0.668, 0.123],
+  [0.582, 0.132, 0.112]
+];
+var LAYOUTS = [
+  [],
+  [[0.5, 0.5, 0.54]],
+  [[0.38, 0.38, 0.546], [0.698, 0.699, 0.32]],
+  FOUR.slice(0, 3),
+  FOUR,
+  [...FOUR, [0.187, 0.658, 0.161]],
+  SEVEN.slice(0, 6),
+  SEVEN
+];
+function members(value, speakers) {
   if (!Array.isArray(value))
     return [];
   const seen = new Set;
   const people = [];
+  const spoke = Array.isArray(speakers) ? speakers.slice(0, 64) : [];
   for (const person of value.slice(0, 64)) {
     if (!person || typeof person.handle !== "string" || person.handle.length > 320 || !/^(?:\+?\d+|[^\s@]+@[^\s@]+)$/.test(person.handle) || seen.has(person.handle))
       continue;
     seen.add(person.handle);
-    people.push({ handle: person.handle, initials: initials(person.name) });
-    if (people.length === 4)
-      break;
+    const at = spoke.indexOf(person.handle);
+    people.push({
+      handle: person.handle,
+      initials: initials(person.name),
+      rank: at < 0 ? spoke.length + people.length : at
+    });
   }
-  const layouts = [
-    [],
-    [[0.18, 0.18, 0.64]],
-    [[0.1, 0.1, 0.55], [0.56, 0.56, 0.34]],
-    [[0.27, 0.06, 0.46], [0.09, 0.45, 0.46], [0.45, 0.45, 0.46]],
-    [[0.16, 0.16, 0.34], [0.51, 0.16, 0.34], [0.16, 0.51, 0.34], [0.51, 0.51, 0.34]]
-  ];
-  return people.map((person, i) => {
-    const [x, y, size] = layouts[people.length][i];
-    const inset = 0.08, scale = 1 - inset * 2;
+  people.sort((a, b) => a.rank - b.rank);
+  const shown = people.slice(0, MOST);
+  return shown.map((person, i) => {
+    const [cx, cy, size] = LAYOUTS[shown.length][i];
     return {
       handle: person.handle,
       initials: person.initials,
-      x: inset + x * scale,
-      y: inset + y * scale,
-      size: size * scale
+      x: cx - size / 2,
+      y: cy - size / 2,
+      size
     };
   });
 }
 export {
+  members,
   initials,
-  members
+  MOST
 };

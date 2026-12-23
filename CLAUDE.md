@@ -727,6 +727,20 @@ what it is handed. Keep it that way.
   for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
+- **A group without a photo is drawn as Messages draws it, and the last writer is the largest** (Jon,
+  2026-12-21, from macOS 27.3's own avatars). `group-avatar.ts` holds the places: up to seven people, each a
+  centre and a diameter as a fraction of the avatar, fitted to screenshots of groups of 2, 3, 4, 5 and 16 (they
+  agreed to about 1%; six people is the first six places of seven, not measured). Four things to keep. The
+  order is who WROTE last, not the members' order: it reproduced Messages' order for three groups, where the
+  count of messages and the newest row of any kind (a tapback) each got one wrong. Only the Mac knows it
+  beyond the preview window, so `imsg groups` reports `speakers` (`group_speakers`, 34 ms for 664 groups on a
+  real database, along Apple's date index) and an older bridge leaves the members' order. `participants` keeps
+  its own order, because the group's label is made from it. The Repeater's model is the COUNT: a refresh makes
+  a new list every time, and handed the list it built every circle and loaded every photo again. And the
+  purple circle is `Monogram.qml` in all three places somebody has no photo: a group's people, a pinned tile
+  and a list row. Its colour is Messages' own on every theme, as the bubbles' blue is; the circle behind a
+  group's people is only a hint. `scripts/test-group-avatar-ui.py` runs the shipping component. The offscreen platform draws no
+  shader, so a photo's round edge has to be looked at in a real compositor.
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one
