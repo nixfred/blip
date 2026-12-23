@@ -6695,6 +6695,7 @@ FocusScope {
               anchors.fill: parent
               z: 1
               acceptedButtons: Qt.NoButton
+              cursorShape: Qt.IBeamCursor   // it lies over the field, and a MouseArea's own is the arrow
               onWheel: function(wheel) {
                 var max = Math.max(0, composeFlick.contentHeight - composeFlick.height)
                 if (max === 0) { wheel.accepted = false; return }
