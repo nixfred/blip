@@ -170,6 +170,8 @@ QQC.Popup {
     font.family: card.view.fontFamily
     font.pixelSize: card.view.fontBody
     onAccepted: card.submit()
+    // reached by key, what is there is selected, so typing replaces it
+    onActiveFocusChanged: if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)) select(length, 0)
   }
   component Small: Text {
     textFormat: Text.PlainText

@@ -171,6 +171,8 @@ Item {
       keyClick(Qt.Key_2); verify(on(1)); compare(card.choice, 1); compare(card.askedFor.running, false)
       keyClick(Qt.Key_Tab); keyClick(Qt.Key_Return)                                       // Enter picks it and goes on
       compare(card.choice, 2); compare(part("blipEventTitle").activeFocus, true); compare(card.askedFor.running, false)
+      type("Hockey"); compare(part("blipEventTitle").text, "Hockey")                      // over what was there
+      keyClick(Qt.Key_Tab); keyClick(Qt.Key_Backtab, Qt.ShiftModifier); type("Rink"); compare(part("blipEventTitle").text, "Rink")
       part("blipEventAfter").forceActiveFocus(); keyClick(Qt.Key_1); verify(on(0))        // from a button too
       part("blipEventStart").forceActiveFocus(); part("blipEventStart").selectAll(); keyClick(Qt.Key_3)
       compare(part("blipEventStart").text, "3"); compare(card.choice, 0)                  // in a field it is text
