@@ -77,6 +77,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     }
   });
 
+  test("editing has its own gate", () => {
+    for (const conf of ["", "edit=off\n", "unsend=on\nreplies=on\n"]) {
+      const r = run("imsg-edit", conf);
+      expect([r.code, r.log]).toEqual([78, ""]);
+      expect(r.err).toContain("edit=on");
+    }
+    expect(run("imsg-edit", "edit=on\n").log).toContain("imsg-edit '--guid' 'ABC'");
+  });
   test("the key gates nothing else", () => {
     const r = run("imsg", "");
     expect(r.code).toBe(0);
@@ -87,9 +95,11 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     const dispatch = readFileSync(new URL("./bridge/mac/blip-dispatch", import.meta.url), "utf8");
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-react"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-edit"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
+    expect(install).toMatch(/for t in [^;]*\bimsg-edit\b/);
   });
 });
 

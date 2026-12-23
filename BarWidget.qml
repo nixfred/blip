@@ -164,6 +164,8 @@ BarWidget {
    *  message you sent, through the Mac's imsg-unsend. OFF by default. The shim
    *  refuses the tool without the same key. */
   property bool unsend: false
+  /** `edit=on`: Edit in the message menu, through imsg-edit. OFF by default, gated the same way. */
+  property bool edit: false
   /** `typing=on` in bridge.conf: streams incoming typing indicators ("...")
    *  from the Mac's imsg-typing (log stream trigger + background Native AX).
    *  OFF by default; the shim refuses the tool without the same key. */
@@ -483,22 +485,36 @@ BarWidget {
   }
 
   // imsg-unsend lives here so closing the view cannot drop the run. One at a
-  // time. No message text: the argv is the guid and --yes.
+  // time. No message text: the argv is the guid and --yes. An edit takes the same turn,
+  // because Messages does one thing at a time; its new words go in on stdin.
+  property bool unsendEdits: false
   property string unsendChat: ""
   readonly property bool unsendRunning: unsendProc.running
   signal unsendExited(string chat, int code, string reason)
-  function runUnsend(chat, argv) {
+  signal editExited(string chat, int code, string reason)
+  function runEdit(chat, argv, words) { return runUnsend(chat, argv, words) }
+  function runUnsend(chat, argv, words) {
     if (unsendProc.running || unsendProc.pendingFail || root.unsendChat !== "") return false
     root.unsendChat = String(chat)
     unsendProc.lastErr = ""
     unsendProc.command = argv
+    root.unsendEdits = words !== undefined
+    unsendProc.stdinEnabled = root.unsendEdits
     unsendProc.running = true
+    if (root.unsendEdits) {
+      unsendProc.write(words)
+      unsendProc.stdinEnabled = false
+    }
     return true
   }
   function finishUnsend(code) {
     var chat = root.unsendChat
     if (chat === "") return
     root.unsendChat = ""
+    if (root.unsendEdits) {
+      root.editExited(chat, code, code === 0 ? "" : TapbackActions.editFailure(code, unsendProc.lastErr))
+      return
+    }
     var reason = code === 0 ? "" : TapbackActions.unsendFailure(code, unsendProc.lastErr)
     root.unsendExited(chat, code, reason)
   }
@@ -2030,12 +2046,13 @@ BarWidget {
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
       root.unsend = TapbackActions.unsendOn(t)
+      root.edit = TapbackActions.editOn(t)
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2061,6 +2078,7 @@ BarWidget {
         + (root.replies ? " replies=on" : "")
         + (root.facetime ? " facetime=on" : "")
         + (root.unsend ? " unsend=on" : "")
+        + (root.edit ? " edit=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")

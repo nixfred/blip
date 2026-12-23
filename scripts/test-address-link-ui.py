@@ -71,6 +71,7 @@ import "FaceTimeActions.mjs" as FaceTimeActions
 import "."
 Item {
   id: root
+  property bool editOpen: false; property bool editKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 560; height: 700
   QtObject { id: style; function space(n) { return n } }
   property color mineFill: "#0a84ff"
@@ -540,7 +541,8 @@ def main():
         for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'FaceTimeActions.mjs']:
             shutil.copy2(repo / name, Path(folder) / name)
         Path(folder, 'StickerLayer.qml').write_text(STICKER_LAYER)
-        shutil.copyfile(repo / 'BubbleShape.qml', Path(folder, 'BubbleShape.qml'))
+        for name in ['BubbleShape.qml', 'EditBubble.qml']:
+            shutil.copyfile(repo / name, Path(folder, name))
         Path(folder, 'tst_address_link.qml').write_text(qml)
         if os.environ.get('BLIP_KEEP_HARNESS'):
             shutil.copyfile(Path(folder, 'tst_address_link.qml'), os.environ['BLIP_KEEP_HARNESS'])

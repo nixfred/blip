@@ -34,6 +34,12 @@ function canReply(message, group) {
 }
 var LINK = /:\/\/|\bwww\./i;
 function canUnsend(message, group, now) {
+  return ownWithin(message, group, now, 120000);
+}
+function canEdit(message, group, now) {
+  return ownWithin(message, group, now, 900000);
+}
+function ownWithin(message, group, now, limit) {
   if (!message || group || message.from_me !== true || !String(message.guid || ""))
     return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link)
@@ -47,7 +53,7 @@ function canUnsend(message, group, now) {
   if (!Number.isFinite(ms) || !Number.isFinite(now))
     return false;
   const age = now - ms;
-  return age > -60000 && age < 120000;
+  return age > -60000 && age < limit;
 }
 function replyTarget(message) {
   const attachment = (message.attachments ?? [])[0] ?? null;
@@ -104,14 +110,15 @@ function attachmentActions(att) {
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
 export {
-  SAFE_ATTACHMENT_MIMES,
-  attachmentActions,
-  bubbleIndexByGuid,
-  canReply,
-  canUnsend,
-  openableMime,
-  quoteText,
-  quotedDraft,
+  saveableMime,
   replyTarget,
-  saveableMime
+  quotedDraft,
+  quoteText,
+  openableMime,
+  canUnsend,
+  canReply,
+  canEdit,
+  bubbleIndexByGuid,
+  attachmentActions,
+  SAFE_ATTACHMENT_MIMES
 };

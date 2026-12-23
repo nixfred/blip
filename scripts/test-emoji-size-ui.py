@@ -37,6 +37,7 @@ import "Stickers.mjs" as Stickers
 import "."
 Item {
   id: root
+  property bool editOpen: false; property bool editKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 560; height: 900
   Rectangle { anchors.fill: parent; color: "#101418" }
   QtObject { id: style; function space(n) { return n } }
@@ -321,7 +322,7 @@ qml = qml.replace('@TAPBACKROW@', block('function tapbackRow(')).replace('@RICH@
 qml = qml.replace('@PILL@', pill).replace('@BUBBLE@', bubble)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-emoji-size-') as folder:
-    for name in ['EmojiText.mjs', 'Stickers.mjs', 'BubbleShape.qml']:
+    for name in ['EmojiText.mjs', 'Stickers.mjs', 'BubbleShape.qml', 'EditBubble.qml']:
         shutil.copy2(repo / name, Path(folder) / name)
     Path(folder, 'StickerLayer.qml').write_text("""import QtQuick
 Item {

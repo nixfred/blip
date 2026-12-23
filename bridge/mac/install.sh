@@ -77,7 +77,7 @@ done
 # Keep a single inventory. Validate it before installing anything, and let
 # the Linux setup use the same list without touching this machine.
 tools=()
-for t in imsg imsg-send imsg-read imsg-react imsg-reply imsg-unsend imsg-facetime imsg-typing contacts contact-repair.js contact-save contact-save.js tcc-check blip-check blip-dispatch calling_codes.py read_state.py findmy_city.py group_compose.py; do
+for t in imsg imsg-send imsg-read imsg-react imsg-reply imsg-unsend imsg-edit imsg-facetime imsg-typing contacts contact-repair.js contact-save contact-save.js tcc-check blip-check blip-dispatch calling_codes.py read_state.py findmy_city.py group_compose.py; do
   [[ -f "$here/$t" && ! -L "$here/$t" ]] || { echo "install.sh: missing or unsafe $here/$t" >&2; exit 1; }
   tools+=("$t")
 done

@@ -1058,6 +1058,13 @@ what it is handed. Keep it that way.
   why `live()` counts the requested action, not just the six. Two self-thread
   round trips (conversation open, and opened cold) withdrew the row in 6.5-6.9 s.
   An unknown name is `not-offered` and nothing is pressed.
+- **An edit is made in the bubble, on both machines** (Jon, 2026-12-23; `edit=on`, `imsg-edit`). On macOS 27.3 an own
+  message offers the AX action `Edit`; the bubble becomes a field with the keyboard, holding its words, with no
+  identifier (the draft's is `messageBodyField`). Its value is set, and Return, posted to Messages' own process, saves
+  it: 5.7 s, `date_edited` stamped, one more version in `ec`. The tool types only into a field that is not the draft and
+  that held the message's own words. In Blip `EditBubble.qml` stands in the bubble, which a reload builds again, so the
+  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editKeys`) and stay until
+  chat.db has the edit. It shares `unsendProc`: Messages does one thing at a time.
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
 - **Announcements are not messages.** Joins, leaves, renames and location-sharing
@@ -1453,7 +1460,7 @@ to whatever has focus otherwise.
   (SIP on, the same grant `imsg-read` already holds) is reported there.
   Nothing from that issue is in-tree; do not treat the menu-item note
   above as a claim that outbound tapbacks ship.
-- Edit, and outbound typing indicators. Undo Send is separate and opt-in
+- Outbound typing indicators. Undo Send is opt-in
   (`unsend=on`): `imsg-unsend` presses Messages' bubble action (`Undo Send`,
   measured on macOS 27.0.1) and checks `chat.db`. Incoming typing indicators
   are opt-in (`typing=on`): `imsg-typing` combines an unprivileged `log stream`

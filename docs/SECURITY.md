@@ -124,6 +124,10 @@ row gaining the withdrawn-parts marker. A row that does not move is a failure
 and is not retried. Groups, attachments, pictures, links and cards are refused
 before Messages is touched. The log holds outcome codes only.
 
+`imsg-edit` is the same kind of tool under `edit=on`: with `--yes`, one message you sent,
+inside fifteen minutes. It types only into the field Messages opened for that message,
+after reading that message's own words there, and never into the draft.
+
 ## Optional incoming typing indicators
 
 The confined key can invoke `imsg-typing`. That adds one read-only tool to

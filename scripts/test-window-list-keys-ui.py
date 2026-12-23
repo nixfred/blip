@@ -117,6 +117,7 @@ def harness(source, window):
 
     view = '''      Item {
         id: root
+        property bool editOpen: false; property bool editKeys: false
         anchors.fill: parent
         signal navigationFocusRequested()
         onNavigationFocusRequested: navCatcher.forceActiveFocus()
