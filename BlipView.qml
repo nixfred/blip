@@ -7496,7 +7496,7 @@ FocusScope {
         textFormat: Text.PlainText
         color: parent.highlighted ? "#ffffff" : root.dim
         font.family: root.fontFamily
-        font.pixelSize: root.fontCaption
+        font.pixelSize: root.fontBodySmall
       }
     }
     MenuSeparator {}
