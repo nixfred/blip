@@ -341,7 +341,7 @@ describe("a file as a native reply", () => {
     expect(result).toEqual({ ok: true, online: true, error: "" });
     const uncaptioned = go({ caption: "", stdout: '{"ok": true, "result": "sent"}' }).result;
     expect(uncaptioned).toEqual({ ok: true, online: true, error: "" });
-    expect(fileSendReceipt(JSON.stringify(uncaptioned))).toEqual({ ok: true, error: "" });
+    expect(fileSendReceipt(JSON.stringify(uncaptioned))).toEqual({ ok: true, error: "", fileSent: true, captionSent: true });
     expect(calls[0].cmd.endsWith("/imsg-reply")).toBe(true);
     expect(calls[0].args).toEqual(["--guid", "AB-12", "--file-stdin", `--name=blip-reply-file-${process.pid}.gif`,
       "--yes", "--file-bytes", "6", "--text-stdin-bytes", "6"]);
