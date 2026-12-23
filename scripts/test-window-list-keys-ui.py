@@ -46,12 +46,12 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
+FUNCTIONS = ("focusedButton", "pressFocused", "leaveButton", "catchNavText", "catchNavKey", "catchEscape", "unwind", "focusDefault", "handleTextKey",
              "peekCursor", "commitPeek", "markRead", "isShowing", "openThread", "moveCursor",
              "cursorMoved", "activateCursor", "indexOfChat", "isSendable", "sendTargetFor", "isGroupId", "markUnread",
              "toggleRead", "markContextRead", "isDmChat", "macAddressable",
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
-             "startSearch", "exitSearch", "startNew", "exitNew")
+             "startSearch", "refocusSearch", "focusResults", "moveSearchCursor", "acceptSearchField", "searchFieldQuery", "catchTab", "exitSearch", "startNew", "exitNew")
 PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId", "cursorChat", "cursorRow",
               "pinnedThreads", "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
 FIELD_LINES = ("onActiveFocusChanged", "onTextChanged", "readOnly", "Keys.onEscapePressed")
@@ -160,12 +160,15 @@ def harness(source, window):
         function scrollCursorIntoView() {}
         function catchPagingKey(key) { return false }
         function markAllRead() { allReads++ }
+        property int appOpens: 0
+        function openApp() { appOpens++ }
         QtObject { id: searchWatch; property string lastQ: "" }
         QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
         QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
         QtObject { id: contactMenu; property bool visible: false; function close() {} }
+        QtObject { id: moreMenu; property bool visible: false; function close() {} }
         QtObject { id: composerMenu; property bool visible: false }
         property var blockConfirmTarget: null
         property bool blockedDrawerOpen: false
@@ -189,7 +192,12 @@ def harness(source, window):
         QtObject { id: tokens; function space(n) { return n } property real cornerRadius: 4 }
         property color hoverFill: "#222222"
         property color selectedFill: "#333333"
-        property bool searchShowing: false
+        property var searchResults: []
+        property bool historyOpen: false
+        readonly property bool searchShowing: searching && searchResults.length > 0
+        readonly property bool searchTyped: searching && searchField.text.trim() !== ""
+        property var hits: []
+        function openSearchHit(hit) { hits = hits.concat([hit.chat]) }
         property bool landMoving: false
         property var menus: []
         function openContactMenu(t) { menus = menus.concat([String(t.chat)]) }
@@ -197,7 +205,9 @@ def harness(source, window):
           x: 0; y: 100; width: 320
 @GRID@
         }
-        TextInput { id: searchField; width: 100; height: 20 }
+        TextInput { id: searchField; width: 100; height: 20
+          Keys.onPressed: function(event) { if (root.catchTab(event)) event.accepted = true } }
+        Item { id: button; activeFocusOnTab: true; property int presses: 0; signal clicked(); onClicked: presses++ }
         TextInput { id: newField; width: 100; height: 20 }
         TextArea {
           id: composeField
@@ -299,6 +309,7 @@ Item {
       root.splitView = true
       root.online = true
       root.searching = false
+      root.searchResults = []
       root.newMode = false
       root.shareUrl = ""
       root.attachCount = 0
@@ -320,6 +331,23 @@ Item {
       root.shown = []; root.reads = []; root.unreads = []; root.sent = []; root.acts = []
       root.refreshes = 0; root.allReads = 0
       navCatcher.forceActiveFocus()
+      verify(navCatcher.activeFocus)
+    }
+    function test_enter_on_a_button_presses_it_not_the_row() {
+      button.presses = 0
+      button.forceActiveFocus()
+      keyClick(Qt.Key_Return)
+      compare(button.presses, 1)
+      wait(20)
+      keyClick(Qt.Key_Space)
+      compare(button.presses, 2)
+      compare(root.shown, [])
+      keyClick(Qt.Key_Escape)                // back to the list, and the window stays
+      verify(navCatcher.activeFocus)
+      compare(win.visible, true)
+      button.forceActiveFocus()
+      keyClick(Qt.Key_Down)
+      compare(root.cursor, 1)
       verify(navCatcher.activeFocus)
     }
     /** The cursor rests on a row and its conversation is beside the list. */
@@ -362,6 +390,53 @@ Item {
       compare(root.searching, true)
       tryVerify(function() { return searchField.activeFocus })
       compare(root.cursor, 0)
+    }
+    function test_o_opens_the_window_from_the_popout_only() {
+      root.appOpens = 0
+      keyClick("o")
+      compare(root.appOpens, 0)              // this is the window
+      root.splitView = false
+      keyClick("o"); keyClick("O")
+      compare(root.appOpens, 2)
+      root.newMode = true
+      newField.forceActiveFocus()
+      keyClick("o")                          // a field keeps its letters
+      compare(root.appOpens, 2)
+      compare(newField.text, "o")
+    }
+    function test_tab_goes_from_the_search_field_to_its_results() {
+      root.hits = []
+      keyClick("/")
+      tryVerify(function() { return searchField.activeFocus })
+      keyClick("m")
+      root.searchResults = [{chat: "one"}, {chat: "two"}, {chat: "three"}]
+      keyClick(Qt.Key_Tab)
+      verify(navCatcher.activeFocus)
+      compare(root.searchShowing, true)
+      var before = root.cursor
+      keyClick("j"); keyClick(Qt.Key_Down); keyClick("k")
+      compare(root.searchCursor, 1)
+      compare(root.cursor, before)           // the list behind the results stays where it was
+      compare(searchField.text, "m")
+      keyClick(Qt.Key_Return)
+      compare(root.hits, ["two"])
+      keyClick("/")                          // the field again, nothing lost
+      verify(searchField.activeFocus)
+      compare(searchField.text, "m")
+      compare(root.searchResults.length, 3)
+      compare(root.searchCursor, 1)
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Backtab)
+      verify(searchField.activeFocus)
+      keyClick(Qt.Key_Tab)
+      keyClick("k"); keyClick("k")           // up from the first result is the field
+      verify(searchField.activeFocus)
+      keyClick(Qt.Key_Tab)
+      keyClick(Qt.Key_Escape)
+      compare(root.searching, false)
+      compare(searchField.text, "")
+      verify(navCatcher.activeFocus)
+      compare(win.visible, true)
     }
     function test_n_is_new_message_data() { return [{tag: "n", key: "n"}, {tag: "N", key: "N"}] }
     function test_n_is_new_message(data) {

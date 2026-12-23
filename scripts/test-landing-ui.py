@@ -92,6 +92,14 @@ Item {
     property int rowBudget: 24
     property int rowBatch: 24
     property bool searching: false
+    property bool searchShowing: false
+    property bool onResults: false
+    property int searchCursor: 0
+    property var searchResults: []
+    property bool historyOpen: false
+    function moveSearchCursor(dy) {}
+    function acceptSearchField() {}
+    function refocusSearch() { startSearch() }
     property bool newMode: false
     property string activeLastTs: ""
     property string activeActivityTs: ""
@@ -105,6 +113,7 @@ Item {
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
     QtObject { id: contactMenu; function close() {} }
     QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
+    QtObject { id: moreMenu; function close() {} }
     QtObject { id: messageMenu; function close() {} }
     property var blockConfirmTarget: null
     property bool blockedDrawerOpen: false

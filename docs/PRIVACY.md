@@ -6,8 +6,8 @@ inventory of what lands on disk.
 
 ## On the Linux machine
 
-**Bookmarks and reminders** are local to this desktop. The private
-`~/.local/state/blip/saved.json` file contains message IDs, bookmark flags,
+**Saved messages and reminders** are local to this desktop. The private
+`~/.local/state/blip/saved.json` file contains message IDs, saved flags,
 due times and notification flags. Saved text and attachment previews are
 loaded on demand from the Mac. A notification says only that a reminder
 is due. Removal of the original message can make its saved reference

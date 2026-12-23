@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { parseUiFontSize, scaleFontPx } from "./ui-font";
 import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadMomentum, parseTouchpadScrollGain } from "./scroll-gain";
 
@@ -190,7 +190,7 @@ describe("QML safety invariants", () => {
     expect(showApp.indexOf("root.close()")).toBeGreaterThan(-1);
     // The tooltip names the action, not a key: SUPER+M is an optional
     // binding from the README, and Omarchy's own tooltips name no keys.
-    expect(panel).toContain('tooltipText: "Open the app window"');
+    expect(panel).toContain('tooltipText: "Open the app window (o)"');
     expect(panel).not.toContain("SUPER+M)");
   });
 
@@ -431,7 +431,7 @@ describe("QML safety invariants", () => {
     // Popups, menus, every field (the draft included, so a caption for a queued file too), a
     // selected bubble and the share sheet are never hijacked: editorActive is the popout's own gate.
     const editor = panel.slice(panel.indexOf("readonly property bool editorActive:"), panel.indexOf("property var focusedAudio"));
-    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "composerMenu.visible", "composeField.activeFocus",
+    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "moreMenu.visible", "composerMenu.visible", "composeField.activeFocus",
                         "searchField.activeFocus", "newField.activeFocus", "bubbleFocused"])
       expect(editor).toContain(held);
     expect(catcher).toContain("editorActive");
@@ -457,7 +457,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("id: newSearchWatch");
     expect(panel).toContain("running: root.newMode");
     expect(panel).toContain("newSearchTimer.restart()");
-    expect(panel).not.toContain("forceLayout");
+    // (the title line's menu lays its rows out before it is shown, and nothing else here forces a layout)
+    expect(panel.match(/.*forceLayout.*/g)).toEqual(["    onAboutToShow: contentItem.forceLayout()"]);
     expect(panel.indexOf("onAccepted: root.acceptNewField()")).toBeGreaterThan(-1);
   });
 
@@ -887,7 +888,7 @@ describe("QML safety invariants", () => {
     expect(move.indexOf("cursor = next")).toBeLessThan(move.indexOf("pinStepping = false"));
     // The popout: Omarchy's catcher sends Left, Right, h and l as dx. It was dropped.
     const panelQml = readFileSync(new URL("./Panel.qml", import.meta.url), "utf8");
-    expect(panelQml).toContain("onMoveRequested: function(dx, dy) { view.moveCursor(dy, dx) }");
+    expect(panelQml).toContain("onMoveRequested: function(dx, dy) { view.leaveButton(); view.moveCursor(dy, dx) }");
     // The window: the arrows through catchNavKey, the tile first and the pane only where there is none,
     // and the letters in the one table of the list's letters.
     const nav = qmlFunction("catchNavKey");
@@ -1136,12 +1137,12 @@ test("outgoing bubbles are always iMessage blue with white text", () => {
   expect(panel).not.toContain("themeHasAccent");
 });
 
-// The version shows in the header both surfaces share, read live from
+// The version shows in the menu both surfaces share, read live from
 // manifest.json by the host — one source, one place, never two numbers.
-test("the header shows the version from manifest.json", () => {
+test("the title line's menu shows the version from manifest.json", () => {
   expect(widget).toContain('Qt.resolvedUrl("manifest.json")');
   expect(widget).toContain("root.version = String(JSON.parse(text()).version");
-  expect(panel).toContain("text: root.version");
+  expect(panel).toMatch(/id: healthNote[\s\S]{0,500}: root\.version\n/);
 });
 
 // A release bumps three files. If one is missed the badge lies, or the
@@ -1781,15 +1782,19 @@ describe("mark all read is not gated on Blip's own unread count", () => {
     expect(view).toMatch(/readonly property bool macHasUnread: !hostWidget \|\| Number\(hostWidget\.macUnread\) !== 0/);
     expect(view).toMatch(/readonly property bool canMarkAllRead: root\.online && \(root\.unread > 0 \|\| !hostWidget \|\| hostWidget\.readPush !== "off" && root\.macHasUnread\)/);
     expect(view).toMatch(/function markAllRead\(\) \{\s*if \(!root\.hostWidget \|\| !root\.canMarkAllRead\) return/);
-    expect(view).toMatch(/id: markAllBtn\s*visible: root\.canMarkAllRead && !root\.searchShowing && !root\.newMode/);
+    expect(view).toMatch(/readonly property bool wantsMark: root\.canMarkAllRead && !root\.searchShowing && !root\.newMode/);
+    // on the line while there is room for it, in the menu when there is not: never neither
+    expect(view).toMatch(/id: markAllBtn\s*visible: titleState\.wantsMark && titleState\.markFits/);
+    expect(view).toContain("readonly property bool offersMark: titleState.wantsMark && !titleState.markFits");
+    expect(view).toMatch(/visible: moreMenu\.offersMark\s*activeFocusOnTab: moreMenu\.offersMark.*\s*height: moreMenu\.offersMark \? implicitHeight : 0\s*text: "Mark all as read"/);
     const widget = readFileSync(new URL("./BarWidget.qml", import.meta.url), "utf8");
     expect(widget).toContain("root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1");
     expect(widget).toContain("property int macUnread: -1");
   });
 
-  test("the link's line keeps its place and its height when the link is not on it", () => {
-    // the link comes and goes with the count; a line that went with it moved the search box and the list
-    expect(view).toMatch(/Layout\.minimumHeight: root\.newMode \? 0 : markAllBtn\.implicitHeight\s*spacing: Style\.space\(8\)\s*visible: root\.online && root\.listShowing\s*&& \(root\.newMode \|\| !root\.searchShowing\)/);
+  test("what comes and goes on the title line takes no room of its own", () => {
+    // a line that grew with the link moved the search box and the list; scripts/test-title-line-ui.py measures it
+    expect(view).toMatch(/id: titleState\s*Layout\.fillWidth: true\s*Layout\.minimumWidth: 0\s*implicitWidth: 0\s*implicitHeight: unreadPill\.implicitHeight/);
   });
 
   test("nothing in the view still short-circuits mark-all on a zero count", () => {
@@ -1961,4 +1966,33 @@ test("a group's messages say who wrote them once a run, in a lane the bubble nev
   // one outline: a tail laid against a translucent bubble shows the join
   expect(row).toContain('color: bubbleRow.tailed ? "transparent" : fill');
   expect(row).not.toMatch(/bottom(Left|Right)Radius/);
+});
+
+test("a sheet dims Blip's card and nothing outside it", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+  // Qt's own dimming fills the popup's window, and the popout's window is the whole screen
+  expect(read("./InboxPanel.qml")).toMatch(/modal: true\n(?:  \/\/.*\n)+  dim: false/);
+  const scrims = panel.split("\n").flatMap((line, i, all) =>
+    /^ +color: Qt\.rgba\(0, 0, 0, 0\.4?5\)$/.test(line) ? [all.slice(i - 6, i).join("\n")] : []);
+  expect(scrims.length).toBe(4);
+  for (const scrim of scrims) expect(scrim).toContain("anchors.margins: -root.cardInset");
+  expect(read("./Panel.qml")).toContain("cardInset: panel.padding");
+});
+
+test("an empty section says what goes there, with an icon that ships", () => {
+  const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
+  for (const [section, icon] of [["Saved", "bookmark"], ["Reminders", "reminder"], ["Photos", "photo"],
+    ["Files", "file"], ["Links", "link"], ["Find", "find"]]) {
+    expect(inbox).toContain(`"${section}": ["${icon}", `);
+    expect(existsSync(new URL(`./icons/${icon}.svg`, import.meta.url))).toBe(true);
+  }
+  // the words in it are the message menu's own
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain('"Save message"');
+  expect(inbox).toContain("choose Save message");
+});
+
+test("the conversation search field is drawn in the theme", () => {
+  const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
+  expect(inbox).toMatch(/Ui\.TextField \{\n      id: field\n      foreground: view\.foreground/);
 });

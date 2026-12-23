@@ -39,14 +39,14 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
   Combine text with `from:me`, `from:"Test Person"`, `on:2026-12-01`,
   `after:2026-11-01`, `before:2026-12-31`, or `has:photo`, `has:file`,
   `has:attachment` and `has:link`. Dates follow your desktop calendar.
-- **Unread** filters the list. The grid button in a conversation opens
+- Click the unread count beside **Blip** to filter the list. The grid button in a conversation opens
   **Photos**, **Files** and **Links**. Open an attachment or choose the row
   to see its context. The gallery shows up to 120 matching messages.
-- **Bookmark message** or **Remind me** in a message's menu. Choose one
-  hour or 24 hours. Open **Saved** or **Reminders** on that desktop.
+- **Save message** or **Remind me** in a message's menu. Choose one
+  hour or 24 hours. Open them from the `⋯` menu on that desktop.
   Blip checks due reminders every 30 seconds while running and catches up
   on startup. A generic notification keeps the message off the lock screen.
-- **Health** shows the last good sync, poll duration, recovery time,
+- **Bridge health** in the `⋯` menu shows the last good sync, poll duration, recovery time,
   live updates, read issues and Mac tool compatibility. **Check** makes
   a read-only connection check. **Reconnect** refreshes the watch and list.
   **Copy report** puts only those status fields on your clipboard.
@@ -633,7 +633,7 @@ Person**: Blip records the handle in `~/.config/blip/blocklist.json` (`0600`)
 so the conversation, unread dot, toasts, typing state, and search hits vanish
 immediately even if the Mac is locked or offline, while `imsg-read --block`
 syncs the block to Messages in the background. Locally blocked handles can be
-reviewed and unblocked from the `blocked (N)` sheet beside `mark all read` (or
+reviewed and unblocked from **Blocked** in the list's `⋯` menu (or
 via `block`, `unblock`, and `blocked` IPC when `automation=on`).
 
 **Two or more monitors:** one bar widget per screen is normal; only the one
@@ -911,8 +911,11 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
 | list | `r` | refresh |
 | list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
+| list | `m` | open the `⋯` menu: saved messages, reminders, bridge health. Arrows and `Enter` choose, `Esc` closes |
+| list | `o` | open the app window, from the popout |
+| list | `Tab` / `Shift+Tab` | walk the buttons on the title line and the search field; `Enter` or `Space` presses one, an arrow or `Esc` returns to the list. In the popout, `Tab` past the search field (or `Shift+Tab` from the list) goes to the bar's next panel, as in Omarchy's own |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
-| list | `/` | search conversations by name as you type, then messages; Enter opens the highlight, Esc backs out |
+| list | `/` | search conversations by name as you type, then messages; `Enter` opens the highlight, `Tab` moves to the results (`j` / `k` and the arrows walk them, `/` returns to the field), `Esc` backs out |
 | list | `n` · `+` button | Start a conversation by searching contacts or entering a number or email address. |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
@@ -1077,7 +1080,8 @@ count, so with the default `push_read=all` the link stays after you read a
 conversation here (the phone has not been told) and goes once the Mac is caught
 up too. With `push_read=off` it follows Blip's count alone. When Blip cannot
 ask (no snapshot, or `hide_spam` / `hide_unknown` keep senders out of it) the
-link stays. Its line keeps its place either way, so nothing moves when it goes.
+link stays. It sits on the title line, so nothing moves when it goes, and moves
+into the `⋯` menu when the sidebar is too narrow for it.
 
 Mark-all records when you clicked. If an attempt fails, Blip waits for a
 complete snapshot. In `thread` mode it retries individual conversations up to

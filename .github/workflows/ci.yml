@@ -33,8 +33,8 @@ jobs:
           done
       - name: QML badge regression (synthetic data, no desktop needed)
         run: python3 scripts/test-read-ui.py
-      - name: The read-sync notice moves nothing when it appears (synthetic QtTest, real BlipView row)
-        run: python3 scripts/test-read-sync-layout-ui.py
+      - name: The title line moves nothing and stays in its column (synthetic QtTest, real title line and menu)
+        run: python3 scripts/test-title-line-ui.py
       - name: Send service wiring (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)

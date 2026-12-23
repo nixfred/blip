@@ -1,7 +1,9 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell.Io
+import qs.Ui as Ui
 import "Inbox.mjs" as Inbox
 
 // A read-only layer. Browsing a match leaves the live thread, its draft and
@@ -19,6 +21,16 @@ Popup {
   property int generation: 0
   property var queued: null
   property string status: ""
+  // The answer came back with nothing in it: what the section is for, in the middle of its room.
+  property bool nothing: false
+  readonly property var emptyWords: ({
+    "Saved": ["bookmark", "Nothing saved yet", "Right-click a message and choose Save message to keep it here."],
+    "Reminders": ["reminder", "No reminders yet", "Right-click a message and choose Remind me to bring it back in 1 or 24 hours."],
+    "Photos": ["photo", "No photos yet", "Photos shared in this conversation show up here."],
+    "Files": ["file", "No files yet", "Files shared in this conversation show up here."],
+    "Links": ["link", "No links yet", "Links shared in this conversation show up here."],
+    "Find": ["find", "No matches", "Try fewer words, or one of the filters above."]
+  })[section] || ["find", "Nothing here yet", ""]
   property double now: Date.now()
   readonly property bool health: section === "Bridge health"
   readonly property bool context: selected >= 0
@@ -34,6 +46,9 @@ Popup {
   y: Math.round((view.height - height) / 2)
   parent: view
   modal: true
+  // The dimming is the view's own (inboxScrim). Qt's fills the window the popup is in, and the
+  // popout's window is the whole screen: every other window and the bar went dark with it.
+  dim: false
   focus: true
   padding: 14
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -51,6 +66,7 @@ Popup {
     debounce.stop()
     queued = null
     status = ""
+    nothing = false
     around = []
     selected = -1
   }
@@ -107,6 +123,7 @@ Popup {
     generation++
     queued = data
     status = "Loading…"
+    nothing = false
     pump()
   }
   function pump() {
@@ -133,7 +150,8 @@ Popup {
           var list = reply.results
           if (!panel.context) {
             panel.results = list
-            panel.status = list.length ? "" : "Nothing here yet"
+            panel.status = ""
+            panel.nothing = list.length === 0
             rows.positionViewAtBeginning()
             return
           }
@@ -174,6 +192,8 @@ Popup {
     implicitHeight: 32
     padding: 5
     opacity: enabled ? 1 : 0.45
+    Keys.onReturnPressed: click()
+    Keys.onEnterPressed: click()
     contentItem: LabelText {
       text: chip.text
       horizontalAlignment: Text.AlignHCenter
@@ -218,8 +238,12 @@ Popup {
           onClicked: panel.showSection(modelData, panel.chat) }
       }
     }
-    TextField {
+    Ui.TextField {
       id: field
+      foreground: view.foreground
+      accent: view.accent
+      font.family: view.fontFamily
+      font.pixelSize: view.fontBody
       visible: !panel.context && panel.section === "Find"
       Layout.fillWidth: true
       placeholderText: "Search this conversation"
@@ -266,11 +290,61 @@ Popup {
           onClicked: view.copyText(panel.checks.map(function(r) { return r.join("  ") }).join("\n")) }
       }
     }
+    Item {
+      objectName: "blipInboxEmpty"
+      visible: panel.nothing && !panel.health && !panel.context
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      ColumnLayout {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -Math.round(parent.height * 0.04)   // the eye's middle is a little higher
+        width: Math.min(parent.width - 32, view.fontBody * 24)
+        spacing: 6
+        Rectangle {
+          Layout.alignment: Qt.AlignHCenter
+          Layout.bottomMargin: 12
+          implicitWidth: Math.round(view.fontBody * 6)
+          implicitHeight: implicitWidth
+          radius: width / 2
+          color: Qt.alpha(view.accent, 0.13)
+          Image {
+            id: emptyIcon
+            anchors.centerIn: parent
+            width: Math.round(parent.width * 0.44)
+            height: width
+            sourceSize: Qt.size(width * 2, height * 2)
+            source: view.menuIcon(panel.emptyWords[0])
+            visible: false
+          }
+          MultiEffect {
+            anchors.fill: emptyIcon
+            source: emptyIcon
+            colorization: 1
+            colorizationColor: view.accent
+          }
+        }
+        LabelText {
+          Layout.fillWidth: true
+          horizontalAlignment: Text.AlignHCenter
+          font.pixelSize: view.fontTitle
+          font.bold: true
+          text: panel.emptyWords[1]
+        }
+        LabelText {
+          Layout.fillWidth: true
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.Wrap
+          lineHeight: 1.2
+          color: view.dim
+          text: panel.emptyWords[2]
+        }
+      }
+    }
     ListView {
       id: rows
       Layout.fillWidth: true
       Layout.fillHeight: true
-      visible: !panel.health
+      visible: !panel.health && !panel.nothing
       clip: true
       spacing: 6
       model: panel.context ? panel.around : panel.results
