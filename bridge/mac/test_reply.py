@@ -212,6 +212,15 @@ class Run(unittest.TestCase):
         self.assertEqual(s.calls[-1], "close")
         self.assertEqual(ui.restored, ["Terminal"])
 
+    def test_a_long_thread_is_known_by_its_other_replies(self):
+        db = Db(self); db.msg("T", "hello")
+        db.msg("A", "in  the thread", me=0, date=BASE - MINUTE, thread_originator_guid="T")
+        db.msg("P", "\ufffc", files=[PNG], thread_originator_guid="T")
+        db.msg("B", "another thread", thread_originator_guid="N")
+        s = Script(land=self.land(db, "T"))
+        self.go(db, s)
+        self.assertEqual(s.sent["thread"], [{"text": "in the thread", "hhmm": rx.hhmm(BASE - MINUTE), "picture": False}])
+
     def test_a_reply_under_another_address_of_the_same_person_still_counts(self):
         db = Db(self); db.msg("T", "hello")
         self.assertEqual(self.go(db, Script(land=self.land(db, "T", chat=3)))["result"], "sent")

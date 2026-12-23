@@ -144,7 +144,8 @@ function viewNames(q, all) {
   return all.some((e, i) => {
     if (!paths[i].startsWith(under)) return false;
     const label = parseLabel(String(safe(() => e.description(), "") || ""));
-    return !!label && label.time === q.hhmm && replyBodyIs(label.body, q);
+    // or another message of the same thread: a long one scrolls the target out of the view
+    return !!label && [q].concat(q.thread || []).some(m => label.time === m.hhmm && replyBodyIs(label.body, m));
   });
 }
 function singleWindow() { return safe(() => proc.windows.length, 0) === 1; }
@@ -435,6 +436,21 @@ def threads(con, target: dict) -> set:
     return set(guids) | set(roots)
 
 
+def thread_labels(con, imsg, expected: set) -> list:
+    """What else the reply view may show to prove it is this thread: its newest replies in words."""
+    marks = ",".join("?" * len(expected))
+    out = []
+    for row in con.execute(
+            f"""SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.date FROM message m
+                 WHERE m.thread_originator_guid IN ({marks}) AND NOT m.cache_has_attachments AND m.balloon_bundle_id IS NULL
+                   AND m.item_type = 0 AND m.associated_message_type = 0
+                 ORDER BY m.date DESC, m.ROWID DESC LIMIT 20""", tuple(expected)):
+        text = rx.norm(imsg.message_text(row))
+        if text and not rx.LINK.search(text):
+            out.append({"text": text, "hhmm": rx.hhmm(row["date"]), "picture": False})
+    return out
+
+
 def find_file_reply(con, imsg, expected: set, file: tuple, text: str, since: int):
     """Your row with this file, (name, size, mime type), in the target's thread. Messages names a
     pasted picture itself (IMG_1234.gif, 27.3) and writes a PNG again at another size, so for a
@@ -547,7 +563,8 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
         if name: chat_names.append(name)
         try:
             sent = run({"chatNames": chat_names, "mode": "send", "body": text, "text": target["text"],
-                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture")), "file": staged})
+                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture")), "file": staged,
+                        "thread": thread_labels(con, imsg, expected)})
         except Exception:
             return confirm_safely(con, imsg, expected, text, since, pause, file)
         if not sent.get("ok"):

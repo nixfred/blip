@@ -70,3 +70,10 @@ test("a guard that refuses after the paste takes the file out again",()=>{
     expect(s.count()).toBe(0); expect(s.text()).toBe("");
   }
 });
+
+test("another message of the same thread proves the reply view, a stranger's does not",()=>{
+  const thread=[{text:"later words",hhmm:"14:09",picture:false}];
+  expect(scene({label:"You, Reply…, later words, 14:09"}).api.send({...request,thread}).ok).toBe(true);
+  for (const label of ["You, later words, 14:10","You, other words, 14:09"])
+    expect(scene({label}).api.send({...request,thread}).error).toBe("reply-elsewhere");
+});
