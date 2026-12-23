@@ -1277,3 +1277,59 @@ describe("core data engine P1 regressions", () => {
     expect(f.actions()).toEqual([]);
   });
 });
+
+describe("conversations Messages keeps in its Spam list", () => {
+  const spam = (unread = 1, latest = old) => {
+    const data = snapshot(unread, latest) as { version: number; chats: Record<string, unknown>[] };
+    data.chats[0]!.spam = true;
+    return data;
+  };
+  test("the snapshot carries spam only when the Mac says so", () => {
+    expect(parseReadSnapshot(spam())![chat]!.spam).toBe(true);
+    expect("spam" in parseReadSnapshot(snapshot())![chat]!).toBe(false);
+    const notTrue = snapshot() as { version: number; chats: Record<string, unknown>[] };
+    notTrue.chats[0]!.spam = "yes";
+    expect("spam" in parseReadSnapshot(notTrue)![chat]!).toBe(false);
+  });
+  test("a read is a local mark: nothing is pushed, and the dot stays gone", () => {
+    const f = fixture(); f.put("remote.json", spam());
+    expect(f.run().unread).toBe(1);
+    expect(f.state().unselectable).toEqual([chat]);
+    expect(f.run("--read", chat, "--seen", old).unread).toBe(0);
+    expect(f.run().unread).toBe(0);
+    expect(f.actions()).toEqual([]);
+    expect(f.state().pendingReads).toEqual({});
+  });
+  test("an intent stuck before the Mac said Spam becomes a local mark, and the banner goes", () => {
+    const f = fixture(); f.put("control.json", { fail: true });
+    expect(f.run("--read", chat, "--seen", old).error).toContain("Accessibility");
+    expect(f.state().pendingReads[chat].error).toContain("Accessibility");
+    f.put("control.json", {});
+    f.put("remote.json", spam());
+    const st = f.state(); st.pendingReads[chat].retryAt = 0; f.save(st);
+    const out = f.run();
+    expect(out.unread).toBe(0);
+    expect(out.error ?? "").toBe("");
+    expect(out.readSync ?? null).toBeNull();
+    expect(f.actions()).toHaveLength(1);
+    expect(f.state().pendingReads).toEqual({});
+    expect(f.state().readMarks[chat]).toBe(old);
+    expect(f.run().unread).toBe(0);
+    // A newer message in that conversation is unread again, as anywhere else.
+    f.put("control.json", { latest: recent });
+    f.put("remote.json", spam(1, recent));
+    expect(f.run().unread).toBe(1);
+    expect(f.actions()).toHaveLength(1);
+  });
+  test("a failed mark-all keeps a Spam conversation under the bounded marker, never --chat", () => {
+    const other = "+15557654321";
+    const remote = parseReadSnapshot({ version: 1, chats: [
+      { chat, unread: 1, oldest: old, latest: old, spam: true },
+      { chat: other, unread: 1, oldest: old, latest: old },
+    ] })!;
+    const expanded = expandFailedMarkAll({ "*": { unread: false, seen: recent, attempts: 1, retryAt: 0 } }, remote);
+    expect(expanded["*"]!.chats).toEqual([chat]);
+    expect(expanded[chat]).toBeUndefined();
+    expect(expanded[other]!.seen).toBe(old);
+  });
+});

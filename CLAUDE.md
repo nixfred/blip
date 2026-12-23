@@ -502,6 +502,18 @@ what it is handed. Keep it that way.
   Business/service ids that cannot
   be opened individually retain the bounded bulk marker until a snapshot
   confirms they are read; the marker never blocks later per-chat gestures.
+  **A conversation Messages keeps in its Spam list is one of those too** (2026-12-21, 27.2.1:
+  a short code filed as Spam, `chat.is_filtered = 2`, failed its read push every two minutes
+  for a day, 43 retries behind a red banner, because no `imessage:open` link selects a Spam
+  conversation; 172 opens never moved the selection, while a short code under Unknown Senders,
+  `is_filtered = 1`, selected at once). `read-state` marks such a row `"spam": true` (only when
+  every row of the conversation is Spam), the collector keeps those ids in state.json
+  (`unselectable`) and asks `macCanSelect`, not `canPushChat`, everywhere a read is pushed or a
+  local mark is dropped for the Mac's: a read there is a local mark, a failed mark-all keeps it
+  under the bounded marker, and an intent queued before the snapshot said Spam becomes that
+  local mark (the one place an intent leaves without the Mac, because it can never land).
+  `imsg-read` refuses one with `IN_SPAM` before opening any link, which is also what the menu's
+  Pin, Hide Alerts and Mark as Unread say for it. Mark-all (`--all`) still reaches it.
   Attempts are persisted before touching Messages. A per-chat intent is NEVER
   dropped, however many attempts. Dropping one after five tries resurrected a dot the user had already read through `intent.seen`, after a
   night of a locked Mac (441 attempts, 2026-10-06). A kept intent cannot

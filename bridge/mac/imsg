@@ -3047,10 +3047,29 @@ def cmd_attachment(con, args):
 def cmd_read_state(con, args):
     predicate = chat_filter_predicate(con, args)
     rows = read_state(con, predicate, include_deleted=not HIDE_DELETED)
+    spam = spam_chat_ids(con)
     for row in rows:
         row["oldest"] = fmt_ts(row["oldest"]) if row["oldest"] is not None else ""
         row["latest"] = fmt_ts(row["latest"]) if row["latest"] is not None else ""
+        # Blip: Messages keeps these in its Spam list, where no link selects them,
+        # so a per-conversation read push can never land (2026-12-21). Additive key.
+        ids = {i.lower() for i in (row["chat"], *row.get("aliases", [])) if i}
+        if spam and ids and ids <= spam:
+            row["spam"] = True
     print(json.dumps({"version": 1, "chats": rows}))
+
+
+def spam_chat_ids(con) -> set:
+    """Every chat_identifier Messages keeps entirely under Spam (`is_filtered = 2`)."""
+    if not _chat_has_col(con, "is_filtered"):
+        return set()
+    rows = con.execute(
+        "SELECT lower(chat_identifier) FROM chat"
+        " WHERE chat_identifier IS NOT NULL AND chat_identifier != ''"
+        " GROUP BY lower(chat_identifier)"
+        " HAVING MIN(COALESCE(is_filtered, -1)) = 2 AND MAX(COALESCE(is_filtered, -1)) = 2"
+    )
+    return {r[0] for r in rows}
 
 
 def gui_session_alive():
