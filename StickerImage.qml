@@ -13,6 +13,8 @@ Item {
   property bool playing: true
   property bool compact: false
   property bool iconOnly: false
+  property int pixelWidth: 0
+  property int pixelHeight: 0
   property color textColor: "#8e8e93"
   property int fontSize: 12
   readonly property bool ready: animated ? motion.status === Image.Ready : still.status === Image.Ready
@@ -56,10 +58,22 @@ Item {
     autoTransform: true
     fillMode: Image.PreserveAspectFit
     // AnimatedImage.sourceSize was read-only in Qt 6.4. A static assignment
-    // prevents the whole component from loading there. Newer Qt can bound
-    // decoder output; older Qt still receives validated <=2048px rasters.
-    Component.onCompleted: {
-      try { motion.sourceSize = Qt.size(640, 640) } catch (error) { }
+    // prevents the whole component from loading there. Bound decoder output
+    // proportionally only when the raster exceeds 640px so tall/narrow stickers
+    // neither squash into a square nor upscale into multi-GB frames.
+    function boundDecode() {
+      var pw = Number(root.pixelWidth || 0), ph = Number(root.pixelHeight || 0)
+      if (pw <= 0 || ph <= 0) return
+      var shrink = 640 / Math.max(640, pw, ph)
+      if (shrink < 1) {
+        try { motion.sourceSize = Qt.size(Math.max(1, Math.round(pw * shrink)), Math.max(1, Math.round(ph * shrink))) } catch (error) { }
+      }
+    }
+    Component.onCompleted: boundDecode()
+    Connections {
+      target: root
+      function onPixelWidthChanged() { motion.boundDecode() }
+      function onPixelHeightChanged() { motion.boundDecode() }
     }
     cache: false
     smooth: true

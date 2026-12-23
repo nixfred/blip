@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Run the shipping link card and the rule that hides the link's own bubble against made-up messages.
+
+The card's row and the `visible:` of the bubble's row are cut out of BlipView.qml; theme tokens and the host's
+actions are stand-ins. Checked: a page's picture is drawn wide, a page's icon small beside the title, what a
+shared post says comes before who said it, and a message that is one link and nothing else is only its card,
+also when Apple's link has lost the "?s=42" that was sent. BLIP_SHOT=<file> keeps a picture.
+"""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import tempfile
+
+repo = Path(__file__).resolve().parents[1]
+source = (repo / 'BlipView.qml').read_text()
+
+
+def block(marker):
+    begin = source.index('{', source.index(marker))
+    depth = 0
+    for end in range(begin, len(source)):
+        if source[end] == '{': depth += 1
+        elif source[end] == '}':
+            depth -= 1
+            if depth == 0: return source[begin + 1:end]
+    raise ValueError(marker)
+
+
+def function(name):
+    """A function of the view, to the brace at its own indent: a pattern in one holds a lone brace."""
+    begin = source.index('  function ' + name + '(')
+    line = source[begin:source.index('\n', begin)]
+    return line if line.endswith('}') else source[begin:source.index('\n  }\n', begin) + 4]
+
+
+row = block('                RowLayout {\n                  id: linkRow').replace('Style.', 'theme.')
+text_row = block('                RowLayout {\n                  id: textBubbleRow')
+shown = text_row[text_row.index('visible: !modelData.retracted'):text_row.index('spacing: 0')]
+rule = source[source.index('readonly property var lastFile:'):source.index('readonly property bool tailed: tailOn')]
+qml = '''import QtQuick
+import QtQuick.Effects
+import QtQuick.Layouts
+import QtTest
+Item {
+  id: root
+  width: 420; height: 1100
+  Rectangle { anchors.fill: parent; color: "#2e3440" }
+  QtObject { id: theme; function space(n) { return n } }
+  property color mineFill: "#0a84ff"
+  property color theirsFill: "#33ffffff"
+  property color mineText: "#ffffff"
+  property color theirsText: "#eeeeee"
+  property string fontFamily: "sans-serif"
+  property int fontBody: 12
+  property int fontBodySmall: 11
+  property int pillRise: 0
+  property bool pinToBottom: false
+  property var placeItem: null
+  readonly property string bare: "https://x.com/avabrooks/status/2134000000000000002"
+  // a post Messages made no card for, as linkpreview.ts reads it
+  property var linkCards: { var m = {}; m[bare] = { url: bare, title: "Ava Brooks (@avabrooks)", summary: "Snow today.", image: "", post: true }; return m }
+  property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png") })
+  function requestPreview(u) {}
+  function openLink(u) {}
+  function openMessageMenu(m, l) {}
+  @FUNCTIONS@
+  component TapbackPill: Item { property bool mine; property var tapbacks }
+  Item { id: flick; property bool stick: true; property real contentY: 0 }
+  Item { id: convGlide; function shift(d) {} }
+  readonly property string post: "https://x.com/avabrooks/status/2134000000000000001"
+  readonly property var card: ({ url: post, title: "Ava Brooks (@avabrooks)\\n110 likes · 6 replies", summary: "What a view.", image_id: "1", icon: true, post: true })
+  property var messages: [
+    { text: post + "?s=42", from_me: true, link: card },
+    { text: post, from_me: false, link: { url: post, title: "Ava Brooks (@avabrooks)", summary: "With a picture.", image_id: "2", post: true } },
+    { text: "https://example.com/a", from_me: false, link: { url: "https://example.com/a", title: "A page", summary: "About it.", image_id: "1", icon: true } },
+    { text: "look " + post, from_me: true, link: card },
+    { text: "no link here", from_me: true },
+    { text: "", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png" }, { id: "2", mime: "image/png" }] },
+    { text: "words", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png" }] },
+    { text: "", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png", sticker: {} }] },
+    { text: "", from_me: true, groupEnd: true, retracted: true },
+    { text: post, from_me: false, groupEnd: true, link: card },
+    { text: "neat " + bare, from_me: true }
+  ]
+  ColumnLayout {
+    id: content
+    width: parent.width - 20; x: 10; spacing: 10
+    Repeater {
+      id: list
+      model: root.messages
+      ColumnLayout {
+        id: bubbleRow
+        required property var modelData
+        readonly property bool mine: modelData.from_me
+        readonly property var shownTapbacks: []
+        readonly property real gutter: 0
+        readonly property real lane: content.width
+        QtObject { id: bubble; property bool jumbo: false }
+        @RULE@
+        readonly property alias card: linkRow
+        readonly property alias words: textBubbleRow
+        Layout.fillWidth: true
+        RowLayout { @ROW@ }
+        Item { id: textBubbleRow; implicitHeight: 4; @SHOWN@ }
+      }
+    }
+  }
+  TestCase {
+    name: "LinkCard"
+    when: windowShown
+    function find(item, test) {
+      if (test(item)) return item
+      for (var i = 0; i < item.children.length; i++) { var hit = find(item.children[i], test); if (hit) return hit }
+      return null
+    }
+    function icon(n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipLinkIcon" }) }
+    function wide(n) { return find(list.itemAt(n).card, function (i) { return i.sourceSize !== undefined && i.objectName !== "blipLinkIcon" }) }
+    function line(n, words) { return find(list.itemAt(n).card, function (i) { return i.visible && String(i.text || "").indexOf(words) === 0 }) }
+    function place(item) { return item.mapToItem(root, 0, 0).y }
+    function initTestCase() {
+      tryVerify(function () { return icon(0).visible && wide(1).visible && icon(2).visible }, 5000)
+      wait(50)
+    }
+    function test_a_post_is_its_words_then_who_wrote_it() {
+      compare(icon(0).width, 36); compare(icon(0).height, 36)
+      verify(!wide(0).visible)
+      verify(place(line(0, "What a view")) < place(line(0, "Ava Brooks")))
+      verify(place(line(0, "Ava Brooks")) < place(line(0, "x.com")))
+      verify(line(0, "Ava Brooks").mapToItem(root, 0, 0).x >= icon(0).mapToItem(root, 36, 0).x)
+      verify(list.itemAt(0).card.height < 140)
+    }
+    function test_a_post_blip_read_itself_is_drawn_the_same_way() {
+      var last = list.count - 1
+      verify(list.itemAt(last).card.visible)
+      verify(place(line(last, "Snow today")) < place(line(last, "Ava Brooks")))
+      verify(list.itemAt(last).words.visible, "its message says more than the link")
+    }
+    function test_a_picture_of_the_page_stays_wide() {
+      verify(!icon(1).visible)
+      verify(wide(1).width > 200)
+      verify(place(line(1, "Ava Brooks")) < place(line(1, "With a picture")))
+    }
+    function test_an_icon_on_any_other_page_is_small_too() {
+      compare(icon(2).width, 36)
+      verify(place(line(2, "A page")) < place(line(2, "About it")))
+    }
+    function test_only_a_link_is_only_its_card() {
+      verify(!list.itemAt(0).words.visible, "the link sent with ?s=42")
+      verify(!list.itemAt(2).words.visible, "the same link")
+      verify(list.itemAt(3).words.visible, "words beside the link")
+      verify(list.itemAt(4).words.visible, "no link at all")
+    }
+    function test_the_lowest_piece_has_the_tail() {
+      var on = []
+      for (var i = 0; i < list.count; i++) on.push(list.itemAt(i).tailOn)
+      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", ""])
+      var tail = function (n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipCardTail" }) }
+      verify(tail(0) === null, "in the middle of a run")
+      verify(tail(9) !== null && !tail(9).mine)
+      compare(tail(9).height, tail(9).parent.parent.height)
+    }
+    function test_z_picture() {
+      if ("@SHOT@" !== "") grabImage(root).save("@SHOT@")
+    }
+  }
+}
+'''
+names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost')
+qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).replace('@ROW@', row)
+          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
+
+PNG = {  # one flat square and one flat landscape picture
+    'face.png': (120, 120, (200, 120, 90)),
+    'page.png': (320, 160, (90, 140, 120)),
+}
+
+
+def png(width, height, colour):
+    import struct
+    import zlib
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + bytes(colour) * width for _ in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
+with tempfile.TemporaryDirectory() as tmp:
+    for name, spec in PNG.items():
+        (Path(tmp) / name).write_bytes(png(*spec))
+    shutil.copy2(repo / 'BubbleShape.qml', tmp)
+    (Path(tmp) / 'tst_link_card.qml').write_text(qml)
+    result = subprocess.run([runner, '-input', tmp], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
+raise SystemExit(result.returncode)

@@ -15,6 +15,7 @@ Item {
  id: root; width: 600; height: 100
  property bool inThread: true
  property var replyTarget: null
+ property var replyRows: []
  property var attFiles: ({})
  property color foreground: "white"
  property color dim: "#aaaaaa"
@@ -37,6 +38,9 @@ Item {
    root.inThread = true
    tryCompare(replyBanner, "visible", true)
    grabImage(root).save("/tmp/blip-reply-banner.png")
+   root.replyRows = [3]   // loaded: the message itself says which it is
+   tryCompare(replyBanner, "visible", false)
+   root.replyRows = []
    root.replyTarget = null
    tryCompare(replyBanner, "visible", false)
   }

@@ -108,14 +108,18 @@ Item {
     property string pendingThreadChat: ""
     property bool pushPending: false
     property bool pinToBottom: false
+    property Item placeItem: null
     // a conversation that is shown has loaded (openThread reloads a peek whose load failed)
     property bool rendered: true
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
     QtObject { id: contactMenu; function close() {} }
     QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
+    QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
     QtObject { id: moreMenu; function close() {} }
+    QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
     QtObject { id: messageMenu; function close() {} }
+    QtObject { id: trackMenu; property bool visible: false; function close() { visible = false } }
     property var blockConfirmTarget: null
     property bool blockedDrawerOpen: false
     property var blockedList: []

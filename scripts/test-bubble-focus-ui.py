@@ -41,6 +41,7 @@ import "."
 import "MessageActions.mjs" as MessageActions
 Item {
   id: root
+  property bool editOpen: false; property bool editHasKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 420; height: 620
   property bool inThread: true
   property bool peeking: false
@@ -62,10 +63,13 @@ Item {
   onNavigationFocusRequested: navKeys.forceActiveFocus()
   QtObject { id: contactReview; property bool opened: false }
   QtObject { id: emojiPopup; property bool visible: false }
+  QtObject { id: historyKeys; property bool activeFocus: false }
   QtObject { id: contactMenu; property bool visible: false }
   QtObject { id: moreMenu; property bool visible: false }
+  QtObject { id: trackMenu; property bool visible: false; function close() { visible = false } }
   QtObject { id: composerMenu; property bool visible: false }
   QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
+  QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
   property var blockConfirmTarget: null
   property bool blockedDrawerOpen: false
 @FLAG@
@@ -134,6 +138,7 @@ Item {
       Keys.onEscapePressed: root.backs++
     }
   }
+  QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
   MessageMenu {
     id: messageMenu
     tapbacksShown: true

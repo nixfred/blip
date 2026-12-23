@@ -111,7 +111,13 @@ export interface ImsgMessage {
   link?: LinkCard | null;
 }
 
-export interface LinkCard { url: string; title: string; summary: string; image_id: string }
+export interface LinkCard {
+  url: string; title: string; summary: string; image_id: string;
+  /** The picture is the page's icon, not a picture of the page: drawn small, as Messages does. */
+  icon?: boolean;
+  /** A post on X: `summary` is what it says, so it comes first. */
+  post?: boolean;
+}
 
 export interface Thread {
   chat: string;
@@ -147,6 +153,8 @@ export interface Thread {
   speakers?: string[];
   /** Messages Hide Alerts (ignoreAlertsFlag). */
   muted?: boolean;
+  /** A group with a name of its own; absent when it is listed by its members. */
+  named?: boolean;
 }
 
 export interface GroupParticipant { handle: string; name: string }
@@ -2502,6 +2510,8 @@ export function mergeChats(
       pin_order,
       muted: info.muted === true,
       ...(info.pin_name ? { pin_name: info.pin_name } : {}),
+      ...(group && (namedGroup(groupInfo?.name, thread.chat, aliases) || namedGroup(info.name, thread.chat, aliases))
+        ? { named: true } : {}),
       ...(group ? {
         participants: groupInfo
           ? groupParticipants(groupInfo, knownParticipantNames)
@@ -2539,6 +2549,7 @@ export function mergeChats(
       pin_order: Number.isInteger(c.pin_order) ? Number(c.pin_order) : null,
       muted: c.muted === true,
       ...(c.pin_name ? { pin_name: c.pin_name } : {}),
+      ...(group && (namedGroup(groupInfo?.name, c.id, aliases) || namedGroup(c.name, c.id, aliases)) ? { named: true } : {}),
       ...(group ? { participants: groupParticipants(groupInfo) } : {}),
       ...(group && groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
     });

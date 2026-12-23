@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
-  tapbackSettled, tapbacksOn, unsendFailure, unsendOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
+  tapbackSettled, tapbacksOn, unsendFailure, unsendOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 
@@ -357,4 +357,12 @@ test("a cell that goes hands the marker on, and a marker on the strip is left al
   expect(clampTapbackCursor(10, 3)).toBe(9);    // the row got shorter: its last cell
   expect(clampTapbackCursor(8, 0)).toBe(6);     // the row went (the grid opened): the end of the strip
   expect(clampTapbackCursor(13, 0)).toBe(6);
+});
+
+test("edit= is its own key, and its failures name the edit", () => {
+  expect([editOn(""), editOn("unsend=on\n"), editOn("edit=yes\n")]).toEqual([false, false, true]);
+  expect(editFailure(-1, "")).toBe("edit: imsg-edit did not start; re-run blip-setup");
+  expect(editFailure(255, "")).toBe("edit: Mac unreachable");
+  expect(editFailure(69, "imsg-edit: the Mac's screen is locked\n")).toBe("edit: the Mac's screen is locked");
+  expect(editFailure(75, "")).toBe("edit: imsg-edit exit 75");
 });

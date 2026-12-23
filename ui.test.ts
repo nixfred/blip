@@ -321,7 +321,7 @@ describe("QML safety invariants", () => {
     // surfaces. Its own letter list is why the window never had j, k, r or a.
     const gate = panel.slice(panel.indexOf("function catchNavText"), panel.indexOf("function catchNavKey"));
     expect(gate).toContain('if (editorActive || shareUrl !== "") return false');
-    expect(gate).toContain("return handleTextKey(text) === true");
+    expect(gate).toContain("return handleTextKey(text, modifiers) === true");
     expect(gate.replace(/\/\*\*[\s\S]*?\*\//, "")).not.toMatch(/text ===|text >=|Qt\.Key_/);
     expect(handleTextKeySource()).toContain('if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }');
     const nav = window.slice(window.indexOf("function navText"), window.indexOf("function saveWinState"));
@@ -363,7 +363,7 @@ describe("QML safety invariants", () => {
         rows++;
       });
     }
-    expect(rows).toBe(8);
+    expect(rows).toBe(10);
   });
 
   test("pin, mark as unread and hide alerts are offered for every conversation the Mac can select", () => {
@@ -410,6 +410,17 @@ describe("QML safety invariants", () => {
     expect(fn.indexOf('text === "u"')).toBeLessThan(fn.indexOf("inThread"));
   });
 
+  test("every letter of the list has its line on the shortcut sheet", () => {
+    const sheet = readFileSync(new URL("./ShortcutsPanel.qml", import.meta.url), "utf8");
+    const caps = [...sheet.matchAll(/\["[^"]+"((?:, "[^"]+")+)\]/g)].flatMap((m) => m[1]!.match(/[^", ]+/g)!);
+    const letters = new Set([...handleTextKeySource().matchAll(/text === "([a-z/?])"/g)].map((m) => m[1]!));
+    expect(letters.size).toBeGreaterThan(10);
+    for (const letter of letters) expect(caps).toContain(letter);
+    // the message menu's own, which it draws itself, are named together
+    const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+    for (const m of menu.matchAll(/^    letter: "([a-zA-Z])"/gm)) if (m[1] !== "Q") expect(caps).toContain(m[1]!);
+  });
+
   test("handleTextKey runs slash, n, and 1-9 before the inThread return", () => {
     const fn = handleTextKeySource();
     expect(fn.indexOf('text === "/"')).toBeLessThan(fn.indexOf("inThread"));
@@ -436,7 +447,7 @@ describe("QML safety invariants", () => {
       expect(editor).toContain(held);
     expect(catcher).toContain("editorActive");
     expect(catcher).toContain('shareUrl !== ""');
-    expect(catcher).toContain("return handleTextKey(text) === true");
+    expect(catcher).toContain("return handleTextKey(text, modifiers) === true");
     const fn = handleTextKeySource();
     expect(fn).toContain("if (searching || newMode) return false");
   });
@@ -741,7 +752,7 @@ describe("QML safety invariants", () => {
     expect(move).toContain("bubbleCursor = n - 1");            // Up from nothing = newest
     expect(move).toContain("leaveBubbles()");                  // Down past newest = same exit as Esc
     expect(qmlFunction("leaveBubbles")).toContain("scrollConversation(flick.contentHeight)");
-    // Up/Down/Home/End move the caret and leave the selected bubble alone
+    // Down/Home/End, and Up anywhere but at the very start, are the caret's
     const caretKeys = panel.slice(panel.indexOf("event.key === Qt.Key_Home || event.key === Qt.Key_End"), panel.indexOf("composeField.moveAtBoundary(event.key, event.modifiers)"));
     expect(caretKeys).toContain("event.key === Qt.Key_Home");
     expect(caretKeys).not.toContain("clearBubbleCursor");
@@ -805,15 +816,15 @@ describe("QML safety invariants", () => {
   });
 
   test("bubble actions reuse the click handlers and never steal a real send", () => {
-    // Enter/Ctrl+C/Ctrl+R act on the selection only with an empty field and
-    // no queued file — a queued file's Enter is a send, and must stay one.
-    // draftPath became attachCount when a message learned to carry SEVERAL
-    // files; the guard is the same one — no queued attachment.
-    expect(panel).toContain('var b = empty && root.attachCount === 0 ? root.selectedBubble() : null');
+    // The selected bubble has the keyboard itself, so nothing here is ever the draft's key, and
+    // the Enter that hands it back, held a moment long, must not send what is in the draft.
+    const keys = panel.slice(panel.indexOf("function historyKey(event)"), panel.indexOf("function moveBubbleCursor("));
+    expect(keys).not.toContain("send()");
+    expect(panel).toContain("if (!event.isAutoRepeat) root.send()");
     const open = qmlFunction("openBubble");
     expect(open).toContain("openAttachment(b.attachments[0])");
     expect(open).toContain("openShare(urls, false)");   // a link goes to the sheet, never straight to the browser
-    expect(panel).toContain("root.copyBubble(b)");
+    expect(keys).toContain("copyBubble(b)");
     const copy = qmlFunction("copyBubble");
     expect(copy.indexOf("copyText(t)")).toBeLessThan(copy.indexOf("copyAttachment("));  // text wins
     // the image reaches wl-copy as an argument, never interpolated into the shell script
@@ -824,9 +835,10 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
-    // Empty status does not reserve a row; only failures are red.
-    expect(panel).toContain('visible: root.note !== ""');
-    expect(panel).toContain("color: calm ? root.dim : root.urgent");
+    // The status floats over the conversation and takes no room in it; only failures are red.
+    expect(panel).not.toContain('visible: root.note !== ""');
+    expect(panel).toContain("!root.noteCalm(root.note)");
+    expect(readFileSync(new URL("./StatusToast.qml", import.meta.url), "utf8")).toContain("color: toast.shownBad ? toast.view.urgent : toast.view.foreground");
     // secondary text dims by alpha, which reads right on light and dark themes alike;
     // Qt.darker on the foreground only works on a dark one
     expect(panel).toContain("readonly property color dim: appearance.muted");
@@ -841,7 +853,7 @@ describe("QML safety invariants", () => {
     expect(qmlFunction("markRead")).toContain("if (hostWidget && readActive && !peeking) hostWidget.markThreadRead(chat, seen, act)");
     expect(panel.split("root.markRead(root.threadRunningChat, seen)").length - 1).toBe(2);
     expect(panel).not.toContain("root.hostWidget.markThreadRead(");
-    expect(panel).toContain("onActiveFocusChanged: if (activeFocus) root.commitPeek()");
+    expect(panel).toContain("onActiveFocusChanged: if (activeFocus) { root.commitPeek(); root.clearBubbleCursor() }");
     // A failed peek (!rendered) must never mark unread messages read unseen.
     expect(qmlFunction("commitPeek")).toContain("if (!loading && rendered) markRead(String(active.chat), seenTs)");
     expect(qmlFunction("openThread")).toContain("if (!(peeking && isShowing(t) && (rendered || loading)))");
@@ -1254,8 +1266,16 @@ test("a long draft scrolls with the wheel, a short one passes it on", () => {
 });
 
 // A follower bar must never start a collector of its own.
-test("follower bars forward right/middle clicks to the leader", () => {
-  expect(widget).toContain('code === Qt.RightButton ? "read" : "refresh"');
+test("follower bars ask the leader for what their clicks and menu do", () => {
+  const press = widget.slice(widget.indexOf("onPressed: function(code) {"), widget.indexOf("id: content", widget.indexOf("onPressed: function(code) {")));
+  expect(press).not.toMatch(/root\.(refresh|markAllRead|showApp)\(/);
+  expect(press).toContain("code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }");
+  expect(press).toContain("code === Qt.RightButton && root.barMenus && barMenu.item)");   // else it marks all read, as it always has
+  expect(widget).toContain('readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"');
+  const menu = widget.slice(widget.indexOf("function barMenuPick("), widget.indexOf("id: barMenu"));
+  expect(menu).toContain("var w = root.leaderWidget(); if (w.leader) w.markAllRead()");
+  expect(menu).toContain("if (root.leader) root.showApp()");
+  expect(menu).toContain("if (root.leader) root.refresh(");
 });
 
 // QsWindow.window is null while a freshly built bar completes its widgets, so
@@ -1470,20 +1490,28 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   // the menu: Maps, the address itself on Copy, and no share sheet
   const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
   expect(menu).toContain("readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)");
-  expect(menu).toContain('text: menu.mapLink ? "Open in Maps" : "Open in browser"');
-  expect(menu).toContain('text: menu.mapLink ? "Copy address" : "Copy link"');
-  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink');
-  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
+  expect(menu).toContain('text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"');
+  expect(menu).toContain('text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"');
+  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink');
+  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
   // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
   const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
   expect(thread).toContain('import { findAddresses } from "./address-find";');
   expect(panel).not.toContain("findAddresses");
 });
 
+test("p tracks a message's parcel, and its number copies as the number", () => {
+  expect(qmlFunction("historyKey")).toContain("else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }");
+  expect(readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8")).toContain("TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number");
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain("!menu.eventLink && !menu.trackLink");       // no share sheet for it
+});
+
 test("an address opens the map in a window of its own, and the desktop's way is what is left", () => {
   const open = qmlFunction("openMap");
   // only a link Blip made, and only for a host that wants the window (the default; `map_window=off` says no)
-  expect(open).toContain('var query = AddressLinks.mapQuery(u)');
+  expect(open).toContain('var query = windowQuery(u)');
+  expect(qmlFunction("windowQuery")).toContain('TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u)');
   expect(open).toContain('if (query === "") return');
   expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
   expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');
@@ -1575,7 +1603,7 @@ test("a thread response taken before a local send or failure cannot replace bubb
    expect(source).toContain('model: 9');
    expect(source).toContain('if (thread) root.chosen(thread)');
    expect(panel).toContain('pins: root.pinnedThreads');
-   expect(panel).toContain('active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""');
+   expect(panel).toContain('active: root.surfaceOpen && !root.contactsOpen && !root.historyOpen && !eventCard.visible && root.shareUrl === ""');
    expect(panel).toContain('String(root.active.chat) === String(thread.chat)) root.focusDefault()');
  });
 // A picture-only or link-card-only message has no text bubble, so its tapback
@@ -1887,8 +1915,7 @@ describe("a signed-out Mac is said before a send fails (reads work, sends cannot
     const uses = panel.split("root.macSignedOutText").length - 1;
     expect(uses).toBe(2);
     expect(panel).toContain("visible: root.macSignedOut\n");
-    expect(panel).toContain('visible: root.macSignedOut && root.note === ""');
-    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.indexOf('visible: root.macSignedOut && root.note === ""')]) {
+    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.lastIndexOf("visible: root.macSignedOut\n")]) {
       expect(panel.slice(at, at + 260)).toContain("textFormat: Text.PlainText");
     }
   });
@@ -1998,7 +2025,7 @@ describe("QML lifecycle hardening and interface polish", () => {
     expect(contactBtn).not.toContain("Qt.darker(");
     expect(contactSave).not.toContain("Flickable");
     expect(panel).toContain("icon.color: root.foreground");
-    expect(panel).toContain("playing: visible && root.surfaceOpen && root.inThread");
+    expect(panel).toContain("playing: attImage.visible && attImage.animated && root.surfaceOpen && root.inThread");
     expect(panel).toContain('objectName: "blipJumpLatestPill"');
     expect(panel).toContain("function loadEarlierMessages()");
     expect(panel).toContain("function composePlaceholder()");
@@ -2013,7 +2040,7 @@ test("a group's messages say who wrote them once a run, in a lane the bubble nev
   expect(row).toContain("visible: bubbleRow.gutter > 0 && modelData.groupEnd === true");
   expect(row).toContain('before.sender !== modelData.sender');
   // one outline: a tail laid against a translucent bubble shows the join
-  expect(row).toContain('color: bubbleRow.tailed ? "transparent" : fill');
+  expect(row).toContain('color: bubbleRow.tailOn === "text" ? "transparent" : fill');
   expect(row).not.toMatch(/bottom(Left|Right)Radius/);
 });
 
@@ -2069,4 +2096,24 @@ test("the conversation's header lies over its messages, and what is under it doe
   // a call's banner and an error stand between the header and the messages, in the open
   expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
   expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
+});
+
+test("every module a QML file asks is one it imports", () => {   // qmllint is silent, and so is Blip: the binding just never runs
+  const here = new URL("./", import.meta.url).pathname;
+  const modules = readdirSync(here).filter((f) => f.endsWith(".mjs")).map((f) => f.slice(0, -4));
+  for (const file of readdirSync(here).filter((f) => f.endsWith(".qml"))) {
+    const code = readFileSync(here + file, "utf8").replace(/^\s*\/\/.*$|\s\/\/ .*$|\/\*[\s\S]*?\*\//gm, "");
+    for (const name of modules) if (new RegExp(`(?<![\\w."'/])${name}\\.(?!mjs|qml)\\w`).test(code))
+      expect([file, name, code.includes(` as ${name}\n`)]).toEqual([file, name, true]);
+  }
+});
+
+test("a layer is never switched off by what its item shows", () => {
+  // Switching one off deletes two items beside it at once. Bound to a picture being loaded, that happened while Qt was
+  // walking the items for a new display scale (the picture loads again for it), and the shell crashed (2026-12-23).
+  for (const file of readdirSync(new URL(".", import.meta.url)).filter((f) => f.endsWith(".qml"))) {
+    for (const [, value] of readFileSync(new URL(file, import.meta.url), "utf8").matchAll(/layer\.enabled:\s*([^;}\n]+)/g)) {
+      expect(`${file}: ${value!.trim()}`).toBe(`${file}: true`);
+    }
+  }
 });

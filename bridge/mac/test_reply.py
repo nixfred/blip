@@ -25,7 +25,8 @@ CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attribute
   cache_has_attachments INT DEFAULT 0, thread_originator_guid TEXT, error INT DEFAULT 0);
 CREATE TABLE chat_message_join (chat_id INT, message_id INT);
 CREATE TABLE chat_recoverable_message_join (chat_id INT, message_id INT);
-CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, mime_type TEXT, transfer_name TEXT, is_sticker INT DEFAULT 0);
+CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, mime_type TEXT, transfer_name TEXT, is_sticker INT DEFAULT 0,
+  total_bytes INT DEFAULT 0, filename TEXT);
 CREATE TABLE message_attachment_join (message_id INT, attachment_id INT);
 """
 BASE = 800_000_000 * 10**9
@@ -143,6 +144,8 @@ class Ui:
         self.restored = []
 
     def ensure_messages(self): return ""
+    def messages_pid(self): return 4242
+    def messages_ui_lock(self): return contextlib.nullcontext()
     def accessibility(self): return ""
     def frontmost(self): return "Terminal"
     def select_chat(self, chat): return self.select
@@ -208,6 +211,15 @@ class Run(unittest.TestCase):
         self.assertEqual(s.sent["body"], "the reply")
         self.assertEqual(s.calls[-1], "close")
         self.assertEqual(ui.restored, ["Terminal"])
+
+    def test_a_long_thread_is_known_by_its_other_replies(self):
+        db = Db(self); db.msg("T", "hello")
+        db.msg("A", "in  the thread", me=0, date=BASE - MINUTE, thread_originator_guid="T")
+        db.msg("P", "\ufffc", files=[PNG], thread_originator_guid="T")
+        db.msg("B", "another thread", thread_originator_guid="N")
+        s = Script(land=self.land(db, "T"))
+        self.go(db, s)
+        self.assertEqual(s.sent["thread"], [{"text": "in the thread", "hhmm": rx.hhmm(BASE - MINUTE), "picture": False}])
 
     def test_a_reply_under_another_address_of_the_same_person_still_counts(self):
         db = Db(self); db.msg("T", "hello")
@@ -326,7 +338,80 @@ class Run(unittest.TestCase):
         self.assertNotIn("send", s.calls)
 
 
+GIF = ("image/gif", "a.gif", 0)
+
+
+class Outbox:
+    """imsg-send's stage, as far as a reply uses it."""
+    def __init__(self, folder): self.folder, self.did = folder, []
+    def stage_stdin_file(self, name, size):
+        self.staged = os.path.join(self.folder, name)
+        Path(self.staged).write_bytes(b"x" * size)
+        return self.staged
+    def unstage(self, staged): self.did.append("unstaged")
+
+
+class Files(Run):
+    def file(self, db, script, text=""):
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        self.outbox = Outbox(folder.name)
+        with patch.object(rx, "sibling", return_value=self.outbox):
+            return tool.reply_file(db.con, imsg, lambda: target_of(db, "T"), text, Ui(), "a.gif", 9,
+                                   run=script.run, perform=script.perform, pause=lambda _: None)
+
+    def lands(self, db, *rows):
+        def land():
+            for i, (text, files, extra) in enumerate(rows):
+                db.msg(f"R{i}", text, date=BASE + 5 * 10**9, files=files, **{"thread_originator_guid": "T", **extra})
+        return land
+
+    def test_sent_when_the_file_names_the_target(self):
+        for text, rows in (("", [("\ufffc", [GIF], {})]), ("look", [("\ufffclook", [GIF], {})]),
+                           ("look", [("\ufffc", [GIF], {}), ("look", [], {})])):
+            db = Db(self); db.msg("T", "hello")
+            s = Script(land=self.lands(db, *rows))
+            self.assertEqual(self.file(db, s, text)["result"], "sent")
+            self.assertEqual((s.sent["file"], s.sent["body"], s.sent["pid"]), (self.outbox.staged, text, 4242))
+            self.assertEqual(self.outbox.did, [])   # no copy of its own yet: the sweep has it
+
+    def test_what_does_not_prove_the_reply_is_unconfirmed_and_keeps_the_stage(self):
+        for text, rows in (("", []), ("", [("\ufffc", [("application/pdf", "a.pdf", 0)], {})]), ("", [("\ufffc", [GIF], {"thread_originator_guid": None})]),
+                           ("look", [("\ufffc", [GIF], {})]), ("", [("\ufffc", [GIF], {"error": 25})])):
+            db = Db(self); db.msg("T", "hello")
+            with self.assertRaises(rx.Stop) as e:
+                self.file(db, Script(land=self.lands(db, *rows)), text)
+            self.assertEqual((e.exception.exit_code, self.outbox.did), (tool.EX_UNCONFIRMED, []))
+
+    def test_a_refused_paste_says_nothing_was_sent_and_clears_the_stage(self):
+        db = Db(self); db.msg("T", "hello")
+        with self.assertRaises(rx.Stop) as e:
+            self.file(db, Script(send={"ok": False, "error": "paste-failed"}))
+        self.assertEqual((e.exception.exit_code, self.outbox.did), (tool.EX_TEMPFAIL, ["unstaged"]))
+        self.assertIn("nothing was sent", e.exception.why)
+
+    def test_a_picture_messages_renamed_and_wrote_again_counts_and_the_stage_goes(self):
+        db = Db(self); db.msg("T", "hello")
+        def land():
+            self.lands(db, ("\ufffc", [("image/gif", "IMG_1234.gif", 0)], {}))()
+            db.con.execute("UPDATE attachment SET total_bytes = 515, filename = ?", (__file__,))
+        self.assertEqual(self.file(db, Script(land=land)), {"ok": True, "result": "sent", "seconds": 0.0})
+        self.assertEqual(self.outbox.did, ["unstaged"])
+
+
 class Text(unittest.TestCase):
+    def test_a_caption_is_read_to_its_own_length(self):
+        words = "héllo".encode()
+        stream = types.SimpleNamespace(buffer=io.BytesIO(words + b"GIF89a"))
+        self.assertEqual(tool.read_caption(stream, len(words)), "héllo")
+        self.assertEqual(stream.buffer.read(), b"GIF89a")
+        self.assertEqual(tool.read_caption(stream, None), "")
+
+    def test_words_and_a_file_are_asked_for_one_way_each(self):
+        with patch.object(rx, "sibling", side_effect=AssertionError("must not load bridge")), \
+             patch.object(tool, "emit", side_effect=lambda r: r.exit_code):
+            for argv in ([], ["--text-stdin", "--file-stdin", "--file-bytes", "3"], ["--file-stdin"]):
+                self.assertEqual(tool.main(["--guid", "T", *argv]), tool.EX_USAGE)
+
     def read(self, raw):
         return tool.read_text(types.SimpleNamespace(buffer=io.BytesIO(raw)))
 

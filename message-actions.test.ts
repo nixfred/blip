@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -138,4 +138,25 @@ test("undo send is offered only for your own recent plain text", async () => {
   const runtime = await import("./MessageActions.mjs");
   expect(runtime.canUnsend(mine, false, now)).toBe(canUnsend(mine, false, now));
   expect(runtime.canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
+});
+
+test("a reply keeps its message and the rest of the thread in focus", () => {
+  const list = [{ guid: "A" }, { guid: "B" }, { guid: "C", replyGuid: "A" }, { guid: "" }, { guid: "D", replyGuid: "A" }, { guid: "E", replyGuid: "gone" }];
+  expect(replyThread(list, "A")).toEqual([0, 2, 4]);
+  expect(replyThread(list, "D")).toEqual([0, 2, 4]);
+  expect(replyThread(list, "B")).toEqual([1]);
+  expect(replyThread(list, "E")).toEqual([5]);
+  expect(replyThread(list, "missing")).toEqual([]);
+  expect(replyThread(list, "")).toEqual([]);
+});
+
+test("edit is offered on the messages Undo Send is, for fifteen minutes", () => {
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const at = (s: number) => ({ guid: "A", text: "hello", from_me: true, ts: new Date(now - s * 1000).toISOString() }) as any;
+  expect([0, 119, 121, 899].map((s) => canEdit(at(s), false, now))).toEqual([true, true, true, true]);
+  expect(canUnsend(at(121), false, now)).toBe(false);
+  expect(canEdit(at(900), false, now)).toBe(false);
+  expect(canEdit(at(5), true, now)).toBe(false);
+  expect(canEdit({ ...at(5), from_me: false }, false, now)).toBe(false);
+  expect(canEdit({ ...at(5), text: "https://example.com" }, false, now)).toBe(false);
 });

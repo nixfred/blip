@@ -14,8 +14,11 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { normalizeStickerAttachment, normalizeStickerOverlays, type StickerOverlay } from "./stickers";
+import { dayComesFirst, findWhens } from "./date-find";
+import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
+import { findTracking, trackHref } from "./track-links";
 import {
   chatKey,
   dedupeSelfEcho,
@@ -51,6 +54,8 @@ export function normalizeLink(l: ImsgMessage["link"]): LinkCard | null {
     title: String(l.title ?? "").trim(),
     summary: String(l.summary ?? "").trim(),
     image_id: /^[0-9]{1,18}$/.test(image_id) ? image_id : "",
+    ...(l.icon === true ? { icon: true } : {}),
+    ...(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/?#]+\/status\/\d+/i.test(url) ? { post: true } : {}),
   };
 }
 
@@ -376,7 +381,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       retracted: m.retracted === true,
       effect: m.effect ?? "",
       audio: m.audio === true,
-      html: linkify((m.text ?? "").replace(/￼/g, "").trim()),
+      html: linkify((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
       failed,
       ...(m.scheduled === true
         ? { scheduled: true, scheduledFor: `${dayLabel(m.ts, today, formats)} ${clockLabel(m.ts, formats.time)}` }
@@ -411,7 +416,7 @@ const URL_RE = new RegExp(
  * Returns "" when the text holds neither, so plain messages keep the cheap
  * PlainText render path.
  */
-export function linkify(text: string): string {
+export function linkify(text: string, ts = ""): string {
   const t = String(text ?? "");
   const links: { start: number; end: number; html: string }[] = [];
   URL_RE.lastIndex = 0;
@@ -426,11 +431,21 @@ export function linkify(text: string): string {
     const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
     links.push({ start: m.index, end: m.index + url.length, html: `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>` });
   }
+  // A parcel's number goes to its carrier's page, before anything reads its digits as a date.
+  for (const parcel of findTracking(t)) {
+    if (links.some((link) => parcel.start < link.end && link.start < parcel.end)) continue;
+    links.push({ start: parcel.start, end: parcel.end, html: `<a href="${trackHref(parcel)}">${escapeHtml(t.slice(parcel.start, parcel.end))}</a>` });
+  }
   for (const address of findAddresses(t)) {
     if (links.some((link) => address.start < link.end && link.start < address.end)) continue;
     const href = mapHref(address.query);
     if (href === "") continue;
     links.push({ start: address.start, end: address.end, html: `<a href="${escapeHtml(href)}">${escapeHtml(t.slice(address.start, address.end))}</a>` });
+  }
+  // A day or a time, as the message meant it when it was sent.
+  for (const when of ts === "" ? [] : findWhens(t, ts, dayComesFirst())) {
+    if (links.some((link) => when.start < link.end && link.start < when.end)) continue;
+    links.push({ start: when.start, end: when.end, html: `<a href="${eventHref(when.when)}">${escapeHtml(t.slice(when.start, when.end))}</a>` });
   }
   if (links.length === 0) return "";
   links.sort((a, b) => a.start - b.start);
@@ -492,7 +507,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     retracted: false,
     effect: "",
     audio: false,
-    html: linkify(send.text.trim()),
+    html: linkify(send.text.trim(), send.ts),
     failed: send.failed === true,
     pending: true,
     ...(send.localId ? { localId: send.localId } : {}),

@@ -117,6 +117,8 @@ def harness(source, window):
 
     view = '''      Item {
         id: root
+        property bool editOpen: false
+        property bool editHasKeys: false
         anchors.fill: parent
         signal navigationFocusRequested()
         onNavigationFocusRequested: navCatcher.forceActiveFocus()
@@ -162,16 +164,22 @@ def harness(source, window):
         function scrollCursorIntoView() {}
         function catchPagingKey(key) { return false }
         function markAllRead() { allReads++ }
+        property int sheets: 0
+        function showShortcuts() { sheets++ }
         property int appOpens: 0
         function openApp() { appOpens++ }
         QtObject { id: searchWatch; property string lastQ: "" }
         QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
         QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
+        QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
+        QtObject { id: historyKeys; property bool activeFocus: false }
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
         QtObject { id: contactMenu; property bool visible: false; function close() {} }
         QtObject { id: moreMenu; property bool visible: false; function close() {} }
+        QtObject { id: trackMenu; property bool visible: false; function close() { visible = false } }
         QtObject { id: composerMenu; property bool visible: false }
+        QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
         property var blockConfirmTarget: null
         property bool blockedDrawerOpen: false
         function closeBlockConfirm() { blockConfirmTarget = null; focusDefault() }
@@ -554,6 +562,18 @@ Item {
       keyClick(data.key)
       compare(root.allReads, 1)
       compare(composeField.text, "")
+    }
+    function test_shift_u_marks_all_read_and_caps_lock_does_not() {
+      var before = root.allReads
+      keyClick(Qt.Key_U, Qt.ShiftModifier)
+      compare(root.allReads, before + 1)
+      keyClick("U")                              // Caps Lock: the letter without the key
+      compare(root.allReads, before + 1)
+    }
+    function test_the_question_mark_shows_the_keys() {
+      var before = root.sheets
+      keyClick("?")
+      compare(root.sheets, before + 1)
     }
     function test_space_opens_the_cursor_row() {
       peekAt(1)

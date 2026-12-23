@@ -1,6 +1,8 @@
 import "Inbox.mjs" as Inbox
 import "EmojiText.mjs" as EmojiText
 import "AddressLinks.mjs" as AddressLinks
+import "EventLinks.mjs" as EventLinks
+import "TrackLinks.mjs" as TrackLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
@@ -40,7 +42,7 @@ FocusScope {
 
   PinnedShortcuts {
     pins: root.pinnedThreads
-    active: root.surfaceOpen && !root.contactsOpen && root.shareUrl === ""
+    active: root.surfaceOpen && !root.contactsOpen && !root.historyOpen && !eventCard.visible && root.shareUrl === ""
     onChosen: function(thread) {
       if (root.blockConfirmTarget !== null || root.blockedDrawerOpen) return
       if (root.newMode) root.exitNew()
@@ -150,7 +152,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -269,13 +271,46 @@ FocusScope {
   property bool unreadOnly: false
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
   readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
-  readonly property bool historyOpen: inbox.visible
+  readonly property bool historyOpen: inbox.visible || settingsSheet.visible || shortcutSheet.visible
+  /** bridge.conf, drawn (SettingsPanel.qml): from the ⋯ menu, the bar icon's menu, or Ctrl+comma. */
+  function showSettings() {
+    if (settingsSheet.visible) return
+    inbox.close()
+    shortcutSheet.close()
+    if (typeof root.dismissTransients === "function") root.dismissTransients()
+    settingsSheet.show()
+  }
+  Shortcut {
+    sequence: "Ctrl+,"
+    context: Qt.WindowShortcut
+    enabled: root.surfaceOpen && root.blockConfirmTarget === null && root.shareUrl === ""
+    onActivated: root.showSettings()
+  }
+  SettingsPanel {
+    id: settingsSheet
+    view: root
+    palette.window: Commons.Color.background
+  }
   // a picture opened from a conversation; Esc or Space puts it away
   QuickLook { id: quickLook; view: root }
+  function closeSheets() { if (shortcutSheet.visible) shortcutSheet.close(); else if (settingsSheet.visible) settingsSheet.close(); else inbox.close() }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
   function showInbox(section, chat) { inbox.showSection(section, chat) }
+  /** The keys, on a sheet: ? on the list or a message, Ctrl+/ while writing too, or the ⋯ menu. */
+  function showShortcuts() { if (!historyOpen) shortcutSheet.show() }
+  Shortcut {
+    sequence: "Ctrl+/"
+    context: Qt.WindowShortcut
+    enabled: root.surfaceOpen && !eventCard.visible && root.blockConfirmTarget === null && root.shareUrl === ""
+    onActivated: if (shortcutSheet.visible) shortcutSheet.close(); else root.showShortcuts()
+  }
+  ShortcutsPanel {
+    id: shortcutSheet
+    view: root
+    palette.window: Commons.Color.background
+  }
   InboxPanel {
     id: inbox
     view: root
@@ -365,6 +400,8 @@ FocusScope {
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    trackMenu.close()
+    renameCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -443,6 +480,8 @@ FocusScope {
     var urls = allUrls(t)
     return urls.length > 0 ? urls[0] : ""
   }
+  /** A message that is one link and nothing else. */
+  function onlyUrl(t) { return /^\S+$/.test(String(t || "").trim()) && firstUrl(t) !== "" }
   /** Every link in a message, in order, exactly as linkify() anchors them
    *  (same pattern, same trailing-punctuation rule; www. and bare domains get https://). */
   function allUrls(t) {
@@ -555,10 +594,7 @@ FocusScope {
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
-    if (note === "copied" || note === "sent to LocalSend" || note === "saved"
-        || note.indexOf("Saved ") === 0 || note === "Opened audio externally"
-        || note.indexOf("Replied message is older") === 0
-        || note === "Send the first message before adding attachments") {
+    if (noteBrief(note)) {
       noteTimer.restart()
     }
   }
@@ -571,6 +607,7 @@ FocusScope {
   function loadEarlierMessages() {
     if (!root.inThread || !root.active || root.loading || root.threadLimit >= 1600) return
     if (NewConversation.isDraftChat(root.active.chat)) return
+    root.placeItem = null
     root.earlierAnchorH = flick.contentHeight
     root.earlierAnchorY = flick.contentY
     root.pinToBottom = false
@@ -696,12 +733,14 @@ FocusScope {
     }
     // after the Repeater has its new rows, so the row's hasCursor change registers it
     if (keep !== "") Qt.callLater(root.restoreBubbleCursor, keep)
+    if (historyKeys.activeFocus) Qt.callLater(root.settleHistoryKeys)
     // The old rows are gone, and a bubble destroyed while its text had the
     // keyboard never reports losing it: the flag stayed up, `editorActive`
     // with it, and the popout's key catcher passed every key on to nothing.
     // Esc was dead from then on. A tapback picked with the mouse did it every
     // time (the right-click left the keyboard on that bubble, and the tapback
     // landing is a reload), and so does a message arriving mid-selection.
+    if (editOpen && !editing.busy && bubbles.length > 0 && MessageActions.bubbleIndexByGuid(bubbles, editing.guid) < 0) endEdit()
     if (bubbleFocused) {
       bubbleFocused = false
       Qt.callLater(function() { if (!root.editorActive) root.keysHome() })
@@ -734,6 +773,7 @@ FocusScope {
   // from sendChat/sendText so concurrent text and file sends never clobber.
   property var fileQueue: []
   property string fileSendChat: ""
+  property string fileReplyGuid: ""   // the message this file answers (replies=on), or none
   property string fileSendText: ""
   property string sendCaption: ""
   // The service is captured when the batch STARTS, never re-read per part:
@@ -816,7 +856,7 @@ FocusScope {
         if (!busyHere) {
           if (!flick.stick) { pushPending = true }  // reading history — defer
           else {
-            pinToBottom = true
+            pinToBottom = !placeItem
             requestThreadLoad(String(t.chat))
           }
         }
@@ -872,6 +912,7 @@ FocusScope {
    *  load still in flight is ignored when it lands, and a share sheet over it
    *  goes too (it belonged to the link you were looking at). */
   function clearThread() {
+    if (editing && !editing.busy) { editing = null; editWords = ""; editHasKeys = false }
     messageMenu.close()
     closeShare()
     peekTimer.stop()
@@ -1074,11 +1115,13 @@ FocusScope {
     // by itself) otherwise floats over this one, offering a QR for a link that
     // is no longer on screen. Found by driving the live panel, 2026-09-07.
     closeShare()
+    renameCard.close()   // and a name typed for that group is not for this one
     blockConfirmTarget = null
     blockedDrawerOpen = false
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    trackMenu.close()
     // Enter on the row already peeked commits it (the compose field's focus
     // handler marks it read) without reloading what is on screen — unless the
     // peeked load failed, in which case reload it.
@@ -1191,15 +1234,58 @@ FocusScope {
    *  so the bottom-stick (which gates the deferred push reload) behaves the
    *  same whichever way the reader moves. */
   function scrollConversation(dy) {
+    placeItem = null
     var max = Math.max(0, flick.contentHeight - flick.height)
     flick.contentY = Math.max(0, Math.min(max, flick.contentY + dy))
     flick.stick = flick.contentY >= max - 4
   }
+  // A reload builds every row again (a tapback landing is one), and a reader up in the history must not
+  // move for it: the message at the top of the view stays where it is, whatever loads above it or
+  // drops off the far end, until the reader scrolls. At the newest message the bottom-stick rules, but
+  // for a tapback given there: its pill needs room, and the stick took that from everything above it.
+  // The newest row's time goes under the edge instead, until something arrives or the reader scrolls.
+  property Item placeItem: null
+  property real placeAt: 0
+  /** Where the reader is. `list`: what is about to be shown, for a reader at the newest message. */
+  function notePlace(list) {
+    if (firstLoad || earlierAnchorH >= 0) return null
+    if (flick.stick || pinToBottom) {
+      var last = bubbles.length > 0 ? String(bubbles[bubbles.length - 1].guid || "") : ""
+      if (!placeItem || last === "" || list.length === 0 || String(list[list.length - 1].guid || "") !== last) return null
+    }
+    return topPlace()
+  }
+  function topPlace() {
+    var items = repeaterItems(bubbleRepeater), i = edgeVisible(flick, items, -1)
+    while (i >= 0 && i < items.length && !(items[i] && bubbles[i] && bubbles[i].guid)) i++
+    return i >= 0 && i < items.length ? { guid: String(bubbles[i].guid), at: items[i].y - flick.contentY } : null
+  }
+  function holdPlace(place) {
+    placeItem = null
+    if (!place) return
+    var i = MessageActions.bubbleIndexByGuid(bubbles, place.guid)
+    if (i < 0) return
+    placeAt = place.at
+    placeItem = bubbleRepeater.itemAt(i)
+  }
+  Connections {
+    target: root.placeItem
+    // (the row is laid out after it is made, and again as a picture above it finishes)
+    function onYChanged() { root.keepPlace() }
+  }
+  function keepPlace() {
+    if (placeItem && !pinToBottom) flick.contentY = Math.max(0, placeItem.y - placeAt)
+  }
+  /** How large each picture came out, {w, h} by attachment id. A row built again takes its height from
+   *  here at once, not from the placeholder until the file is decoded. Written, never bound to. */
+  readonly property var pictureSizes: ({})
+
   /** The wheel's animated twin of scrollConversation: the stick follows where
    *  the glide is HEADING, so a glide toward the newest re-arms it at once
    *  (a new message then snaps to the bottom and ends the glide) and one
    *  away releases it before anything can pull the view back down. */
   function glideConversation(dy, ms) {
+    placeItem = null
     var max = Math.max(0, flick.contentHeight - flick.height)
     flick.stick = convGlide.by(dy, ms) >= max - 4
   }
@@ -1278,8 +1364,66 @@ FocusScope {
   }
   WheelGlide { id: threadGlide; flick: threadFlick; duration: root.smoothWheelDuration }
   WheelGlide { id: convGlide; flick: flick; duration: root.smoothWheelDuration }
-  /** Up/Down in an empty compose field walk the bubbles, newest first, and
-   *  keep the selected one in view. Down past the newest drops the selection
+  // ---- walking the messages by key. Selecting one takes the keyboard OUT of the draft
+  // (historyKeys), so plain letters and arrows are free to act on it, and the draft keeps its
+  // caret. While the draft kept the keyboard every action here had to be a Ctrl chord.
+  Item {
+    id: historyKeys
+    objectName: "blipHistoryKeys"
+    Keys.onPressed: function(event) { if (root.historyKey(event)) event.accepted = true }
+  }
+  /** Up from the very start of the draft: the message just above it, which is the newest
+   *  unless the reader has scrolled back. */
+  function enterBubbles() {
+    if (bubbles.length === 0) return
+    var edge = edgeVisible(flick, repeaterItems(bubbleRepeater), 1)
+    bubbleCursor = edge >= 0 ? edge : bubbles.length - 1
+    revealBubbleCursor()
+    takeHistoryKeys()
+  }
+  function takeHistoryKeys() { if (bubbleCursor >= 0) historyKeys.forceActiveFocus() }
+  /** The selected message went with a reload: the keyboard must not stay on nothing. */
+  function settleHistoryKeys() {
+    if (historyKeys.activeFocus && bubbleCursor < 0) composeField.forceActiveFocus()
+  }
+  /** A key while a message is selected; true when it was one of these. */
+  function historyKey(event) {
+    if (shareKey(event.key)) return true
+    var key = event.key, b = selectedBubble()
+    if (event.matches(StandardKey.Copy)) { if (b) copyBubble(b); return true }
+    if (event.modifiers & Qt.ControlModifier) {
+      if (key === Qt.Key_F) { startThreadSearch(); return true }
+      // the menu's letters, without opening it
+      var shift = !!(event.modifiers & Qt.ShiftModifier), once = b && !event.isAutoRepeat
+      if (key === Qt.Key_R) { if (once) saveBubble(b, shift ? "day" : "hour"); return true }
+      if (key === Qt.Key_S) { if (once) saveBubble(b, "star"); return true }
+      if (key === Qt.Key_Q) { if (once) { if (shift) replyToBubble(b); else if (canQuoteBubble(b)) quoteBubble(b) } return true }
+      if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
+      return false
+    }
+    if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
+    if (event.text === "?") { showShortcuts(); return true }
+    var newest = bubbleCursor >= bubbles.length - 1
+    if (key === Qt.Key_Up || key === Qt.Key_K) moveBubbleCursor(-1)
+    // j stops at the newest, and so does a held Down: one step on is the draft, and the next j
+    // would be typed into it
+    else if (key === Qt.Key_J || key === Qt.Key_Down) { if (!newest || key === Qt.Key_Down && !event.isAutoRepeat) moveBubbleCursor(1) }
+    else if (key === Qt.Key_PageUp || key === Qt.Key_PageDown) {
+      var dir = key === Qt.Key_PageUp ? -1 : 1
+      if (event.modifiers & Qt.ShiftModifier) moveBubbleCursor(dir)
+      else pageBubbles(dir)
+    }
+    else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
+    else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
+    else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
+    else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
+    else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
+             || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
+    else return false
+    return true
+  }
+  /** One message up or down, kept in view. Down past the newest drops the selection
    *  and re-sticks to the bottom, so the conversation follows new messages
    *  again — the reader is back where they started. */
   function moveBubbleCursor(dy) {
@@ -1296,8 +1440,8 @@ FocusScope {
     }
     revealBubbleCursor()
   }
-  /** PgUp/PgDn walk the bubbles a screen at a time, and unlike the arrows
-   *  they work with text in the compose field (they move no caret). PgUp
+  /** PgUp/PgDn walk the bubbles a screen at a time, from the draft too,
+   *  wherever its caret is (they move no caret). PgUp
    *  selects the topmost visible bubble; already there, it pages up first.
    *  PgDn mirrors it with the bottommost, and past the newest leaves. */
   function pageBubbles(dy) {
@@ -1329,19 +1473,22 @@ FocusScope {
   function clearBubbleCursor() { bubbleCursor = -1; bubbleCursorItem = null }
   function restoreBubbleCursor(guid) {
     if (bubbleCursor >= 0) return   // the arrows moved meanwhile
+    if (composeField.activeFocus) return   // back in the draft meanwhile: nothing is selected there
     var i = MessageActions.bubbleIndexByGuid(bubbles, guid)
     if (i >= 0) bubbleCursor = i
   }
   /** Out of the selection and back where reading started: newest at the
-   *  bottom, stick re-armed. Down past the newest and Esc both land here. */
+   *  bottom, stick re-armed, the keyboard in the draft with the caret where it
+   *  was. Down past the newest, Enter and Esc all land here. */
   function leaveBubbles() {
     clearBubbleCursor()
     scrollConversation(flick.contentHeight)
+    if (historyKeys.activeFocus) composeField.forceActiveFocus()
   }
   function selectedBubble() {
     return bubbleCursor >= 0 && bubbleCursor < bubbles.length ? bubbles[bubbleCursor] : null
   }
-  /** Enter on the selected bubble: its first attachment, else its link card,
+  /** Space or o on the selected bubble: its first attachment, else its link card,
    *  else the first URL in its text, else the first address — the same handlers a click reaches. */
   function openBubble(b) {
     if (b.attachments && b.attachments.length > 0) { openAttachment(b.attachments[0]); return }
@@ -1352,7 +1499,9 @@ FocusScope {
     if (openShare(urls, false)) return
     // An address has nowhere to lead but the map, so it opens there at once.
     var places = AddressLinks.mapLinks(b.html)
-    if (places.length > 0) openLink(places[0])
+    if (places.length > 0) { openLink(places[0]); return }
+    if (trackBubble(b)) return
+    if (hasEvent(b)) openEvent("", b)
   }
   /** Ctrl+C on the selected bubble: its text, or — for a bubble that is only
    *  a picture — the first image attachment, as an image. */
@@ -1368,6 +1517,8 @@ FocusScope {
   // composer holds one target at a time; send() hands it to the send queue.
   readonly property bool repliesOn: hostWidget ? hostWidget.replies === true : false
   property var replyTarget: null
+  // The rows that stay sharp while one is answered. None: the message is not loaded, and the banner says which it is.
+  readonly property var replyRows: replyTarget && inThread ? MessageActions.replyThread(bubbles, replyTarget.guid) : []
   onActiveChanged: if (root.replyTarget && (!root.active || String(root.active.chat) !== root.replyTarget.chat)) root.replyTarget = null
   function canReplyTo(b) {
     return root.repliesOn && root.online && !!root.active && root.isSendable(root.active) && MessageActions.canReply(b, root.activeIsGroup)
@@ -1380,10 +1531,10 @@ FocusScope {
     leaveBubbles()
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
-  /** Ctrl+R: a native reply where the Mac can send one, otherwise a "> quote". */
+  /** Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
   function replyToBubble(b) {
     if (root.canReplyTo(b)) root.startReply(b)
-    else root.quoteBubble(b)
+    else if (root.canQuoteBubble(b)) root.quoteBubble(b)
   }
   // ---- undo send: unsend=on in bridge.conf, the Mac's imsg-unsend. The menu
   // offers it; the tool refuses past two minutes before it touches Messages.
@@ -1409,6 +1560,110 @@ FocusScope {
     var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
     root.note = "Undoing send…"
     if (!hostWidget.runUnsend(chat, argv)) root.note = ""
+  }
+  // ---- editing: edit=on, the Mac's imsg-edit. The bubble itself becomes the field
+  // (EditBubble.qml) and keeps the words until chat.db has them, so none are lost to a refusal.
+  // The draft is not touched. What is typed lives here: a reload builds every bubble again.
+  property var editing: null        // {chat, guid, busy}
+  property string editWords: ""
+  property int editCaret: -1
+  property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
+  readonly property bool editOpen: !!editing && inThread && !!active && String(active.chat) === editing.chat
+  function canEditTo(b) {
+    return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
+      && MessageActions.canEdit(b, root.activeIsGroup, Date.now())
+      && ["SMS", "RCS"].indexOf(root.sendServiceFor(root.active.chat)) < 0
+  }
+  function startEdit(b) {
+    if (root.unsendBusy || !canEditTo(b)) return
+    composeField.forceActiveFocus()   // a peeked conversation is being used now
+    root.editWords = String(b.text || "")
+    root.editCaret = -1
+    root.editHasKeys = true
+    root.note = ""
+    root.editing = { chat: String(root.active.chat), guid: String(b.guid), busy: false }
+  }
+  function endEdit() {
+    var had = root.editHasKeys
+    root.editing = null
+    root.editWords = ""
+    root.editHasKeys = false
+    if (had) root.keysHome()
+  }
+  function saveEdit(words) {
+    var e = root.editing
+    if (!e || e.busy || !hostWidget) return
+    var i = MessageActions.bubbleIndexByGuid(root.bubbles, e.guid)
+    if (i < 0 || String(root.bubbles[i].text || "").trim() === words) { endEdit(); return }
+    var bytes = SendState.messageBytes(words)
+    if (bytes < 0) { root.note = "Use valid text with at most 4000 characters"; return }
+    var argv = SourceId.bridgeArgv(e.chat, "imsg-edit", hostWidget.binDir)
+      .concat(["--guid", e.guid, "--yes", "--text-stdin", "--text-stdin-bytes", String(bytes)])
+    if (!hostWidget.runEdit(e.chat, argv, words)) { root.note = "edit: Messages is busy, try again in a moment"; return }
+    root.editWords = words
+    root.editing = { chat: e.chat, guid: e.guid, busy: true }
+    root.editHasKeys = false
+    root.keysHome()
+    root.note = "Saving edit…"
+  }
+  function editDone(chat, code, reason) {
+    var e = root.editing
+    if (!e || e.chat !== chat) return
+    var here = root.editOpen
+    if (code !== 0) {
+      root.editHasKeys = here && composeField.text === ""   // back into the words, unless a draft was begun
+      root.editing = { chat: e.chat, guid: e.guid, busy: false }
+      if (here) root.note = reason
+      return
+    }
+    var words = root.editWords
+    root.editing = null
+    root.editWords = ""
+    if (!here) return
+    if (root.note === "Saving edit…") root.note = ""
+    // the new words at once; the reload brings the Mac's own row
+    root.bubbles = root.bubbles.map(function(b) {
+      return b.guid === e.guid ? Object.assign({}, b, { text: words, html: "", edited: true }) : b
+    })
+    root.requestThreadLoad(chat)
+  }
+  function canQuoteBubble(b) {
+    return !!b && MessageActions.quoteText(b) !== "" && root.online && root.isSendable(root.active)
+  }
+  function canSaveBubble(b) { return !!b && !b.retracted && Inbox.validId(b.guid) }
+  // Saving and reminding, from the menu or its keys. The keys show nothing of their own, so the
+  // status line says what happened, once the saved list has it and not before.
+  property var askedSave: null
+  function savedRow(guid) { return savedMessages.find(function(r) { return r.guid === guid }) || null }
+  function saveBubble(b, action) {
+    if (!canSaveBubble(b) || !root.hostWidget) return
+    var row = savedRow(b.guid), due = !!row && row.due > 0
+    // as the menu's rows read: with a reminder set, r cancels it and there is no R
+    if (action === "hour" && due) action = "clear"
+    if (action === "day" && due) { root.note = "Reminder already set"; return }
+    askedSave = { guid: b.guid, action: action, starred: !!row && row.starred }
+    root.hostWidget.saveItem(b.guid, action)
+  }
+  onSavedMessagesChanged: {
+    var ask = askedSave
+    if (!ask) return
+    var row = savedRow(ask.guid), due = !!row && row.due > 0, starred = !!row && row.starred
+    if (ask.action === "star" ? starred === ask.starred : due === (ask.action === "clear")) return
+    askedSave = null
+    root.note = ask.action === "star" ? (starred ? "saved" : "Removed from Saved")
+      : ask.action === "clear" ? "Reminder cancelled"
+      : ask.action === "hour" ? "Reminder set for 1 hour" : "Reminder set for 24 hours"
+  }
+  /** Said once and taken away by itself. */
+  function noteBrief(note) {
+    return ["copied", "saved", "sent to LocalSend", "Removed from Saved", "Opened audio externally",
+            "Send the first message before adding attachments"].indexOf(note) >= 0
+      || /^(Saved |saved .* to |Reminder |attached |Replied message is older)/.test(note) || note.indexOf("files attached") > 0
+  }
+  /** Not a problem. (What is still going on, or to be done, stays until it is over.) */
+  function noteCalm(note) {
+    return noteBrief(note) || note.indexOf("sending…") === 0
+      || ["Creating group…", "Undoing send…", "Saving edit…", "Send the first message to create this group"].indexOf(note) >= 0
   }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
@@ -1556,6 +1811,8 @@ FocusScope {
   function openLink(u) {
     u = String(u || "")
     if (AddressLinks.isMapLink(u)) { openMap(u); return }
+    if (TrackLinks.isTrackLink(u)) { openMap(u); return }      // the same window, on its carrier's page
+    if (EventLinks.isEventLink(u)) { openEvent(u, null); return }
     if (!/^https?:\/\//i.test(u)) return
     if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return
     // Open, then FOCUS the default browser's window: Omarchy sets
@@ -1567,6 +1824,39 @@ FocusScope {
       'xdg-open "$1" >/dev/null 2>&1; b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
       focusWindowOf, "blip", u, windowOfClass])
   }
+  /** A day or a time in a message: the card that makes an event of it. `b` is the message; a click
+   *  names only the link, and the newest message on show that has it is the one. No link ("") is the
+   *  message's first day or time that is not over; the card has the others beside it. */
+  function openEvent(u, b) {
+    for (var i = root.bubbles.length - 1; !b && i >= 0; i--) if (EventLinks.eventLinks(root.bubbles[i].html).indexOf(u) >= 0) b = root.bubbles[i]
+    if (!b) return
+    var places = AddressLinks.mapLinks(b.html), whens = EventLinks.eventLinks(b.html)
+    eventCard.show(u !== "" ? u : whens[EventLinks.firstAhead(whens, Date.now())], EventLinks.eventTitle(b.html, root.active && !root.activeIsGroup ? root.active.name : ""),
+                   places.length > 0 ? AddressLinks.mapQuery(places[0]) : "", whens)
+  }
+  /** p on a message, or its menu's row: the package it names, on its carrier's page. Several are a
+   *  list to choose from, by digit, arrow or click. */
+  function trackBubble(b) {
+    var parcels = TrackLinks.trackLinks(b.html)
+    if (parcels.length === 1) openLink(parcels[0])
+    else if (parcels.length > 1) {
+      trackMenu.parcels = parcels
+      var it = bubbleCursorItem, at = it ? it.mapToItem(root, Math.max(0, (it.width - trackMenu.implicitWidth) / 2), it.height)
+                                         : Qt.point((width - trackMenu.implicitWidth) / 2, height / 2)
+      trackMenu.popup(root, at.x, at.y)
+    }
+    return parcels.length > 0
+  }
+  function hasEvent(b) { return !!b && EventLinks.eventLinks(b.html).length > 0 }
+  /** The event card has closed: back to the message it was about, when one is selected. */
+  function leaveCard() { if (bubbleCursor >= 0) takeHistoryKeys(); else focusDefault() }
+  /** The calendar has the event: bring its window forward, and take the popout off it. */
+  function eventAdded(reply) {
+    if (!reply.app) { root.note = "Saved to Downloads: " + String(reply.saved || ""); return }
+    var name = String(reply.wmClass || "").toLowerCase()
+    if (name !== "") Quickshell.execDetached(["sh", "-c", 'b=$1; ' + focusWindowOf, "blip", name, windowOfClass])
+    if (!root.splitView && root.hostWidget) root.hostWidget.close()
+  }
   /** The end of an open: bring forward the window whose class holds $b. */
   readonly property string focusWindowOf:
       'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do a=$(hyprctl clients -j 2>/dev/null | jq -r --arg b "$b" "$2"); ' +
@@ -1574,11 +1864,15 @@ FocusScope {
   // the jq filter travels as $2 so no quote ever nests inside a QML string
   readonly property string windowOfClass:
       '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'
+  /** What the window's helper is told of a link: a map's address, or a parcel's own link. */
+  function windowQuery(u) { return TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u) }
+  function windowFailed(u) { root.note = TrackLinks.isTrackLink(u) ? "Tracking page unavailable. Use Copy tracking number." : "Map unavailable. Use Copy address." }
   // Browser fallback uses the same private handoff as the window.
   function openMapDesktop(u) {
-    var query = AddressLinks.mapQuery(u)
+    var query = windowQuery(u)
     if (query === "" || mapBrowserProc.running) return
     mapBrowserProc.command = ["bun", root.mapWindowScript, "--browser"]
+    mapBrowserProc.link = u
     mapBrowserProc.stdinEnabled = true
     mapBrowserProc.running = true
     mapBrowserProc.write(query + "\n")
@@ -1613,10 +1907,10 @@ FocusScope {
   property string mapSent: ""
   property int mapSentLaunch: 0
   function openMap(u) {
-    var query = AddressLinks.mapQuery(u)
+    var query = windowQuery(u)
     if (query === "") return
     if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
-    var link = AddressLinks.mapHref(query)
+    var link = TrackLinks.isTrackLink(u) ? query : AddressLinks.mapHref(query)
     if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {
       root.mapHeld = ""                               // the newest click is the one on its way
       return
@@ -1648,7 +1942,7 @@ FocusScope {
     if (link === "" || code === 0) return
     if (root.hostWidget) root.hostWidget.mapEnd(launch)
     if (code === 3) openMapDesktop(link)
-    else root.note = "Map unavailable. Use Copy address."
+    else windowFailed(link)
   }
   // The host stopped waiting for a map: a click held meanwhile is started, a turn later, once this
   // view's helper has exited too (mapWindowDone asks again then). Started in the handler it would
@@ -1700,8 +1994,9 @@ FocusScope {
   }
   Process {
     id: mapBrowserProc
+    property string link: ""
     onExited: function(code) {
-      if (code !== 0) root.note = "Map unavailable. Use Copy address."
+      if (code !== 0) root.windowFailed(link)
     }
   }
   Process {
@@ -1741,7 +2036,7 @@ FocusScope {
       try {
         var d = JSON.parse(raw.trim())
         if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
-                                    image: String(d.image || ""), url: String(d.url || u) }
+                                    image: String(d.image || ""), url: String(d.url || u), post: d.post === true }
       } catch (e) {}
       var m = Object.assign({}, root.linkCards)
       m[u] = card
@@ -1811,8 +2106,9 @@ FocusScope {
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
-    if (!surfaceOpen && root.historyOpen) inbox.close()
+    if (!surfaceOpen && root.historyOpen) root.closeSheets()
     if (!surfaceOpen) quickLook.close()
+    if (!surfaceOpen) eventCard.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -2467,7 +2763,7 @@ FocusScope {
     if (!inThread || !surfaceOpen) return
     if (!flick.stick) { pushPending = true; return }
     if (threadProc.running && pendingThreadChat === String(active.chat)) return
-    pinToBottom = true
+    pinToBottom = !placeItem
     requestThreadLoad(String(active.chat))
   }
 
@@ -2558,8 +2854,8 @@ FocusScope {
 
     if (NewConversation.isDraftChat(root.active.chat)) { sendNewGroup(trimmed); return }
 
-    if (root.replyTarget && root.attachCount > 0) {
-      note = "a reply can't carry attachments yet — remove them or cancel the reply"
+    if (root.replyTarget && root.attachCount > 1) {
+      note = "a reply carries one file: remove the others or cancel the reply"
       return
     }
 
@@ -2577,6 +2873,7 @@ FocusScope {
       root.sendCaption = trimmed
       root.sendService = root.sendServiceFor(root.fileSendChat)
       root.sendGroupGuid = root.activeIsGroup ? String(root.active.guid) : ""
+      root.fileReplyGuid = root.replyTarget ? String(root.replyTarget.guid) : ""
       pumpFileSend()
       return
     }
@@ -2653,6 +2950,7 @@ FocusScope {
       root.pinToBottom = false
       var maxY = Math.max(0, flick.contentHeight - flick.height)
       var desired = Math.max(0, Math.min(maxY, item.y - Math.round(flick.height * 0.25)))
+      root.placeItem = null
       flick.contentY = desired
       root.flashGuid = target
       flashGuidTimer.restart()
@@ -2835,6 +3133,7 @@ FocusScope {
     fileSendProc.command = ["bun", root.sendFileScript, root.fileSendChat, path, "--caption-stdin"]
       .concat(root.sendService !== "" ? ["--service", root.sendService] : [])
       .concat(root.sendGroupGuid !== "" ? ["--group-guid", root.sendGroupGuid] : [])
+      .concat(root.fileReplyGuid !== "" ? ["--reply-guid", root.fileReplyGuid] : [])
     fileSendProc.stdinEnabled = true
     fileSendProc.running = true
     fileSendProc.write(root.sendCaption)
@@ -2887,10 +3186,7 @@ FocusScope {
   Timer {
     id: noteTimer
     interval: 2600
-    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved"
-      || root.note.indexOf("Saved ") === 0 || root.note === "Opened audio externally"
-      || root.note.indexOf("Replied message is older") === 0
-      || root.note === "Send the first message before adding attachments") root.note = ""
+    onTriggered: if (root.noteBrief(root.note)) root.note = ""
   }
   Process {
     id: pickAttachProc
@@ -3004,13 +3300,15 @@ FocusScope {
               root.markRead(root.threadRunningChat, seen)
               return
             }
+            var place = root.notePlace(list)
             root.bubbles = list
             root.bubblesJson = j
+            root.holdPlace(place)
             root.rendered = true
             root.seenTs = seen
             // Pin only on the thread's FIRST load or when the user was
             // already at the bottom — never while they read history.
-            root.pinToBottom = root.firstLoad || flick.stick
+            root.pinToBottom = root.firstLoad || (flick.stick && !root.placeItem)
             root.firstLoad = false
             Qt.callLater(root.autoFetchImages)
             // A dot means "looked at", so clear it only after content loaded —
@@ -3150,6 +3448,7 @@ FocusScope {
         if (ftWhy !== "") root.note = ftWhy
       }
     }
+    function onEditExited(chat, code, reason) { root.editDone(chat, code, reason) }
     function onUnsendExited(chat, code, reason) {
       if (!root.surfaceOpen || !root.inThread || !root.active || String(root.active.chat) !== chat) return
       if (code === 0) {
@@ -3317,6 +3616,8 @@ FocusScope {
     var receipt = SendState.fileSendReceipt(fileSendProc.output)
     root.applyFileReceipt(receipt, belongsHere)
     root.sendDraftPath = ""
+    // Sent, the reply is over; refused, its target stays beside the file for another try.
+    if (receipt.fileSent && root.replyTarget && String(root.replyTarget.guid) === root.fileReplyGuid) root.replyTarget = null
     if (receipt.ok) {
       if (root.fileQueue.length > 0) {
         Qt.callLater(root.pumpFileSend)
@@ -3336,6 +3637,7 @@ FocusScope {
     root.sendCaption = ""
     root.sendService = ""
     root.sendGroupGuid = ""
+    root.fileReplyGuid = ""
     root.fileSendChat = ""
     root.fileSendText = ""
     if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()
@@ -3632,7 +3934,11 @@ FocusScope {
    *  reaches this through Omarchy's PanelKeyCatcher (which takes j and k itself,
    *  as the arrows, and hands every other character here); the window through
    *  catchNavText. A letter for the list goes here and nowhere else. */
-  function handleTextKey(text) {
+  function handleTextKey(text, modifiers) {
+    if (text === "?") { showShortcuts(); return true }
+    // Shift+U is every conversation, u the one under the cursor. Shift itself is asked, never the
+    // letter's case: Caps Lock must not turn one into the other.
+    if ((text === "u" || text === "U") && (modifiers & Qt.ShiftModifier) && !(modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && !searching && !newMode) { markAllRead(); return true }
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
@@ -3666,9 +3972,9 @@ FocusScope {
    *  or without text or a queued file, every menu, popup and selected bubble),
    *  plus the share sheet. What a letter does is handleTextKey's alone: keep no
    *  list of letters here, or the window and the popout drift apart again. */
-  function catchNavText(text) {
+  function catchNavText(text, modifiers) {
     if (editorActive || shareUrl !== "") return false
-    return handleTextKey(text) === true
+    return handleTextKey(text, modifiers) === true
   }
   /** Arrow/Enter/Space list navigation for a host without a PanelKeyCatcher
    *  (the window), as the catcher gives them to the popout: true if the key
@@ -3756,7 +4062,7 @@ FocusScope {
   /** A button that went away with the keyboard on it (its last unread was read). */
   function buttonGone() { Qt.callLater(function() { if (!root.editorActive && !root.focusedButton()) root.keysHome() }) }
   function catchEscape() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null || blockedDrawerOpen || contactReview.opened || shareUrl !== "") return false
     if (newField.activeFocus || newMode) { exitNew(); return true }
     if (searchField.activeFocus || searching) { exitSearch(); return true }
@@ -3766,7 +4072,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
-    if (root.historyOpen) { inbox.close(); return true }
+    if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
     if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
     if (contactReview.opened) { contactReview.back(); return true }
@@ -3862,7 +4168,7 @@ FocusScope {
           }
           // What is unread and what to do about it. This takes the room the title and the buttons leave,
           // never more: a line wider than its column would push the whole list out of the pane. Short of
-          // room, the sync mark loses its word, then goes; then "mark all read" moves into the menu.
+          // room, the sync mark loses its word, then goes; then "Mark all read" moves into the menu.
           Item {
             id: titleState
             Layout.fillWidth: true
@@ -3947,7 +4253,7 @@ FocusScope {
               visible: titleState.wantsMark && titleState.markFits
               x: titleState.lead + titleState.gap
               anchors.verticalCenter: parent.verticalCenter
-              text: "mark all read"
+              text: "Mark all read"
               textFormat: Text.PlainText
               color: markAllHover.hovered ? root.mineFill : root.cyan
               font.family: root.fontFamily
@@ -3960,6 +4266,11 @@ FocusScope {
               onVisibleChanged: if (!visible && focus) root.buttonGone()
               function press() { root.markAllRead() }
               HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
+              PanelToolTip {
+                text: "Mark every conversation read (Shift+U)"
+                visible: markAllHover.hovered
+                fontFamily: root.fontFamily
+              }
               TapHandler { onTapped: markAllBtn.press() }
             }
             // Reads waiting for the Mac (its screen is locked, say): how many. Hover for the sentence;
@@ -5333,7 +5644,7 @@ FocusScope {
           ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
             onPressedChanged: {
-              if (pressed) { flick.stick = false; root.pinToBottom = false }
+              if (pressed) { root.placeItem = null; flick.stick = false; root.pinToBottom = false }
               else flick.stick = flick.atYEnd
             }
           }
@@ -5352,9 +5663,14 @@ FocusScope {
               return
             }
             if (root.pinToBottom) {
+              root.placeItem = null
               stick = true
               contentY = Math.max(0, contentHeight - height)
               if (!root.loading) root.pinToBottom = false
+            } else if (root.placeItem) {
+              root.keepPlace()
+              // (a tapback taken back at the newest message leaves nothing under it)
+              contentY = Math.min(contentY, Math.max(0, contentHeight - height))
             } else if (stick) {
               contentY = Math.max(0, contentHeight - height)
             }
@@ -5432,6 +5748,22 @@ FocusScope {
             }
           }
 
+          Loader {
+            parent: flick
+            anchors.fill: parent
+            z: 4
+            active: root.replyRows.length > 0 && root.surfaceOpen
+            sourceComponent: ReplyFocus {
+              list: flick
+              rows: bubbleRepeater
+              held: root.replyRows
+              target: MessageActions.bubbleIndexByGuid(root.bubbles, root.replyTarget ? root.replyTarget.guid : "")
+              headRoom: flick.headRoom
+              unit: Style.space(100) / 100
+              surface: Commons.Color.background
+              onCancelled: { root.replyTarget = null; composeField.forceActiveFocus() }
+            }
+          }
           // The bubble cursor: one translucent band behind the selected row,
           // the list rows' fill. A sibling of `content`, not a child of the
           // layout, so no delegate carries a background of its own; the row's
@@ -5505,7 +5837,16 @@ FocusScope {
                 // that, and the width the message has left.
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
-                readonly property bool tailed: modelData.groupEnd === true && textBubbleRow.visible && !bubble.jumbo
+                // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
+                // An emoji alone and a sticker have no bubble for one to be on.
+                readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
+                readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
+                  : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
+                  : linkRow.visible ? "card"
+                  : lastFile && !lastFile.sticker ? "file" : ""
+                readonly property bool tailed: tailOn !== ""
+                // A picture's tail is cut out of the picture; any other hangs below its row.
+                readonly property bool tailInside: tailOn === "file" && root.isImageMime(lastFile.mime) && !!root.attFiles[String(lastFile.id || "")]
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
                 readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
                 // the name, once for as long as they are the one writing, and again on a new day
@@ -5649,12 +5990,14 @@ FocusScope {
                       if (prevH < 0) { prevH = height; return }
                       var d = height - prevH
                       prevH = height
-                      if (d === 0 || flick.stick || root.pinToBottom) return
+                      if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
                       var yc = chipRow.mapToItem(content, 0, 0).y
                       if (yc < flick.contentY)
                         convGlide.shift(d)
                     }
                     readonly property string attId: String(modelData.id || "")
+                    readonly property bool tailed: bubbleRow.tailOn === "file" && index === bubbleRow.modelData.attachments.length - 1
+                    readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
                     // the pill lands here when neither the text bubble nor link card carries it
                     readonly property bool pillHere: index === 0 && !textBubbleRow.visible && !linkRow.visible
                                                      && bubbleRow.shownTapbacks.length > 0
@@ -5712,14 +6055,18 @@ FocusScope {
                       readonly property real naturalWidth:
                         Number(chipRow.imageMetrics.pixelWidth || 0) > 0
                           ? Number(chipRow.imageMetrics.pixelWidth) / pixelRatio
-                          : view.implicitWidth
+                          : status === Image.Ready ? view.implicitWidth : known ? known.w : 0
                       readonly property real naturalHeight:
                         Number(chipRow.imageMetrics.pixelHeight || 0) > 0
                           ? Number(chipRow.imageMetrics.pixelHeight) / pixelRatio
-                          : view.implicitHeight
+                          : status === Image.Ready ? view.implicitHeight : known ? known.h : 0
+                      // what it came out as the last time this conversation was drawn
+                      readonly property var known: root.pictureSizes[chipRow.attId]
+                      readonly property bool sized: naturalWidth > 0
+                      function remember() { root.pictureSizes[chipRow.attId] = { w: view.implicitWidth, h: view.implicitHeight } }
 
-                      Layout.preferredWidth: status === Image.Ready ? Math.min(maxW, naturalWidth) : maxW
-                      Layout.preferredHeight: status === Image.Ready && naturalWidth > 0
+                      Layout.preferredWidth: sized ? Math.min(maxW, naturalWidth) : maxW
+                      Layout.preferredHeight: sized
                         ? Layout.preferredWidth * naturalHeight / naturalWidth
                         : Style.space(120)
 
@@ -5769,7 +6116,7 @@ FocusScope {
                           // 50 MB of texture (Codex review points 19 and #3)
                           sourceSize.width: 800
                           sourceSize.height: 800
-                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                          onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attStill) attImage.remember()
                         }
 
                         AnimatedImage {
@@ -5779,16 +6126,20 @@ FocusScope {
                           source: chipRow.showImage && attImage.animated ? chipRow.fileUrl : ""
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
-                          // AnimatedImage honours sourceSize (measured), so the
-                          // same decode ceiling applies to a huge GIF.
-                          sourceSize.width: 800
-                          sourceSize.height: 800
+                          // The same decode ceiling, for a GIF known to be larger. Qt makes a moving
+                          // picture EXACTLY this size, where a still one keeps its shape inside it:
+                          // 800 x 800 drew every GIF as a square (measured, 6.12).
+                          readonly property real pw: Number(chipRow.imageMetrics.pixelWidth || 0)
+                          readonly property real ph: Number(chipRow.imageMetrics.pixelHeight || 0)
+                          readonly property real shrink: 800 / Math.max(800, pw, ph)
+                          sourceSize: shrink < 1 ? Qt.size(Math.max(1, Math.round(pw * shrink)), Math.max(1, Math.round(ph * shrink))) : undefined
                           // Nothing animates off-screen or while hidden: a thread full
                           // of GIFs would otherwise decode frames nobody is looking at.
-                          playing: visible && root.surfaceOpen && root.inThread
+                          // Asked of the row: this item is hidden (the mask draws it), so its own `visible` is false.
+                          playing: attImage.visible && attImage.animated && root.surfaceOpen && root.inThread
                             && bubbleRow.y + chipRow.y + height >= flick.contentY
                             && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
-                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                          onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attAnimated) attImage.remember()
                         }
                       }
                       Item {
@@ -5796,7 +6147,14 @@ FocusScope {
                         anchors.fill: parent
                         visible: false
                         layer.enabled: true
-                        Rectangle { anchors.fill: parent; radius: Style.space(14) }
+                        Rectangle { anchors.fill: parent; radius: Style.space(16); visible: !chipRow.tailed }
+                        // Messages cuts the tail out of the picture's own height, so nothing is cropped.
+                        Loader {
+                          active: chipRow.showImage && chipRow.tailed
+                          width: parent.width
+                          height: Math.max(0, parent.height - Style.space(5))
+                          sourceComponent: BubbleShape { objectName: "blipPictureTail"; mine: bubbleRow.mine; unit: Style.space(100) / 100 }
+                        }
                       }
                       MultiEffect {
                         anchors.fill: parent
@@ -5804,6 +6162,8 @@ FocusScope {
                         visible: attImage.status === Image.Ready
                         maskEnabled: true
                         maskSource: attImageMask
+                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
+                        maskSpreadAtMin: 1
                       }
 
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -5824,6 +6184,8 @@ FocusScope {
                       failed: chipRow.attId === "" || chipRow.failed
                       animated: chipRow.imageMetrics.animated === true
                       animationUnavailable: chipRow.imageMetrics.animationUnavailable === true
+                      pixelWidth: Number(chipRow.imageMetrics.pixelWidth || 0)
+                      pixelHeight: Number(chipRow.imageMetrics.pixelHeight || 0)
                       playing: root.surfaceOpen && chipRow.y + bubbleRow.y + height >= flick.contentY && chipRow.y + bubbleRow.y <= flick.contentY + flick.height
                       textColor: root.dim
                       fontSize: root.fontCaption
@@ -5864,7 +6226,7 @@ FocusScope {
                       resetToken: root.audioResetToken
                       loading: root.fetchingId === chipRow.attId || root.fetchQueue.some(function(job) { return job.id === chipRow.attId })
                       failed: chipRow.attId === "" || chipRow.failed || (!!chipRow.fileUrl && (chipRow.imageMetrics.audio || {}).playable !== true)
-                      fillColor: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      fillColor: chipRow.tailed ? "transparent" : chipRow.fill
                       textColor: bubbleRow.mine ? root.mineText : root.theirsText
                       fontFamily: root.fontFamily
                       fontSize: root.fontCaption
@@ -5879,6 +6241,12 @@ FocusScope {
                       onEscapeRequested: { root.focusedAudio = null; root.keysHome() }
                       onToggleRequested: root.toggleAudio(chipRow.modelData)
                       onContextRequested: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
+                      Loader {
+                        z: -1
+                        anchors.fill: parent
+                        active: chipRow.tailed
+                        sourceComponent: BubbleShape { objectName: "blipAudioTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(18); unit: Style.space(100) / 100 }
+                      }
                       TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                     } } }
                     Rectangle {
@@ -5887,8 +6255,14 @@ FocusScope {
                       Layout.preferredWidth: Math.min(Math.ceil(chipText.implicitWidth) + Style.space(18), Math.round(content.width * 0.78))
                       Layout.preferredHeight: Math.ceil(chipText.implicitHeight) + Style.space(12)
                       radius: Style.space(14)
-                      color: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      color: chipRow.tailed ? "transparent" : chipRow.fill
                       opacity: 0.85
+                      Loader {
+                        z: -1
+                        anchors.fill: parent
+                        active: parent.visible && chipRow.tailed
+                        sourceComponent: BubbleShape { objectName: "blipFileTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(14); unit: Style.space(100) / 100 }
+                      }
                       Text {
                         id: chipText
                         anchors.centerIn: parent
@@ -5944,20 +6318,25 @@ FocusScope {
                     if (prevH < 0) { prevH = height; return }
                     var d = height - prevH
                     prevH = height
-                    if (d === 0 || flick.stick || root.pinToBottom) return
+                    if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
                     var yc = linkRow.mapToItem(content, 0, 0).y
                     if (yc < flick.contentY)
                       convGlide.shift(d)
                   }
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  // Non-clipped wrapper: linkCard clips its rounded image, so
-                  // TapbackPill sits on this outer container and is never clipped.
+                  // The card, with its tail behind it and the pill in front.
                   Item {
                     id: linkCardWrap
                     Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
                     Layout.preferredHeight: linkCol.implicitHeight
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailOn === "card"
+                      sourceComponent: BubbleShape { objectName: "blipCardTail"; mine: bubbleRow.mine; color: linkCard.fill; unit: Style.space(100) / 100 }
+                    }
                     Rectangle {
                       id: linkCard
+                      readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
                       anchors.fill: parent
                       readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))
                       // Apple's preview is an attachment id fetched over ssh;
@@ -5965,16 +6344,27 @@ FocusScope {
                       readonly property string imgUrl: linkRow.appleHasMeta
                         ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
-                      radius: Style.space(14)
-                      clip: true
-                      color: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      // Only an icon to show (a post's author): small beside the title, as in
+                      // Messages, and what a post says comes first.
+                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
+                      readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
+                      radius: Style.space(16)
+                      color: bubbleRow.tailOn === "card" ? "transparent" : fill
+                      // the picture's top corners are the card's (`clip` cuts to a rectangle)
+                      Item {
+                        id: linkImageMask
+                        width: linkImage.width; height: linkImage.height
+                        visible: false
+                        layer.enabled: true
+                        Rectangle { anchors.fill: parent; topLeftRadius: linkCard.radius; topRightRadius: linkCard.radius }
+                      }
                       ColumnLayout {
                         id: linkCol
                         width: parent.width
                         spacing: 0
                         Image {
                           id: linkImage
-                          visible: linkCard.imgUrl !== "" && status === Image.Ready
+                          visible: !linkCard.small && linkCard.imgUrl !== "" && status === Image.Ready
                           Layout.fillWidth: true
                           // Link artwork is often portrait or square. Preserve
                           // its natural aspect ratio instead of clipping every
@@ -5982,52 +6372,86 @@ FocusScope {
                           Layout.preferredHeight: visible && implicitWidth > 0
                             ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
                             : 0
-                          source: linkCard.imgUrl
+                          source: linkCard.small ? "" : linkCard.imgUrl
+                          // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
+                          // Qt is walking these items, and a layer switched off deletes two of them there and then.
+                          layer.enabled: true
+                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
                           autoTransform: true
                           sourceSize.width: 960
                           sourceSize.height: 960
                         }
-                        ColumnLayout {
+                        Text {
+                          visible: linkCard.post
                           Layout.fillWidth: true
                           Layout.margins: Style.space(10)
-                          spacing: Style.space(2)
-                          Text {
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            text: String(linkCard.link.title || "")
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBody
-                            font.bold: true
+                          Layout.bottomMargin: 0
+                          text: linkCard.post ? String(linkCard.link.summary) : ""
+                          textFormat: Text.PlainText
+                          wrapMode: Text.Wrap
+                          maximumLineCount: 12
+                          elide: Text.ElideRight
+                          color: bubbleRow.mine ? root.mineText : root.theirsText
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBody
+                        }
+                        RowLayout {
+                          Layout.fillWidth: true
+                          Layout.margins: Style.space(10)
+                          spacing: Style.space(10)
+                          Image {
+                            objectName: "blipLinkIcon"
+                            visible: linkCard.small && status === Image.Ready
+                            Layout.preferredWidth: Style.space(36)
+                            Layout.preferredHeight: Style.space(36)
+                            source: linkCard.small ? linkCard.imgUrl : ""
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectFit
+                            autoTransform: true
+                            sourceSize.width: 144
+                            sourceSize.height: 144
                           }
-                          Text {
+                          ColumnLayout {
                             Layout.fillWidth: true
-                            visible: text !== ""
-                            text: String(linkCard.link.summary || "")
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            opacity: 0.85
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBodySmall
-                          }
-                          Text {
-                            Layout.fillWidth: true
-                            text: root.linkHost(String(linkCard.link.url || ""))
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            color: bubbleRow.mine ? root.mineText : root.theirsText
-                            opacity: 0.6
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontBodySmall
+                            spacing: Style.space(2)
+                            Text {
+                              Layout.fillWidth: true
+                              visible: text !== ""
+                              text: String(linkCard.link.title || "")
+                              textFormat: Text.PlainText
+                              wrapMode: Text.Wrap
+                              maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBody
+                              font.bold: true
+                            }
+                            Text {
+                              Layout.fillWidth: true
+                              visible: text !== "" && !linkCard.post
+                              text: String(linkCard.link.summary || "")
+                              textFormat: Text.PlainText
+                              wrapMode: Text.Wrap
+                              maximumLineCount: 2
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              opacity: 0.85
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBodySmall
+                            }
+                            Text {
+                              Layout.fillWidth: true
+                              text: root.linkHost(String(linkCard.link.url || ""))
+                              textFormat: Text.PlainText
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              opacity: 0.6
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBodySmall
+                            }
                           }
                         }
                       }
@@ -6059,8 +6483,9 @@ FocusScope {
                   visible: !modelData.retracted &&
                            (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
                            // a message that is ONLY the URL (with or without https://) shows just the card,
-                           // like Messages — for Apple's card and for ours
-                           !(modelData.link && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === String(modelData.link.url || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "")) &&
+                           // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
+                           // always the one that was sent (a shared post's "?s=42" is gone from it).
+                           !(modelData.link && root.onlyUrl(modelData.text)) &&
                            !(!modelData.link && !!linkRow.fetched
                              && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
                   spacing: 0
@@ -6077,25 +6502,43 @@ FocusScope {
                     readonly property bool jumbo: EmojiText.jumboEmoji(String(modelData.text || "")) > 0
                     readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
                     readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
-                    Layout.preferredWidth: Math.ceil(bubbleText.contentWidth) + padX * 2
-                    Layout.preferredHeight: Math.ceil(bubbleText.contentHeight) + padY * 2
+                    readonly property bool editing: root.editOpen && String(modelData.guid || "") === root.editing.guid
+                    Layout.preferredWidth: editing ? maxInner + Style.space(22) : Math.ceil(bubbleText.contentWidth) + padX * 2
+                    Layout.preferredHeight: editing && editor.item ? editor.item.implicitHeight : Math.ceil(bubbleText.contentHeight) + padY * 2
                     radius: Style.space(16)
-                    readonly property color fill: jumbo ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
-                    color: bubbleRow.tailed ? "transparent" : fill
+                    readonly property color fill: jumbo || editing ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    color: bubbleRow.tailOn === "text" ? "transparent" : fill
                     border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
                     border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
 
                     // the last bubble of a run has the tail, and is drawn whole by BubbleShape
                     Loader {
                       anchors.fill: parent
-                      active: bubbleRow.tailed
+                      active: bubbleRow.tailOn === "text"
                       sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
+                    }
+
+                    Loader {
+                      id: editor
+                      anchors.fill: parent
+                      active: bubble.editing
+                      sourceComponent: EditBubble {
+                        words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
+                        busy: !!root.editing && root.editing.busy
+                        foreground: root.foreground; accent: root.accent
+                        fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
+                        onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
+                        onKeysChanged: function(has) { root.editHasKeys = has }
+                        onSaveRequested: function(text) { root.saveEdit(text) }
+                        onCancelRequested: root.endEdit()
+                      }
                     }
 
                     // TextEdit, not Text: read-only but selectable, so a message
                     // can be highlighted and Ctrl+C'd like any other text.
                     TextEdit {
                       id: bubbleText
+                      visible: !bubble.editing
                       x: bubble.padX; y: bubble.padY
                       width: bubble.maxInner
                       // html is pre-escaped + linkified in thread.ts (tested);
@@ -6209,7 +6652,7 @@ FocusScope {
                       objectName: "blipSender"
                       use: "sender"
                       pinCap: root.avatarSize
-                      y: (bubbleRow.tailed ? Style.space(5) : 0) - height
+                      y: (bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(5) : 0) - height
                       thread: ({ handle: bubbleRow.modelData.sender, name: bubbleRow.modelData.name })
                       avatarFiles: root.avatarFiles
                       foreground: root.foreground
@@ -6225,7 +6668,7 @@ FocusScope {
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
-                  Layout.topMargin: bubbleRow.tailed ? Style.space(4) : 0   // clear of the tail
+                  Layout.topMargin: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||
@@ -6334,6 +6777,8 @@ FocusScope {
                         failed: attachmentId === "" || root.attFiles[attachmentId] === ""
                         animated: (root.attMetrics[attachmentId] || {}).animated === true
                         animationUnavailable: (root.attMetrics[attachmentId] || {}).animationUnavailable === true
+                        pixelWidth: Number((root.attMetrics[attachmentId] || {}).pixelWidth || 0)
+                        pixelHeight: Number((root.attMetrics[attachmentId] || {}).pixelHeight || 0)
                         playing: root.surfaceOpen && bubbleRow.y + height >= flick.contentY && bubbleRow.y <= flick.contentY + flick.height
                         compact: true
                         textColor: root.dim
@@ -6437,6 +6882,7 @@ FocusScope {
             HoverHandler { id: jumpBottomHover; cursorShape: Qt.PointingHandCursor }
             TapHandler {
               onTapped: {
+                root.placeItem = null
                 flick.contentY = Math.max(0, flick.contentHeight - flick.height)
                 flick.stick = true
               }
@@ -6463,7 +6909,7 @@ FocusScope {
           readonly property string thumb: att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
           Layout.fillWidth: true
           Layout.preferredHeight: Math.max(replyBannerText.implicitHeight, thumb !== "" ? Style.space(28) : 0) + Style.space(12)
-          visible: root.inThread && target !== null
+          visible: root.inThread && target !== null && root.replyRows.length === 0
           radius: Style.space(12)
           color: Qt.alpha(root.foreground, 0.08)
           clip: true
@@ -6733,7 +7179,8 @@ FocusScope {
 
               ComposerInput {
                 id: composeField
-                onActiveFocusChanged: if (activeFocus) root.commitPeek()
+                // (a selected message has the keyboard; the draft having it means none is)
+                onActiveFocusChanged: if (activeFocus) { root.commitPeek(); root.clearBubbleCursor() }
                 spellingColor: root.urgent
                 width: composeFlick.width
                 // At least the viewport, so a click in empty space still lands in
@@ -6760,6 +7207,7 @@ FocusScope {
                 readOnly: !root.online || !root.isSendable(root.active)
                 placeholderText: root.attachCount > 0
                   ? "caption (optional) — Enter sends the file"
+                  : root.replyTarget ? "Reply"
                   : typeof root.composePlaceholder === "function" ? root.composePlaceholder()
                   : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
                 color: root.foreground
@@ -6822,10 +7270,15 @@ FocusScope {
                     root.startPaste()
                     return
                   }
-                  var empty = text.length === 0
-                  // Ordinary editing keys belong to the draft, including at
-                  // its boundaries. History selection uses Page Up/Page Down,
-                  // and these leave it alone, as typing does.
+                  // Up with nowhere left to go in the draft: on to the messages above it.
+                  // Not a held key, which only meant to reach the start of the text.
+                  if (event.key === Qt.Key_Up && !(event.modifiers & ~Qt.KeypadModifier) && !event.isAutoRepeat
+                      && cursorPosition === 0 && selectedText === "" && root.bubbles.length > 0) {
+                    event.accepted = true
+                    root.enterBubbles()
+                    return
+                  }
+                  // Every other editing key belongs to the draft, including at its boundaries.
                   if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
                       || event.key === Qt.Key_Home || event.key === Qt.Key_End) {
                     event.accepted = composeField.moveAtBoundary(event.key, event.modifiers)
@@ -6838,21 +7291,14 @@ FocusScope {
                     var dir = event.key === Qt.Key_PageUp ? -1 : 1
                     if (event.modifiers & Qt.ShiftModifier) root.moveBubbleCursor(dir)
                     else root.pageBubbles(dir)
+                    root.takeHistoryKeys()
                     return
-                  }
-                  // Actions on the selected bubble. Enter is free here: with no
-                  // text and no queued file, send() would do nothing anyway.
-                  var b = empty && root.attachCount === 0 ? root.selectedBubble() : null
-                  if (b) {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { event.accepted = true; root.openBubble(b); return }
-                    if (event.matches(StandardKey.Copy)) { event.accepted = true; root.copyBubble(b); return }
-                    if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.replyToBubble(b); return }
-                    if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.openMessageMenuAt(b, root.bubbleCursorItem); return }
                   }
                   if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                       && !(event.modifiers & Qt.ShiftModifier)) {
                     event.accepted = true
-                    root.send()
+                    // (held: the Enter that came back from the messages must not send the draft)
+                    if (!event.isAutoRepeat) root.send()
                   }
                 }
               }
@@ -6891,32 +7337,14 @@ FocusScope {
           }
         }
 
-        // No empty status row below the composer. The resize grip overlays
+        // No status row below the composer: what happened floats over the messages (StatusToast). The resize grip overlays
         // the panel corner independently of this layout.
         Text {
-          visible: root.macSignedOut && root.note === ""
+          visible: root.macSignedOut
           Layout.fillWidth: true
           text: "⚠ " + root.macSignedOutText
           textFormat: Text.PlainText
           color: root.urgent
-          font.family: root.fontFamily
-          font.pixelSize: root.fontBodySmall
-          wrapMode: Text.WordWrap
-        }
-        Text {
-          visible: root.note !== ""
-          Layout.fillWidth: true
-          text: root.note
-          textFormat: Text.PlainText
-          readonly property bool calm: root.note === "copied" || root.note.indexOf("sending…") === 0
-            || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
-            || root.note.indexOf("files attached") > 0 || root.note === "saved"
-            || root.note.indexOf("Saved ") === 0 || root.note === "Creating group…"
-            || root.note === "Undoing send…" || root.note === "Opened audio externally"
-            || root.note === "Send the first message to create this group"
-            || root.note === "Send the first message before adding attachments"
-            || root.note.indexOf("Replied message is older") === 0
-          color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
           font.pixelSize: root.fontBodySmall
           wrapMode: Text.WordWrap
@@ -6944,8 +7372,8 @@ FocusScope {
   function releaseBubbleKeys() {
     if (bubbleFocused) keysHome()
   }
-  /** Ctrl+E on the selected bubble: the same menu, under the bubble, with the
-   *  tapbacks' number keys shown. Closing it hands the keys back to the draft. */
+  /** r, t or Ctrl+E on the selected bubble: the same menu, under the bubble, with the
+   *  tapbacks' number keys shown. Closing it hands the keys back to that message. */
   function openMessageMenuAt(message, item) {
     messageContext = message
     attachmentContext = null
@@ -7001,6 +7429,7 @@ FocusScope {
     var argv = SourceId.bridgeArgv(chat, "imsg-react", hostWidget.binDir).concat(request.args)
     // the dimmed pill says it is on its way; an earlier failure is old news
     if (root.note.indexOf("tapback: ") === 0) root.note = ""
+    root.holdPlace(root.notePlace(root.bubbles) || root.topPlace())
     hostWidget.takeTapbackFailure(chat)
     root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
     if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null
@@ -7124,13 +7553,30 @@ FocusScope {
       }
     }
   }
+  EventCard {
+    id: eventCard
+    view: root
+    script: root.fetchScript.replace(/fetch\.ts$/, "calendar-event.ts")
+    onAdded: function(reply) { root.eventAdded(reply) }
+  }
+  TrackMenu {
+    id: trackMenu
+    font.family: root.fontFamily
+    font.pixelSize: root.fontBodySmall
+    palette.window: Commons.Color.background
+    palette.windowText: root.foreground
+    palette.highlight: root.accent
+    palette.highlightedText: "#ffffff"
+    onChosen: function(link) { root.openLink(link) }
+    onClosed: root.leaveCard()
+  }
   MessageMenu {
     id: messageMenu
-    canSaveMessage: !!root.messageContext && !root.messageContext.retracted && Inbox.validId(root.messageContext.guid)
+    canSaveMessage: root.canSaveBubble(root.messageContext)
     messageSaved: !!root.selectedSave && root.selectedSave.starred
     reminderSet: !!root.selectedSave && root.selectedSave.due > 0
     onSaveMessage: function(action) {
-      if (root.messageContext && root.hostWidget) root.hostWidget.saveItem(root.messageContext.guid, action)
+      if (root.messageContext) root.saveBubble(root.messageContext, action === "clear" ? "hour" : action)
     }
     objectName: "blipMessageMenu"
     font.family: root.fontFamily
@@ -7144,19 +7590,22 @@ FocusScope {
     palette.highlightedText: "#ffffff"
     canReply: root.canReplyTo(root.messageContext)
     onReplyRequested: if (root.messageContext) root.startReply(root.messageContext)
-    canQuote: root.messageContext !== null && MessageActions.quoteText(root.messageContext) !== ""
-              && root.online && root.isSendable(root.active)
+    canQuote: root.canQuoteBubble(root.messageContext)
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
-    onOpenRequested: function(url) { root.openLink(url) }
+    onOpenRequested: function(url) { if (EventLinks.isEventLink(url)) root.openEvent(url, root.messageContext); else root.openLink(url) }
     // an address copies as the address, not as the link that opens it
-    onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
+    onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
     onShareRequested: function(url) { root.openShare(url) }
     attachmentRows: root.attachmentContext ? MessageActions.attachmentActions(root.attachmentContext) : null
     onOpenAttachmentRequested: if (root.attachmentContext) root.openAttachment(root.attachmentContext)
     onCopyImageRequested: if (root.attachmentContext) root.copyAttachment(root.attachmentContext)
     onSaveAttachmentRequested: if (root.attachmentContext) root.saveAttachment(root.attachmentContext)
+    canAddEvent: root.hasEvent(root.messageContext)
+    parcels: root.messageContext ? TrackLinks.trackLinks(root.messageContext.html).length : 0
+    onTrackRequested: if (root.messageContext) Qt.callLater(root.trackBubble, root.messageContext)
+    onEventRequested: root.openEvent("", root.messageContext)
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
     tapbacksBusy: root.tapbacksBusy
     myTapback: TapbackActions.myTapback(root.messageContext)
@@ -7165,15 +7614,30 @@ FocusScope {
     onAboutToShow: reactionFirst = root.emojiFirst
     onTapbackRequested: function(kind) { if (root.messageContext) root.sendTapback(root.messageContext, kind) }
     canUnsend: root.canUnsendTo(root.messageContext)
+    canEdit: root.canEditTo(root.messageContext)
+    onEditRequested: if (root.messageContext) { var b = root.messageContext; Qt.callLater(function() { root.startEdit(b) }) }
     unsendBusy: root.unsendBusy
     onUnsendRequested: if (root.messageContext) root.sendUnsend(root.messageContext)
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null
-      if (keyHints) composeField.forceActiveFocus()
+      if (keyHints && !eventCard.visible) {
+        historyKeys.forceActiveFocus()
+        Qt.callLater(root.settleHistoryKeys)
+      }
     }
   }
 
+  RenameGroup { id: renameCard; view: root }
+  Connections {
+    target: root.hostWidget
+    ignoreUnknownSignals: true
+    // The title of an open conversation is its own copy of the row.
+    function onGroupRenamed(chat, name, problem) {
+      if (problem === "" && root.active && String(root.active.chat) === chat)
+        root.active = Object.assign({}, root.active, root.hostWidget.renamed(root.active, name))
+    }
+  }
   ComposerMenu {
     id: composerMenu
     objectName: "blipComposerMenu"
@@ -7206,6 +7670,10 @@ FocusScope {
     var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
     return isDmChat(t) || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(c)
   }
+  function isGroupThread(t) {
+    return t !== null && t !== undefined && root.macAddressable(t) && !root.isDmChat(t)
+  }
+  function canRename(t) { return root.isGroupThread(t) && root.online && String(t.service || "") === "iMessage" }
   function blipNotificationsAllowed(t) {
     if (!t) return false
     // a group's handle is whoever spoke last, and says nothing about the group
@@ -7271,6 +7739,9 @@ FocusScope {
       color: moreMenu.palette.window
       border.color: Qt.alpha(moreMenu.palette.windowText, 0.25)
       radius: 7
+      // A click on the menu ends here. One on Photo size's buttons, or between the rows, went on to
+      // the conversation behind as well, and opening that closed the menu.
+      TapHandler { acceptedButtons: Qt.AllButtons; gesturePolicy: TapHandler.ReleaseWithinBounds }
     }
     MenuItem {
       visible: moreMenu.offersMark
@@ -7316,6 +7787,27 @@ FocusScope {
         color: healthRow.highlighted ? "#ffffff" : root.healthAsks ? root.accent : root.dim
         font.family: root.fontFamily
         font.pixelSize: root.fontCaption
+      }
+    }
+    MenuItem {
+      objectName: "blipSettingsRow"
+      text: "Settings"
+      icon.source: root.menuIcon("gear"); icon.color: root.foreground
+      onTriggered: root.showSettings()
+    }
+    MenuItem {
+      text: "Keyboard shortcuts"
+      icon.source: root.menuIcon("keyboard"); icon.color: root.foreground
+      onTriggered: root.showShortcuts()
+      Text {
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        text: "?"
+        textFormat: Text.PlainText
+        color: parent.highlighted ? "#ffffff" : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: root.fontBodySmall
       }
     }
     MenuSeparator {}
@@ -7455,6 +7947,19 @@ FocusScope {
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.pinned ? "unpin" : "pin", t.chat)
       }
     }
+    MenuItem {
+      // Off, not hidden, for a group Messages keeps no name for: it offers one for iMessage
+      // groups only (27.3; an RCS group's Edit menu has the background and nothing else).
+      objectName: "blipRenameGroup"
+      visible: root.isGroupThread(root.contactContext)
+      height: root.isGroupThread(root.contactContext) ? implicitHeight : 0
+      text: "Rename…"
+      icon.source: root.menuIcon("rename")
+      icon.color: root.foreground
+      enabled: visible && root.canRename(root.contactContext)
+      opacity: enabled ? 1 : 0.4
+      onTriggered: renameCard.show(root.contactContext)
+    }
     MenuSeparator {}
     MenuItem {
       visible: !(root.contactContext && Number(root.contactContext.unread || 0) > 0)
@@ -7539,42 +8044,32 @@ FocusScope {
     onContactSaved: if (root.hostWidget) root.hostWidget.refresh(true)
   }
 
-  // Behind the saved messages, reminders, gallery and health: this card (or window) dimmed, edge to
-  // edge, and nothing outside it.
+  // Behind the saved messages, reminders, gallery, health and a group's rename: this card (or
+  // window) dimmed, edge to edge, and nothing outside it.
   Rectangle {
     id: inboxScrim
     objectName: "blipInboxScrim"
     anchors.fill: parent
     anchors.margins: -root.cardInset
-    visible: root.historyOpen
+    visible: root.historyOpen || renameCard.visible || eventCard.visible
     z: 700
     radius: root.cardRadius
     color: Qt.rgba(0, 0, 0, 0.5)
   }
 
-  // Copy feedback must remain visible above contact review and other subviews.
-  // Only fixed status text is shown; copied contents never enter a notification.
-  Rectangle {
-    objectName: "blipCopyFeedback"
-    visible: root.copyFeedback !== ""
-    z: 1000
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: parent.top
-    anchors.topMargin: Style.space(12)
-    width: Math.max(0, Math.min(parent.width - Style.space(16), copyFeedbackText.implicitWidth + Style.space(24)))
-    height: copyFeedbackText.implicitHeight + Style.space(16)
-    radius: Style.cornerRadius
-    color: Commons.Color.background
-    border.width: 1
-    border.color: root.copyFeedback === "Copied to clipboard" ? root.accent : root.urgent
-    Text {
-      id: copyFeedbackText
-      width: Math.max(0, parent.width - Style.space(24))
-      wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-      anchors.centerIn: parent
-      text: root.copyFeedback; textFormat: Text.PlainText
-      color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontBodySmall
+  // Above the contact review and the other subviews too, where something can be copied. Only fixed
+  // status text is shown; copied contents never enter it.
+  readonly property real toastRoom: Math.max(0, (inThread ? flick.width : width) - Style.space(24))
+  StatusToast {
+    view: root
+    message: root.copyFeedback !== "" ? root.copyFeedback : root.note
+    bad: root.copyFeedback !== "" ? root.copyFeedback !== "Copied to clipboard" : !root.noteCalm(root.note)
+    // the conversation's lower edge, whatever is under it: the draft, its files, what it replies to
+    spot: {
+      var follow = [root.width, root.height, root.inThread, flick.x, flick.y, flick.width, flick.height]
+      return root.inThread ? flick.mapToItem(root, flick.width / 2, flick.height) : Qt.point(root.width / 2, root.height)
     }
+    onDismissed: { root.copyFeedback = ""; root.note = "" }
   }
 
     // drag a file from a file manager onto the open conversation → draft chip

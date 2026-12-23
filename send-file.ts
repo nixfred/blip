@@ -4,6 +4,7 @@
  * through `imsg-send --file-stdin` on the Mac. Prints {ok, error} JSON.
  *
  *   bun send-file.ts <chat> <path> [--caption-stdin] [--service SMS|RCS] [--group-guid GUID]
+ *                    [--reply-guid GUID]   a native reply that carries the file (imsg-reply, replies=on)
  *
  * Target resolution is shared with text sends in send-state.ts: a group chat
  * sends via its full AppleScript GUID from the collector's group cache and is
@@ -19,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import { aliasesOf, loadState } from "./collector";
 import { readStdinBounded } from "./contact-review";
-import { isGroupChat, messageBytes, resolveSendTarget, type SendTarget } from "./send-state";
+import { isGroupChat, messageBytes, replyCanRestore, resolveSendTarget, type SendTarget } from "./send-state";
 export type { SendTarget } from "./send-state";
 
 export const SEND_MAX_BYTES = 100 * 1024 * 1024;
@@ -58,6 +59,7 @@ export function sendFile(
   runner = spawnSync,
   service = "",
   expectedGuid = "",
+  replyGuid = "",
 ): SendFileResult {
   const fail = (error: string, online = true): SendFileResult => ({ ok: false, online, error });
 
@@ -66,6 +68,7 @@ export function sendFile(
   const state = loadState();
   const target = resolveTarget(chat, state.groups, service, state.chatAliases, expectedGuid);
   if (target.error) return fail(target.error);
+  if (replyGuid && (isGroupChat(chat) || !/^[A-Za-z0-9:/_-]{1,128}$/.test(replyGuid))) return fail("a reply with a file needs a direct conversation");
 
   // Open non-blocking and inspect the open fd (avoid TOCTOU + FIFO hangs).
   let fd: number;
@@ -96,16 +99,17 @@ export function sendFile(
   // message text never appears in any process's argv on either machine.
   const cap = Buffer.from(caption.trim(), "utf8");
   const args = [
-    ...target.args,
+    ...(replyGuid ? ["--guid", replyGuid] : target.args),
     "--file-stdin",
     "--name=" + basename(path),
     "--yes",
     "--file-bytes", String(buf.length),      // the Mac refuses a short stream (cut ssh) instead of sending a truncated file
-    "--keep-dashes",                          // users' punctuation is theirs
+    ...(replyGuid ? [] : ["--keep-dashes"]),  // users' punctuation is theirs; imsg-reply never touches it
     ...(cap.length > 0 ? ["--text-stdin-bytes", String(cap.length)] : []),
   ];
-  const bridge = bridgeFor(chat, "imsg-send");
+  const bridge = bridgeFor(chat, replyGuid ? "imsg-reply" : "imsg-send");
   const res = runner(bridge.cmd, [...bridge.args, ...args], { input: cap.length > 0 ? Buffer.concat([cap, buf]) : buf, timeout: 180000 });
+  if (replyGuid) return replyResult(res, cap.length > 0);
   // A caption and its file are separate AppleEvents. Trust only the Mac's
   // exact receipts, including the older bridge's caption-only success.
   const lines = String(res.stdout || "").split(/\r?\n/);
@@ -127,6 +131,21 @@ export function sendFile(
   return { ok: false, online, error, fileSent, captionSent, uncertain };
 }
 
+/** imsg-reply sends the file and its caption with one Return, so they arrive or fail together. */
+function replyResult(res: { status: number | null; stdout?: unknown; stderr?: unknown; error?: Error; signal?: unknown }, captioned: boolean): SendFileResult {
+  const code = res.status ?? -1;
+  const online = code !== 69 && code !== 255 && code !== -1 && !res.error && !res.signal;
+  let sent = false;
+  try { const d = JSON.parse(String(res.stdout || "")); sent = d?.ok === true && d.result === "sent"; } catch (_) { sent = false; }
+  if (online && code === 0 && sent) return { ok: true, online: true, error: "" };
+  const refused = online && replyCanRestore(code);
+  const said = String(res.stderr || "");
+  const why = /unrecognized arguments/.test(said) ? "The Mac's reply tool is older than this Blip. Run blip-setup."
+    : (/^imsg-reply: (.{1,240})$/m.exec(said)?.[1] ?? "The reply was not sent.");
+  return { ok: false, online, error: refused ? why : "Reply unconfirmed. Check Messages before sending again.",
+    fileSent: false, captionSent: false, uncertain: !refused };
+}
+
 export function parseSendFileCli(argv: string[]) {
   const chat = argv[0] ?? "";
   const path = argv[1] ?? "";
@@ -134,19 +153,22 @@ export function parseSendFileCli(argv: string[]) {
   let service = "";
   let captionStdin = false;
   let groupGuid = "";
+  let replyGuid = "";
   for (let i = 2; i < argv.length; i++) {
     const tok = argv[i]!;
     if (tok === "--service" && !service && /^(?:iMessage|SMS|RCS)$/i.test(argv[i + 1] ?? "")) {
       service = argv[++i]!;
     } else if (tok === "--group-guid" && !groupGuid && argv[i + 1] && !argv[i + 1]!.startsWith("-")) {
       groupGuid = argv[++i]!;
+    } else if (tok === "--reply-guid" && !replyGuid && argv[i + 1] && !argv[i + 1]!.startsWith("-")) {
+      replyGuid = argv[++i]!;
     } else if (tok === "--caption-stdin" && !captionStdin) {
       captionStdin = true;
     } else {
       throw new Error("invalid file send options, use --caption-stdin for captions");
     }
   }
-  return { chat, path, service, captionStdin, groupGuid };
+  return { chat, path, service, captionStdin, groupGuid, ...(replyGuid ? { replyGuid } : {}) };
 }
 
 async function main(): Promise<void> {
@@ -154,7 +176,7 @@ async function main(): Promise<void> {
     const parsed = parseSendFileCli(process.argv.slice(2));
     // Caption arrives on stdin (--caption-stdin) so it never sits in this process's argv.
     const caption = parsed.captionStdin ? await readStdinBounded(process.stdin, CAPTION_MAX_BYTES, "caption") : "";
-    console.log(JSON.stringify(sendFile(parsed.chat, parsed.path, caption, undefined, parsed.service, parsed.groupGuid)));
+    console.log(JSON.stringify(sendFile(parsed.chat, parsed.path, caption, undefined, parsed.service, parsed.groupGuid, parsed.replyGuid)));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, error: String(e) }));
   }

@@ -4,6 +4,7 @@ import "AddressLinks.mjs" as AddressLinks
 import "AvatarSize.mjs" as AvatarSize
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
+import "Settings.mjs" as Settings
 import "SourceId.mjs" as SourceId
 import Quickshell
 import Quickshell.Io
@@ -28,7 +29,7 @@ import "TypingState.mjs" as TypingState
 // (~/.config/blip/allowlist.json) — chat.db is mostly bank alerts and 2FA codes,
 // and none of that deserves an interruption.
 //
-// Left-click = panel · double-click = the app window · middle-click = refresh · right-click = mark all read.
+// Left-click = panel · double-click = the app window · middle-click = refresh (or app window with bar_clicks=menu) · right-click = mark all read (or menu with bar_clicks=menu).
 BarWidget {
   id: root
   moduleName: "nixfred.blip"
@@ -45,8 +46,12 @@ BarWidget {
   readonly property string collectorPath:
     decodeURIComponent(Qt.resolvedUrl("collector.ts").toString().replace(/^file:\/\//, ""))
 
+  readonly property string settingsScript:
+    decodeURIComponent(Qt.resolvedUrl("settings-store.ts").toString().replace(/^file:\/\//, ""))
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string renameGroupScript:
+    decodeURIComponent(Qt.resolvedUrl("rename-group.ts").toString().replace(/^file:\/\//, ""))
   readonly property string blocklistScript:
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
@@ -165,6 +170,8 @@ BarWidget {
    *  message you sent, through the Mac's imsg-unsend. OFF by default. The shim
    *  refuses the tool without the same key. */
   property bool unsend: false
+  /** `edit=on`: Edit in the message menu, through imsg-edit. OFF by default, gated the same way. */
+  property bool edit: false
   /** `typing=on` in bridge.conf: streams incoming typing indicators ("...")
    *  from the Mac's imsg-typing (log stream trigger + background Native AX).
    *  OFF by default; the shim refuses the tool without the same key. */
@@ -484,22 +491,36 @@ BarWidget {
   }
 
   // imsg-unsend lives here so closing the view cannot drop the run. One at a
-  // time. No message text: the argv is the guid and --yes.
+  // time. No message text: the argv is the guid and --yes. An edit takes the same turn,
+  // because Messages does one thing at a time; its new words go in on stdin.
+  property bool unsendEdits: false
   property string unsendChat: ""
   readonly property bool unsendRunning: unsendProc.running
   signal unsendExited(string chat, int code, string reason)
-  function runUnsend(chat, argv) {
+  signal editExited(string chat, int code, string reason)
+  function runEdit(chat, argv, words) { return runUnsend(chat, argv, words) }
+  function runUnsend(chat, argv, words) {
     if (unsendProc.running || unsendProc.pendingFail || root.unsendChat !== "") return false
     root.unsendChat = String(chat)
     unsendProc.lastErr = ""
     unsendProc.command = argv
+    root.unsendEdits = words !== undefined
+    unsendProc.stdinEnabled = root.unsendEdits
     unsendProc.running = true
+    if (root.unsendEdits) {
+      unsendProc.write(words)
+      unsendProc.stdinEnabled = false
+    }
     return true
   }
   function finishUnsend(code) {
     var chat = root.unsendChat
     if (chat === "") return
     root.unsendChat = ""
+    if (root.unsendEdits) {
+      root.editExited(chat, code, code === 0 ? "" : TapbackActions.editFailure(code, unsendProc.lastErr))
+      return
+    }
     var reason = code === 0 ? "" : TapbackActions.unsendFailure(code, unsendProc.lastErr)
     root.unsendExited(chat, code, reason)
   }
@@ -539,6 +560,126 @@ BarWidget {
         })
       }
     }
+  }
+
+  // ---- the Settings sheet's half: bridge.conf as it stands, and one key at a time into it. The sheet
+  // draws confText and nothing else, so an edit made in an editor shows up in it like one of its own.
+  // The text names the Mac: it stays in memory, and no IPC or log ever has it.
+  property string confText: ""
+  // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
+  readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
+  property var confPending: ({})
+  property string confError: ""
+  function setSetting(key, value) {
+    var next = Object.assign({}, root.confPending)
+    next[key] = value
+    root.confPending = next
+    root.confError = ""
+    settingsProc.pump()
+  }
+  /** The file has been read: what was asked for is in it, or was refused. */
+  function confRead(text) {
+    root.confText = text
+    if (!settingsProc.busy) root.confPending = ({})
+  }
+  Timer { id: settingsUnheard; interval: 1000; onTriggered: settingsProc.finish() }
+  Process {
+    id: settingsProc
+    command: ["bun", root.settingsScript]
+    property bool busy: false
+    property bool heard: false
+    property string key: ""
+    property string value: ""
+    property var written: ({})
+    property string reply: ""
+    function pump() {
+      if (busy) return
+      for (var k in root.confPending) {
+        if (written[k] === root.confPending[k]) continue
+        busy = true; heard = false; key = k; value = root.confPending[k]; reply = ""
+        settingsUnheard.stop()
+        stdinEnabled = true
+        running = true
+        write(JSON.stringify({ key: key, value: value }))
+        stdinEnabled = false
+        return
+      }
+      written = ({})
+      bridgeConf.reload()      // the watch says so too; this is for a file that was not there to watch
+    }
+    function finish() {
+      if (!busy) return
+      settingsUnheard.stop()
+      var said = null
+      try { said = JSON.parse(reply) } catch (e) { }
+      busy = false
+      if (said && said.ok === true) { var w = Object.assign({}, written); w[key] = value; written = w }
+      else {
+        root.confError = said && said.error ? String(said.error) : "Could not save bridge.conf"
+        if (root.confPending[key] === value) { var p = Object.assign({}, root.confPending); delete p[key]; root.confPending = p }
+      }
+      pump()
+    }
+    stdout: StdioCollector {
+      onStreamFinished: {
+        settingsProc.reply = text
+        settingsProc.heard = true
+        if (!settingsProc.running) Qt.callLater(settingsProc.finish)
+      }
+    }
+    // wait for both process exit and stdout completion (1s fallback if stdout never closes)
+    onRunningChanged: if (!running) {
+      if (heard) Qt.callLater(settingsProc.finish)
+      else settingsUnheard.restart()
+    }
+  }
+  function openSettingsFile() { Quickshell.execDetached(["omarchy-launch-editor", root.home + "/.config/blip/bridge.conf"]) }
+  function openSettings(screenName) {
+    if (!root.leader) {
+      Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "settingson", screenName])
+      return
+    }
+    var p = panelLoader.item
+    if (!p) return
+    if (!p.opened) root.anchorPanel(p, screenName)
+    p.showSettings()
+  }
+
+  // ---- the bar icon's right-click menu (BarMenu.qml)
+  readonly property bool canMarkRead: root.online && (root.unread > 0 || root.readPush !== "off" && root.macUnread !== 0)
+  function barMenuEntries() {
+    return [{ text: "Open Blip", pick: "open" }, { text: "Open app window", pick: "app" },
+            // always there, dimmed when nothing is unread: a row that comes and goes looks missing
+            { text: "Mark all as read", pick: "read", off: !root.leaderWidget().canMarkRead },
+            { text: "Refresh", pick: "refresh" }, { text: "Settings", pick: "settings" }]
+  }
+  function barMenuPick(pick) {
+    var here = root.ownScreen ? String(root.ownScreen.name) : ""
+    if (pick === "open") root.openOn(here)
+    else if (pick === "settings") root.openSettings(here)
+    else if (pick === "read") { var w = root.leaderWidget(); if (w.leader) w.markAllRead() }
+    else if (pick === "refresh") root.askRefresh()
+    else root.askApp()
+  }
+  /** The widget that owns the collector. Every screen's bar is in this one process, so another
+   *  screen's menu asks it directly: the IPC `read` is for outside callers and needs automation=on. */
+  function leaderWidget() {
+    var list = root.bar && typeof root.bar.moduleWidgets === "function" ? root.bar.moduleWidgets(root.moduleName) : []
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].leader === true) return list[i]
+    return root
+  }
+  function askApp() {
+    if (root.leader) root.showApp()
+    else Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "app"])
+  }
+  function askRefresh() {
+    if (root.leader) root.refresh(root.anySurfaceOpen(), false)
+    else Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call", root.moduleName, "refresh"])
+  }
+  Loader {
+    id: barMenu
+    Component.onCompleted: setSource("BarMenu.qml", { host: root, anchorItem: button, bar: root.bar })
+    onLoaded: item.bar = Qt.binding(function() { return root.bar })
   }
 
   // Local desktop-toast preferences outlive either view, just like tapbacks.
@@ -1327,6 +1468,56 @@ BarWidget {
     refresh(true, false, "", "", c)
   }
 
+  // ---- a group's name (rename-group.ts). Here and not in the view: it takes about ten seconds
+  // on the Mac, and the popout may be closed and rebuilt before it has answered.
+  property bool renameBusy: false
+  property string renameTarget: ""
+  signal groupRenamed(string chat, string name, string problem)
+  function renameGroup(chat, name) {
+    if (renameBusy || renameProc.running) return false
+    renameBusy = true
+    renameTarget = String(chat)
+    renameProc.reply = ""
+    renameProc.stdinEnabled = true
+    renameProc.running = true
+    renameProc.write(JSON.stringify({ chat: renameTarget, name: String(name) }))
+    renameProc.stdinEnabled = false
+    return true
+  }
+  /** What a rename changes in a row. With no name a group goes by its members, as the collector will say too. */
+  function renamed(t, name) {
+    if (name !== "") return { name: name, named: true }
+    var people = (t.participants || []).map(function(p) { return String(p.name || p.handle || "") }).filter(function(n) { return n !== "" })
+    return { name: people.length > 1 ? people.slice(0, -1).join(", ") + " & " + people[people.length - 1] : people[0] || String(t.name || ""), named: false }
+  }
+  function finishRename() {
+    if (!renameBusy) return
+    var r = null
+    try { r = JSON.parse(renameProc.reply) } catch (e) {}
+    var done = r !== null && r.ok === true
+    var name = done ? String(r.name || "") : ""
+    renameBusy = false
+    if (done) threads = threads.map(function(t) {
+      return String(t.chat) === renameTarget ? Object.assign({}, t, renamed(t, name)) : t
+    })
+    groupRenamed(renameTarget, name, done ? "" : String((r && r.error) || "the rename did not finish"))
+    if (done) refresh(true)
+  }
+  Process {
+    id: renameProc
+    command: ["bun", root.renameGroupScript]
+    property string reply: ""
+    // The exit and the end of its output come in either order: the answer is read when both have.
+    property bool heard: false
+    stdout: StdioCollector { onStreamFinished: { renameProc.reply = text; renameProc.heard = true; if (!renameProc.running) Qt.callLater(root.finishRename) } }
+    onRunningChanged: {
+      if (running) { heard = false; renameUnheard.stop() }
+      else if (heard) Qt.callLater(root.finishRename)
+      else renameUnheard.restart()
+    }
+  }
+  Timer { id: renameUnheard; interval: 1000; onTriggered: root.finishRename() }   // it never started, so it said nothing
+
   function conversationAct(kind, chat) {
     var c = String(chat)
     var k = String(kind)
@@ -2042,6 +2233,7 @@ BarWidget {
     onFileChanged: reload()
     onLoaded: {
       var t = text()
+      root.confRead(t)
       root.otpAutofill = TapbackActions.confOn(t, "otp_autofill")
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
@@ -2062,12 +2254,13 @@ BarWidget {
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
       root.unsend = TapbackActions.unsendOn(t)
+      root.edit = TapbackActions.editOn(t)
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2093,6 +2286,7 @@ BarWidget {
         + (root.replies ? " replies=on" : "")
         + (root.facetime ? " facetime=on" : "")
         + (root.unsend ? " unsend=on" : "")
+        + (root.edit ? " edit=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
@@ -2113,6 +2307,8 @@ BarWidget {
     function toggle(): void { root.toggle() }
     function toggleon(screen: string): void { root.toggleOn(screen) }
     function openon(screen: string): void { root.openOn(screen) }
+    function settings(): void { root.openSettings(root.ownScreen ? String(root.ownScreen.name) : "") }
+    function settingson(screen: string): void { root.openSettings(screen) }
     function notified(chat: string): string { return root.openNotified(chat) }
     function smslink(number: string): string { return root.openSmsLink(number) }
     // Qt 6.8 reserves the token "goto". Escape the first o so Quickshell
@@ -2169,7 +2365,7 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\nclick: threads · double-click: app · middle: refresh · right: mark all read"
+    return parts.join("\n") + "\n\nClick: open Blip\n" + (root.barMenus ? "Middle-click: app window\nRight-click: menu" : "Middle-click: refresh\nRight-click: mark all read")
   }
 
   WidgetButton {
@@ -2186,17 +2382,11 @@ BarWidget {
     useActiveColor: false
     tooltipText: root.tooltip()
     onPressed: function(code) {
-      if (!root.leader && code !== Qt.LeftButton) {
-        // A follower bar (second monitor): only the leader owns the collector.
-        // A refresh or mark-all started HERE was a second collector racing the
-        // leader's over state.json (Astra #10). Ask the leader, like leftClick.
-        // `read` is automation-gated, so with automation=off this is a no-op.
-        Quickshell.execDetached(["qs", "-p", root.shellRoot, "ipc", "call",
-                                 root.moduleName, code === Qt.RightButton ? "read" : "refresh"])
-        return
-      }
-      if (code === Qt.MiddleButton) root.refresh(root.anySurfaceOpen(), false)
-      else if (code === Qt.RightButton) root.markAllRead()
+      if (code === Qt.RightButton && root.barMenus && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
+      // A follower bar (second monitor) never starts a collector: a refresh or mark-all run HERE
+      // raced the leader's over state.json (Astra #10). Each of these asks the leader.
+      if (code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }
+      else if (code === Qt.RightButton) root.barMenuPick("read")
       else root.leftClick()
     }
 

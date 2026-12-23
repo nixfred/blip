@@ -446,16 +446,8 @@ def quit_facetime() -> None:
 
 
 def dismiss_facetime_sheets() -> None:
-    script = (
-        'tell application "System Events"\n'
-        'if frontmost of process "FaceTime" then\n'
-        'key code 53\ndelay 0.15\nkey code 53\n'
-        'end if\nend tell'
-    )
-    try:
-        subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        pass
+    ui = sibling("imsg-read")
+    ui.press_key(facetime_pid(), ui.ESCAPE, 2)
 
 
 def read_clipboard() -> bytes:

@@ -3,13 +3,17 @@ import { describe, expect, test } from "bun:test";
 import { CACHE_DIR, bakeOrientation, cacheFileName, rewrapCaf, exifOrientation, fetchAttachment, imageMetrics, isAnimatedMime, isImageMime, jpegtranArgs, lruEvictions, sanitizeName, wantsJpeg } from "./fetch";
 import { extFor, existingLocalFile, firstFileUri, gcDrafts, localFileFromPayload, pickFileType, pickImageType, snapshotClipboard } from "./paste";
 import { CAPTION_MAX_BYTES, parseSendFileCli, resolveTarget, sendFile } from "./send-file";
+import { fileSendReceipt } from "./send-state";
 import { linkHost, linkify, normalizeLink, selectThread } from "./thread";
 import {
   decodeEntities,
   fetchPinned,
   hostOf,
   isPrivateAddress,
+  emptyShell,
   parseCard,
+  parsePost,
+  postEmbedUrl,
   previewsEnabled,
   previewKey,
   safeUrl,
@@ -317,6 +321,42 @@ describe("send-file caption transport", () => {
       expect(seen!.input.subarray(0, capLen).toString("utf8")).toBe("héllo");
       expect(seen!.input.subarray(capLen).toString("utf8")).toBe("FILEBYTES");
     } finally { unlinkSync(tmp); }
+  });
+});
+
+describe("a file as a native reply", () => {
+  const path = join(tmpdir(), `blip-reply-file-${process.pid}.gif`);
+  const go = (res: object, chat = "+15551234567", caption = "héllo") => {
+    writeFileSync(path, "GIF89a");
+    const calls: any[] = [];
+    try {
+      const result = sendFile(chat, path, caption, ((cmd: string, args: string[], opts: any) => {
+        calls.push({ cmd, args, input: String(opts.input) }); return { status: 0, stdout: "", stderr: "", ...res };
+      }) as never, "", "", "AB-12");
+      return { result, calls };
+    } finally { rmSync(path, { force: true }); }
+  };
+  test("goes to imsg-reply with its caption on stdin, never argv", () => {
+    const { result, calls } = go({ stdout: '{"ok": true, "result": "sent"}' });
+    expect(result).toEqual({ ok: true, online: true, error: "" });
+    const uncaptioned = go({ caption: "", stdout: '{"ok": true, "result": "sent"}' }).result;
+    expect(uncaptioned).toEqual({ ok: true, online: true, error: "" });
+    expect(fileSendReceipt(JSON.stringify(uncaptioned))).toEqual({ ok: true, error: "", fileSent: true, captionSent: true });
+    expect(calls[0].cmd.endsWith("/imsg-reply")).toBe(true);
+    expect(calls[0].args).toEqual(["--guid", "AB-12", "--file-stdin", `--name=blip-reply-file-${process.pid}.gif`,
+      "--yes", "--file-bytes", "6", "--text-stdin-bytes", "6"]);
+    expect(calls[0].input).toBe("hélloGIF89a");
+  });
+  test("only an explicit refusal says it was not sent", () => {
+    expect(go({ status: 75, stderr: "imsg-reply: this chat has a draft; nothing was sent\n" }).result)
+      .toMatchObject({ ok: false, uncertain: false, error: "this chat has a draft; nothing was sent" });
+    expect(go({ status: 64, stderr: "imsg-reply: error: unrecognized arguments: --file-stdin" }).result.error).toContain("blip-setup");
+    for (const res of [{ status: 76 }, { status: 0 }, { status: 0, stdout: '{"ok": true, "result": "dry-run"}' }, { status: null }, { status: 255 }])
+      expect(go(res).result).toMatchObject({ ok: false, uncertain: true, fileSent: false });
+  });
+  test("a group is refused before anything runs", () => {
+    const { result, calls } = go({}, "0123456789abcdef0123456789abcdef");
+    expect([result.ok, calls.length]).toEqual([false, 0]);
   });
 });
 
@@ -679,6 +719,11 @@ describe("rich-link cards", () => {
     expect(normalizeLink({ url: "javascript:alert(1)", title: "x", summary: "", image_id: "1" })).toBeNull();
     expect(normalizeLink({ url: "https://a.b/c", title: " T ", summary: "", image_id: "1 OR 1" })).toEqual({ url: "https://a.b/c", title: "T", summary: "", image_id: "" });
     expect(normalizeLink(null)).toBeNull();
+    // an icon is said to be one, and only a post's own page is a post
+    const post = { url: "https://x.com/avabrooks/status/2134000000000000001", title: "Ava", summary: "Hello.", image_id: "7" };
+    expect(normalizeLink({ ...post, icon: true })).toEqual({ ...post, icon: true, post: true });
+    expect(normalizeLink({ ...post, url: "https://x.com/avabrooks" })).toEqual({ ...post, url: "https://x.com/avabrooks" });
+    expect(normalizeLink({ ...post, url: "https://notx.com/a/status/1" })).not.toHaveProperty("post");
     expect(linkHost("https://www.Omarchy.org/x?y=1")).toBe("omarchy.org");
   });
 });
@@ -897,6 +942,29 @@ describe("link previews for URLs Messages never decorated", () => {
                         "https://example.com/");
     expect(c.title).toBe("Just A Page");
     expect(c.image).toBe("");
+  });
+
+  test("a post on X is asked of X's embed service, by its author and number only", () => {
+    const want = "https://publish.x.com/oembed?omit_script=1&dnt=true&url=https%3A%2F%2Fx.com%2Favabrooks%2Fstatus%2F2134000000000000001";
+    for (const u of ["https://x.com/avabrooks/status/2134000000000000001?a=secret", "http://www.twitter.com/avabrooks/status/2134000000000000001/photo/1",
+                     "https://mobile.twitter.com/avabrooks/status/2134000000000000001#m"]) expect(postEmbedUrl(u)).toBe(want);
+    for (const u of ["https://x.com/avabrooks", "https://x.com.evil.example/a/status/1", "https://evil.example/x.com/a/status/1", "https://x.com/a/status/1abc"])
+      expect(postEmbedUrl(u)).toBe("");
+  });
+
+  test("a post's card is its words, then who wrote it", () => {
+    const html = '<blockquote class="twitter-tweet"><p lang="en" dir="ltr">Snow &amp; sun<br><br>See <a href="https://x.com/hashtag/up">#up</a> &lt;b&gt; '
+      + '<a href="https://t.co/abc123">https://t.co/abc123</a> <a href="https://t.co/Def">pic.twitter.com/Def</a></p>&mdash; Ava</blockquote>';
+    const said = { author_name: "Ava Brooks", author_url: "https://x.com/avabrooks", html };
+    expect(parsePost(JSON.stringify(said))).toEqual({ title: "Ava Brooks (@avabrooks)", summary: "Snow & sun\n\nSee #up <b>", image: "" });
+    expect(parsePost(JSON.stringify({ ...said, author_url: "https://evil.example/a" }))!.title).toBe("Ava Brooks");
+    for (const bad of ["", "null", "[]", "{}", '{"html":"<p>x</p>"}']) expect(parsePost(bad)).toBeNull();
+  });
+
+  test("X's empty page is no card, and a page elsewhere called X is one", () => {
+    expect(emptyShell("https://x.com/a/status/1", { title: "X", summary: "" })).toBe(true);
+    expect(emptyShell("https://x.com/a", { title: "Ava on X", summary: "" })).toBe(false);
+    expect(emptyShell("https://example.com/", { title: "X", summary: "" })).toBe(false);
   });
 
   test("entities and whitespace are decoded once", () => {

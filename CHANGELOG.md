@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.3.0 - 2026-12-23 - Settings sheet, message editing, file replies, calendar events, tracking links, and full keyboard control
+
+Update the plugin, Mac helpers (`imsg-edit`, `blip-dispatch`, `imsg-reply`, `imsg-read`, `imsg-react`, `imsg-facetime`, `imsg`, `group_compose.py`), and Linux shims (`imsg-edit`) together, then restart the shell.
+
+- **Zero-scroll Settings sheet & opt-in bar menu (`#232`)**: Edit `bridge.conf` live across 4 category tabs (`Ctrl+,` or `⋯` -> Settings) with atomic `0600` line-surgical writes; opt-in `bar_clicks=menu` adds a bar icon menu while preserving default right/middle-click behavior.
+- **Edit sent iMessages in-bubble (`#252`)**: With `edit=on`, edit your own messages within 15 minutes right inside the bubble, verified against `chat.db`.
+- **Reply with a file & Messages-style reply focus (`#251`)**: Attach a file to inline replies and blur the background around the replied thread (`ReplyFocus.qml`).
+- **Rename iMessage groups (`#226`)**: Rename groups from the conversation menu (`RenameGroup.qml`) with stdin-only Mac bridge verification.
+- **Keyboard message walking & Shortcuts sheet (`#236`, `#237`)**: Walk and act on messages by keyboard (`historyKeys`, single-letter `MessageMenu` hotkeys, floating `StatusToast`), press `?` or `Ctrl+/` for the shortcut sheet, and `Shift+U` for Mark all read.
+- **Calendar events, place search, and package tracking (`#242`, `#243`, `#244`, `#249`)**: Turn dates/times in messages into calendar events by click or keyboard (`EventCard.qml`), optionally search places (`place_search=on`), and open UPS/USPS/FedEx/DHL/Amazon tracking numbers through Blip's private loopback redirect.
+- **Rich media & notification polish (`#235`, `#238`, `#239`, `#240`, `#241`, `#245`, `#248`, `#250`, `#253`)**: Conversation avatars on desktop notifications, scroll-anchored tapback reloads, small link icons & X post oEmbed cards, picture/card/file bubble tails + Qt multi-scale `layer.enabled` crash fix, proper-aspect GIF playback, `CGEventPostToPid` new-group sends, and `⋯` menu staying open while adjusting photo size.
+
 ## 3.2.1 - 2026-12-23 - Custom contact photo sizing, visible app version, and macOS 27 polish
 
 - Restore the running version (`v3.2.1`) visibly beside `Blip` in the main header in both the popout and the full app window, enforced as a standing UI invariant.

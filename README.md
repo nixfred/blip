@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.2.1" src="https://img.shields.io/badge/version-3.2.1-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.3.0" src="https://img.shields.io/badge/version-3.3.0-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.2.1
+# Blip 3.3.0
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -139,7 +139,8 @@ accepted. See the [migration notes](CHANGELOG.md).
 </p>
 
 **In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click to mark everything read. Open the panel and your Mac's pinned
+right-click to mark everything read. With `bar_clicks=menu` a right-click opens a menu with those two and
+**Settings**, and a middle-click the app window. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
@@ -181,6 +182,27 @@ require **Copy address**. The setting `map_window=off` in
 instead. Right-click for **Open in Maps** or **Copy address**. North
 American addresses, for now.
 
+**Tracking numbers.** A UPS, USPS, FedEx, DHL or Amazon tracking number is a
+link to the carrier's own page, in the same small window as the map. With a
+message selected, `p` opens it; when there are several, pick one by number.
+FedEx's and DHL's plain numbers are recognised only when the message names the
+carrier or says it is a tracking number. The number goes to the carrier only
+when you open it. `map_window=off` opens these in a tab too.
+
+**Days and times.** "Wednesday 12/30", "tomorrow at 7" or "from 5-5:50" is
+underlined too. Click it for a small card with the event filled in: a title
+from the message, the place if it names one, the day and the hours. Change
+what you like, and the event goes to the calendar app your desktop opens `.ics`
+files with (`xdg-mime default <app>.desktop text/calendar` chooses one), which
+asks which calendar to put it in. By key it is `e` on the selected message; when
+a message names more than one day or time the card shows them all, and `Ctrl+1`
+to `Ctrl+9` or a click changes which. `Shift+Tab` from the title goes to them:
+the arrows (or `1` to `9`) pick, `Tab` only moves along. With no calendar app it is saved to
+Downloads as a file any calendar can import. English, for now. With
+`place_search=on` in `~/.config/blip/bridge.conf` the location is suggested as
+you type; what you type there then goes to `photon.komoot.io`, a free search
+over OpenStreetMap, so it is off by default.
+
 **SMS and RCS.** Conversations your iPhone forwards to Messages can appear
 alongside iMessage, including short codes. Blip shows [delivery and read
 receipts](docs/delivery.md) when the service provides them.
@@ -217,7 +239,8 @@ previews in memory. Its desktop notifications identify the sender and say
 history.
 
 Linux caches metadata, avatars, attachments and link previews. Fetching a
-preview can contact the linked site. Set `link_previews=off` to disable that
+preview can contact the linked site; a post on X is read from X's own embed
+service. Set `link_previews=off` to disable that
 lookup. See the [storage inventory](docs/PRIVACY.md) and
 [security notes](docs/SECURITY.md).
 
@@ -279,7 +302,7 @@ and names `ffmpeg` and `mpv` as optional: voice messages need them)
 It writes `~/.config/blip/bridge.conf`, adds an ssh ControlMaster block
 (polling costs ~50 ms instead of a handshake), installs the bridge shim as
 `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`,
-`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
+`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-edit`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
 `~/bin/contacts`, `~/bin/contact-save` (set `bin_dir=~/.local/bin`
 in `bridge.conf`, or `BLIP_BIN_DIR`, before running it to install them
 somewhere else — Blip reads the same key to find them), copies the Mac tools to
@@ -413,6 +436,24 @@ touchpad ends the coast. The finger's own movement is still applied at once;
 only what comes after the lift is animated. `status` reports it as
 `touchpad_momentum=on`.
 
+### Name a group
+
+Right-click an iMessage group, or open its `⋯` menu, and choose **Rename…**. Messages
+on the Mac makes the change, so everyone in the group sees it, and it takes about ten
+seconds. An empty name goes back to listing the members. Messages keeps no name for an
+SMS or RCS group, and a person's name comes from Contacts.
+
+### Settings
+
+Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
+`Ctrl+,`. A change takes effect at once; there is no Save button.
+
+The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
+one line of that file and leaves your comments and every other line alone. An edit made in your editor
+shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
+`bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
+`automation`, which lets any program you run read and send your messages.
+
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything
@@ -540,15 +581,17 @@ permissions. Messages can briefly take focus on the Mac.
 | `tapbacks=on` | [Reactions](#tapbacks) to delivered messages in direct and group conversations |
 | `replies=on` | [Native inline replies](#native-replies) in direct conversations |
 | `unsend=on` | [Undo Send](#undo-send) for your own plain text in a direct chat, within two minutes |
+| `edit=on` | [Edit](#edit) your own plain text in a direct iMessage chat, within fifteen minutes |
 | `typing=on` | [Incoming typing indicators](#incoming-typing-indicators) for conversations visible to Messages |
 | `facetime=on` | [Creating FaceTime links](#facetime-web-links) in sendable direct and group chats |
 
 ### Tapbacks
 
-Right-click a message, or select one with `Shift+PgUp` and press `Ctrl+E`.
-The classic reactions come first. Choose with keys `1` through `6` or the
+Right-click a message, or go to it with `PgUp` and `j` / `k` and press `r`.
+The classic reactions come first. Choose with keys `1` through `6` (`0` opens every emoji) or the
 arrow keys and `Enter`. Pick your current reaction again to remove it.
-Press `↓` for recent emoji or choose **+** to search the catalogue.
+Press `↓` for recent emoji or choose **+** to search the catalogue. `↑` from
+the reactions goes round to the last row of the menu.
 
 The menu offers reactions on delivered messages with a message identifier,
 including photos, attachments, voice messages, links and app cards. Pending,
@@ -570,10 +613,12 @@ for the CLI, custom emoji and verification details.
 
 ### Native replies
 
-With `replies=on`, select a bubble and press `Ctrl+R` or choose **Reply**.
+With `replies=on`, go to a message with `PgUp` and press `Ctrl+Shift+Q` or choose **Reply**.
+The conversation goes out of focus around the message you answer, as in
+Messages. A reply can carry one file; `Esc` or a click on the conversation cancels it.
 Blip supports direct messages with plain text, a single picture or an
 attachment with a text caption. Links, app cards, voice messages and groups
-are outside this feature. `Ctrl+R` falls back to quoting when a native reply
+are outside this feature. `Ctrl+Shift+Q` falls back to quoting when a native reply
 is unavailable. See [how the Mac verifies a reply](docs/replies.md).
 
 ### Undo Send
@@ -600,6 +645,25 @@ one. Each run's outcome (code and exit status, never text) is appended to
 `~/.blip/unsend.log` on the Mac. Measured on macOS 27.0.1 (`Undo Send`); if
 Messages names it something else on another locale or version, the tool reports
 that and presses nothing.
+
+### Edit
+
+With `edit=on`, right-click a message you sent in the last fifteen minutes and choose
+**Edit**. The bubble becomes the field, as in Messages: `Enter` or ✓ saves, `Shift+Enter`
+starts a new line, `Esc` or ✕ gives it up. Your words stay there until `chat.db` has
+them, so a refusal loses nothing, and the draft is not touched.
+
+Apple allows five edits of one message. It works on what Undo Send works on: your own
+plain text in a 1:1, no groups, links or attachments. Someone on an older system gets the
+edit as a new message, as from any Mac.
+
+```sh
+printf 'new words' | imsg-edit --guid <message GUID> --text-stdin         # dry run
+printf 'new words' | imsg-edit --guid <message GUID> --text-stdin --yes
+```
+
+It needs the grants replies need. Outcomes (never text) go to `~/.blip/edit.log` on the
+Mac. Measured on macOS 27.3, in English: the bubble's action is `Edit`.
 
 ### Incoming typing indicators
 
@@ -798,7 +862,7 @@ plus `blip-bridged` in `~/bin`, backing up anything it displaced as
 
 ```bash
 rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/imsg-reply \
-  ~/bin/imsg-unsend ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
+  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save \
   ~/bin/blip-bridged
 ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```
@@ -922,24 +986,31 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | window | `→` · `←` | into the compose field (from a pinned conversation: once there is no other to its right) · back to the sidebar (from the start of the text, or an empty field) |
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
 | list | `r` | refresh |
-| list | `a` · *mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
+| list | `Shift+U` or `a` · *Mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
 | list | `m` | open the `⋯` menu: saved messages, reminders, bridge health. Arrows and `Enter` choose, `Esc` closes |
 | list | `o` | open the app window, from the popout |
 | list | `Tab` / `Shift+Tab` | walk the buttons on the title line and the search field; `Enter` or `Space` presses one, an arrow or `Esc` returns to the list. In the popout, `Tab` past the search field (or `Shift+Tab` from the list) goes to the bar's next panel, as in Omarchy's own |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
 | list | `/` | search conversations by name as you type, then messages; `Enter` opens the highlight, `Tab` moves to the results (`j` / `k` and the arrows walk them, `/` returns to the field), `Esc` backs out |
 | list | `n` · `+` button | Start a conversation by searching contacts or entering a number or email address. |
+| list or messages | `?` | every shortcut, on a sheet. `Ctrl+/` opens it while you are writing too, and it is in the `⋯` menu |
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
 | thread | `:name:` | emoji as Slack types them: `:tada:` becomes 🎉 on the closing colon. The colon alone opens the emoji popup above the draft, the ones you use first, and each letter narrows it: arrows move, `Tab` or `Enter` inserts the selected one, `Esc` leaves the text as typed. The same emoji lead the tapback picker ([details](docs/emoji-picker.md)) |
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |
-| thread | `Enter` · `Ctrl+C` · `Ctrl+R` (bubble selected) | open the attachment or link sheet · copy text or the picture itself for a picture-only message · [reply inline](#native-replies) when enabled and available, otherwise quote it |
 | picture | `Esc`, `Space`, `q` or a click · `Enter` | put it away · open it in the desktop's own viewer |
-| thread | `PgUp` / `PgDn` (Fn+`↑`/`↓` on a Mac keyboard) | select the topmost / bottommost visible bubble, then a screen further each press — also with text in the compose field, since they move no caret |
-| thread | `Ctrl+E` (bubble selected) · `1`–`6` or `←`/`→` + `Enter` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
-| thread | `Shift+PgUp` / `Shift+PgDn` | one bubble at a time from anywhere in a draft, without moving the caret first |
+| thread | `PgUp` (Fn+`↑` on a Mac keyboard) · `↑` at the very start of the draft | go to the messages, from any place in the draft: the topmost one on screen · the one just above the draft. The draft and its caret stay as they are |
+| messages | `j` / `k` · `↑` / `↓` | one message down or up. `↓` from the newest goes back to the draft |
+| messages | `PgUp` / `PgDn` · `Shift+PgUp` / `Shift+PgDn` · `Home` / `End` | a screen at a time · one message · the first or the last one loaded |
+| messages | `Enter` · `Esc` · `Tab` | back to the draft, with the caret where you left it |
+| messages | `Space` or `o` | open the attachment or link sheet |
+| messages | `Ctrl+C` · `Ctrl+Q` · `Ctrl+S` | copy the text, or the picture itself for a picture-only message · quote it in a reply · save it, or unsave it |
+| messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
+| messages | `Ctrl+Shift+Q` | [reply inline](#native-replies) when enabled and available, otherwise quote it |
+| message menu | `c` · `q` · `s` · `r` · `R` · `Q` | the same without `Ctrl`; each row shows its letter |
+| messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |
 | anywhere | `Esc` | close |
@@ -1086,7 +1157,7 @@ for conversations outside the recent-message window. Confirmed local overrides
 are retired, allowing later Mac/iPhone changes to take effect. Both updated
 Mac tools require the sibling `read_state.py` module.
 
-The *mark all read* link (and `a`) is there while it has something to do: Blip
+The *Mark all read* link (and `Shift+U`, or `a`) is there while it has something to do: Blip
 counts an unread, or the Mac still does. Each poll asks the Mac for its own
 count, so with the default `push_read=all` the link stays after you read a
 conversation here (the phone has not been told) and goes once the Mac is caught
@@ -1168,10 +1239,10 @@ The 273,000-message history stays on the Mac where it lives.
 
 ## What it can't do
 
-- **Send message edits or outgoing typing indicators.** Blip *displays* message
+- **Send outgoing typing indicators.** Blip *displays* message
   edits and can show read-only incoming typing indicators (`typing=on`), plus
   opt-in tapbacks (direct and group messages, `tapbacks=on`), inline replies
-  (`replies=on`), Undo Send (`unsend=on`), and FaceTime Web Links
+  (`replies=on`), Undo Send (`unsend=on`), Edit (`edit=on`), and FaceTime Web Links
   (`facetime=on`) through Messages'/FaceTime's own Accessibility actions with
   SIP on. Sending edits and broadcasting your own typing state have no clean
   SIP-on path and stay out. Issue #69 has the history.

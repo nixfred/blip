@@ -31,6 +31,8 @@ Item {
       failed: attachmentId === "" || root.files[attachmentId] === ""
       animated: metric.animated === true
       animationUnavailable: metric.animationUnavailable === true
+      pixelWidth: Number(metric.pixelWidth || 0)
+      pixelHeight: Number(metric.pixelHeight || 0)
       playing: root.playing
       compact: true
       textColor: root.textColor

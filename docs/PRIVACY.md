@@ -19,7 +19,8 @@ versions. Copying one uses the system clipboard.
 URL expires after 12 seconds. A local process that obtains the launch
 URL during that interval could redeem it first. The browser receives
 a no-store redirect and may retain the destination in history. The
-chosen map provider receives the query. Blip keeps no map history.
+chosen map provider receives the query. Blip keeps no map history. A
+tracking number opens the same way, on its carrier's own site.
 
 **Shared city is optional and ephemeral.** With `shared_city=on`, the visible
 direct conversation requests a city once a minute. The Mac reads Find My's
@@ -57,7 +58,8 @@ See [shared city setup and limits](SHARED-CITY.md).
 | `~/.cache/blip/att/` (0700, files 0600, 500 MB LRU, no expiry) | attachments you viewed, plus images ≤ 5 MB and link-preview thumbnails in any conversation you *open* (they render inline, so they are fetched when the thread is). HEIC arrives converted to JPEG. File names carry the Mac's attachment row id and a sanitized name whose extension follows the MIME type | attachments in conversations you never opened |
 | `~/.cache/blip/linkpreview/` (0700, files 0600, 7-day TTL) | title, description and picture of pages linked in your messages, for links Messages did not decorate | anything from a page nobody linked you to |
 | `~/.cache/blip/avatars/` (0700, files 0600, 7-day TTL) | contact photos for people in your thread list, named by a hash of the handle; the avatar a notification last showed (`toast-….png`), named the same way; an empty `.none` marker for contacts without one | names, numbers |
-| `$XDG_RUNTIME_DIR/blip/` (tmpfs, 0700) | images pasted into the compose box; a 60s AddressBook dump (`contacts-dump.json`, names, phones, emails) for live new-message search; swept after an hour and gone at logout | message bodies |
+| `$XDG_RUNTIME_DIR/blip/` (tmpfs, 0700) | images pasted into the compose box; a 60s AddressBook dump (`contacts-dump.json`, names, phones, emails) for live new-message search; short-lived `events/event-<uuid>.ics` files (0600, swept after 24h) created only when you click Add on a calendar event card; swept after an hour (events after 24h) and gone at logout | message bodies |
+| `~/Downloads/<title>.ics` (0600, only when no calendar app handles `text/calendar` and you click **Save event**) | the single calendar event you explicitly saved | anything else |
 | `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`, `~/bin/contacts`, `~/bin/contact-save` (or `bin_dir=` in `bridge.conf`) | the bridge shim (a bash script) | — |
 
 **Desktop-toast controls are local.** A conversation's **Allow Blip
@@ -81,7 +83,8 @@ contacts the site, so the site (and anyone who sent you a link) can tell the
 page was loaded, exactly as Messages.app's own preview does on the Mac. No
 cookies are sent, no JavaScript runs, only http(s) is followed, at most three
 redirects, and a host that resolves into your LAN or to a cloud metadata
-address is refused. Turn it off with `link_previews=off` in
+address is refused. For a post on X, whose page says nothing without JavaScript, X's own embed service
+(`publish.x.com`) is asked instead, by the post's author and number only. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
 Message previews, pending sends and drafts live in memory on Linux. A
@@ -161,7 +164,7 @@ missing. Blip never asks for Contacts, Camera, Microphone, or Location.
 
 ## What crosses the network
 
-Ssh between the two machines, plus — when `link_previews` is on — an HTTPS fetch of a linked page and its preview image, made from the Linux box to that site (see above): message queries and previews, ordered
+Ssh between the two machines, plus — when `link_previews` is on — an HTTPS fetch of a linked page and its preview image, made from the Linux box to that site (see above), and — when `place_search=on` (default off) — manually typed location text plus whole-degree timezone city coordinates sent to `photon.komoot.io` while editing a calendar event's location field: message queries and previews, ordered
 conversation-pin metadata, bounded contact-review summaries, attachment bytes you request, and files you send.
 Push notifications use a
 content-free "something changed" ping — a watcher on the Mac emits a
@@ -169,8 +172,8 @@ timestamp when `chat.db` changes; the client then fetches privately.
 
 ## What Blip cannot do
 
-Edit a message, or send outbound typing indicators.
-Those need Apple private APIs that Blip deliberately does not use.
+Send outbound typing indicators.
+That needs Apple private APIs that Blip deliberately does not use. Editing a sent iMessage (`edit=on`, default off) is supported through Messages' Accessibility UI within Apple's 15-minute window and verified against `chat.db`.
 Incoming typing indicators are opt-in (`typing=on`, default off): `imsg-typing`
 watches Messages' own unified log trigger and reads Messages' sidebar and open
 transcript in the background via Accessibility without stealing focus. Only the
@@ -180,6 +183,10 @@ Undo Send is opt-in (`unsend=on`, default off). It performs Messages' own
 action on a message you sent, and only inside two minutes. The Mac's
 `~/.blip/unsend.log` holds outcome codes only.
 Native replies are opt-in too (`replies=on`): the Mac's `~/.blip/reply.log` holds outcome codes and durations only.
+
+Edit is opt-in (`edit=on`, default off). The new words go to the Mac on stdin and into
+Messages' own field; they are in no command line, log or file. `~/.blip/edit.log` holds
+outcome codes only.
 
 Tapbacks are the opt-in exception (`tapbacks=on`): they are Messages' own
 actions, performed through Accessibility, not a private API.

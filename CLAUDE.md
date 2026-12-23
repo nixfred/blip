@@ -30,6 +30,12 @@ address-find.ts                     where a street address is in a message: thre
                                     (its patterns use \p{L}, which QML's engine refuses). linkify() anchors each one as a link.
 address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
                                     opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
+date-find.ts                        where a day or a time is in a message and which one it means, from when it was sent. Bun only.
+place-search.ts                     places for the event card's Location while it is typed (`place_search=on`): stdin words → Photon.
+event-links.ts                      the `blip-event:` link it becomes, and the event's first title → EventLinks.mjs. EventCard.qml
+                                    is the card a click opens; calendar-event.ts gives it to the desktop's calendar as an .ics.
+track-links.ts                      parcel numbers in a message, each held to its carrier's check digit, and the `blip-track:` link one
+                                    becomes → TrackLinks.mjs. It opens the carrier's page through map-window.ts; TrackMenu.qml picks of several.
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
@@ -37,6 +43,8 @@ emoji-text.ts                       which parts of a message are emoji → Emoji
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
                                     away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
+rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
+RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
@@ -70,6 +78,9 @@ blocklist.ts                        local blocklist (~/.config/blip/blocklist.js
 sidebar-width.ts                    how wide the window's list is: 240 to 400, or a 92 rail of avatars → SidebarWidth.mjs.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
+settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
+                                    settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
+                                    is the bar icon's right-click menu.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -101,6 +112,10 @@ what it is handed. Keep it that way.
   AppleScript send instead. If several groups have exactly those recipients,
   resume the most recently active one. Confirm the send only in that chat;
   never include groups with extra members or use an old service row's recipients.
+- **Keys on the Mac go to one process, never through System Events.** On a macOS 27.3 VM (2026-12-23) its `key code`
+  reached nothing and raised nothing: a new group's first message stayed in its field. `press_key` in `imsg-read` posts a
+  CGEvent to a pid (Escape in `imsg-react` and `imsg-facetime`); `group_compose.py` does the same for Return inside its
+  script, right after its last check. Measured there: a group made and confirmed in 16 s, and a tapback picker closed.
 - **Two read marks.** `watermark` = what the collector has seen (drives toasts).
   `readMark` / `readMarks[chat]` = what the user has looked at (drives the badge
   and the blue dots). Collapsing them makes the badge flash and reset.
@@ -324,7 +339,7 @@ what it is handed. Keep it that way.
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
 - **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move (and `h`/`l`
-  among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
+  among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` or `Shift+U` mark all read, `?` the shortcut sheet, `/` search and
   `1` to `9` open a row, in both; `m` opens the `⋯` menu, and `o` the app window, which only the popout
   has a use for. Type-to-reply (#179: every key in the window's list started a reply)
   was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
@@ -352,8 +367,10 @@ what it is handed. Keep it that way.
   and as the conversation menu has one slot: on a row with unread it is the menu's Mark as Read
   (`markContextRead`, which also ends a peek of that row, so what arrives while it is on screen is
   read), otherwise Mark as Unread (`markUnread`, which in the window makes it a peek again). It
-  reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Do not split it
-  into `u` and `Shift+U`: the letters are matched in both cases so that Caps Lock changes nothing.
+  reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Never split it
+  by the letter's CASE, which Caps Lock changes. `Shift+U` is mark all read (Jon, 2026-12-22) by asking for
+  Shift itself, which both hosts hand on beside the text. A key added anywhere gets a line in
+  `ShortcutsPanel.qml`; `ui.test.ts` holds the list's letters to it.
   **The pinned tiles are a grid to the keys, as they are to the eye** (Jon, 2026-12-16: "navigate them
   with up/down/left/right, not just left to right by pressing down or j"). The cursor is one index over
   tiles and rows, pins first, and every key used to be "one index on", so Down walked the tiles left to
@@ -410,6 +427,15 @@ what it is handed. Keep it that way.
   was clicked. `scripts/test-bubble-focus-ui.py` runs these handlers; its
   stand-in bubble carries the shipped pointer handlers, because without them a
   right press never reaches it and every case passes on broken code.
+- **A reload leaves the reader where they were, and so does a tapback** (Jon, 2026-12-22: "It should just stay
+  put"). A new list builds every row again, so `notePlace` remembers the message at the top of the view before
+  `bubbles` is set and `holdPlace` keeps the new row of the same guid there (`placeItem`, followed by `onYChanged`)
+  until the reader scrolls. The bottom-stick used to rule at the newest message whatever had landed, so the room a
+  tapback's pill needs pushed everything above it up; `sendTapback` takes the place first, and it holds until the
+  LAST message is another one. Three things to keep. Everything that moves the list on purpose clears `placeItem`.
+  `pushReload` must not pin over it: the watcher's ping comes a moment after every tapback. And a picture's height is
+  remembered (`pictureSizes`), or each one is a placeholder for a moment after every reload.
+  `scripts/test-reload-place-ui.py` runs the shipping functions.
 - **Message text never rides argv, on either machine.** Text and replies use
   `--text-stdin --text-stdin-bytes N`. Count UTF-8 bytes with
   `SendState.messageBytes`. BlipView hands `send-file.ts` a caption via
@@ -433,6 +459,12 @@ what it is handed. Keep it that way.
   AppleEvents` (Apple's tool, SIP intact; it clears every app's Automation
   grants — a path-identified client like sshd-keygen-wrapper cannot be reset
   alone), then re-run and click Allow in time.
+- **A key press on the Mac goes to Messages' own process, never through System Events** (2026-12-23). On the
+  macOS 27.3 VM a System Events `keyCode` reached nothing and raised nothing: a reply stayed in its field. `press` in
+  `imsg-reply` makes a CGEvent with its flags set and posts it to the pid. Pasting is the only way to attach a file to a
+  reply, and the clipboard then holds the file's address for that Mac alone, never any words, until it gets back what it held.
+- **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
+  through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
 - **A desktop notification carries its conversation's own avatar** (Jon, 2026-12-22), the one the list draws: a
@@ -693,6 +725,25 @@ what it is handed. Keep it that way.
   message menu an address is *Open in Maps* and *Copy address* (the address, not the link), with no share
   sheet, which is a QR code and LocalSend for a page. And Enter on a selected bubble opens the map only
   when the message has no page. The address click test covers both paths and the ordinary web link.
+- **A day or a time is a link to an event, and the calendar is the desktop's** (Jon, 2026-12-22: "does Omarchy offer
+  a default calendar option"). It does not (its calendar key is HEY's page), so the way in is what every calendar
+  app registers for: `text/calendar`. With nothing registered the file is saved to Downloads and the card says so
+  first. Five things to keep. `findWhens` guesses narrowly, as the address finder does: a `weak` find counts only
+  right beside the other half; a new case goes in `date-find.test.ts` first. A time apart from its day takes the
+  message's one day (Messages gives it the day it was sent). The link never leaves Blip: `openLink` opens the card
+  for it. The words are in the file, 0600 in `$XDG_RUNTIME_DIR/blip/events`, never on argv, and the file stays a day,
+  because a calendar reads it again when its own question is answered. And nothing is added without the card.
+  The location's suggestions are Photon's, OmaCal's choice too, and off by default because what is typed leaves the
+  machine. Its owners ask for light use (Nominatim forbids this outright), so one lookup runs at a time, after a
+  pause. The bias it is given is the time zone's own city in whole degrees, never where the reader is.
+  `e` (historyKey, and the menu's letter) names no link, so `firstAhead` picks the first that is not over. Every link
+  of the message is in the card's `choices`; `take()` changes when it is and never the title or place, which may have
+  been typed. Along the choices the arrows and digits pick, and Tab only moves, or tabbing past them would change the day. The menu closing gives the keyboard back to the message only when no card has opened over it.
+- **A tracking number is a link to its carrier's page, in the map's window** (Jon, 2026-12-23). `findTracking` takes a
+  number only when the carrier's check digit fits; a plain 10, 12, 15 or 20 digit one also needs the message to say
+  whose it is, because one order number in ten passes any check. It runs before the date finder. The view hands
+  map-window.ts the `blip-track:` link on stdin, where the page is made from a fixed list (`PAGES`), so a message can
+  name the number and never the site. One launch, one window, one rule for both: the map's machinery is not copied.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on
@@ -767,6 +818,10 @@ what it is handed. Keep it that way.
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
   and came back when the map closed; and with the card at the display's left, four runs of four put the
   map 16 px right of it, 902x634, where before the window was moved on appearing three of three were under it.
+- **A moving picture's `sourceSize` is its size, not a ceiling** (Jon, 2026-12-23: a GIF drawn as a square). Qt fits a
+  still picture inside `sourceSize` and scales an AnimatedImage to exactly it. Give it both sides in the picture's own
+  proportions, and only when it is larger, or one side alone. And whether it plays is asked of its row: the picture
+  itself is hidden behind the mask that rounds it, so `playing: visible` never played one. `scripts/test-gif-shape-ui.py` draws real GIFs.
 - **A picture opens in Blip, everything else in the desktop's app** (Jon, 2026-12-21: it "should be dismissable by
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
@@ -800,7 +855,11 @@ what it is handed. Keep it that way.
   The avatar hangs up from an Item of NO height under the last of the message, so it is level with the tail whether
   that is text, a picture or a card. The name is written once for as long as one person writes (`named`). The tail is
   `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
-  shows the join. A tapback stands in the name's own line when the name ends short of it (`besideName`).
+  shows the join. The lowest piece of the message has the tail (`tailOn`): text, a card, a file, or a picture, whose
+  tail is cut out of its own height (measured: Messages' picture keeps its proportions only with the tail counted).
+  `layer.enabled` is `true` or absent, never a binding: switching a layer off deletes two items on the spot, and a new
+  display scale reloads a picture while Qt walks the items, so `layer.enabled: visible` crashed the shell (2026-12-23).
+  A tapback stands in the name's own line when the name ends short of it (`besideName`).
 - **The window's list pulls in to a rail of avatars** (Jon, 2026-12-22), as in Messages. `sidebar-width.ts` has the
   widths, 400 at most, 240 at least and 92 as a rail, and a drag snaps between the last two. In the rail EVERY
   conversation is a pinned tile (`tiles`, `tileCount`) in a grid of one column, so the dot, the moon, the menu and the
@@ -943,7 +1002,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `notify`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the
@@ -956,6 +1015,21 @@ what it is handed. Keep it that way.
   true, which would have silently hidden the GA Power SMS from 99123 that took
   a day to make arrive at all. A default that hides messages is not a
   preference.
+- **The Settings sheet is bridge.conf, drawn** (Jon, 2026-12-22). It is not a second config system: it holds no
+  value of its own. BarWidget keeps the file's text (`confText`, from the FileView every key is already read
+  from), the sheet asks `settingValue` what a line means, and a change is one key through `settings-store.ts`,
+  which reads the file again, changes that line and no other byte, and replaces it whole. Seven things to keep.
+  It never scrolls (Fred's rule for every settings surface, 2026-12-23): a tab each for `SECTIONS`, and `deal()` turns
+  what does not fit into another page, by the rows' real heights; at the popout's own size every tab is one page.
+  A tab is words on a line with the one in front underlined, and only an answer is a filled pill (Jon: they looked alike).
+  The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_clicks=menu`.
+  `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over
+  every spelling: a new key goes in both. Only keys in `SECTIONS` can be written, each only to a value it
+  accepts; `host`, `key`, `python`, `remote_bin`, `bin_dir` and `automation` are not among them. A key written twice is
+  changed in both places, because two readers take the first and the others the last. What was asked for shows
+  at once (`confPending`) until the file has been read back, and a refusal takes it away again. And the text
+  names the Mac: no IPC, no log. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
+  Omarchy Blip still runs on; where it is missing, a right-click marks all read.
 - **An iMessage-app card is text, in the payload, not in the text column.**
   Ask to Buy, Fitness sharing, Find My and friends store U+FFFD as the message
   text and an MSMessage archive in `payload_data`; `ldtext` there is the
@@ -1073,6 +1147,13 @@ what it is handed. Keep it that way.
   why `live()` counts the requested action, not just the six. Two self-thread
   round trips (conversation open, and opened cold) withdrew the row in 6.5-6.9 s.
   An unknown name is `not-offered` and nothing is pressed.
+- **An edit is made in the bubble, on both machines** (Jon, 2026-12-23; `edit=on`, `imsg-edit`). On macOS 27.3 an own
+  message offers the AX action `Edit`; the bubble becomes a field with the keyboard, holding its words, with no
+  identifier (the draft's is `messageBodyField`). Its value is set, and Return, posted to Messages' own process, saves
+  it: 5.7 s, `date_edited` stamped, one more version in `ec`. The tool types only into a field that is not the draft and
+  that held the message's own words. In Blip `EditBubble.qml` stands in the bubble, which a reload builds again, so the
+  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editHasKeys`) and stay until
+  chat.db has the edit. It shares `unsendProc`: Messages does one thing at a time.
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
 - **Announcements are not messages.** Joins, leaves, renames and location-sharing
@@ -1468,7 +1549,7 @@ to whatever has focus otherwise.
   (SIP on, the same grant `imsg-read` already holds) is reported there.
   Nothing from that issue is in-tree; do not treat the menu-item note
   above as a claim that outbound tapbacks ship.
-- Edit, and outbound typing indicators. Undo Send is separate and opt-in
+- Outbound typing indicators. Undo Send is opt-in
   (`unsend=on`): `imsg-unsend` presses Messages' bubble action (`Undo Send`,
   measured on macOS 27.0.1) and checks `chat.db`. Incoming typing indicators
   are opt-in (`typing=on`): `imsg-typing` combines an unprivileged `log stream`
@@ -1552,6 +1633,17 @@ to whatever has focus otherwise.
   Not measured: macOS 26, where Pin and Unpin are Conversation-menu items and
   the mute is `ignoreAlertsFlag`. The code path is the DM's.
 
+- **Naming a group** (2026-12-21, macOS 27.3): Conversation > Show Details, the panel's Edit button, `Edit Name & Photo`,
+  and a sheet with ONE text field, Cancel and Done. Setting the field's AXValue leaves Done disabled: Messages counts
+  only typing as a change, so `imsg-read --rename` sets one letter too many and sends Messages one real Backspace. That Backspace needs its flags
+  cleared: made after a menu action it can carry Command, and then it empties the field (a real group, 2026-12-23: the
+  tool refused, as it should). And with something typed, Cancel is answered by an alert: `cancel` presses Discard
+  Changes too, or the alert stays up and blocks every later action in Messages. Done
+  is pressed only while the field holds exactly the name and the group is still the selected conversation; any other end
+  cancels the sheet, and `chat.display_name` is the referee. iMessage groups only: an RCS group's Edit menu has the
+  background and nothing else, so the menu row is dimmed there. The name rides stdin on both machines and is in no log.
+  A person's name belongs to Contacts and is never touched.
+
 ## Things that ARE possible (verified 2026-08-31)
 
 - **Attachments out.** `send POSIX file` works on Sequoia IF the file is staged
@@ -1565,8 +1657,15 @@ works the same way). Local
 send IDs distinguish same-second sends. A reload started before a local send
 or failure is discarded and retried, so it cannot erase the new state. Failed
 local bubbles remain provisional and never advance read marks.
-The composer keeps arrow/Home/End keys for native text editing; PageUp/PageDown
-select history bubbles. `ComposerInput.qml` exposes the editable accessibility
+The composer keeps arrow/Home/End keys for native text editing. PageUp, from any caret, and Up at position 0
+take the keyboard to the messages (Jon, 2026-12-22): `historyKeys` has the focus then, not the draft, so
+plain letters act (`j` `k` walk, `r` `t` open the menu with the tapbacks) and the draft keeps its caret for the
+Enter or Esc that comes back. Its keys are `historyKey()` and nowhere else;
+the menu's letters (`letter` on a `MessageRow`) are the same ones without Ctrl, and never act on a held key. Four things to keep. A selected
+bubble and a focused draft never coexist (the draft taking the keyboard clears the selection), and a bubble
+that goes in a reload hands the keyboard back (`settleHistoryKeys`). `j` and a HELD Down stop at the newest:
+the step after it is the draft, where the next `j` would be typed. A held Up does not leave the draft. And a held
+Enter never sends, or the Enter that leaves the messages would. `ComposerInput.qml` exposes the editable accessibility
 field and draws spelling ranges supplied by `spellcheck.ts`. Draft text stays
 on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
 

@@ -346,6 +346,19 @@ describe("opening it", () => {
     for (const c of calls.asked) expect(c.join(" ")).not.toMatch(/Juniper|54701/);
   });
 
+  test("a parcel's number opens its carrier's page in the same window, whatever the desktop's map is", async () => {
+    for (const handler of ["google-maps-geo-handler.desktop", "org.gnome.Maps.desktop"]) {
+      const { d, calls } = desktop({ handler });
+      const pages: string[] = [], made = d.handoff;
+      d.handoff = ((url: string) => { pages.push(url); return made(url); }) as Desktop["handoff"];
+      expect((await openMapWindow("blip-track:ups:1Z5R89390357567127", d)).status).toBe(OPENED);
+      expect(pages).toEqual(["https://www.ups.com/track?tracknum=1Z5R89390357567127"]);
+      expect(calls.started).toEqual([["omarchy-launch-webapp", "http://127.0.0.1:1234/blip/abc"]]);
+      expect(calls.asked.map((c) => c.slice(0, 2).join(" "))).toEqual(["hyprctl monitors", "hyprctl eval"]);
+      expect(JSON.stringify(calls)).not.toContain("1Z5R");             // no command has the number
+    }
+  });
+
   test("told where the popout's card is, the rule puts the window beside it", async () => {
     const monitors = JSON.stringify([{ name: "DP-5", width: 6144, height: 3456, scale: 2, transform: 0, focused: true, reserved: [0, 26, 0, 0] }]);
     const { d, calls } = desktop({ monitors });

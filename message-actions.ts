@@ -64,6 +64,15 @@ const LINK = /:\/\/|\bwww\./i;
  *  A stamp up to a minute in the future is clock skew; exactly two minutes is
  *  too old. Pictures, links and cards stay out until their action is measured. */
 export function canUnsend(message: ReplyableMessage | null | undefined, group: boolean, now: number): boolean {
+  return ownWithin(message, group, now, 120_000);
+}
+
+/** True when the menu may offer Edit: the same messages, for fifteen minutes. */
+export function canEdit(message: ReplyableMessage | null | undefined, group: boolean, now: number): boolean {
+  return ownWithin(message, group, now, 900_000);
+}
+
+function ownWithin(message: ReplyableMessage | null | undefined, group: boolean, now: number, limit: number): boolean {
   if (!message || group || message.from_me !== true || !String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link) return false;
   if ((message.attachments ?? []).length > 0) return false;
@@ -72,7 +81,7 @@ export function canUnsend(message: ReplyableMessage | null | undefined, group: b
   const ms = Date.parse(String(message.ts ?? ""));
   if (!Number.isFinite(ms) || !Number.isFinite(now)) return false;
   const age = now - ms;
-  return age > -60_000 && age < 120_000;
+  return age > -60_000 && age < limit;
 }
 
 export interface ReplyTarget {
@@ -148,4 +157,15 @@ export function attachmentActions(att: MenuAttachment | null | undefined): Attac
   const safe = saveableMime(att?.mime);
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
+}
+
+/** The rows a reply keeps in focus, by index: the message being answered and the rest of its thread, which
+ *  Messages names by the thread's first message. Empty when the message itself is not loaded. */
+export function replyThread(bubbles: readonly { guid?: string; replyGuid?: string }[], guid: string): number[] {
+  const target = guid ? bubbles.find((b) => b.guid === guid) : undefined;
+  if (!target) return [];
+  const first = target.replyGuid || guid;
+  const rows: number[] = [];
+  bubbles.forEach((b, i) => { if (b.guid === guid || (b.guid && (b.guid === first || b.replyGuid === first))) rows.push(i); });
+  return rows;
 }

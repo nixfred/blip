@@ -77,6 +77,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     }
   });
 
+  test("editing has its own gate", () => {
+    for (const conf of ["", "edit=off\n", "unsend=on\nreplies=on\n"]) {
+      const r = run("imsg-edit", conf);
+      expect([r.code, r.log]).toEqual([78, ""]);
+      expect(r.err).toContain("edit=on");
+    }
+    expect(run("imsg-edit", "edit=on\n").log).toContain("imsg-edit '--guid' 'ABC'");
+  });
   test("the key gates nothing else", () => {
     const r = run("imsg", "");
     expect(r.code).toBe(0);
@@ -87,9 +95,11 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     const dispatch = readFileSync(new URL("./bridge/mac/blip-dispatch", import.meta.url), "utf8");
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-react"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-edit"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
+    expect(install).toMatch(/for t in [^;]*\bimsg-edit\b/);
   });
 });
 
@@ -154,6 +164,18 @@ describe("imsg-react: bubble label matching", () => {
     expect(matchesLink("Ann, Track Title, soundcloud.com, 1 image, 1 reaction, You liked this, 9:46 AM", card)).toBe(true);
     expect(matchesLink("Ann, soundcloud.com, 9:46 AM", card)).toBe(true);
     expect(matchesLink("Ann, Track Title, other.com, 9:46 AM", card)).toBe(false);
+
+    // A shared post says the post after the site (macOS 27.3).
+    const post = {
+      text: "https://x.com/avabrooks/status/2134000000000000001?s=42",
+      link: { hosts: ["x.com"], title: "Ava Brooks (@avabrooks) 110 likes · 6 replies" },
+    };
+    const said = "Your iMessage, Ava Brooks (@avabrooks)\n110 likes · 6 replies, x.com, Some words: What a view, really.";
+    expect(matchesLink(`${said}, 8:27 PM`, post)).toBe(true);
+    expect(matchesLink(`${said}, 1 reaction, Ann loved this, 8:27 PM`, post)).toBe(true);
+    expect(matchesLink("Your iMessage, Dev Shah (@devshah) 2 likes, x.com, Some words: What a view, really., 8:27 PM", post)).toBe(false);
+    expect(matchesLink("Your iMessage, Ava Brooks (@avabrooks) 110 likes · 6 replies, x.community, Hm, 8:27 PM", post)).toBe(false);
+    expect(matchesLink("Your iMessage, x.com, Some words: no title to go by, 8:27 PM", post)).toBe(false);
   });
 });
 
@@ -205,19 +227,19 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("reactProc.stdinEnabled = false");
   });
 
-  test("keyboard: Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
-    expect(view).toContain("if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.openMessageMenuAt(b, root.bubbleCursorItem); return }");
-    // among the selected-bubble keys, so only with an empty draft and a bubble selected
-    const keys = view.slice(view.indexOf("var b = empty && root.attachCount === 0 ? root.selectedBubble() : null"));
-    expect(keys.indexOf("root.openMessageMenuAt(b")).toBeLessThan(keys.indexOf("root.send()"));
+  test("keyboard: r, t or Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
+    // the bubbles have the keyboard then, not the draft: scripts/test-message-keys-ui.py presses them
+    const keys = view.slice(view.indexOf("function historyKey(event)"), view.indexOf("function moveBubbleCursor("));
+    expect(keys).toContain("if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }");
+    expect(keys).toContain("key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }");
     expect(view).toContain("messageMenu.keyHints = true");
-    expect(view).toContain("if (keyHints) composeField.forceActiveFocus()");
+    expect(view).toContain("historyKeys.forceActiveFocus()\n        Qt.callLater(root.settleHistoryKeys)");
     // the row has the keys on open, and Menu's Up/Down reach it: Qt skips an
     // item without activeFocusOnTab and gives focus only to a MenuItem
     expect(menu).toMatch(/if \(menu\.tapbacksShown\)\s*\{?\s*menu\.currentIndex = 0/);
     expect(menu).toContain("onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()");
     expect(menu).toContain("    activeFocusOnTab: menu.tapbacksShown");
-    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("MenuItem {"));
+    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("\n  MessageRow {"));
     // a marked cell is a classic, or one of the emoji used lately in the row under the strip
     expect(picker).toContain("var kind = !marked ? TapbackActions.tapbackForKey(event.text)");
     expect(picker).toContain(": cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || \"\")");
