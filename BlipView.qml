@@ -7271,6 +7271,9 @@ FocusScope {
       color: moreMenu.palette.window
       border.color: Qt.alpha(moreMenu.palette.windowText, 0.25)
       radius: 7
+      // A click on the menu ends here. One on Photo size's buttons, or between the rows, went on to
+      // the conversation behind as well, and opening that closed the menu.
+      TapHandler { acceptedButtons: Qt.AllButtons; gesturePolicy: TapHandler.ReleaseWithinBounds }
     }
     MenuItem {
       visible: moreMenu.offersMark

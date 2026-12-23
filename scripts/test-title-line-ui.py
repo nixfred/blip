@@ -151,6 +151,8 @@ Rectangle {
     }
   }
 
+  // the conversations the open menu lies over
+  Item { y: 60; width: parent.width; height: parent.height - 60; z: 5; TapHandler { onTapped: root.note("behind") } }
   Catcher {
   anchors.fill: parent
   blocked: root.editorActive
@@ -208,6 +210,25 @@ Rectangle {
     }
     function openMenu() { mouseClick(moreBtn); tryVerify(function() { return moreMenu.opened }) }
 
+    function test_a_click_in_the_menu_stays_in_it() {
+      openMenu()
+      var steps = [["blipAvatarLarger", "avatar:60"], ["blipAvatarLarger", "avatar:64"], ["blipAvatarSmaller", "avatar:60"],
+                   ["blipAvatarSizeValue", "avatar:56"]], want = []
+      for (var i = 0; i < steps.length; i++) {
+        mouseClick(findChild(moreMenu.contentItem, steps[i][0]))
+        want.push(steps[i][1])
+        compare(root.asked, want)
+      }
+      var size = findChild(moreMenu.contentItem, "blipAvatarSizeRow")
+      mouseClick(size, 30, size.height / 2)
+      root.avatarSize = 88
+      mouseClick(findChild(moreMenu.contentItem, "blipAvatarLarger"))   // at its limit, a button does nothing
+      for (var y = 0; y < moreMenu.contentItem.height; y++)      // the lines between the rows
+        if (moreMenu.contentItem.itemAt(20, y) instanceof MenuSeparator) mouseClick(moreMenu.contentItem, 20, y)
+      mouseClick(moreMenu.contentItem, 20, -3)                    // and its edge
+      compare(root.asked, want)
+      verify(moreMenu.opened)
+    }
     function test_what_comes_and_goes_moves_nothing_data() {
       return [{tag: "popout", width: 470}, {tag: "sidebar", width: 284, split: true}, {tag: "narrowest sidebar", width: 184, split: true},
               {tag: "large text", width: 470, caption: 14, small: 15}, {tag: "steps far apart", width: 470, caption: 9, small: 16}]
