@@ -6007,7 +6007,7 @@ FocusScope {
                               text: String(linkCard.link.title || "")
                               textFormat: Text.PlainText
                               wrapMode: Text.Wrap
-                              maximumLineCount: 2
+                              maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
                               elide: Text.ElideRight
                               color: bubbleRow.mine ? root.mineText : root.theirsText
                               font.family: root.fontFamily
