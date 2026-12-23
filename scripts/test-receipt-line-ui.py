@@ -88,6 +88,7 @@ Item {
           readonly property bool mine: modelData.from_me === true
           readonly property real gutter: 0
           readonly property bool tailed: true
+          readonly property bool tailInside: false
           @METAIN@
           @RECEIPT@
           property alias lineItem: statusLine

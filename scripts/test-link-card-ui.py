@@ -37,7 +37,9 @@ def function(name):
 row = block('                RowLayout {\n                  id: linkRow').replace('Style.', 'theme.')
 text_row = block('                RowLayout {\n                  id: textBubbleRow')
 shown = text_row[text_row.index('visible: !modelData.retracted'):text_row.index('spacing: 0')]
+rule = source[source.index('readonly property var lastFile:'):source.index('readonly property bool tailed: tailOn')]
 qml = '''import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtTest
 Item {
@@ -71,7 +73,12 @@ Item {
     { text: post, from_me: false, link: { url: post, title: "Ava Brooks (@avabrooks)", summary: "With a picture.", image_id: "2", post: true } },
     { text: "https://example.com/a", from_me: false, link: { url: "https://example.com/a", title: "A page", summary: "About it.", image_id: "1", icon: true } },
     { text: "look " + post, from_me: true, link: card },
-    { text: "no link here", from_me: true }
+    { text: "no link here", from_me: true },
+    { text: "", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png" }, { id: "2", mime: "image/png" }] },
+    { text: "words", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png" }] },
+    { text: "", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png", sticker: {} }] },
+    { text: "", from_me: true, groupEnd: true, retracted: true },
+    { text: post, from_me: false, groupEnd: true, link: card }
   ]
   ColumnLayout {
     id: content
@@ -86,6 +93,8 @@ Item {
         readonly property var shownTapbacks: []
         readonly property real gutter: 0
         readonly property real lane: content.width
+        QtObject { id: bubble; property bool jumbo: false }
+        @RULE@
         readonly property alias card: linkRow
         readonly property alias words: textBubbleRow
         Layout.fillWidth: true
@@ -133,6 +142,15 @@ Item {
       verify(list.itemAt(3).words.visible, "words beside the link")
       verify(list.itemAt(4).words.visible, "no link at all")
     }
+    function test_the_lowest_piece_has_the_tail() {
+      var on = []
+      for (var i = 0; i < list.count; i++) on.push(list.itemAt(i).tailOn)
+      compare(on, ["", "", "", "", "", "file", "text", "", "", "card"])
+      var tail = function (n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipCardTail" }) }
+      verify(tail(0) === null, "in the middle of a run")
+      verify(tail(9) !== null && !tail(9).mine)
+      compare(tail(9).height, tail(9).parent.parent.height)
+    }
     function test_z_picture() {
       if ("@SHOT@" !== "") grabImage(root).save("@SHOT@")
     }
@@ -141,7 +159,7 @@ Item {
 '''
 names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost')
 qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).replace('@ROW@', row)
-          .replace('@SHOWN@', shown).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
+          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
 
 PNG = {  # one flat square and one flat landscape picture
     'face.png': (120, 120, (200, 120, 90)),
@@ -163,6 +181,7 @@ runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/u
 with tempfile.TemporaryDirectory() as tmp:
     for name, spec in PNG.items():
         (Path(tmp) / name).write_bytes(png(*spec))
+    shutil.copy2(repo / 'BubbleShape.qml', tmp)
     (Path(tmp) / 'tst_link_card.qml').write_text(qml)
     result = subprocess.run([runner, '-input', tmp], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
 raise SystemExit(result.returncode)
