@@ -4,6 +4,7 @@ import "AddressLinks.mjs" as AddressLinks
 import "AvatarSize.mjs" as AvatarSize
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
+import "Settings.mjs" as Settings
 import "SourceId.mjs" as SourceId
 import Quickshell
 import Quickshell.Io

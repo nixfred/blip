@@ -2052,3 +2052,13 @@ test("the conversation's header lies over its messages, and what is under it doe
   expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
   expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
 });
+
+test("every module a QML file asks is one it imports", () => {   // qmllint is silent, and so is Blip: the binding just never runs
+  const here = new URL("./", import.meta.url).pathname;
+  const modules = readdirSync(here).filter((f) => f.endsWith(".mjs")).map((f) => f.slice(0, -4));
+  for (const file of readdirSync(here).filter((f) => f.endsWith(".qml"))) {
+    const code = readFileSync(here + file, "utf8").replace(/^\s*\/\/.*$|\s\/\/ .*$|\/\*[\s\S]*?\*\//gm, "");
+    for (const name of modules) if (new RegExp(`(?<![\\w."'/])${name}\\.(?!mjs|qml)\\w`).test(code))
+      expect([file, name, code.includes(` as ${name}\n`)]).toEqual([file, name, true]);
+  }
+});
