@@ -36,6 +36,13 @@ function messageBytes(text) {
   }
   return bytes;
 }
+function sendParts(text) {
+  const t = text.trim();
+  if ((t.match(/https?:\/\//gi) || []).length !== 1)
+    return [text];
+  const m = /^(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])\s+(\S[\s\S]*)$/i.exec(t) || /^([\s\S]*\S)\s+(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])$/i.exec(t);
+  return m ? [m[1], m[2]] : [text];
+}
 function isGroupChat(chat) {
   return chat !== "" && !/^\+?[0-9]{3,15}$/.test(chat) && chat.indexOf("@") <= 0;
 }
@@ -169,23 +176,24 @@ function retryCandidate(row, chat, visible, pending) {
   return !!row.guid && visible.some((b) => b.guid === row.guid && b.text === row.text && canRetryFailedSend(b)) && !pending.some((p) => p.chat === chat && p.retryOf === row.guid);
 }
 export {
-  REPLY_NOT_STARTED,
-  UNCONFIRMED,
-  canRetryFailedSend,
-  fileSendReceipt,
-  finishSend,
-  friendlySendError,
-  isGroupChat,
-  lastMessageGuid,
-  markSendFailed,
-  messageBytes,
-  replyCanRestore,
-  replyExitCode,
-  replyFailure,
-  resolveSendTarget,
-  retryCandidate,
-  retryOrigin,
-  sendInFlight,
+  textSendFailure,
   sendServiceArg,
-  textSendFailure
+  sendParts,
+  sendInFlight,
+  retryOrigin,
+  retryCandidate,
+  resolveSendTarget,
+  replyFailure,
+  replyExitCode,
+  replyCanRestore,
+  messageBytes,
+  markSendFailed,
+  lastMessageGuid,
+  isGroupChat,
+  friendlySendError,
+  finishSend,
+  fileSendReceipt,
+  canRetryFailedSend,
+  UNCONFIRMED,
+  REPLY_NOT_STARTED
 };

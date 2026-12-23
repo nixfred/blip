@@ -2583,12 +2583,24 @@ FocusScope {
     var chat = String(root.active.chat)
     var stamp = root.wireStamp()
     var target = root.sendTargetFor(root.active, root.sendServiceFor(chat)).args
-    var localId = String(Date.now()) + "-" + String(++root.nextSendId)
     root.pendingRevision++
     var reply = root.replyTarget
     root.replyTarget = null
+    // Words and a link typed together go as two iMessages, as Messages sends them. A text message stays one.
+    var parts = reply || target.indexOf("--service") >= 0 ? [text] : SendState.sendParts(text)
+    var afterGuid = SendState.lastMessageGuid(root.bubbles)
+    composeField.text = ""
+    note = ""
+    root.pinToBottom = true
+    parts.forEach(function(part) { root.sendPart(chat, part, stamp, target, afterGuid, reply) })
+    pumpSend()
+  }
+
+  /** One message of send(): its bubble, and its place in the queue. */
+  function sendPart(chat, text, stamp, target, afterGuid, reply) {
+    var localId = String(Date.now()) + "-" + String(++root.nextSendId)
     var pendingSend = { chat: chat, text: text, ts: stamp, localId: localId, inFlight: true,
-                        afterGuid: SendState.lastMessageGuid(root.bubbles) }
+                        afterGuid: afterGuid }
     if (reply) {
       pendingSend.replyGuid = reply.guid
       pendingSend.replyText = reply.text
@@ -2597,15 +2609,11 @@ FocusScope {
     }
     if (!reply) root.pendingSends = root.pendingSends.concat([pendingSend])
     root.bubbles = root.appendPendingBubble(root.bubbles, text, stamp, localId, reply)
-    root.pinToBottom = true
-    composeField.text = ""
-    note = ""
     if (reply) {
       hostWidget.queueReply({ chat: chat, text: text, stamp: stamp, localId: localId, reply: reply }, pendingSend)
       return
     }
     root.sendQueue = root.sendQueue.concat([{ chat: chat, text: text, stamp: stamp, localId: localId, target: target, reply: null }])
-    pumpSend()
   }
 
   /** Requeue one definitively failed text bubble without clobbering the draft.

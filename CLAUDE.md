@@ -172,6 +172,9 @@ what it is handed. Keep it that way.
   following a failed refresh can redraw a cleared conversation.
   The read watermark (`--seen`) skips pending bubbles: their ts
   is THIS machine's clock. A failed send retains its bubble with a failure reason in memory. Never go back to "wait 1.5 s, then reload".
+- **Words and a link typed together are two iMessages** (Jon, 2026-12-23), as Messages sends them: `sendParts` takes a
+  link off the start or end of the text, and `send()` queues each part as a send of its own. Never a reply, an SMS or
+  RCS, several links, or a link inside the sentence.
 - **A receipt is words on the line under a bubble, never a line of its own** (Jon, 2026-12-09: "Delivered"
   and "Read" popping in shifted the whole conversation). The newest sent message shows `9:42 AM · Delivered`,
   then `9:42 AM · Read 9:43 AM`, on the time line it already has. As its own row the receipt was 20 px that

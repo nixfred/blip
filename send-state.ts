@@ -16,6 +16,16 @@ export function messageBytes(text: string): number {
   return bytes;
 }
 
+/** The messages one typed text is sent as: a link that starts or ends it goes on its own, as Messages sends it, so it
+ *  can be a card on the other side. A link inside the sentence, several, or one a stop is written against stays put. */
+export function sendParts(text: string): string[] {
+  const t = text.trim();
+  if ((t.match(/https?:\/\//gi) || []).length !== 1) return [text];
+  const m = /^(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])\s+(\S[\s\S]*)$/i.exec(t)
+    || /^([\s\S]*\S)\s+(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])$/i.exec(t);
+  return m ? [m[1]!, m[2]!] : [text];
+}
+
 /** Unknown identifiers stay on the group path, never a DM to a participant. */
 export function isGroupChat(chat: string): boolean {
   return chat !== "" && !/^\+?[0-9]{3,15}$/.test(chat) && chat.indexOf("@") <= 0;
