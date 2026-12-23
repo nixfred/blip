@@ -71,7 +71,7 @@ import "FaceTimeActions.mjs" as FaceTimeActions
 import "."
 Item {
   id: root
-  property bool editOpen: false; property bool editKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
+  property bool editOpen: false; property bool editHasKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 560; height: 700
   QtObject { id: style; function space(n) { return n } }
   property color mineFill: "#0a84ff"

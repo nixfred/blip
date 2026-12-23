@@ -37,7 +37,7 @@ import "Stickers.mjs" as Stickers
 import "."
 Item {
   id: root
-  property bool editOpen: false; property bool editKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
+  property bool editOpen: false; property bool editHasKeys: false; property var editing: null; property string editWords: ""; property int editCaret: -1
   width: 560; height: 900
   Rectangle { anchors.fill: parent; color: "#101418" }
   QtObject { id: style; function space(n) { return n } }

@@ -150,7 +150,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    editOpen && editKeys || root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -873,7 +873,7 @@ FocusScope {
    *  load still in flight is ignored when it lands, and a share sheet over it
    *  goes too (it belonged to the link you were looking at). */
   function clearThread() {
-    if (editing && !editing.busy) { editing = null; editWords = ""; editKeys = false }
+    if (editing && !editing.busy) { editing = null; editWords = ""; editHasKeys = false }
     messageMenu.close()
     closeShare()
     peekTimer.stop()
@@ -1418,7 +1418,7 @@ FocusScope {
   property var editing: null        // {chat, guid, busy}
   property string editWords: ""
   property int editCaret: -1
-  property bool editKeys: false     // the field has the keyboard, or had it when a reload took it
+  property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
   readonly property bool editOpen: !!editing && inThread && !!active && String(active.chat) === editing.chat
   function canEditTo(b) {
     return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
@@ -1430,15 +1430,15 @@ FocusScope {
     composeField.forceActiveFocus()   // a peeked conversation is being used now
     root.editWords = String(b.text || "")
     root.editCaret = -1
-    root.editKeys = true
+    root.editHasKeys = true
     root.note = ""
     root.editing = { chat: String(root.active.chat), guid: String(b.guid), busy: false }
   }
   function endEdit() {
-    var had = root.editKeys
+    var had = root.editHasKeys
     root.editing = null
     root.editWords = ""
-    root.editKeys = false
+    root.editHasKeys = false
     if (had) root.keysHome()
   }
   function saveEdit(words) {
@@ -1451,7 +1451,7 @@ FocusScope {
     if (!hostWidget.runEdit(e.chat, argv, words)) { root.note = "edit: Messages is busy, try again in a moment"; return }
     root.editWords = words
     root.editing = { chat: e.chat, guid: e.guid, busy: true }
-    root.editKeys = false
+    root.editHasKeys = false
     root.keysHome()
     root.note = "Saving edit…"
   }
@@ -1460,7 +1460,7 @@ FocusScope {
     if (!e || e.chat !== chat) return
     var here = root.editOpen
     if (code !== 0) {
-      root.editKeys = here && composeField.text === ""   // back into the words, unless a draft was begun
+      root.editHasKeys = here && composeField.text === ""   // back into the words, unless a draft was begun
       root.editing = { chat: e.chat, guid: e.guid, busy: false }
       if (here) root.note = reason
       return
@@ -6165,12 +6165,12 @@ FocusScope {
                       anchors.fill: parent
                       active: bubble.editing
                       sourceComponent: EditBubble {
-                        words: root.editWords; caret: root.editCaret; takeKeys: root.editKeys
+                        words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
                         busy: !!root.editing && root.editing.busy
                         foreground: root.foreground; accent: root.accent
                         fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
                         onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
-                        onKeysChanged: function(has) { root.editKeys = has }
+                        onKeysChanged: function(has) { root.editHasKeys = has }
                         onSaveRequested: function(text) { root.saveEdit(text) }
                         onCancelRequested: root.endEdit()
                       }

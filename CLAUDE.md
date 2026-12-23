@@ -1063,7 +1063,7 @@ what it is handed. Keep it that way.
   identifier (the draft's is `messageBodyField`). Its value is set, and Return, posted to Messages' own process, saves
   it: 5.7 s, `date_edited` stamped, one more version in `ec`. The tool types only into a field that is not the draft and
   that held the message's own words. In Blip `EditBubble.qml` stands in the bubble, which a reload builds again, so the
-  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editKeys`) and stay until
+  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editHasKeys`) and stay until
   chat.db has the edit. It shares `unsendProc`: Messages does one thing at a time.
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
