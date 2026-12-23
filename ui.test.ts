@@ -1325,20 +1325,41 @@ test("search queries never ride argv", () => {
 // implicit size; a width: binding there is overridden by the layout's first measurement.
 test("a conversation's avatar is drawn, and sized, in one place", () => {
   const avatar = readFileSync(new URL("./ThreadAvatar.qml", import.meta.url), "utf8");
-  expect(avatar).toContain("({ pin: 88, row: 40, sender: 28 })");
+  expect(avatar).toContain("AvatarSize.avatarSizes(pinCap)");
   expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
   expect(uses).toHaveLength(4);   // a tile, a row, beside a message in a group, and the header
   expect(uses.filter((use) => use.includes('use: root.railed ? "row" : "pin"'))).toHaveLength(1);
-  for (const use of uses) expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
+  for (const use of uses) {
+    expect(use).toContain("pinCap: root.avatarSize");
+    expect(use).not.toMatch(/\b(size|width|height|implicitWidth|preferredWidth):/);
+  }
   expect(uses[0]).not.toContain("pinnedGrid.width");
-  // one rule for both hosts, and it is the one the three screenshots of Messages agree on
+  // room cap still shrinks pins smoothly on narrow sidebars
   expect(uses[0]).toMatch(/- Style\.space\(40\)\) \/ 3 - Style\.space\(20\)/);
-  const pin = (list: number) => Math.floor(Math.min(88, (list - 40) / 3 - 20));
-  expect([239, 320, 399].map(pin)).toEqual([46, 73, 88]);
   // what it is made of is nobody else's
   expect(panel).not.toMatch(/\b(GroupAvatar|Monogram) \{/);
+});
+
+test("standing rule: running version stays visibly rendered on the app header", () => {
+  const titleStart = panel.indexOf("id: titleLine\n");
+  const titleEnd = panel.indexOf("id: titleState\n", titleStart);
+  const titleHeader = panel.slice(titleStart, titleEnd);
+  expect(titleHeader).toContain('objectName: "blipVersion"');
+  expect(titleHeader).toContain('text: "v" + root.version');
+  expect(titleHeader).toContain('visible: root.version !== ""');
+  expect(titleHeader).not.toContain("!root.splitView");
+});
+
+test("custom contact picture sizing wires bridge.conf and the in-app stepper", () => {
+  expect(widget).toContain('import "AvatarSize.mjs" as AvatarSize');
+  expect(widget).toContain("root.avatarSize = AvatarSize.parseAvatarSize(t)");
+  expect(widget).toContain("function setAvatarSize(next)");
+  expect(panel).toContain('objectName: "blipAvatarSizeRow"');
+  expect(panel).toContain("root.stepAvatarSize(-4)");
+  expect(panel).toContain("root.stepAvatarSize(4)");
+  expect(panel).toContain("root.setAvatarSize(56)");
 });
 
 // Drafts: text typed but not sent is kept per conversation across a thread
