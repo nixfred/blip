@@ -66,6 +66,7 @@ toast-allowlist.ts                  local allowlist load/set helper; bounded JSO
 blocklist.ts                        local blocklist (~/.config/blip/blocklist.json, 0600 atomic) + normalized DM matching;
                                     hides blocked 1:1 senders locally while `imsg` also hides Apple Blocked Contacts
                                     (com.apple.cmfsyncagent.plist) and `imsg-read --block` syncs blocks to Apple Messages.
+sidebar-width.ts                    how wide the window's list is: 240 to 400, or a 92 rail of avatars → SidebarWidth.mjs.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
@@ -781,6 +782,12 @@ what it is handed. Keep it that way.
   that is text, a picture or a card. The name is written once for as long as one person writes (`named`). The tail is
   `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
   shows the join. A tapback stands in the name's own line when the name ends short of it (`besideName`).
+- **The window's list pulls in to a rail of avatars** (Jon, 2026-12-22), as in Messages. `sidebar-width.ts` has the
+  widths, 400 at most, 240 at least and 92 as a rail, and a drag snaps between the last two. In the rail EVERY
+  conversation is a pinned tile (`tiles`, `tileCount`) in a grid of one column, so the dot, the moon, the menu and the
+  keys are the tiles' own, and `rowsBuilt` still bounds how many exist. What needs room takes it: `railed` is false
+  while there is a search, a New Message, the unread filter or no Mac, and the list is 240 for that long. The width
+  is kept in window.json (`sidebar`; 0 is the default 320, which a double-click on the divider gives back).
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one

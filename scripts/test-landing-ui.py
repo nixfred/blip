@@ -67,6 +67,7 @@ Item {
     readonly property var allThreads: threads
     property int cursor: -1
     property bool splitView: false
+    property bool railed: false
     property bool peeking: false
     property var active: null
     property bool surfaceOpen: false

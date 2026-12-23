@@ -53,7 +53,7 @@ FUNCTIONS = ("focusedButton", "pressFocused", "leaveButton", "catchNavText", "ca
              "back", "keepAsPeek", "clearThread", "clearBubbleCursor", "closeShare", "endPeek",
              "startSearch", "refocusSearch", "focusResults", "moveSearchCursor", "acceptSearchField", "searchFieldQuery", "catchTab", "exitSearch", "startNew", "exitNew")
 PROPERTIES = ("editorActive", "cursorShown", "inThread", "listShowing", "restoredSendId", "cursorChat", "cursorRow",
-              "pinnedThreads", "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
+              "pinnedThreads", "unpinnedThreads", "absentThread", "tiles", "tileCount", "pinColumns", "pinCount", "cursorPut", "pinGoal", "pinStepping")
 FIELD_LINES = ("onActiveFocusChanged", "onTextChanged", "readOnly", "Keys.onEscapePressed")
 
 
@@ -124,6 +124,8 @@ def harness(source, window):
         property var threads: []
         property int cursor: -1
         property bool splitView: true
+        property bool railed: false
+        property int rowsBuilt: unpinnedThreads.length
         property bool peeking: false
         property var active: null
         property bool online: true
@@ -307,6 +309,7 @@ Item {
     function init() {
       win.visible = true
       root.splitView = true
+      root.railed = false
       root.online = true
       root.searching = false
       root.searchResults = []
@@ -612,6 +615,26 @@ Item {
         if (i % 3 > 0) { verify(tile(i).x > tile(i - 1).x); compare(tile(i).y, tile(i - 1).y) }
         if (i >= 3) { compare(tile(i).x, tile(i - 3).x); verify(tile(i).y > tile(i - 3).y) }
       }
+    }
+    function test_the_rail_is_one_column_of_everyone() {
+      pinned(2)
+      root.railed = true
+      waitForRendering(top)
+      compare(pinnedGrid.columns, 1)
+      compare(pinnedRepeater.count, 5)       // the pins, then the rows, as tiles
+      for (var i = 0; i < 5; i++) {
+        compare(String(tile(i).modelData.chat), String(root.threads[i].chat))
+        if (i > 0) { compare(tile(i).x, tile(i - 1).x); verify(tile(i).y > tile(i - 1).y) }
+      }
+      peekAt(0)
+      for (i = 1; i < 5; i++) { keyClick(i % 2 ? Qt.Key_Down : Qt.Key_J); onTile(i) }
+      keyClick(Qt.Key_Up); onTile(3)
+      // and back: the pins are tiles, the rest are rows
+      root.railed = false
+      waitForRendering(top)
+      compare(pinnedGrid.columns, 3)
+      compare(pinnedRepeater.count, 2)
+      compare(root.cursor, 3)
     }
     function test_the_arrows_go_to_the_tile_that_way() {
       pinned(6)
