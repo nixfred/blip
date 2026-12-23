@@ -55,7 +55,9 @@ Item {
   property int pillRise: 0
   property bool pinToBottom: false
   property var placeItem: null
-  property var linkCards: ({})
+  readonly property string bare: "https://x.com/avabrooks/status/2134000000000000002"
+  // a post Messages made no card for, as linkpreview.ts reads it
+  property var linkCards: { var m = {}; m[bare] = { url: bare, title: "Ava Brooks (@avabrooks)", summary: "Snow today.", image: "", post: true }; return m }
   property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png") })
   function requestPreview(u) {}
   function openLink(u) {}
@@ -71,7 +73,8 @@ Item {
     { text: post, from_me: false, link: { url: post, title: "Ava Brooks (@avabrooks)", summary: "With a picture.", image_id: "2", post: true } },
     { text: "https://example.com/a", from_me: false, link: { url: "https://example.com/a", title: "A page", summary: "About it.", image_id: "1", icon: true } },
     { text: "look " + post, from_me: true, link: card },
-    { text: "no link here", from_me: true }
+    { text: "no link here", from_me: true },
+    { text: "neat " + bare, from_me: true }
   ]
   ColumnLayout {
     id: content
@@ -117,6 +120,12 @@ Item {
       verify(place(line(0, "Ava Brooks")) < place(line(0, "x.com")))
       verify(line(0, "Ava Brooks").mapToItem(root, 0, 0).x >= icon(0).mapToItem(root, 36, 0).x)
       verify(list.itemAt(0).card.height < 140)
+    }
+    function test_a_post_blip_read_itself_is_drawn_the_same_way() {
+      var last = list.count - 1
+      verify(list.itemAt(last).card.visible)
+      verify(place(line(last, "Snow today")) < place(line(last, "Ava Brooks")))
+      verify(list.itemAt(last).words.visible, "its message says more than the link")
     }
     function test_a_picture_of_the_page_stays_wide() {
       verify(!icon(1).visible)

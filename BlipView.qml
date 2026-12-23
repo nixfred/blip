@@ -1739,7 +1739,7 @@ FocusScope {
       try {
         var d = JSON.parse(raw.trim())
         if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
-                                    image: String(d.image || ""), url: String(d.url || u) }
+                                    image: String(d.image || ""), url: String(d.url || u), post: d.post === true }
       } catch (e) {}
       var m = Object.assign({}, root.linkCards)
       m[u] = card
@@ -5943,7 +5943,7 @@ FocusScope {
                       // Only an icon to show (a post's author): small beside the title, as in
                       // Messages, and what a post says comes first.
                       readonly property bool small: linkRow.appleHasMeta && link.icon === true
-                      readonly property bool post: small && link.post === true && String(link.summary || "") !== ""
+                      readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
                       radius: Style.space(14)
                       clip: true
                       color: bubbleRow.mine ? root.mineFill : root.theirsFill
