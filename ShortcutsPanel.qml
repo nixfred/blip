@@ -52,7 +52,12 @@ Popup {
       ["Copy, quote, save, remind, calendar", "c q s r R e"]
     ] },
     { title: "In a new event", rows: [
-      ["Another day or time in the message", "Ctrl 1 – 9"]
+      ["Another day or time in the message", "Ctrl 1 – 9"],
+      ["The same, outside a field", "1 – 9"],
+      ["From the title to the days", "Shift Tab"],
+      ["Pick along them", "← →"],
+      ["Move along them, then pick", "Tab", "Space"],
+      ["Pick and go to the title", "Enter"]
     ] },
     { title: "Anywhere", rows: [
       ["This list", "Ctrl /", "?"]

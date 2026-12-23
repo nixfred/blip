@@ -52,6 +52,21 @@ QQC.Popup {
     startField.text = EventLinks.clockText(w.start, twelve)
     endField.text = EventLinks.clockText(w.start === "" ? "" : EventLinks.whenFrom(w.day, w.start, w.end).end, twelve)
   }
+  /** A key that picks one puts the keyboard on it too; the arrows go on from there. */
+  function takeAndFocus(n) {
+    if (choices.length < 2 || n < 0 || n >= choices.length) return
+    take(n)
+    chips.itemAt(n).forceActiveFocus(Qt.TabFocusReason)
+  }
+  // Tab only moves along them. Were it to pick, going past them to the title would change the day.
+  function chipKey(event, n) {
+    if (event.key === Qt.Key_Left || event.key === Qt.Key_Up) takeAndFocus(n - 1)
+    else if (event.key === Qt.Key_Right || event.key === Qt.Key_Down) takeAndFocus(n + 1)
+    else if (event.key === Qt.Key_Space) take(n)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!event.isAutoRepeat) { take(n); titleField.forceActiveFocus(Qt.TabFocusReason) } }
+    else return
+    event.accepted = true
+  }
   function dayText(d, pattern) {
     return d === "" ? "" : new Date(Number(d.slice(0, 4)), Number(d.slice(4, 6)) - 1, Number(d.slice(6))).toLocaleDateString(Qt.locale(), pattern)
   }
@@ -170,11 +185,12 @@ QQC.Popup {
   }
   contentItem: ColumnLayout {
     spacing: Style.space(10)
-    // Ctrl, because a bare digit is typed into the field that has the keyboard
+    // 1 to 9, with Ctrl in a field, where a bare digit is text
     Keys.onPressed: function(event) {
-      var n = event.key - Qt.Key_1
-      if (!(event.modifiers & Qt.ControlModifier) || n < 0 || n > 8 || n >= card.choices.length) return
-      card.take(n)
+      var n = event.key - Qt.Key_1, typing = titleField.activeFocus || placeField.activeFocus || startField.activeFocus || endField.activeFocus
+      if (n < 0 || n > 8 || n >= card.choices.length || event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
+      if (typing && !(event.modifiers & Qt.ControlModifier)) return
+      card.takeAndFocus(n)
       event.accepted = true
     }
     Text {
@@ -193,6 +209,7 @@ QQC.Popup {
       visible: card.choices.length > 1
       spacing: Style.space(6)
       Repeater {
+        id: chips
         model: card.choices
         Rectangle {
           id: chip
@@ -204,7 +221,12 @@ QQC.Popup {
           height: label.height + Style.space(8)
           radius: height / 2
           color: chosen ? card.view.accent : Qt.alpha(card.view.foreground, over.hovered ? 0.16 : 0.08)
+          activeFocusOnTab: true
+          border.width: activeFocus ? 2 : 0
+          border.color: card.view.foreground
+          Keys.onPressed: function(event) { card.chipKey(event, chip.index) }
           Accessible.role: Accessible.RadioButton
+          Accessible.focusable: true
           Accessible.name: card.choiceText(modelData)
           Accessible.checked: chosen
           Row {
@@ -219,7 +241,10 @@ QQC.Popup {
         }
       }
     }
-    Field { id: titleField; objectName: "blipEventTitle"; maximumLength: 200; placeholderText: "Title"; Accessible.name: "Title" }
+    Field { id: titleField; objectName: "blipEventTitle"; maximumLength: 200; placeholderText: "Title"; Accessible.name: "Title"
+      // back to the one that is picked, not the last of them
+      Keys.onBacktabPressed: function(event) { if (card.choices.length > 1) card.takeAndFocus(card.choice); else event.accepted = false }
+    }
     Field {
       id: placeField
       objectName: "blipEventPlace"

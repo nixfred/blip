@@ -146,14 +146,35 @@ Item {
       keyClick(Qt.Key_1, Qt.ControlModifier)
       compare(card.day, "20261225"); compare(part("blipEventStart").text, "7:00 PM"); compare(part("blipEventEnd").text, "8:00 PM")
       compare(part("blipEventTitle").text, "Hockey 1"); compare(part("blipEventPlace").text, "Rink One")
+      compare(part("blipEventChoice0").activeFocus, true)
       keyClick(Qt.Key_4, Qt.ControlModifier); compare(card.choice, 0)
       waitForRendering(card.contentItem)
       mouseClick(part("blipEventChoice2"))
       compare(card.when.start, ""); compare(card.when.day, "20270102")
-      compare(part("blipEventTitle").activeFocus, true)
+      part("blipEventTitle").forceActiveFocus()
       keyClick(Qt.Key_Return); compare(JSON.parse(card.askedFor.wrote).day, "20270102")
       card.askedFor.running = false; card.close(); tryCompare(card, "visible", false)
       card.show(practice, "Practice", "", [practice]); compare(part("blipEventChoices").visible, false)
+    }
+    function test_the_days_by_keyboard() {
+      card.show(practice, "Practice", "", ["blip-event:20261225T1900", practice, "blip-event:20270102"])
+      tryCompare(card, "opened", true)
+      function on(n) { return part("blipEventChoice" + n).activeFocus }
+      keyClick(Qt.Key_Backtab, Qt.ShiftModifier); verify(on(1)); compare(card.choice, 1)      // the picked one, not the last
+      keyClick(Qt.Key_Tab); verify(on(2)); compare(card.choice, 1)                        // Tab moves and picks nothing
+      keyClick(Qt.Key_Tab); compare(part("blipEventTitle").activeFocus, true); compare(card.choice, 1)
+      keyClick(Qt.Key_Backtab, Qt.ShiftModifier); keyClick(Qt.Key_Backtab, Qt.ShiftModifier); verify(on(0)); compare(card.choice, 1)
+      keyClick(Qt.Key_Space); verify(on(0)); compare(card.choice, 0)
+      keyClick(Qt.Key_Left); verify(on(0))                                                // the ends hold
+      keyClick(Qt.Key_Right); keyClick(Qt.Key_Down); verify(on(2)); compare(card.choice, 2)
+      keyClick(Qt.Key_Right); verify(on(2))
+      keyClick(Qt.Key_2); verify(on(1)); compare(card.choice, 1); compare(card.askedFor.running, false)
+      keyClick(Qt.Key_Tab); keyClick(Qt.Key_Return)                                       // Enter picks it and goes on
+      compare(card.choice, 2); compare(part("blipEventTitle").activeFocus, true); compare(card.askedFor.running, false)
+      part("blipEventAfter").forceActiveFocus(); keyClick(Qt.Key_1); verify(on(0))        // from a button too
+      part("blipEventStart").forceActiveFocus(); part("blipEventStart").selectAll(); keyClick(Qt.Key_3)
+      compare(part("blipEventStart").text, "3"); compare(card.choice, 0)                  // in a field it is text
+      keyClick(Qt.Key_3, Qt.ControlModifier); verify(on(2)); compare(card.choice, 2)
     }
     function test_only_an_event_link_opens_it() {
       card.show("https://example.com", "x", "")
