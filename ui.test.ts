@@ -321,7 +321,7 @@ describe("QML safety invariants", () => {
     // surfaces. Its own letter list is why the window never had j, k, r or a.
     const gate = panel.slice(panel.indexOf("function catchNavText"), panel.indexOf("function catchNavKey"));
     expect(gate).toContain('if (editorActive || shareUrl !== "") return false');
-    expect(gate).toContain("return handleTextKey(text) === true");
+    expect(gate).toContain("return handleTextKey(text, modifiers) === true");
     expect(gate.replace(/\/\*\*[\s\S]*?\*\//, "")).not.toMatch(/text ===|text >=|Qt\.Key_/);
     expect(handleTextKeySource()).toContain('if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }');
     const nav = window.slice(window.indexOf("function navText"), window.indexOf("function saveWinState"));
@@ -410,6 +410,17 @@ describe("QML safety invariants", () => {
     expect(fn.indexOf('text === "u"')).toBeLessThan(fn.indexOf("inThread"));
   });
 
+  test("every letter of the list has its line on the shortcut sheet", () => {
+    const sheet = readFileSync(new URL("./ShortcutsPanel.qml", import.meta.url), "utf8");
+    const caps = [...sheet.matchAll(/\["[^"]+"((?:, "[^"]+")+)\]/g)].flatMap((m) => m[1]!.match(/[^", ]+/g)!);
+    const letters = new Set([...handleTextKeySource().matchAll(/text === "([a-z/?])"/g)].map((m) => m[1]!));
+    expect(letters.size).toBeGreaterThan(10);
+    for (const letter of letters) expect(caps).toContain(letter);
+    // the message menu's own, which it draws itself, are named together
+    const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+    for (const m of menu.matchAll(/^    letter: "([a-zA-Z])"/gm)) if (m[1] !== "Q") expect(caps).toContain(m[1]!);
+  });
+
   test("handleTextKey runs slash, n, and 1-9 before the inThread return", () => {
     const fn = handleTextKeySource();
     expect(fn.indexOf('text === "/"')).toBeLessThan(fn.indexOf("inThread"));
@@ -436,7 +447,7 @@ describe("QML safety invariants", () => {
       expect(editor).toContain(held);
     expect(catcher).toContain("editorActive");
     expect(catcher).toContain('shareUrl !== ""');
-    expect(catcher).toContain("return handleTextKey(text) === true");
+    expect(catcher).toContain("return handleTextKey(text, modifiers) === true");
     const fn = handleTextKeySource();
     expect(fn).toContain("if (searching || newMode) return false");
   });

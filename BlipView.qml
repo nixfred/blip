@@ -269,12 +269,12 @@ FocusScope {
   property bool unreadOnly: false
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
   readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
-  readonly property bool historyOpen: inbox.visible || settingsSheet.visible
-  function closeSheets() { inbox.close(); settingsSheet.close() }
+  readonly property bool historyOpen: inbox.visible || settingsSheet.visible || shortcutSheet.visible
   /** bridge.conf, drawn (SettingsPanel.qml): from the ⋯ menu, the bar icon's menu, or Ctrl+comma. */
   function showSettings() {
     if (settingsSheet.visible) return
     inbox.close()
+    shortcutSheet.close()
     if (typeof root.dismissTransients === "function") root.dismissTransients()
     settingsSheet.show()
   }
@@ -291,10 +291,24 @@ FocusScope {
   }
   // a picture opened from a conversation; Esc or Space puts it away
   QuickLook { id: quickLook; view: root }
+  function closeSheets() { if (shortcutSheet.visible) shortcutSheet.close(); else if (settingsSheet.visible) settingsSheet.close(); else inbox.close() }
   readonly property var savedMessages: hostWidget && hostWidget.savedRows || []
   readonly property var selectedSave: messageContext && messageContext.guid
     ? savedMessages.find(function(r) { return r.guid === root.messageContext.guid }) : null
   function showInbox(section, chat) { inbox.showSection(section, chat) }
+  /** The keys, on a sheet: ? on the list or a message, Ctrl+/ while writing too, or the ⋯ menu. */
+  function showShortcuts() { if (!historyOpen) shortcutSheet.show() }
+  Shortcut {
+    sequence: "Ctrl+/"
+    context: Qt.WindowShortcut
+    enabled: root.surfaceOpen && root.blockConfirmTarget === null && root.shareUrl === ""
+    onActivated: if (shortcutSheet.visible) shortcutSheet.close(); else root.showShortcuts()
+  }
+  ShortcutsPanel {
+    id: shortcutSheet
+    view: root
+    palette.window: Commons.Color.background
+  }
   InboxPanel {
     id: inbox
     view: root
@@ -1384,6 +1398,7 @@ FocusScope {
       return false
     }
     if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
+    if (event.text === "?") { showShortcuts(); return true }
     var newest = bubbleCursor >= bubbles.length - 1
     if (key === Qt.Key_Up || key === Qt.Key_K) moveBubbleCursor(-1)
     // j stops at the newest, and so does a held Down: one step on is the draft, and the next j
@@ -3868,7 +3883,11 @@ FocusScope {
    *  reaches this through Omarchy's PanelKeyCatcher (which takes j and k itself,
    *  as the arrows, and hands every other character here); the window through
    *  catchNavText. A letter for the list goes here and nowhere else. */
-  function handleTextKey(text) {
+  function handleTextKey(text, modifiers) {
+    if (text === "?") { showShortcuts(); return true }
+    // Shift+U is every conversation, u the one under the cursor. Shift itself is asked, never the
+    // letter's case: Caps Lock must not turn one into the other.
+    if ((text === "u" || text === "U") && (modifiers & Qt.ShiftModifier) && !searching && !newMode) { markAllRead(); return true }
     if (text === "j" || text === "k") { moveCursor(text === "j" ? 1 : -1); return true }
     // (the tile beside this one, and nothing more: Right's other meaning in the window is the arrow's alone)
     if (text === "h" || text === "l") { moveCursor(0, text === "l" ? 1 : -1); return true }
@@ -3902,9 +3921,9 @@ FocusScope {
    *  or without text or a queued file, every menu, popup and selected bubble),
    *  plus the share sheet. What a letter does is handleTextKey's alone: keep no
    *  list of letters here, or the window and the popout drift apart again. */
-  function catchNavText(text) {
+  function catchNavText(text, modifiers) {
     if (editorActive || shareUrl !== "") return false
-    return handleTextKey(text) === true
+    return handleTextKey(text, modifiers) === true
   }
   /** Arrow/Enter/Space list navigation for a host without a PanelKeyCatcher
    *  (the window), as the catcher gives them to the popout: true if the key
@@ -4098,7 +4117,7 @@ FocusScope {
           }
           // What is unread and what to do about it. This takes the room the title and the buttons leave,
           // never more: a line wider than its column would push the whole list out of the pane. Short of
-          // room, the sync mark loses its word, then goes; then "mark all read" moves into the menu.
+          // room, the sync mark loses its word, then goes; then "Mark all read" moves into the menu.
           Item {
             id: titleState
             Layout.fillWidth: true
@@ -4183,7 +4202,7 @@ FocusScope {
               visible: titleState.wantsMark && titleState.markFits
               x: titleState.lead + titleState.gap
               anchors.verticalCenter: parent.verticalCenter
-              text: "mark all read"
+              text: "Mark all read"
               textFormat: Text.PlainText
               color: markAllHover.hovered ? root.mineFill : root.cyan
               font.family: root.fontFamily
@@ -4196,6 +4215,11 @@ FocusScope {
               onVisibleChanged: if (!visible && focus) root.buttonGone()
               function press() { root.markAllRead() }
               HoverHandler { id: markAllHover; cursorShape: Qt.PointingHandCursor }
+              PanelToolTip {
+                text: "Mark every conversation read (Shift+U)"
+                visible: markAllHover.hovered
+                fontFamily: root.fontFamily
+              }
               TapHandler { onTapped: markAllBtn.press() }
             }
             // Reads waiting for the Mac (its screen is locked, say): how many. Hover for the sentence;
@@ -7694,6 +7718,21 @@ FocusScope {
       text: "Settings"
       icon.source: root.menuIcon("gear"); icon.color: root.foreground
       onTriggered: root.showSettings()
+    }
+    MenuItem {
+      text: "Keyboard shortcuts"
+      icon.source: root.menuIcon("keyboard"); icon.color: root.foreground
+      onTriggered: root.showShortcuts()
+      Text {
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        text: "?"
+        textFormat: Text.PlainText
+        color: parent.highlighted ? "#ffffff" : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: root.fontBodySmall
+      }
     }
     MenuSeparator {}
     Item {
