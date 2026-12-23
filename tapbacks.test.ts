@@ -154,6 +154,18 @@ describe("imsg-react: bubble label matching", () => {
     expect(matchesLink("Ann, Track Title, soundcloud.com, 1 image, 1 reaction, You liked this, 9:46 AM", card)).toBe(true);
     expect(matchesLink("Ann, soundcloud.com, 9:46 AM", card)).toBe(true);
     expect(matchesLink("Ann, Track Title, other.com, 9:46 AM", card)).toBe(false);
+
+    // A shared post says the post after the site (macOS 27.3).
+    const post = {
+      text: "https://x.com/avabrooks/status/2134000000000000001?s=42",
+      link: { hosts: ["x.com"], title: "Ava Brooks (@avabrooks) 110 likes · 6 replies" },
+    };
+    const said = "Your iMessage, Ava Brooks (@avabrooks)\n110 likes · 6 replies, x.com, Some words: What a view, really.";
+    expect(matchesLink(`${said}, 8:27 PM`, post)).toBe(true);
+    expect(matchesLink(`${said}, 1 reaction, Ann loved this, 8:27 PM`, post)).toBe(true);
+    expect(matchesLink("Your iMessage, Dev Shah (@devshah) 2 likes, x.com, Some words: What a view, really., 8:27 PM", post)).toBe(false);
+    expect(matchesLink("Your iMessage, Ava Brooks (@avabrooks) 110 likes · 6 replies, x.community, Hm, 8:27 PM", post)).toBe(false);
+    expect(matchesLink("Your iMessage, x.com, Some words: no title to go by, 8:27 PM", post)).toBe(false);
   });
 });
 

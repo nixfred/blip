@@ -191,6 +191,7 @@ MSG_COLS = """m.ROWID, m.guid, m.text, m.attributedBody, m.is_from_me, m.date, m
 
 # A link turns the bubble into a preview card whose label is "<title>, <host>"
 # (with optional ", N image") or "<host>", even with no balloon_bundle_id.
+# A shared post's goes on after the host with the post's words (27.3).
 LINK = re.compile(r"://|\bwww\.", re.I)
 URL_RE = re.compile(r"(?:https?://[^\s<>()]+|\bwww\.[^\s<>()]+)", re.I)
 URL_BALLOON = "URLBalloonProvider"
@@ -610,6 +611,8 @@ function linkBodyIs(body, q) {
   const title = q.link && q.link.title ? norm(q.link.title) : "";
   const hosts = (q.link && q.link.hosts) || [];
   if (title && (clean === title || hosts.some(h => lower === (title + ", " + h).toLowerCase()))) return true;
+  // A shared post goes on after the site with what it says (27.3): "title, x.com, <two words>: the post".
+  if (title && hosts.some(h => lower.startsWith((title + ", " + h + ", ").toLowerCase()))) return true;
   return hosts.some(h => lower === h || lower.endsWith(", " + h));
 }
 function attachmentBodyIs(body, q) {
@@ -1093,6 +1096,9 @@ def _link_body_is(body: str, q: dict) -> bool:
     title = norm(link.get("title") or "") if isinstance(link, dict) else ""
     hosts = [str(h).lower() for h in (link.get("hosts") or []) if h] if isinstance(link, dict) else []
     if title and (clean == title or any(lower == f"{title}, {h}".lower() for h in hosts)):
+        return True
+    # A shared post goes on after the site with what it says; the JXA twin has the same rule.
+    if title and any(lower.startswith(f"{title}, {h}, ".lower()) for h in hosts):
         return True
     return any(lower == h or lower.endswith(", " + h) for h in hosts)
 
