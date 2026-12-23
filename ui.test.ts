@@ -741,7 +741,7 @@ describe("QML safety invariants", () => {
     expect(move).toContain("bubbleCursor = n - 1");            // Up from nothing = newest
     expect(move).toContain("leaveBubbles()");                  // Down past newest = same exit as Esc
     expect(qmlFunction("leaveBubbles")).toContain("scrollConversation(flick.contentHeight)");
-    // Up/Down/Home/End move the caret and leave the selected bubble alone
+    // Down/Home/End, and Up anywhere but at the very start, are the caret's
     const caretKeys = panel.slice(panel.indexOf("event.key === Qt.Key_Home || event.key === Qt.Key_End"), panel.indexOf("composeField.moveAtBoundary(event.key, event.modifiers)"));
     expect(caretKeys).toContain("event.key === Qt.Key_Home");
     expect(caretKeys).not.toContain("clearBubbleCursor");
@@ -805,15 +805,15 @@ describe("QML safety invariants", () => {
   });
 
   test("bubble actions reuse the click handlers and never steal a real send", () => {
-    // Enter/Ctrl+C/Ctrl+R act on the selection only with an empty field and
-    // no queued file — a queued file's Enter is a send, and must stay one.
-    // draftPath became attachCount when a message learned to carry SEVERAL
-    // files; the guard is the same one — no queued attachment.
-    expect(panel).toContain('var b = empty && root.attachCount === 0 ? root.selectedBubble() : null');
+    // The selected bubble has the keyboard itself, so nothing here is ever the draft's key, and
+    // the Enter that hands it back, held a moment long, must not send what is in the draft.
+    const keys = panel.slice(panel.indexOf("function historyKey(event)"), panel.indexOf("function moveBubbleCursor("));
+    expect(keys).not.toContain("send()");
+    expect(panel).toContain("if (!event.isAutoRepeat) root.send()");
     const open = qmlFunction("openBubble");
     expect(open).toContain("openAttachment(b.attachments[0])");
     expect(open).toContain("openShare(urls, false)");   // a link goes to the sheet, never straight to the browser
-    expect(panel).toContain("root.copyBubble(b)");
+    expect(keys).toContain("copyBubble(b)");
     const copy = qmlFunction("copyBubble");
     expect(copy.indexOf("copyText(t)")).toBeLessThan(copy.indexOf("copyAttachment("));  // text wins
     // the image reaches wl-copy as an argument, never interpolated into the shell script
@@ -824,9 +824,10 @@ describe("QML safety invariants", () => {
     expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
-    // Empty status does not reserve a row; only failures are red.
-    expect(panel).toContain('visible: root.note !== ""');
-    expect(panel).toContain("color: calm ? root.dim : root.urgent");
+    // The status floats over the conversation and takes no room in it; only failures are red.
+    expect(panel).not.toContain('visible: root.note !== ""');
+    expect(panel).toContain("!root.noteCalm(root.note)");
+    expect(readFileSync(new URL("./StatusToast.qml", import.meta.url), "utf8")).toContain("color: toast.shownBad ? toast.view.urgent : toast.view.foreground");
     // secondary text dims by alpha, which reads right on light and dark themes alike;
     // Qt.darker on the foreground only works on a dark one
     expect(panel).toContain("readonly property color dim: appearance.muted");
@@ -841,7 +842,7 @@ describe("QML safety invariants", () => {
     expect(qmlFunction("markRead")).toContain("if (hostWidget && readActive && !peeking) hostWidget.markThreadRead(chat, seen, act)");
     expect(panel.split("root.markRead(root.threadRunningChat, seen)").length - 1).toBe(2);
     expect(panel).not.toContain("root.hostWidget.markThreadRead(");
-    expect(panel).toContain("onActiveFocusChanged: if (activeFocus) root.commitPeek()");
+    expect(panel).toContain("onActiveFocusChanged: if (activeFocus) { root.commitPeek(); root.clearBubbleCursor() }");
     // A failed peek (!rendered) must never mark unread messages read unseen.
     expect(qmlFunction("commitPeek")).toContain("if (!loading && rendered) markRead(String(active.chat), seenTs)");
     expect(qmlFunction("openThread")).toContain("if (!(peeking && isShowing(t) && (rendered || loading)))");
@@ -1879,8 +1880,7 @@ describe("a signed-out Mac is said before a send fails (reads work, sends cannot
     const uses = panel.split("root.macSignedOutText").length - 1;
     expect(uses).toBe(2);
     expect(panel).toContain("visible: root.macSignedOut\n");
-    expect(panel).toContain('visible: root.macSignedOut && root.note === ""');
-    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.indexOf('visible: root.macSignedOut && root.note === ""')]) {
+    for (const at of [panel.indexOf("visible: root.macSignedOut\n"), panel.lastIndexOf("visible: root.macSignedOut\n")]) {
       expect(panel.slice(at, at + 260)).toContain("textFormat: Text.PlainText");
     }
   });

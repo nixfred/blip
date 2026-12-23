@@ -150,7 +150,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    editOpen && editHasKeys || root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -577,10 +577,7 @@ FocusScope {
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
-    if (note === "copied" || note === "sent to LocalSend" || note === "saved"
-        || note.indexOf("Saved ") === 0 || note === "Opened audio externally"
-        || note.indexOf("Replied message is older") === 0
-        || note === "Send the first message before adding attachments") {
+    if (noteBrief(note)) {
       noteTimer.restart()
     }
   }
@@ -719,6 +716,7 @@ FocusScope {
     }
     // after the Repeater has its new rows, so the row's hasCursor change registers it
     if (keep !== "") Qt.callLater(root.restoreBubbleCursor, keep)
+    if (historyKeys.activeFocus) Qt.callLater(root.settleHistoryKeys)
     // The old rows are gone, and a bubble destroyed while its text had the
     // keyboard never reports losing it: the flag stayed up, `editorActive`
     // with it, and the popout's key catcher passed every key on to nothing.
@@ -1348,8 +1346,63 @@ FocusScope {
   }
   WheelGlide { id: threadGlide; flick: threadFlick; duration: root.smoothWheelDuration }
   WheelGlide { id: convGlide; flick: flick; duration: root.smoothWheelDuration }
-  /** Up/Down in an empty compose field walk the bubbles, newest first, and
-   *  keep the selected one in view. Down past the newest drops the selection
+  // ---- walking the messages by key. Selecting one takes the keyboard OUT of the draft
+  // (historyKeys), so plain letters and arrows are free to act on it, and the draft keeps its
+  // caret. While the draft kept the keyboard every action here had to be a Ctrl chord.
+  Item {
+    id: historyKeys
+    objectName: "blipHistoryKeys"
+    Keys.onPressed: function(event) { if (root.historyKey(event)) event.accepted = true }
+  }
+  /** Up from the very start of the draft: the message just above it, which is the newest
+   *  unless the reader has scrolled back. */
+  function enterBubbles() {
+    if (bubbles.length === 0) return
+    var edge = edgeVisible(flick, repeaterItems(bubbleRepeater), 1)
+    bubbleCursor = edge >= 0 ? edge : bubbles.length - 1
+    revealBubbleCursor()
+    takeHistoryKeys()
+  }
+  function takeHistoryKeys() { if (bubbleCursor >= 0) historyKeys.forceActiveFocus() }
+  /** The selected message went with a reload: the keyboard must not stay on nothing. */
+  function settleHistoryKeys() {
+    if (historyKeys.activeFocus && bubbleCursor < 0) composeField.forceActiveFocus()
+  }
+  /** A key while a message is selected; true when it was one of these. */
+  function historyKey(event) {
+    if (shareKey(event.key)) return true
+    var key = event.key, b = selectedBubble()
+    if (event.matches(StandardKey.Copy)) { if (b) copyBubble(b); return true }
+    if (event.modifiers & Qt.ControlModifier) {
+      if (key === Qt.Key_F) { startThreadSearch(); return true }
+      // the menu's letters, without opening it
+      var shift = !!(event.modifiers & Qt.ShiftModifier), once = b && !event.isAutoRepeat
+      if (key === Qt.Key_R) { if (once) saveBubble(b, shift ? "day" : "hour"); return true }
+      if (key === Qt.Key_S) { if (once) saveBubble(b, "star"); return true }
+      if (key === Qt.Key_Q) { if (once) { if (shift) replyToBubble(b); else if (canQuoteBubble(b)) quoteBubble(b) } return true }
+      if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
+      return false
+    }
+    if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
+    var newest = bubbleCursor >= bubbles.length - 1
+    if (key === Qt.Key_Up || key === Qt.Key_K) moveBubbleCursor(-1)
+    // j stops at the newest, and so does a held Down: one step on is the draft, and the next j
+    // would be typed into it
+    else if (key === Qt.Key_J || key === Qt.Key_Down) { if (!newest || key === Qt.Key_Down && !event.isAutoRepeat) moveBubbleCursor(1) }
+    else if (key === Qt.Key_PageUp || key === Qt.Key_PageDown) {
+      var dir = key === Qt.Key_PageUp ? -1 : 1
+      if (event.modifiers & Qt.ShiftModifier) moveBubbleCursor(dir)
+      else pageBubbles(dir)
+    }
+    else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
+    else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
+    else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
+             || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
+    else return false
+    return true
+  }
+  /** One message up or down, kept in view. Down past the newest drops the selection
    *  and re-sticks to the bottom, so the conversation follows new messages
    *  again — the reader is back where they started. */
   function moveBubbleCursor(dy) {
@@ -1366,8 +1419,8 @@ FocusScope {
     }
     revealBubbleCursor()
   }
-  /** PgUp/PgDn walk the bubbles a screen at a time, and unlike the arrows
-   *  they work with text in the compose field (they move no caret). PgUp
+  /** PgUp/PgDn walk the bubbles a screen at a time, from the draft too,
+   *  wherever its caret is (they move no caret). PgUp
    *  selects the topmost visible bubble; already there, it pages up first.
    *  PgDn mirrors it with the bottommost, and past the newest leaves. */
   function pageBubbles(dy) {
@@ -1399,19 +1452,22 @@ FocusScope {
   function clearBubbleCursor() { bubbleCursor = -1; bubbleCursorItem = null }
   function restoreBubbleCursor(guid) {
     if (bubbleCursor >= 0) return   // the arrows moved meanwhile
+    if (composeField.activeFocus) return   // back in the draft meanwhile: nothing is selected there
     var i = MessageActions.bubbleIndexByGuid(bubbles, guid)
     if (i >= 0) bubbleCursor = i
   }
   /** Out of the selection and back where reading started: newest at the
-   *  bottom, stick re-armed. Down past the newest and Esc both land here. */
+   *  bottom, stick re-armed, the keyboard in the draft with the caret where it
+   *  was. Down past the newest, Enter and Esc all land here. */
   function leaveBubbles() {
     clearBubbleCursor()
     scrollConversation(flick.contentHeight)
+    if (historyKeys.activeFocus) composeField.forceActiveFocus()
   }
   function selectedBubble() {
     return bubbleCursor >= 0 && bubbleCursor < bubbles.length ? bubbles[bubbleCursor] : null
   }
-  /** Enter on the selected bubble: its first attachment, else its link card,
+  /** Space or o on the selected bubble: its first attachment, else its link card,
    *  else the first URL in its text, else the first address — the same handlers a click reaches. */
   function openBubble(b) {
     if (b.attachments && b.attachments.length > 0) { openAttachment(b.attachments[0]); return }
@@ -1452,10 +1508,10 @@ FocusScope {
     leaveBubbles()
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
-  /** Ctrl+R: a native reply where the Mac can send one, otherwise a "> quote". */
+  /** Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
   function replyToBubble(b) {
     if (root.canReplyTo(b)) root.startReply(b)
-    else root.quoteBubble(b)
+    else if (root.canQuoteBubble(b)) root.quoteBubble(b)
   }
   // ---- undo send: unsend=on in bridge.conf, the Mac's imsg-unsend. The menu
   // offers it; the tool refuses past two minutes before it touches Messages.
@@ -1545,6 +1601,44 @@ FocusScope {
       return b.guid === e.guid ? Object.assign({}, b, { text: words, html: "", edited: true }) : b
     })
     root.requestThreadLoad(chat)
+  }
+  function canQuoteBubble(b) {
+    return !!b && MessageActions.quoteText(b) !== "" && root.online && root.isSendable(root.active)
+  }
+  function canSaveBubble(b) { return !!b && !b.retracted && Inbox.validId(b.guid) }
+  // Saving and reminding, from the menu or its keys. The keys show nothing of their own, so the
+  // status line says what happened, once the saved list has it and not before.
+  property var askedSave: null
+  function savedRow(guid) { return savedMessages.find(function(r) { return r.guid === guid }) || null }
+  function saveBubble(b, action) {
+    if (!canSaveBubble(b) || !root.hostWidget) return
+    var row = savedRow(b.guid), due = !!row && row.due > 0
+    // as the menu's rows read: with a reminder set, r cancels it and there is no R
+    if (action === "hour" && due) action = "clear"
+    if (action === "day" && due) { root.note = "Reminder already set"; return }
+    askedSave = { guid: b.guid, action: action, starred: !!row && row.starred }
+    root.hostWidget.saveItem(b.guid, action)
+  }
+  onSavedMessagesChanged: {
+    var ask = askedSave
+    if (!ask) return
+    var row = savedRow(ask.guid), due = !!row && row.due > 0, starred = !!row && row.starred
+    if (ask.action === "star" ? starred === ask.starred : due === (ask.action === "clear")) return
+    askedSave = null
+    root.note = ask.action === "star" ? (starred ? "saved" : "Removed from Saved")
+      : ask.action === "clear" ? "Reminder cancelled"
+      : ask.action === "hour" ? "Reminder set for 1 hour" : "Reminder set for 24 hours"
+  }
+  /** Said once and taken away by itself. */
+  function noteBrief(note) {
+    return ["copied", "saved", "sent to LocalSend", "Removed from Saved", "Opened audio externally",
+            "Send the first message before adding attachments"].indexOf(note) >= 0
+      || /^(Saved |saved .* to |Reminder |attached |Replied message is older)/.test(note) || note.indexOf("files attached") > 0
+  }
+  /** Not a problem. (What is still going on, or to be done, stays until it is over.) */
+  function noteCalm(note) {
+    return noteBrief(note) || note.indexOf("sending…") === 0
+      || ["Creating group…", "Undoing send…", "Saving edit…", "Send the first message to create this group"].indexOf(note) >= 0
   }
   function quoteBubble(b) {
     composeField.text = MessageActions.quotedDraft(b, composeField.text)
@@ -3026,10 +3120,7 @@ FocusScope {
   Timer {
     id: noteTimer
     interval: 2600
-    onTriggered: if (root.note === "copied" || root.note === "sent to LocalSend" || root.note === "saved"
-      || root.note.indexOf("Saved ") === 0 || root.note === "Opened audio externally"
-      || root.note.indexOf("Replied message is older") === 0
-      || root.note === "Send the first message before adding attachments") root.note = ""
+    onTriggered: if (root.noteBrief(root.note)) root.note = ""
   }
   Process {
     id: pickAttachProc
@@ -7009,7 +7100,8 @@ FocusScope {
 
               ComposerInput {
                 id: composeField
-                onActiveFocusChanged: if (activeFocus) root.commitPeek()
+                // (a selected message has the keyboard; the draft having it means none is)
+                onActiveFocusChanged: if (activeFocus) { root.commitPeek(); root.clearBubbleCursor() }
                 spellingColor: root.urgent
                 width: composeFlick.width
                 // At least the viewport, so a click in empty space still lands in
@@ -7099,10 +7191,15 @@ FocusScope {
                     root.startPaste()
                     return
                   }
-                  var empty = text.length === 0
-                  // Ordinary editing keys belong to the draft, including at
-                  // its boundaries. History selection uses Page Up/Page Down,
-                  // and these leave it alone, as typing does.
+                  // Up with nowhere left to go in the draft: on to the messages above it.
+                  // Not a held key, which only meant to reach the start of the text.
+                  if (event.key === Qt.Key_Up && !(event.modifiers & ~Qt.KeypadModifier) && !event.isAutoRepeat
+                      && cursorPosition === 0 && selectedText === "" && root.bubbles.length > 0) {
+                    event.accepted = true
+                    root.enterBubbles()
+                    return
+                  }
+                  // Every other editing key belongs to the draft, including at its boundaries.
                   if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
                       || event.key === Qt.Key_Home || event.key === Qt.Key_End) {
                     event.accepted = composeField.moveAtBoundary(event.key, event.modifiers)
@@ -7115,21 +7212,14 @@ FocusScope {
                     var dir = event.key === Qt.Key_PageUp ? -1 : 1
                     if (event.modifiers & Qt.ShiftModifier) root.moveBubbleCursor(dir)
                     else root.pageBubbles(dir)
+                    root.takeHistoryKeys()
                     return
-                  }
-                  // Actions on the selected bubble. Enter is free here: with no
-                  // text and no queued file, send() would do nothing anyway.
-                  var b = empty && root.attachCount === 0 ? root.selectedBubble() : null
-                  if (b) {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { event.accepted = true; root.openBubble(b); return }
-                    if (event.matches(StandardKey.Copy)) { event.accepted = true; root.copyBubble(b); return }
-                    if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.replyToBubble(b); return }
-                    if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.openMessageMenuAt(b, root.bubbleCursorItem); return }
                   }
                   if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                       && !(event.modifiers & Qt.ShiftModifier)) {
                     event.accepted = true
-                    root.send()
+                    // (held: the Enter that came back from the messages must not send the draft)
+                    if (!event.isAutoRepeat) root.send()
                   }
                 }
               }
@@ -7168,32 +7258,14 @@ FocusScope {
           }
         }
 
-        // No empty status row below the composer. The resize grip overlays
+        // No status row below the composer: what happened floats over the messages (StatusToast). The resize grip overlays
         // the panel corner independently of this layout.
         Text {
-          visible: root.macSignedOut && root.note === ""
+          visible: root.macSignedOut
           Layout.fillWidth: true
           text: "⚠ " + root.macSignedOutText
           textFormat: Text.PlainText
           color: root.urgent
-          font.family: root.fontFamily
-          font.pixelSize: root.fontBodySmall
-          wrapMode: Text.WordWrap
-        }
-        Text {
-          visible: root.note !== ""
-          Layout.fillWidth: true
-          text: root.note
-          textFormat: Text.PlainText
-          readonly property bool calm: root.note === "copied" || root.note.indexOf("sending…") === 0
-            || root.note === "sent to LocalSend" || root.note.indexOf("attached") === 0
-            || root.note.indexOf("files attached") > 0 || root.note === "saved"
-            || root.note.indexOf("Saved ") === 0 || root.note === "Creating group…"
-            || root.note === "Undoing send…" || root.note === "Opened audio externally"
-            || root.note === "Send the first message to create this group"
-            || root.note === "Send the first message before adding attachments"
-            || root.note.indexOf("Replied message is older") === 0
-          color: calm ? root.dim : root.urgent
           font.family: root.fontFamily
           font.pixelSize: root.fontBodySmall
           wrapMode: Text.WordWrap
@@ -7221,8 +7293,8 @@ FocusScope {
   function releaseBubbleKeys() {
     if (bubbleFocused) keysHome()
   }
-  /** Ctrl+E on the selected bubble: the same menu, under the bubble, with the
-   *  tapbacks' number keys shown. Closing it hands the keys back to the draft. */
+  /** r, t or Ctrl+E on the selected bubble: the same menu, under the bubble, with the
+   *  tapbacks' number keys shown. Closing it hands the keys back to that message. */
   function openMessageMenuAt(message, item) {
     messageContext = message
     attachmentContext = null
@@ -7404,11 +7476,11 @@ FocusScope {
   }
   MessageMenu {
     id: messageMenu
-    canSaveMessage: !!root.messageContext && !root.messageContext.retracted && Inbox.validId(root.messageContext.guid)
+    canSaveMessage: root.canSaveBubble(root.messageContext)
     messageSaved: !!root.selectedSave && root.selectedSave.starred
     reminderSet: !!root.selectedSave && root.selectedSave.due > 0
     onSaveMessage: function(action) {
-      if (root.messageContext && root.hostWidget) root.hostWidget.saveItem(root.messageContext.guid, action)
+      if (root.messageContext) root.saveBubble(root.messageContext, action === "clear" ? "hour" : action)
     }
     objectName: "blipMessageMenu"
     font.family: root.fontFamily
@@ -7422,8 +7494,7 @@ FocusScope {
     palette.highlightedText: "#ffffff"
     canReply: root.canReplyTo(root.messageContext)
     onReplyRequested: if (root.messageContext) root.startReply(root.messageContext)
-    canQuote: root.messageContext !== null && MessageActions.quoteText(root.messageContext) !== ""
-              && root.online && root.isSendable(root.active)
+    canQuote: root.canQuoteBubble(root.messageContext)
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
@@ -7450,7 +7521,10 @@ FocusScope {
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null
-      if (keyHints) composeField.forceActiveFocus()
+      if (keyHints) {
+        historyKeys.forceActiveFocus()
+        Qt.callLater(root.settleHistoryKeys)
+      }
     }
   }
 
@@ -7868,29 +7942,19 @@ FocusScope {
     color: Qt.rgba(0, 0, 0, 0.5)
   }
 
-  // Copy feedback must remain visible above contact review and other subviews.
-  // Only fixed status text is shown; copied contents never enter a notification.
-  Rectangle {
-    objectName: "blipCopyFeedback"
-    visible: root.copyFeedback !== ""
-    z: 1000
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: parent.top
-    anchors.topMargin: Style.space(12)
-    width: Math.max(0, Math.min(parent.width - Style.space(16), copyFeedbackText.implicitWidth + Style.space(24)))
-    height: copyFeedbackText.implicitHeight + Style.space(16)
-    radius: Style.cornerRadius
-    color: Commons.Color.background
-    border.width: 1
-    border.color: root.copyFeedback === "Copied to clipboard" ? root.accent : root.urgent
-    Text {
-      id: copyFeedbackText
-      width: Math.max(0, parent.width - Style.space(24))
-      wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-      anchors.centerIn: parent
-      text: root.copyFeedback; textFormat: Text.PlainText
-      color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontBodySmall
+  // Above the contact review and the other subviews too, where something can be copied. Only fixed
+  // status text is shown; copied contents never enter it.
+  readonly property real toastRoom: Math.max(0, (inThread ? flick.width : width) - Style.space(24))
+  StatusToast {
+    view: root
+    message: root.copyFeedback !== "" ? root.copyFeedback : root.note
+    bad: root.copyFeedback !== "" ? root.copyFeedback !== "Copied to clipboard" : !root.noteCalm(root.note)
+    // the conversation's lower edge, whatever is under it: the draft, its files, what it replies to
+    spot: {
+      var follow = [root.width, root.height, root.inThread, flick.x, flick.y, flick.width, flick.height]
+      return root.inThread ? flick.mapToItem(root, flick.width / 2, flick.height) : Qt.point(root.width / 2, root.height)
     }
+    onDismissed: { root.copyFeedback = ""; root.note = "" }
   }
 
     // drag a file from a file manager onto the open conversation → draft chip

@@ -78,6 +78,8 @@ jobs:
         run: python3 scripts/test-rename-ui.py
       - name: A moving picture moves and keeps its shape (real GIFs, synthetic QtTest)
         run: python3 scripts/test-gif-shape-ui.py
+      - name: Walking a conversation's messages by key (synthetic QtTest, real view functions and draft keys)
+        run: python3 scripts/test-message-keys-ui.py
       - name: Reply target banner (synthetic QtTest)
         run: python3 scripts/test-reply-ui.py
       - name: The conversation out of focus around a reply (synthetic QtTest)

@@ -40,6 +40,11 @@ Control {
     picker.chosen(kind)
     picker.emojiChosen(emoji)
   }
+  /** The +: a click, Enter on it, or 0. */
+  function toggleCatalogue() {
+    expanded = !expanded
+    if (expanded) search.forceActiveFocus()
+  }
   function reset(keyboard) {
     expanded = !showClassics
     search.text = ""
@@ -72,9 +77,8 @@ Control {
       return
     }
     var marked = cursor >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
-    if (marked && cursor === TapbackActions.TAPBACK_STRIP - 1) {
-      expanded = !expanded
-      if (expanded) search.forceActiveFocus()
+    if (showClassics && (event.text === "0" || marked && cursor === TapbackActions.TAPBACK_STRIP - 1)) {
+      if (!busy) toggleCatalogue()
       event.accepted = true
       return
     }
@@ -89,7 +93,7 @@ Control {
     Row {
       visible: picker.showClassics
       width: parent.width
-      height: visible ? 44 : 0
+      height: visible ? 40 : 0
       spacing: 2
       Repeater {
         model: 7
@@ -100,41 +104,64 @@ Control {
           readonly property var entry: more ? null : TapbackActions.TAPBACKS[index]
           readonly property bool selected: !more && picker.currentKind === entry.kind
           width: (column.width - 12) / 7
-          height: 44
+          height: 40
           enabled: !picker.busy
           hoverEnabled: true
           Accessible.name: more ? "More emoji" : (selected ? "Remove " : "React with ") + entry.kind
           ToolTip.visible: hovered
           ToolTip.text: Accessible.name
           background: Rectangle {
-            radius: width / 2
+            radius: 8   // one marker for both rows
             color: classic.selected ? Qt.alpha(picker.palette.highlight, 0.3)
-              : classic.hovered || (classic.more && picker.expanded) ? Qt.alpha(picker.palette.windowText, 0.10) : "transparent"
+              : classic.hovered && !classic.more ? Qt.alpha(picker.palette.windowText, 0.10) : "transparent"
             border.width: picker.activeFocus && picker.cursor === classic.index ? 2 : 0
             border.color: picker.palette.highlight
           }
           contentItem: Text {
-            text: classic.more ? "⊕" : classic.entry.emoji
+            text: classic.more ? "" : classic.entry.emoji
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            font.pixelSize: classic.more ? 27 : 25
+            font.pixelSize: 25
             color: picker.palette.windowText
             opacity: picker.busy ? 0.4 : 1
           }
+          // The new-message button's circle and plus, in its proportions (28, 12 and 2). Drawn, not
+          // typed: a font's ⊕ is a hairline beside the emoji.
+          Rectangle {
+            objectName: "reactionMore"
+            visible: classic.more
+            anchors.centerIn: parent
+            width: 28
+            height: 28
+            radius: 14
+            color: Qt.alpha(picker.palette.windowText, classic.hovered || picker.expanded ? 0.28 : 0.15)
+            opacity: picker.busy ? 0.4 : 1
+            Repeater {
+              model: 2
+              Rectangle {
+                required property int index
+                anchors.centerIn: parent
+                width: index === 0 ? 12 : 2
+                height: index === 0 ? 2 : 12
+                radius: 1
+                color: picker.palette.windowText
+              }
+            }
+          }
           Text {
-            visible: picker.keyHints && !classic.more
+            visible: picker.keyHints
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 3
             anchors.bottomMargin: 2
-            text: String(classic.index + 1)
+            text: classic.more ? "0" : String(classic.index + 1)
             textFormat: Text.PlainText
             font.pixelSize: 9
             color: picker.palette.windowText
           }
           onClicked: {
-            if (more) { picker.expanded = !picker.expanded; if (picker.expanded) search.forceActiveFocus() }
+            if (more) picker.toggleCatalogue()
             else picker.choose(entry.kind)
           }
         }
@@ -241,7 +268,8 @@ Control {
         width: parent.width
         height: 220
         clip: true
-        cellWidth: width / 7
+        // whole pixels: a seventh of 302 comes out a hair too wide, and six fitted where the keys count seven
+        cellWidth: Math.floor(width / 7)
         cellHeight: 42
         model: picker.expanded ? EmojiPicker.composerEmoji(search.text, categories.currentText || "All", picker.lead) : []
         currentIndex: -1

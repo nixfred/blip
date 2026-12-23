@@ -64,6 +64,8 @@ Item {
   property int attachCount: 0
   property string shareUrl: ""
   property int bubbleCursor: -1
+  property var bubbles: []
+  function clearBubbleCursor() { bubbleCursor = -1 }
   property int sends: 0
   property int backs: 0
   function send() { sends++ }

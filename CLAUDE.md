@@ -1624,8 +1624,15 @@ works the same way). Local
 send IDs distinguish same-second sends. A reload started before a local send
 or failure is discarded and retried, so it cannot erase the new state. Failed
 local bubbles remain provisional and never advance read marks.
-The composer keeps arrow/Home/End keys for native text editing; PageUp/PageDown
-select history bubbles. `ComposerInput.qml` exposes the editable accessibility
+The composer keeps arrow/Home/End keys for native text editing. PageUp, from any caret, and Up at position 0
+take the keyboard to the messages (Jon, 2026-12-22): `historyKeys` has the focus then, not the draft, so
+plain letters act (`j` `k` walk, `r` `t` open the menu with the tapbacks) and the draft keeps its caret for the
+Enter or Esc that comes back. Its keys are `historyKey()` and nowhere else;
+the menu's letters (`letter` on a `MessageRow`) are the same ones without Ctrl, and never act on a held key. Four things to keep. A selected
+bubble and a focused draft never coexist (the draft taking the keyboard clears the selection), and a bubble
+that goes in a reload hands the keyboard back (`settleHistoryKeys`). `j` and a HELD Down stop at the newest:
+the step after it is the draft, where the next `j` would be typed. A held Up does not leave the draft. And a held
+Enter never sends, or the Enter that leaves the messages would. `ComposerInput.qml` exposes the editable accessibility
 field and draws spelling ranges supplied by `spellcheck.ts`. Draft text stays
 on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
 
