@@ -57,7 +57,10 @@ export function firstAhead(links: string[], now: number): number {
     if (!w) continue;
     const end = w.start === "" ? w : whenFrom(w.day, w.start, w.end)!;
     const last = w.start === "" ? shiftDay(w.day, 1) + "0000" : end.endDay + end.end;
-    if (new Date(Number(last.slice(0, 4)), Number(last.slice(4, 6)) - 1, Number(last.slice(6, 8)), Number(last.slice(8, 10)), Number(last.slice(10))).getTime() > now) return i;
+    if (new Date(Number(last.slice(0, 4)), Number(last.slice(4, 6)) - 1, Number(last.slice(6, 8)), Number(last.slice(8, 10)), Number(last.slice(10))).getTime() <= now) continue;
+    // "Saturday, doors open 5:30pm" is both the day and the time on it: the time says more
+    for (let j = 0; w.start === "" && j < links.length; j++) if (links[j]!.indexOf("blip-event:" + w.day + "T") === 0) return j;
+    return i;
   }
   return 0;
 }

@@ -86,6 +86,7 @@ describe("the link and the event", () => {
     const links = ["blip-event:20261221", "blip-event:20261222T1700", "blip-event:20261230T1700-20261230T1750"];
     const at = (now: string) => firstAhead(links, new Date(now).getTime());
     expect(["2026-12-20T09:00:00", "2026-12-21T23:59:00", "2026-12-22T00:00:00", "2026-12-22T17:59:00", "2026-12-22T18:00:00", "2026-12-30T17:50:00"].map(at)).toEqual([0, 0, 1, 1, 2, 0]);
+    expect(firstAhead(["blip-event:20261226", "blip-event:20261226T1730"], 0)).toBe(1);
   });
 
   test("what is typed in the card", () => {
