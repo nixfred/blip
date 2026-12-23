@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -q ffmpeg imagemagick jq libjpeg-turbo-progs shellcheck \
-            qt6-declarative-dev-tools qt6-image-formats-plugins qml6-module-qttest \
+            qt6-declarative-dev-tools qt6-image-formats-plugins qml6-module-qttest qml6-module-qtquick-shapes \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript \
             qml6-module-qtquick-layouts qml6-module-qtquick-controls \
             qml6-module-qtquick-templates qml6-module-qtmultimedia \
@@ -39,6 +39,8 @@ jobs:
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-landing-ui.py
+      - name: The popout's resize grip is on the corner that moves (synthetic QtTest, real grip)
+        run: python3 scripts/test-popout-resize-ui.py
       - name: Composer emoji keyboard regression
         run: python3 scripts/test-composer-emoji-ui.py
       - name: The draft's menu and its spelling suggestions (synthetic QtTest, the shipping field and menu)

@@ -916,7 +916,8 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | thread | `Esc` | back to list (or clear a text selection first) |
 | anywhere | `Esc` | close |
 
-Drag the diagonal lines in the menubar panel’s bottom-right corner to resize it.
+Drag the three lines in the menubar panel’s free corner to resize it: the bottom left when the icon is in
+the right section of a top bar, where Omarchy holds the panel to the display’s right edge.
 Its width and height are remembered across shell restarts in
 `$HOME/.local/state/blip/panel.json`. The panel stays within the current display
 and never exceeds 80% of that display’s logical height, including its border
