@@ -103,15 +103,28 @@ function attachmentActions(att) {
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
+function replyThread(bubbles, guid) {
+  const target = guid ? bubbles.find((b) => b.guid === guid) : undefined;
+  if (!target)
+    return [];
+  const first = target.replyGuid || guid;
+  const rows = [];
+  bubbles.forEach((b, i) => {
+    if (b.guid === guid || b.guid && (b.guid === first || b.replyGuid === first))
+      rows.push(i);
+  });
+  return rows;
+}
 export {
-  SAFE_ATTACHMENT_MIMES,
-  attachmentActions,
-  bubbleIndexByGuid,
-  canReply,
-  canUnsend,
-  openableMime,
-  quoteText,
-  quotedDraft,
+  saveableMime,
+  replyThread,
   replyTarget,
-  saveableMime
+  quotedDraft,
+  quoteText,
+  openableMime,
+  canUnsend,
+  canReply,
+  bubbleIndexByGuid,
+  attachmentActions,
+  SAFE_ATTACHMENT_MIMES
 };

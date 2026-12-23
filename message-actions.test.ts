@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -138,4 +138,14 @@ test("undo send is offered only for your own recent plain text", async () => {
   const runtime = await import("./MessageActions.mjs");
   expect(runtime.canUnsend(mine, false, now)).toBe(canUnsend(mine, false, now));
   expect(runtime.canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
+});
+
+test("a reply keeps its message and the rest of the thread in focus", () => {
+  const list = [{ guid: "A" }, { guid: "B" }, { guid: "C", replyGuid: "A" }, { guid: "" }, { guid: "D", replyGuid: "A" }, { guid: "E", replyGuid: "gone" }];
+  expect(replyThread(list, "A")).toEqual([0, 2, 4]);
+  expect(replyThread(list, "D")).toEqual([0, 2, 4]);
+  expect(replyThread(list, "B")).toEqual([1]);
+  expect(replyThread(list, "E")).toEqual([5]);
+  expect(replyThread(list, "missing")).toEqual([]);
+  expect(replyThread(list, "")).toEqual([]);
 });

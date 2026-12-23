@@ -149,3 +149,14 @@ export function attachmentActions(att: MenuAttachment | null | undefined): Attac
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
+
+/** The rows a reply keeps in focus, by index: the message being answered and the rest of its thread, which
+ *  Messages names by the thread's first message. Empty when the message itself is not loaded. */
+export function replyThread(bubbles: readonly { guid?: string; replyGuid?: string }[], guid: string): number[] {
+  const target = guid ? bubbles.find((b) => b.guid === guid) : undefined;
+  if (!target) return [];
+  const first = target.replyGuid || guid;
+  const rows: number[] = [];
+  bubbles.forEach((b, i) => { if (b.guid === guid || (b.guid && (b.guid === first || b.replyGuid === first))) rows.push(i); });
+  return rows;
+}

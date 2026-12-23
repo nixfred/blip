@@ -19,7 +19,9 @@ const win={sheets:{get length(){return scenario==="sheet"?1:0}},
  name:()=>scenario==="recipient"&&filled?"Other":"Synthetic",
  entireContents:()=>[transcript,target]};
 const proc={windows:[win],frontmost:()=>true,attributes:{byName:()=>({value:()=>field})}};
-const se={processes:{byName:()=>proc},keyCode:()=>{pressed++;field.text="";}};
+const se={processes:{byName:()=>proc}};
+const typed=()=>{pressed++;field.text="";};
+const $ = {CGEventCreateKeyboardEvent: (_, code, down) => ({code, down}), CGEventSetFlags() {}, CGEventPostToPid(_, key) { if (key.down) typed(key.code); }};
 const Application=()=>se, Automation={getDisplayString:e=>e.path};
 function delay(){}
 """
@@ -67,9 +69,10 @@ const scene = {
 const windows = Object.assign(() => [first, scene], [first, scene]);
 const fake = {windows, frontmost: () => true, attributes: {byName: () => ({value: () => active})}};
 const Application = () => ({
-  processes: {byName: () => fake},
-  keyCode: code => { if (code === 36) { returns++; active.text = ""; } }
+  processes: {byName: () => fake}
 });
+const typed = code => { if (code === 36) { returns++; active.text = ""; } };
+const $ = {CGEventCreateKeyboardEvent: (_, code, down) => ({code, down}), CGEventSetFlags() {}, CGEventPostToPid(_, key) { if (key.down) typed(key.code); }};
 function delay() {
   if (scenario === "moved" && writes) active = other;
 }
@@ -135,7 +138,9 @@ const transcript = {description: () => "Reply transcript", path: "window.reply"}
 const target = {desc: "", description() { return this.desc; }, path: "window.reply.message"};
 const win = {sheets: [], name: () => "Synthetic", entireContents: () => [transcript, target]};
 const fakeProc = {windows: [win], frontmost: () => true, attributes: {byName: () => ({value: () => field})}};
-const fakeSe = {processes: {byName: () => fakeProc}, keyCode: () => { pressed++; field.text = ""; }};
+const fakeSe = {processes: {byName: () => fakeProc}};
+const typed = () => { pressed++; field.text = ""; };
+const $ = {CGEventCreateKeyboardEvent: (_, code, down) => ({code, down}), CGEventSetFlags() {}, CGEventPostToPid(_, key) { if (key.down) typed(key.code); }};
 const Application = () => fakeSe, Automation = {getDisplayString: e => e.path};
 function delay() {}
 """

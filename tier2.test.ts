@@ -320,6 +320,39 @@ describe("send-file caption transport", () => {
   });
 });
 
+describe("a file as a native reply", () => {
+  const path = join(tmpdir(), `blip-reply-file-${process.pid}.gif`);
+  const go = (res: object, chat = "+15551234567", caption = "héllo") => {
+    writeFileSync(path, "GIF89a");
+    const calls: any[] = [];
+    try {
+      const result = sendFile(chat, path, caption, ((cmd: string, args: string[], opts: any) => {
+        calls.push({ cmd, args, input: String(opts.input) }); return { status: 0, stdout: "", stderr: "", ...res };
+      }) as never, "", "", "AB-12");
+      return { result, calls };
+    } finally { rmSync(path, { force: true }); }
+  };
+  test("goes to imsg-reply with its caption on stdin, never argv", () => {
+    const { result, calls } = go({ stdout: '{"ok": true, "result": "sent"}' });
+    expect(result).toEqual({ ok: true, online: true, error: "", fileSent: true, captionSent: true });
+    expect(calls[0].cmd.endsWith("/imsg-reply")).toBe(true);
+    expect(calls[0].args).toEqual(["--guid", "AB-12", "--file-stdin", `--name=blip-reply-file-${process.pid}.gif`,
+      "--yes", "--file-bytes", "6", "--text-stdin-bytes", "6"]);
+    expect(calls[0].input).toBe("hélloGIF89a");
+  });
+  test("only an explicit refusal says it was not sent", () => {
+    expect(go({ status: 75, stderr: "imsg-reply: this chat has a draft; nothing was sent\n" }).result)
+      .toMatchObject({ ok: false, uncertain: false, error: "this chat has a draft; nothing was sent" });
+    expect(go({ status: 64, stderr: "imsg-reply: error: unrecognized arguments: --file-stdin" }).result.error).toContain("blip-setup");
+    for (const res of [{ status: 76 }, { status: 0 }, { status: 0, stdout: '{"ok": true, "result": "dry-run"}' }, { status: null }, { status: 255 }])
+      expect(go(res).result).toMatchObject({ ok: false, uncertain: true, fileSent: false });
+  });
+  test("a group is refused before anything runs", () => {
+    const { result, calls } = go({}, "0123456789abcdef0123456789abcdef");
+    expect([result.ok, calls.length]).toEqual([false, 0]);
+  });
+});
+
 describe("send-file target resolution", () => {
   test("DM sends --to the chat handle", () => {
     expect(resolveTarget("+15551234567", {})).toEqual({ args: ["--to", "+15551234567"], error: "" });
