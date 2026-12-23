@@ -74,7 +74,7 @@ def main():
         sys.exit("Qt 6 qmltestrunner not found; set QMLTESTRUNNER to its path")
     with tempfile.TemporaryDirectory(prefix="blip-toast-") as directory:
         folder = Path(directory)
-        for name in ("ToastAvatar.qml", "ThreadAvatar.qml", "GroupAvatar.qml", "Monogram.qml", "GroupAvatar.mjs", "SendState.mjs"):
+        for name in ("ToastAvatar.qml", "ThreadAvatar.qml", "GroupAvatar.qml", "Monogram.qml", "GroupAvatar.mjs", "AvatarSize.mjs", "SendState.mjs"):
             shutil.copy2(REPO / name, folder)
         shutil.copytree(REPO / "icons", folder / "icons")
         shutil.copy2(REPO / "icons/person.svg", folder / "a b.svg")
