@@ -15,7 +15,7 @@ Popup {
       ["Move across the pinned ones", "← →", "h l"],
       ["Open", "Enter", "Space"],
       ["Open one of the first nine", "1 – 9"],
-      ["Open a pinned one, from anywhere", "Ctrl 1 – 9"],
+      ["Open a pinned one", "Ctrl 1 – 9"],
       ["Search", "/"],
       ["New message", "n"],
       ["Mark as read or unread", "u"],
