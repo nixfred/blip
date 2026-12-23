@@ -5839,10 +5839,12 @@ FocusScope {
                 readonly property real lane: content.width - gutter
                 // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
                 // An emoji alone and a sticker have no bubble for one to be on.
+                // Beside its card a link is not written out again (thread.ts cutLink).
+                readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
                 readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
-                  : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : linkRow.visible ? "card"
+                  : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : lastFile && !lastFile.sticker ? "file" : ""
                 readonly property bool tailed: tailOn !== ""
                 // A picture's tail is cut out of the picture; any other hangs below its row.
@@ -6288,8 +6290,183 @@ FocusScope {
                   }
                 }
 
+                // the bubble in an explicit spacer row: a stretchy Item on
+                // the sender's far side guarantees right/left placement even
+                // when the delegate's own width collapses to its content.
+                RowLayout {
+                  id: textBubbleRow
+                  Layout.fillWidth: true
+                  // a tapback pill stands over the top edge — leave it its room
+                  Layout.leftMargin: bubbleRow.gutter
+                  // The name's own line is that room, when the name ends short of the pill.
+                  readonly property bool besideName: senderName.visible
+                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && bubbleRow.shownTapbacks.length <= 1
+                    && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
+                  Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
+                                    + (bubbleRow.shownTapbacks.length === 0 ? 0
+                                      : Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0)))
+                  visible: !modelData.retracted &&
+                           (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
+                           // a message that is ONLY the URL (with or without https://) shows just the card,
+                           // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
+                           // always the one that was sent (a shared post's "?s=42" is gone from it).
+                           !(modelData.link && root.onlyUrl(modelData.text)) &&
+                           !(!modelData.link && !!linkRow.fetched
+                             && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
+                  spacing: 0
+
+                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
+
+                  Rectangle {
+                    id: bubble
+                    readonly property real maxInner: Math.round(bubbleRow.lane * 0.78) - Style.space(22)
+                    // One to three emoji and nothing else: Messages draws them
+                    // three times the size and without a bubble (emoji-text.ts
+                    // decides which messages those are). The Rectangle stays, clear,
+                    // because the tapback pill and the stickers hang on it.
+                    readonly property bool jumbo: EmojiText.jumboEmoji(String(bubbleRow.words.text || "")) > 0
+                    readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
+                    readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
+                    readonly property bool editing: root.editOpen && String(modelData.guid || "") === root.editing.guid
+                    Layout.preferredWidth: editing ? maxInner + Style.space(22) : Math.ceil(bubbleText.contentWidth) + padX * 2
+                    Layout.preferredHeight: editing && editor.item ? editor.item.implicitHeight : Math.ceil(bubbleText.contentHeight) + padY * 2
+                    radius: Style.space(16)
+                    readonly property color fill: jumbo || editing ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
+                    color: bubbleRow.tailOn === "text" ? "transparent" : fill
+                    border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
+                    border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
+
+                    // the last bubble of a run has the tail, and is drawn whole by BubbleShape
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailOn === "text"
+                      sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
+                    }
+
+                    Loader {
+                      id: editor
+                      anchors.fill: parent
+                      active: bubble.editing
+                      sourceComponent: EditBubble {
+                        words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
+                        busy: !!root.editing && root.editing.busy
+                        foreground: root.foreground; accent: root.accent
+                        fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
+                        onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
+                        onKeysChanged: function(has) { root.editHasKeys = has }
+                        onSaveRequested: function(text) { root.saveEdit(text) }
+                        onCancelRequested: root.endEdit()
+                      }
+                    }
+
+                    // TextEdit, not Text: read-only but selectable, so a message
+                    // can be highlighted and Ctrl+C'd like any other text.
+                    TextEdit {
+                      id: bubbleText
+                      visible: !bubble.editing
+                      x: bubble.padX; y: bubble.padY
+                      width: bubble.maxInner
+                      // html is pre-escaped + linkified in thread.ts (tested);
+                      // plain messages keep the cheap PlainText path.
+                      readonly property bool hasLink: String(bubbleRow.words.html || "") !== ""
+                      // Emoji among words are drawn larger than the words, which
+                      // Qt can only do as rich text: emoji-text.ts escapes the
+                      // message and sizes its emoji, or returns "" when it has none.
+                      readonly property string emojiHtml: bubble.jumbo ? ""
+                        : EmojiText.emojiHtml(String(bubbleRow.words.text || ""), String(bubbleRow.words.html || ""), root.fontEmoji)
+                      readonly property bool rich: hasLink || emojiHtml !== ""
+                      text: rich
+                        ? root.richMessageHtml(
+                            emojiHtml !== "" ? emojiHtml : bubbleRow.words.html,
+                            bubbleRow.mine ? root.mineText : root.theirsText
+                          )
+                        : String(bubbleRow.words.text || "")
+                      textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
+                      // The TapHandler below opens links (it survives selectByMouse);
+                      // opening them here as well opened every link twice. What this
+                      // handler does is undo Qt's mark: a link activated by the mouse is
+                      // left SELECTED, as a focus indicator, and stays so while the window
+                      // is merely inactive, which it is the moment a browser or a map
+                      // takes the keyboard. On a sent bubble the selection is white, so
+                      // the clicked address became a white block ("it also seems to color
+                      // the text white when you click it", Jon, 2026-12-16). A selection
+                      // the reader dragged is not touched: Qt activates no link then.
+                      onLinkActivated: bubbleText.deselect()
+                      wrapMode: TextEdit.Wrap
+                      readOnly: true
+                      selectByMouse: true
+                      persistentSelection: false
+                      color: bubbleRow.mine ? root.mineText : root.theirsText
+                      selectionColor: bubbleRow.mine ? "#ffffff" : root.mineFill
+                      selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
+                      font.family: root.fontFamily
+                      font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody
+                      property alias selectPoint: bubbleSelectPoint
+                      onActiveFocusChanged: root.bubbleFocused = activeFocus
+                      Component.onDestruction: if (root.selectingBubble === bubbleText) root.selectingBubble = null
+                      PointHandler {
+                        id: bubbleSelectPoint
+                        acceptedButtons: Qt.LeftButton
+                        grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                        onActiveChanged: {
+                          if (active) root.selectingBubble = bubbleText
+                          else if (root.selectingBubble === bubbleText) root.selectingBubble = null
+                        }
+                      }
+                      Keys.onEscapePressed: { deselect(); root.keysHome() }
+                      // Ctrl+C through wl-copy: Qt's own clipboard does not reliably
+                      // reach Wayland from a layer-shell popout.
+                      Keys.onPressed: function(e) {
+                        if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_C || e.key === Qt.Key_Insert)) {
+                          if (selectedText !== "") root.copyText(selectedText)
+                          e.accepted = true
+                        }
+                      }
+                      HoverHandler {
+                        cursorShape: bubbleText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                      }
+                      // Explicit: TextEdit's own linkActivated is unreliable once
+                      // selectByMouse owns the press. A tap (no drag) on a link
+                      // opens it; a drag still selects text.
+                      TapHandler {
+                        acceptedButtons: Qt.LeftButton
+                        onTapped: function(eventPoint) {
+                          var l = bubbleText.linkAt(eventPoint.position.x, eventPoint.position.y)
+                          if (l && l !== "") root.openLink(String(l))
+                        }
+                      }
+                    }
+
+                    // Right-click offers message actions or actions for the clicked link.
+                    TapHandler {
+                      acceptedButtons: Qt.RightButton
+                      onTapped: function(eventPoint) {
+                        var p = bubbleText.mapFromItem(bubble, eventPoint.position.x, eventPoint.position.y)
+                        var l = bubbleText.hasLink ? bubbleText.linkAt(p.x, p.y) : ""
+                        root.openMessageMenu(modelData, String(l || ""))
+                      }
+                    }
+
+                    StickerLayer {
+                      anchors.fill: parent
+                      z: 3
+                      stickers: Stickers.placedStickers(bubbleRow.modelData.stickers)
+                      files: root.attFiles; metrics: root.attMetrics
+                      fetchingId: root.fetchingId; fetchQueue: root.fetchQueue
+                      textColor: root.dim
+                      playing: root.surfaceOpen && bubbleRow.y + height >= flick.contentY && bubbleRow.y <= flick.contentY + flick.height
+                      onOpenRequested: function(att) { root.activateSticker(att) }
+                      onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
+                    }
+                    TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                  }
+
+                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
+                }
+
                 // rich-link card (URL balloons): preview image + title + host;
-                // click opens the link. A message that is ONLY the URL shows
+                // click opens the link. Under the message's own words, as Messages has it. A message that is ONLY the URL shows
                 // just the card, like Messages.
                 RowLayout {
                   id: linkRow
@@ -6308,7 +6485,7 @@ FocusScope {
                   visible: !modelData.retracted && (!!modelData.link || !!fetched)
                   Layout.fillWidth: true
                   Layout.leftMargin: bubbleRow.gutter
-                  Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
+                  Layout.topMargin: (modelData.groupStart && !textBubbleRow.visible ? Style.space(6) : 0)
                                     + (linkRow.pillHere ? root.pillRise : 0)
                   spacing: 0
                   // same anchoring as the chips: a card image completing ABOVE
@@ -6370,7 +6547,7 @@ FocusScope {
                           // its natural aspect ratio instead of clipping every
                           // preview to the old shallow 220-unit banner.
                           Layout.preferredHeight: visible && implicitWidth > 0
-                            ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
+                            ? Math.min(Style.space(480), Math.ceil(linkCard.width * implicitHeight / implicitWidth))   // up: rounded down, a line of the card shows beside it
                             : 0
                           source: linkCard.small ? "" : linkCard.imgUrl
                           // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
@@ -6461,181 +6638,6 @@ FocusScope {
                     }
                     TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                   }
-                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
-                }
-
-                // the bubble in an explicit spacer row: a stretchy Item on
-                // the sender's far side guarantees right/left placement even
-                // when the delegate's own width collapses to its content.
-                RowLayout {
-                  id: textBubbleRow
-                  Layout.fillWidth: true
-                  // a tapback pill stands over the top edge — leave it its room
-                  Layout.leftMargin: bubbleRow.gutter
-                  // The name's own line is that room, when the name ends short of the pill.
-                  readonly property bool besideName: senderName.visible && !linkRow.visible
-                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
-                    && bubbleRow.shownTapbacks.length <= 1
-                    && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
-                  Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
-                                    + (bubbleRow.shownTapbacks.length === 0 ? 0
-                                      : Math.max(0, root.pillRise - (besideName ? senderName.height + bubbleRow.spacing : 0)))
-                  visible: !modelData.retracted &&
-                           (String(modelData.text || "") !== "" || (modelData.attachments || []).length === 0) &&
-                           // a message that is ONLY the URL (with or without https://) shows just the card,
-                           // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
-                           // always the one that was sent (a shared post's "?s=42" is gone from it).
-                           !(modelData.link && root.onlyUrl(modelData.text)) &&
-                           !(!modelData.link && !!linkRow.fetched
-                             && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
-                  spacing: 0
-
-                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-
-                  Rectangle {
-                    id: bubble
-                    readonly property real maxInner: Math.round(bubbleRow.lane * 0.78) - Style.space(22)
-                    // One to three emoji and nothing else: Messages draws them
-                    // three times the size and without a bubble (emoji-text.ts
-                    // decides which messages those are). The Rectangle stays, clear,
-                    // because the tapback pill and the stickers hang on it.
-                    readonly property bool jumbo: EmojiText.jumboEmoji(String(modelData.text || "")) > 0
-                    readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
-                    readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
-                    readonly property bool editing: root.editOpen && String(modelData.guid || "") === root.editing.guid
-                    Layout.preferredWidth: editing ? maxInner + Style.space(22) : Math.ceil(bubbleText.contentWidth) + padX * 2
-                    Layout.preferredHeight: editing && editor.item ? editor.item.implicitHeight : Math.ceil(bubbleText.contentHeight) + padY * 2
-                    radius: Style.space(16)
-                    readonly property color fill: jumbo || editing ? "transparent" : bubbleRow.mine ? root.mineFill : root.theirsFill
-                    color: bubbleRow.tailOn === "text" ? "transparent" : fill
-                    border.color: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? root.accent : "transparent"
-                    border.width: root.flashGuid !== "" && String(modelData.guid || "") === root.flashGuid ? 2 : 0
-
-                    // the last bubble of a run has the tail, and is drawn whole by BubbleShape
-                    Loader {
-                      anchors.fill: parent
-                      active: bubbleRow.tailOn === "text"
-                      sourceComponent: BubbleShape { objectName: "blipBubbleTail"; mine: bubbleRow.mine; color: bubble.fill; unit: Style.space(100) / 100 }
-                    }
-
-                    Loader {
-                      id: editor
-                      anchors.fill: parent
-                      active: bubble.editing
-                      sourceComponent: EditBubble {
-                        words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
-                        busy: !!root.editing && root.editing.busy
-                        foreground: root.foreground; accent: root.accent
-                        fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
-                        onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
-                        onKeysChanged: function(has) { root.editHasKeys = has }
-                        onSaveRequested: function(text) { root.saveEdit(text) }
-                        onCancelRequested: root.endEdit()
-                      }
-                    }
-
-                    // TextEdit, not Text: read-only but selectable, so a message
-                    // can be highlighted and Ctrl+C'd like any other text.
-                    TextEdit {
-                      id: bubbleText
-                      visible: !bubble.editing
-                      x: bubble.padX; y: bubble.padY
-                      width: bubble.maxInner
-                      // html is pre-escaped + linkified in thread.ts (tested);
-                      // plain messages keep the cheap PlainText path.
-                      readonly property bool hasLink: String(modelData.html || "") !== ""
-                      // Emoji among words are drawn larger than the words, which
-                      // Qt can only do as rich text: emoji-text.ts escapes the
-                      // message and sizes its emoji, or returns "" when it has none.
-                      readonly property string emojiHtml: bubble.jumbo ? ""
-                        : EmojiText.emojiHtml(String(modelData.text || ""), String(modelData.html || ""), root.fontEmoji)
-                      readonly property bool rich: hasLink || emojiHtml !== ""
-                      text: rich
-                        ? root.richMessageHtml(
-                            emojiHtml !== "" ? emojiHtml : modelData.html,
-                            bubbleRow.mine ? root.mineText : root.theirsText
-                          )
-                        : String(modelData.text || "")
-                      textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
-                      // The TapHandler below opens links (it survives selectByMouse);
-                      // opening them here as well opened every link twice. What this
-                      // handler does is undo Qt's mark: a link activated by the mouse is
-                      // left SELECTED, as a focus indicator, and stays so while the window
-                      // is merely inactive, which it is the moment a browser or a map
-                      // takes the keyboard. On a sent bubble the selection is white, so
-                      // the clicked address became a white block ("it also seems to color
-                      // the text white when you click it", Jon, 2026-12-16). A selection
-                      // the reader dragged is not touched: Qt activates no link then.
-                      onLinkActivated: bubbleText.deselect()
-                      wrapMode: TextEdit.Wrap
-                      readOnly: true
-                      selectByMouse: true
-                      persistentSelection: false
-                      color: bubbleRow.mine ? root.mineText : root.theirsText
-                      selectionColor: bubbleRow.mine ? "#ffffff" : root.mineFill
-                      selectedTextColor: bubbleRow.mine ? root.mineFill : "#ffffff"
-                      font.family: root.fontFamily
-                      font.pixelSize: bubble.jumbo ? root.fontEmojiJumbo : root.fontBody
-                      property alias selectPoint: bubbleSelectPoint
-                      onActiveFocusChanged: root.bubbleFocused = activeFocus
-                      Component.onDestruction: if (root.selectingBubble === bubbleText) root.selectingBubble = null
-                      PointHandler {
-                        id: bubbleSelectPoint
-                        acceptedButtons: Qt.LeftButton
-                        grabPermissions: PointerHandler.ApprovesTakeOverByAnything
-                        onActiveChanged: {
-                          if (active) root.selectingBubble = bubbleText
-                          else if (root.selectingBubble === bubbleText) root.selectingBubble = null
-                        }
-                      }
-                      Keys.onEscapePressed: { deselect(); root.keysHome() }
-                      // Ctrl+C through wl-copy: Qt's own clipboard does not reliably
-                      // reach Wayland from a layer-shell popout.
-                      Keys.onPressed: function(e) {
-                        if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_C || e.key === Qt.Key_Insert)) {
-                          if (selectedText !== "") root.copyText(selectedText)
-                          e.accepted = true
-                        }
-                      }
-                      HoverHandler {
-                        cursorShape: bubbleText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
-                      }
-                      // Explicit: TextEdit's own linkActivated is unreliable once
-                      // selectByMouse owns the press. A tap (no drag) on a link
-                      // opens it; a drag still selects text.
-                      TapHandler {
-                        acceptedButtons: Qt.LeftButton
-                        onTapped: function(eventPoint) {
-                          var l = bubbleText.linkAt(eventPoint.position.x, eventPoint.position.y)
-                          if (l && l !== "") root.openLink(String(l))
-                        }
-                      }
-                    }
-
-                    // Right-click offers message actions or actions for the clicked link.
-                    TapHandler {
-                      acceptedButtons: Qt.RightButton
-                      onTapped: function(eventPoint) {
-                        var p = bubbleText.mapFromItem(bubble, eventPoint.position.x, eventPoint.position.y)
-                        var l = bubbleText.hasLink ? bubbleText.linkAt(p.x, p.y) : ""
-                        root.openMessageMenu(modelData, String(l || ""))
-                      }
-                    }
-
-                    StickerLayer {
-                      anchors.fill: parent
-                      z: 3
-                      stickers: Stickers.placedStickers(bubbleRow.modelData.stickers)
-                      files: root.attFiles; metrics: root.attMetrics
-                      fetchingId: root.fetchingId; fetchQueue: root.fetchQueue
-                      textColor: root.dim
-                      playing: root.surfaceOpen && bubbleRow.y + height >= flick.contentY && bubbleRow.y <= flick.contentY + flick.height
-                      onOpenRequested: function(att) { root.activateSticker(att) }
-                      onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
-                    }
-                    TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
-                  }
-
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
