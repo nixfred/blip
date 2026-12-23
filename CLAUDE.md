@@ -446,6 +446,11 @@ what it is handed. Keep it that way.
 - **Desktop notifications use fixed labels.** `notify-send` exposes arguments
   and Omarchy can retain displayed notifications. Never use a preview, code
   or extracted domain in the command. Pass `--` before the sender name.
+  A group's name is the title, and its label says who wrote.
+  `notify_preview=on` is the one exception (Jon, 2026-12-23): the words go to `notify-preview.py` on stdin, which
+  calls the notification service itself with `transient`, and Omarchy keeps such a card in no file (`storePut`,
+  `deliver`), so it is not in the notification center either. Exit 3 means nothing was shown, and the fixed label
+  goes out instead. Never for a code or a failure.
   Following a link explicitly hands the chosen URL to the browser.
   Street addresses always travel to map-window.ts over stdin. Both launch modes pass only a one-use loopback URL.
 - **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`

@@ -103,7 +103,8 @@ If you're already offline, Enter leaves your draft in place.
 File batches track each confirmed upload separately. The Mac checks that the
 attachment reached the intended conversation before sending its caption.
 Read marks survive reconnects without clearing newer arrivals. Desktop
-notifications show the sender and **New message**, keeping the preview in Blip.
+notifications show the sender and **New message**, keeping the preview in Blip
+unless you set `notify_preview=on`.
 
 [3.0.1 release notes](https://github.com/nixfred/blip/releases/tag/v3.0.1) ·
 [Original 3.0 release](https://github.com/nixfred/blip/releases/tag/v3.0.0) ·
@@ -424,6 +425,10 @@ Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
 person, a group or a business. It is kept under `deny` in the file below. A
 person you quiet is still heard in a group. Conversations with **Hide Alerts**
 on, blocked and muted ones, your own thread and reactions stay quiet.
+
+A notification says **New message**, under the sender's name or the group's.
+`notify_preview=on` shows what the message says instead. Such a notification
+is not kept, so it will not be in the notification center afterwards.
 
 Without that key you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose

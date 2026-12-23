@@ -85,12 +85,15 @@ address is refused. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
 Message previews, pending sends and drafts live in memory on Linux. A
-desktop notification shows the sender and **New message**.
+desktop notification shows the sender, or the group and the sender, and **New message**.
 Your notification daemon can retain that label, the sender and the
 conversation identifier used to reopen Blip. Failure notices can include
 a numeric Messages error. Code notifications say **Click to copy**. Blip
 keeps previews, verification digits and extracted domains out of notification
-arguments and history. Updating Blip leaves older notification history intact.
+arguments and history. With `notify_preview=on` (off by default) a notification
+says what the message says, up to 300 characters. The text goes to a helper on
+stdin, and the notification is marked `transient`: Omarchy keeps no record of
+it. Another notification daemon may treat that mark differently. Updating Blip leaves older notification history intact.
 
 The read-action log at `~/.local/state/blip/push-read.log` contains timestamps,
 the action and target, exit codes and status. Setup verifies the bridge using
