@@ -36,7 +36,7 @@ QQC.Popup {
     who.running = true
     open()
     titleField.forceActiveFocus()
-    titleField.selectAll()
+    titleField.select(titleField.length, 0)      // from the end back, so a long title shows its start
   }
   function submit() {
     if (add.running || !when || titleField.text.trim() === "") return
