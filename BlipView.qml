@@ -5797,6 +5797,8 @@ FocusScope {
                         visible: attImage.status === Image.Ready
                         maskEnabled: true
                         maskSource: attImageMask
+                        maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
+                        maskSpreadAtMin: 1
                       }
 
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -6005,7 +6007,7 @@ FocusScope {
                             : 0
                           source: linkCard.small ? "" : linkCard.imgUrl
                           layer.enabled: visible
-                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask }
+                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
                           autoTransform: true
