@@ -186,7 +186,10 @@ underlined too. Click it for a small card with the event filled in: a title
 from the message, the place if it names one, the day and the hours. Change
 what you like, and the event goes to the calendar app your desktop opens `.ics`
 files with (`xdg-mime default <app>.desktop text/calendar` chooses one), which
-asks which calendar to put it in. With no calendar app it is saved to
+asks which calendar to put it in. By key it is `e` on the selected message; when
+a message names more than one day or time the card shows them all, and `Ctrl+1`
+to `Ctrl+9` or a click changes which. `Shift+Tab` from the title goes to them:
+the arrows (or `1` to `9`) pick, `Tab` only moves along. With no calendar app it is saved to
 Downloads as a file any calendar can import. English, for now. With
 `place_search=on` in `~/.config/blip/bridge.conf` the location is suggested as
 you type; what you type there then goes to `photon.komoot.io`, a free search

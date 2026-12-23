@@ -728,6 +728,9 @@ what it is handed. Keep it that way.
   The location's suggestions are Photon's, OmaCal's choice too, and off by default because what is typed leaves the
   machine. Its owners ask for light use (Nominatim forbids this outright), so one lookup runs at a time, after a
   pause. The bias it is given is the time zone's own city in whole degrees, never where the reader is.
+  `e` (historyKey, and the menu's letter) names no link, so `firstAhead` picks the first that is not over. Every link
+  of the message is in the card's `choices`; `take()` changes when it is and never the title or place, which may have
+  been typed. Along the choices the arrows and digits pick, and Tab only moves, or tabbing past them would change the day. The menu closing gives the keyboard back to the message only when no card has opened over it.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on

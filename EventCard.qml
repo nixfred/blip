@@ -14,6 +14,8 @@ QQC.Popup {
   required property var view
   required property string script
   property string day: ""
+  property var choices: []          // every event link of the message, and the one shown
+  property int choice: 0
   property string error: ""
   property bool looksUp: false      // place_search=on: the location is looked up as it is typed
   property var places: []           // what that found, shown under the field while it has the keyboard
@@ -26,14 +28,12 @@ QQC.Popup {
   readonly property var when: wrongTime ? null : EventLinks.whenFrom(day, from, until)
   signal added(var reply)
 
-  function show(link, title, place) {
-    var w = EventLinks.eventWhen(link)
-    if (!w) return
-    day = w.day
+  function show(link, title, place, links) {
+    if (!EventLinks.isEventLink(link)) return
+    choices = links && links.indexOf(link) >= 0 ? links.slice(0, Math.max(9, links.indexOf(link) + 1)) : [link]
+    take(choices.indexOf(link))
     titleField.text = title
     placeField.text = place
-    startField.text = EventLinks.clockText(w.start, twelve)
-    endField.text = EventLinks.clockText(w.start === "" ? "" : EventLinks.whenFrom(w.day, w.start, w.end).end, twelve)
     error = ""
     app = null
     looksUp = false
@@ -42,6 +42,37 @@ QQC.Popup {
     open()
     titleField.forceActiveFocus()
     titleField.select(titleField.length, 0)      // from the end back, so a long title shows its start
+  }
+  /** Another of the message's days or times: only when it is changes, not what was typed. */
+  function take(n) {
+    var w = EventLinks.eventWhen(choices[n])
+    if (!w) return
+    choice = n
+    day = w.day
+    startField.text = EventLinks.clockText(w.start, twelve)
+    endField.text = EventLinks.clockText(w.start === "" ? "" : EventLinks.whenFrom(w.day, w.start, w.end).end, twelve)
+  }
+  /** A key that picks one puts the keyboard on it too; the arrows go on from there. */
+  function takeAndFocus(n) {
+    if (choices.length < 2 || n < 0 || n >= choices.length) return
+    take(n)
+    chips.itemAt(n).forceActiveFocus(Qt.TabFocusReason)
+  }
+  // Tab only moves along them. Were it to pick, going past them to the title would change the day.
+  function chipKey(event, n) {
+    if (event.key === Qt.Key_Left || event.key === Qt.Key_Up) takeAndFocus(n - 1)
+    else if (event.key === Qt.Key_Right || event.key === Qt.Key_Down) takeAndFocus(n + 1)
+    else if (event.key === Qt.Key_Space) take(n)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!event.isAutoRepeat) { take(n); titleField.forceActiveFocus(Qt.TabFocusReason) } }
+    else return
+    event.accepted = true
+  }
+  function dayText(d, pattern) {
+    return d === "" ? "" : new Date(Number(d.slice(0, 4)), Number(d.slice(4, 6)) - 1, Number(d.slice(6))).toLocaleDateString(Qt.locale(), pattern)
+  }
+  function choiceText(link) {
+    var w = EventLinks.eventWhen(link)
+    return w ? dayText(w.day, "ddd, MMM d") + (w.start === "" ? "" : ", " + EventLinks.clockText(w.start, twelve)) : ""
   }
   function dropPlaces() { pause.stop(); places = []; pick = -1 }
   function typedPlace() {
@@ -105,7 +136,7 @@ QQC.Popup {
   focus: true
   // (Esc takes the list of places away first)
   closePolicy: places.length > 0 ? QQC.Popup.CloseOnPressOutside : QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
-  onClosed: { dropPlaces(); view.focusDefault() }
+  onClosed: { dropPlaces(); view.leaveCard() }
   background: Rectangle {
     radius: Style.cornerRadius
     color: Commons.Color.background
@@ -139,6 +170,8 @@ QQC.Popup {
     font.family: card.view.fontFamily
     font.pixelSize: card.view.fontBody
     onAccepted: card.submit()
+    // reached by key, what is there is selected, so typing replaces it
+    onActiveFocusChanged: if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)) select(length, 0)
   }
   component Small: Text {
     textFormat: Text.PlainText
@@ -154,6 +187,14 @@ QQC.Popup {
   }
   contentItem: ColumnLayout {
     spacing: Style.space(10)
+    // 1 to 9, with Ctrl in a field, where a bare digit is text
+    Keys.onPressed: function(event) {
+      var n = event.key - Qt.Key_1, typing = titleField.activeFocus || placeField.activeFocus || startField.activeFocus || endField.activeFocus
+      if (n < 0 || n > 8 || n >= card.choices.length || event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
+      if (typing && !(event.modifiers & Qt.ControlModifier)) return
+      card.takeAndFocus(n)
+      event.accepted = true
+    }
     Text {
       Layout.fillWidth: true
       text: "New event"
@@ -163,7 +204,49 @@ QQC.Popup {
       font.pixelSize: card.view.fontTitle
       font.weight: Font.DemiBold
     }
-    Field { id: titleField; objectName: "blipEventTitle"; maximumLength: 200; placeholderText: "Title"; Accessible.name: "Title" }
+    // The message names more than one: each is here, with the number that picks it.
+    Flow {
+      objectName: "blipEventChoices"
+      Layout.fillWidth: true
+      visible: card.choices.length > 1
+      spacing: Style.space(6)
+      Repeater {
+        id: chips
+        model: card.choices
+        Rectangle {
+          id: chip
+          required property string modelData
+          required property int index
+          readonly property bool chosen: index === card.choice
+          objectName: "blipEventChoice" + index
+          width: label.width + Style.space(18)
+          height: label.height + Style.space(8)
+          radius: height / 2
+          color: chosen ? card.view.accent : Qt.alpha(card.view.foreground, over.hovered ? 0.16 : 0.08)
+          activeFocusOnTab: true
+          border.width: activeFocus ? 2 : 0
+          border.color: card.view.foreground
+          Keys.onPressed: function(event) { card.chipKey(event, chip.index) }
+          Accessible.role: Accessible.RadioButton
+          Accessible.focusable: true
+          Accessible.name: card.choiceText(modelData)
+          Accessible.checked: chosen
+          Row {
+            id: label
+            anchors.centerIn: parent
+            spacing: Style.space(5)
+            Small { visible: chip.index < 9; opacity: 0.7; color: chip.chosen ? "#ffffff" : card.view.foreground; text: String(chip.index + 1) }
+            Small { color: chip.chosen ? "#ffffff" : card.view.foreground; text: card.choiceText(chip.modelData) }
+          }
+          HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
+          TapHandler { onTapped: card.take(chip.index) }
+        }
+      }
+    }
+    Field { id: titleField; objectName: "blipEventTitle"; maximumLength: 200; placeholderText: "Title"; Accessible.name: "Title"
+      // back to the one that is picked, not the last of them
+      Keys.onBacktabPressed: function(event) { if (card.choices.length > 1) card.takeAndFocus(card.choice); else event.accepted = false }
+    }
     Field {
       id: placeField
       objectName: "blipEventPlace"
@@ -230,7 +313,7 @@ QQC.Popup {
         objectName: "blipEventDay"
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
-        text: card.day === "" ? "" : new Date(Number(card.day.slice(0, 4)), Number(card.day.slice(4, 6)) - 1, Number(card.day.slice(6))).toLocaleDateString(Qt.locale(), "ddd, MMM d, yyyy")
+        text: card.dayText(card.day, "ddd, MMM d, yyyy")
         textFormat: Text.PlainText
         color: card.view.foreground
         font.family: card.view.fontFamily

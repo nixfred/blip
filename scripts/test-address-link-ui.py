@@ -171,7 +171,7 @@ Item {
   property bool splitView: false
   property bool activeIsGroup: false
   property var active: ({ name: "Ava Brooks" })
-  QtObject { id: eventCard; property var shown: []; function show(link, title, place) { shown = shown.concat([[link, title, place]]) } }
+  QtObject { id: eventCard; property var shown: []; function show(link, title, place, links) { shown = shown.concat([[link, title, place, links]]) } }
   Item {
     id: content
     width: 520; height: parent.height
@@ -463,6 +463,7 @@ Item {
     }
     function test_a_day_opens_the_event_card_and_nothing_else() {
       var want = ["blip-event:20261230T1700-20261230T1750", "Skating", "1 Other St, Troy, NY 12180"]
+      want.push([want[0]])
       eventCard.shown = []
       compare(linkAt(row(4).textItem, "Wednesday"), want[0])
       click(4, "Wednesday")

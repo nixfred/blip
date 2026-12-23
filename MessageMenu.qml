@@ -66,6 +66,8 @@ Menu {
   /** Undo Send: own plain text, inside two minutes, and unsend=on. Hidden on
    *  link and attachment menus (textRowsShown). */
   property bool canUnsend: false
+  /** The message names a day or a time. */
+  property bool canAddEvent: false
   property bool unsendBusy: false
   /** Edit: the same messages, for fifteen minutes, and edit=on. */
   property bool canEdit: false
@@ -76,6 +78,7 @@ Menu {
   signal replyRequested()
   signal quoteRequested()
   signal copyRequested()
+  signal eventRequested()
   signal unsendRequested()
   signal editRequested()
   signal openRequested(string url)
@@ -228,6 +231,14 @@ Menu {
     onTriggered: menu.editRequested()
   }
   MessageRow {
+    text: "Add to calendar…"
+    letter: "e"
+    visible: menu.canAddEvent && menu.linkUrl === ""
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.eventRequested()
+  }
+  MessageRow {
     text: "Undo Send"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
@@ -236,6 +247,7 @@ Menu {
     onTriggered: menu.unsendRequested()
   }
   MessageRow {
+    letter: menu.eventLink ? "e" : ""
     text: menu.eventLink ? "Add to calendar…" : menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible

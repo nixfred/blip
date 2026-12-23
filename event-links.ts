@@ -49,6 +49,22 @@ export function eventLinks(html: unknown): string[] {
   return out;
 }
 
+/** Which of a message's events the card starts on when none was clicked: the first that is not over, or
+ *  the first. A whole day is over when it ends; a time with no end, an hour after it. */
+export function firstAhead(links: string[], now: number): number {
+  for (let i = 0; i < links.length; i++) {
+    const w = eventWhen(links[i]);
+    if (!w) continue;
+    const end = w.start === "" ? w : whenFrom(w.day, w.start, w.end)!;
+    const last = w.start === "" ? shiftDay(w.day, 1) + "0000" : end.endDay + end.end;
+    if (new Date(Number(last.slice(0, 4)), Number(last.slice(4, 6)) - 1, Number(last.slice(6, 8)), Number(last.slice(8, 10)), Number(last.slice(10))).getTime() <= now) continue;
+    // "Saturday, doors open 5:30pm" is both the day and the time on it: the time says more
+    for (let j = 0; w.start === "" && j < links.length; j++) if (links[j]!.indexOf("blip-event:" + w.day + "T") === 0) return j;
+    return i;
+  }
+  return 0;
+}
+
 // what people say around the thing itself
 const ASIDE = /^(?:(?:hey|hi|ok(?:ay)?|so|and|also|but|yes|yeah|sure|sounds good|fyi|just|please|reminder|don'?t forget(?: about)?|remember|are you|you|we|i|i'm|we're|we are|i am|there'?s|there is|it'?s|can|could|should|shall|would|will|do|does|did|want to|wanna|would like to|need to|have to|like to|let'?s|lets|how about|what about|any (?:concerns|thoughts|objections|issues|problems?) (?:with|about|on|to)|is|are|if|that|adding|scheduling|having|doing|setting up|set up|schedule|add|have|free|available|a|an|the|our|my|for)(?=[\s,:!-]|$)[\s,:!-]*)+/i;
 const TRAILS = /(?:[\s,;:.!?(–—-]|\b(?:on|at|from|by|for|is|are|the|this|next|to|and|of|starting|around|between|until|in)\b)+$/i;

@@ -58,6 +58,7 @@ Item {
   onBubbleCursorChanged: bubbleCursorGuid = bubbleCursor >= 0 && bubbleCursor < bubbles.length ? String(bubbles[bubbleCursor].guid || "") : ""
   @BUBBLES_CHANGED@
   property var did: []
+  QtObject { id: eventCard; property bool visible: false }
   function act(what, b) { did = did.concat([what + (b ? ":" + b.guid : "")]) }
   signal navigationFocusRequested()
   function back() { act("back") }
@@ -69,6 +70,8 @@ Item {
   function startPaste() { act("paste") }
   function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
+  function hasEvent(b) { return !!b && b.dated === true }
+  function openEvent(u, b) { act("event" + u, b) }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
   function quoteBubble(b) { act("quote", b); leaveBubbles() }
@@ -215,6 +218,14 @@ Item {
       root.savedMessages = [{ guid: "m14", due: 9, starred: false }]; compare(root.note, "Removed from Saved")
       compare(root.bubbleCursor, 14); verify(historyKeys.activeFocus)   // still on it for the next key
       compare(composeField.text, "hello there")
+    }
+    function test_e_makes_an_event_only_of_a_message_with_a_day() {
+      var some = rows(20); some[13].dated = true; root.bubbles = some
+      waitForRendering(flick)
+      keyClick(Qt.Key_PageUp); compare(root.bubbleCursor, 14)
+      keyClick("e"); compare(root.did, [])
+      keyClick("k"); keyClick("e")
+      compare(root.did, ["event:" + some[13].guid]); compare(composeField.text, "hello there")
     }
     function test_a_withdrawn_message_is_not_saved() {
       root.bubbles = [{ guid: "gone", text: "", retracted: true }]

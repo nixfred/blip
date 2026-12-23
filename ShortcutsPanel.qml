@@ -37,6 +37,7 @@ Popup {
       ["A screen at a time", "PgUp PgDn"],
       ["React, and everything else", "r", "t"],
       ["Open its link or picture", "Space", "o"],
+      ["Add its day or time to a calendar", "e"],
       ["Copy", "Ctrl C"],
       ["Quote and reply", "Ctrl Q"]
     ].concat(view.repliesOn ? [["Reply", "Ctrl Shift Q"]] : [], [
@@ -48,7 +49,15 @@ Popup {
     { title: "In a message’s menu", rows: [
       ["React", "1 – 6"],
       ["Every emoji", "0"],
-      ["Copy, quote, save, remind", "c q s r R"]
+      ["Copy, quote, save, remind, calendar", "c q s r R e"]
+    ] },
+    { title: "In a new event", rows: [
+      ["Another day or time in the message", "Ctrl 1 – 9"],
+      ["The same, outside a field", "1 – 9"],
+      ["From the title to the days", "Shift Tab"],
+      ["Pick along them", "← →"],
+      ["Move along them, then pick", "Tab", "Space"],
+      ["Pick and go to the title", "Enter"]
     ] },
     { title: "Anywhere", rows: [
       ["This list", "Ctrl /", "?"]
