@@ -180,6 +180,13 @@ require **Copy address**. The setting `map_window=off` in
 instead. Right-click for **Open in Maps** or **Copy address**. North
 American addresses, for now.
 
+**Tracking numbers.** A UPS, USPS, FedEx, DHL or Amazon tracking number is a
+link to the carrier's own page, in the same small window as the map. With a
+message selected, `p` opens it; when there are several, pick one by number.
+FedEx's and DHL's plain numbers are recognised only when the message names the
+carrier or says it is a tracking number. The number goes to the carrier only
+when you open it. `map_window=off` opens these in a tab too.
+
 **Days and times.** "Wednesday 12/30", "tomorrow at 7" or "from 5-5:50" is
 underlined too. Click it for a small card with the event filled in: a title
 from the message, the place if it names one, the day and the hours. Change

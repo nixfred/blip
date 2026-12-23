@@ -2,6 +2,7 @@ import "Inbox.mjs" as Inbox
 import "EmojiText.mjs" as EmojiText
 import "AddressLinks.mjs" as AddressLinks
 import "EventLinks.mjs" as EventLinks
+import "TrackLinks.mjs" as TrackLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
@@ -151,7 +152,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || eventCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || eventCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -1339,6 +1340,7 @@ FocusScope {
     else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
     else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
+    else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
     else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
              || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
@@ -1422,6 +1424,7 @@ FocusScope {
     // An address has nowhere to lead but the map, so it opens there at once.
     var places = AddressLinks.mapLinks(b.html)
     if (places.length > 0) { openLink(places[0]); return }
+    if (trackBubble(b)) return
     if (hasEvent(b)) openEvent("", b)
   }
   /** Ctrl+C on the selected bubble: its text, or — for a bubble that is only
@@ -1664,6 +1667,7 @@ FocusScope {
   function openLink(u) {
     u = String(u || "")
     if (AddressLinks.isMapLink(u)) { openMap(u); return }
+    if (TrackLinks.isTrackLink(u)) { openMap(u); return }      // the same window, on its carrier's page
     if (EventLinks.isEventLink(u)) { openEvent(u, null); return }
     if (!/^https?:\/\//i.test(u)) return
     if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return
@@ -1686,6 +1690,19 @@ FocusScope {
     eventCard.show(u !== "" ? u : whens[EventLinks.firstAhead(whens, Date.now())], EventLinks.eventTitle(b.html, root.active && !root.activeIsGroup ? root.active.name : ""),
                    places.length > 0 ? AddressLinks.mapQuery(places[0]) : "", whens)
   }
+  /** p on a message, or its menu's row: the package it names, on its carrier's page. Several are a
+   *  list to choose from, by digit, arrow or click. */
+  function trackBubble(b) {
+    var parcels = TrackLinks.trackLinks(b.html)
+    if (parcels.length === 1) openLink(parcels[0])
+    else if (parcels.length > 1) {
+      trackMenu.parcels = parcels
+      var it = bubbleCursorItem, at = it ? it.mapToItem(root, Math.max(0, (it.width - trackMenu.implicitWidth) / 2), it.height)
+                                         : Qt.point((width - trackMenu.implicitWidth) / 2, height / 2)
+      trackMenu.popup(root, at.x, at.y)
+    }
+    return parcels.length > 0
+  }
   function hasEvent(b) { return !!b && EventLinks.eventLinks(b.html).length > 0 }
   /** The event card has closed: back to the message it was about, when one is selected. */
   function leaveCard() { if (bubbleCursor >= 0) takeHistoryKeys(); else focusDefault() }
@@ -1703,11 +1720,15 @@ FocusScope {
   // the jq filter travels as $2 so no quote ever nests inside a QML string
   readonly property string windowOfClass:
       '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'
+  /** What the window's helper is told of a link: a map's address, or a parcel's own link. */
+  function windowQuery(u) { return TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u) }
+  function windowFailed(u) { root.note = TrackLinks.isTrackLink(u) ? "Tracking page unavailable. Use Copy tracking number." : "Map unavailable. Use Copy address." }
   // Browser fallback uses the same private handoff as the window.
   function openMapDesktop(u) {
-    var query = AddressLinks.mapQuery(u)
+    var query = windowQuery(u)
     if (query === "" || mapBrowserProc.running) return
     mapBrowserProc.command = ["bun", root.mapWindowScript, "--browser"]
+    mapBrowserProc.link = u
     mapBrowserProc.stdinEnabled = true
     mapBrowserProc.running = true
     mapBrowserProc.write(query + "\n")
@@ -1742,10 +1763,10 @@ FocusScope {
   property string mapSent: ""
   property int mapSentLaunch: 0
   function openMap(u) {
-    var query = AddressLinks.mapQuery(u)
+    var query = windowQuery(u)
     if (query === "") return
     if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
-    var link = AddressLinks.mapHref(query)
+    var link = TrackLinks.isTrackLink(u) ? query : AddressLinks.mapHref(query)
     if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {
       root.mapHeld = ""                               // the newest click is the one on its way
       return
@@ -1777,7 +1798,7 @@ FocusScope {
     if (link === "" || code === 0) return
     if (root.hostWidget) root.hostWidget.mapEnd(launch)
     if (code === 3) openMapDesktop(link)
-    else root.note = "Map unavailable. Use Copy address."
+    else windowFailed(link)
   }
   // The host stopped waiting for a map: a click held meanwhile is started, a turn later, once this
   // view's helper has exited too (mapWindowDone asks again then). Started in the handler it would
@@ -1829,8 +1850,9 @@ FocusScope {
   }
   Process {
     id: mapBrowserProc
+    property string link: ""
     onExited: function(code) {
-      if (code !== 0) root.note = "Map unavailable. Use Copy address."
+      if (code !== 0) root.windowFailed(link)
     }
   }
   Process {
@@ -7223,6 +7245,17 @@ FocusScope {
     script: root.fetchScript.replace(/fetch\.ts$/, "calendar-event.ts")
     onAdded: function(reply) { root.eventAdded(reply) }
   }
+  TrackMenu {
+    id: trackMenu
+    font.family: root.fontFamily
+    font.pixelSize: root.fontBodySmall
+    palette.window: Commons.Color.background
+    palette.windowText: root.foreground
+    palette.highlight: root.accent
+    palette.highlightedText: "#ffffff"
+    onChosen: function(link) { root.openLink(link) }
+    onClosed: root.leaveCard()
+  }
   MessageMenu {
     id: messageMenu
     canSaveMessage: root.canSaveBubble(root.messageContext)
@@ -7249,13 +7282,15 @@ FocusScope {
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
     onOpenRequested: function(url) { if (EventLinks.isEventLink(url)) root.openEvent(url, root.messageContext); else root.openLink(url) }
     // an address copies as the address, not as the link that opens it
-    onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
+    onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
     onShareRequested: function(url) { root.openShare(url) }
     attachmentRows: root.attachmentContext ? MessageActions.attachmentActions(root.attachmentContext) : null
     onOpenAttachmentRequested: if (root.attachmentContext) root.openAttachment(root.attachmentContext)
     onCopyImageRequested: if (root.attachmentContext) root.copyAttachment(root.attachmentContext)
     onSaveAttachmentRequested: if (root.attachmentContext) root.saveAttachment(root.attachmentContext)
     canAddEvent: root.hasEvent(root.messageContext)
+    parcels: root.messageContext ? TrackLinks.trackLinks(root.messageContext.html).length : 0
+    onTrackRequested: if (root.messageContext) Qt.callLater(root.trackBubble, root.messageContext)
     onEventRequested: root.openEvent("", root.messageContext)
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
     tapbacksBusy: root.tapbacksBusy

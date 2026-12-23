@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { MAP_RULE, MAX_QUERY, mapHref } from "./address-links";
+import { trackPage } from "./track-links";
 
 /** Of the display's width, and of its height: a quarter of the screen, in the screen's own shape. */
 export const FRACTION = 0.5;
@@ -218,7 +219,8 @@ export interface Desktop {
   env: Record<string, string | undefined>;
 }
 
-/** Open `address` in the map's own window. Resolves to OPENED with the class part, or NOT_HERE.
+/** Open `address` in the map's own window; a parcel's `blip-track:` link opens its carrier's page there
+ *  instead, whatever the desktop's map is. Resolves to OPENED with the class part, or NOT_HERE.
  *  `announce` is told what this launch's window will carry in its class (the opaque handoff stem) once the window's
  *  place is set and before the browser starts, and with it where the window was put when that is not
  *  the centre (its corner in the layout's pixels): the host puts it there again when it appears,
@@ -229,16 +231,7 @@ export async function openMapWindow(address: string, d: Desktop,
                                     card: unknown = null, browser = false): Promise<{ status: number; part: string }> {
   const no = { status: NOT_HERE, part: "" };
   if (mapHref(address) === "") return no;
-  const asked = d.ask("xdg-mime", ["query", "default", "x-scheme-handler/geo"]);
-  const handler = asked.status === 0 ? asked.stdout.trim().replace(/\.desktop$/, "") : "";
-  const kind = handlerKind(handler);
-  if (kind === "app") return no;
-  let template = OSM_TEMPLATE;
-  if (kind === "web") {
-    const entry = entryPaths(handler, d.env).map((p) => d.read(p)).find((text) => text !== null);
-    template = entry ? queryTemplate(entry) : "";
-  }
-  const url = pageUrl(template, address);
+  const url = trackPage(address) || mapPage(address, d);
   if (!url) return no;
   const handoff = d.handoff(url);
   const {stem, link} = handoff;
@@ -263,6 +256,20 @@ export async function openMapWindow(address: string, d: Desktop,
     announce(stem, at);
     return await launch("omarchy-launch-webapp");
   } finally { handoff.close(); }
+}
+
+/** The desktop's web map for an address, "" when its map is an application or cannot be read. */
+function mapPage(address: string, d: Desktop): string {
+  const asked = d.ask("xdg-mime", ["query", "default", "x-scheme-handler/geo"]);
+  const handler = asked.status === 0 ? asked.stdout.trim().replace(/\.desktop$/, "") : "";
+  const kind = handlerKind(handler);
+  if (kind === "app") return "";
+  let template = OSM_TEMPLATE;
+  if (kind === "web") {
+    const entry = entryPaths(handler, d.env).map((p) => d.read(p)).find((text) => text !== null);
+    template = entry ? queryTemplate(entry) : "";
+  }
+  return pageUrl(template, address);
 }
 
 const real: Desktop = {

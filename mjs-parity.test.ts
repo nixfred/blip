@@ -27,6 +27,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["source-id.ts", "SourceId.mjs"],
   ["stickers.ts", "Stickers.mjs"],
   ["tapback-actions.ts", "TapbackActions.mjs"],
+  ["track-links.ts", "TrackLinks.mjs"],
   ["typing-state.ts", "TypingState.mjs"],
   ["wheel-travel.ts", "WheelTravel.mjs"],
 ];

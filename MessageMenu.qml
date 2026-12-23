@@ -56,6 +56,8 @@ Menu {
   /** A street address: the only `geo:` links a bubble holds are the ones address-links.ts makes. */
   readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)
   readonly property bool eventLink: /^blip-event:/.test(menu.linkUrl)
+  /** A parcel's number: only track-links.ts makes these. */
+  readonly property bool trackLink: /^blip-track:/.test(menu.linkUrl)
   /** The right-clicked attachment's rows ({open, copy, save, saveLabel}); null = none. */
   property var attachmentRows: null
   readonly property bool attachmentShown: !!menu.attachmentRows && menu.attachmentRows.open === true
@@ -68,6 +70,8 @@ Menu {
   property bool canUnsend: false
   /** The message names a day or a time. */
   property bool canAddEvent: false
+  /** How many parcel numbers the message holds. */
+  property int parcels: 0
   property bool unsendBusy: false
   property bool canSaveMessage: false
   property bool messageSaved: false
@@ -77,6 +81,7 @@ Menu {
   signal quoteRequested()
   signal copyRequested()
   signal eventRequested()
+  signal trackRequested()
   signal unsendRequested()
   signal openRequested(string url)
   signal copyLinkRequested(string url)
@@ -228,6 +233,14 @@ Menu {
     onTriggered: menu.eventRequested()
   }
   MessageRow {
+    text: menu.parcels > 1 ? "Track a package…" : "Track package"
+    letter: "p"
+    visible: menu.parcels > 0 && menu.linkUrl === ""
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.trackRequested()
+  }
+  MessageRow {
     text: "Undo Send"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
@@ -236,15 +249,15 @@ Menu {
     onTriggered: menu.unsendRequested()
   }
   MessageRow {
-    letter: menu.eventLink ? "e" : ""
-    text: menu.eventLink ? "Add to calendar…" : menu.mapLink ? "Open in Maps" : "Open in browser"
+    letter: menu.eventLink ? "e" : menu.trackLink ? "p" : ""
+    text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.openRequested(menu.linkUrl)
   }
   MessageRow {
-    text: menu.mapLink ? "Copy address" : "Copy link"
+    text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"
     visible: menu.linkUrl !== "" && !menu.eventLink
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -253,7 +266,7 @@ Menu {
   MessageRow {
     text: "Share link…"
     // the share sheet is for a page: a QR code and LocalSend take an http(s) link
-    visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink
+    visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink && !menu.trackLink
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.shareRequested(menu.linkUrl)

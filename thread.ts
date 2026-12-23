@@ -18,6 +18,7 @@ import { dayComesFirst, findWhens } from "./date-find";
 import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
+import { findTracking, trackHref } from "./track-links";
 import {
   chatKey,
   dedupeSelfEcho,
@@ -427,6 +428,11 @@ export function linkify(text: string, ts = ""): string {
     url = url.replace(/[.,;:!?\]]+$/, "");
     const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
     links.push({ start: m.index, end: m.index + url.length, html: `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>` });
+  }
+  // A parcel's number goes to its carrier's page, before anything reads its digits as a date.
+  for (const parcel of findTracking(t)) {
+    if (links.some((link) => parcel.start < link.end && link.start < parcel.end)) continue;
+    links.push({ start: parcel.start, end: parcel.end, html: `<a href="${trackHref(parcel)}">${escapeHtml(t.slice(parcel.start, parcel.end))}</a>` });
   }
   for (const address of findAddresses(t)) {
     if (links.some((link) => address.start < link.end && link.start < address.end)) continue;
