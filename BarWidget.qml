@@ -8,6 +8,7 @@ import "SourceId.mjs" as SourceId
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import Quickshell.Hyprland
 import "BinDir.mjs" as BinDir
@@ -1724,7 +1725,7 @@ BarWidget {
     drainToasts()
   }
   function drainToasts() {
-    if (notifyProc.running || toastQueue.length === 0) return
+    if (notifyProc.running || toastAvatar.job || toastQueue.length === 0) return
     var q = toastQueue.slice()
     // A code toast that waited out its five minutes in the queue is stale: the
     // code it would offer has expired (Astra A#9).
@@ -1732,6 +1733,18 @@ BarWidget {
     if (q.length === 0) { toastQueue = q; return }
     var t = q.shift()
     toastQueue = q
+    toastAvatar.draw(String(t.face || t.chat || ""), String(t.name || ""), root.threads,
+                     function(picture) { root.showToast(t, picture) })
+  }
+  ToastAvatar {
+    id: toastAvatar
+    host: root
+    script: root.collectorPath.replace(/collector\.ts$/, "avatar.ts")
+    folder: (Quickshell.env("XDG_CACHE_HOME") || root.home + "/.cache") + "/blip/avatars"
+    foreground: Commons.Color.foreground
+    fontFamily: blipAppearance.fontFamily
+  }
+  function showToast(t, picture) {
     notifyProc.toastChat = String(t.chat || "")
     notifyProc.toastCode = String(t.code || "")
     notifyProc.toastCodeAt = Number(t.at || 0)
@@ -1775,7 +1788,7 @@ BarWidget {
       // advertised Reply button would be a lie (Codex, read the daemon).
       "--wait",
       notifyProc.toastCode !== "" ? "--action=default=Copy" : "--action=default=Open",
-    ].concat(reopen).concat([
+    ].concat(reopen).concat(picture === "" ? [] : ["--hint=string:image-path:" + picture]).concat([
       "--",                                   // a name starting with "-" is data
       String(t.name || t.chat || "iMessage"),
       body
@@ -1867,7 +1880,7 @@ BarWidget {
     // Service.qml says the transient hint only decides whether a DND-silenced
     // one is recorded — so a body with the code put the code on disk (Astra
     // #1). The toast says a code arrived; click copies it from memory.
-    fireToasts([{ chat: "", name: "Security code from " + who, ts: pendingCode.ts, key: "", code: pendingCode.code, at: Date.now() }])
+    fireToasts([{ chat: "", face: String(c.chat || ""), name: "Security code from " + who, ts: pendingCode.ts, key: "", code: pendingCode.code, at: Date.now() }])
   }
   // The code goes straight to wl-copy on stdin. An environment variable
   // outlived the copy: wl-copy stays resident to serve the selection, so the

@@ -14,7 +14,16 @@ Item {
   readonly property var members: AvatarModel.members(Array.from(participants), Array.from(speakers))
   signal requestAvatar(string handle)
 
+  function settled() {
+    for (var i = 0; i < circles.count; i++) {
+      var c = circles.itemAt(i)
+      if (!c || c.loading || avatarFiles[c.handle] === undefined) return false
+    }
+    return true
+  }
+
   Repeater {
+    id: circles
     // The COUNT, not the list: every refresh of the conversations makes a new
     // list, and a Repeater handed one builds every circle and photo again.
     model: root.members.length
@@ -24,6 +33,7 @@ Item {
       readonly property var person: root.members[index] || null
       readonly property string handle: person ? person.handle : ""
       readonly property bool hasPhoto: photo.status === Image.Ready
+      readonly property bool loading: photo.status === Image.Loading
       x: person ? person.x * root.width : 0
       y: person ? person.y * root.height : 0
       width: person ? person.size * root.width : 0

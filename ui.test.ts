@@ -1162,23 +1162,33 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
 test("desktop notifications never pass previews, codes or extracted domains to notify-send", () => {
   // Run the actual queue drain with a stand-in process, including a result
   // from an older collector that still carries message previews in text.
-  const run = (toast: object) => {
-    const start = widget.indexOf("function drainToasts()");
-    const handler = widget.slice(start, widget.indexOf("\n  }", start) + 4);
+  const run = (toast: object, picture = "") => {
+    const cut = (name: string) => {
+      const start = widget.indexOf(`function ${name}(`);
+      return widget.slice(start, widget.indexOf("\n  }", start) + 4);
+    };
+    const handler = cut("drainToasts") + "\n" + cut("showToast") + "\nroot.showToast = showToast";
     const proc: any = {running:false};
     const remembered:string[] = [];
-    new Function("root", "notifyProc", "toastQueue", "toastWatchdog", handler + "\ndrainToasts()")(
+    const faces:string[] = [];
+    const toastAvatar = {job:null, draw(chat:string, _name:string, _threads:unknown, done:(p:string) => void) { faces.push(chat); done(picture); }};
+    new Function("root", "notifyProc", "toastQueue", "toastWatchdog", "toastAvatar", handler + "\ndrainToasts()")(
       {rememberToasted:(id:string) => remembered.push(id), shellRoot:"shell", moduleName:"test"},
-      proc, [toast], {restart(){}});
+      proc, [toast], {restart(){}}, toastAvatar);
     expect(proc.running).toBe(true);
     expect(proc.command.join(" ")).not.toContain("private fixture");
     expect(proc.command.join(" ")).not.toContain("secret.invalid");
-    return {args:proc.command, remembered};
+    return {args:proc.command, remembered, faces};
   };
   const inbound = {name:"Example", chat:"+15551234567", text:"private fixture", domain:"secret.invalid"};
   const normal = run(inbound);
   expect(normal.args.slice(-3)).toEqual(["--", "Example", "New message"]);
   expect(normal.remembered).toEqual(["15551234567"]);
+  // the conversation's own avatar, as a file; none is no hint at all
+  expect(normal.faces).toEqual(["+15551234567"]);
+  expect(normal.args.join(" ")).not.toContain("image-path");
+  expect(run(inbound, "/cache/toast-0.png").args).toContain("--hint=string:image-path:/cache/toast-0.png");
+  expect(run({...inbound, chat:"", face:"242733", code:"123456", at:Date.now()}).faces).toEqual(["242733"]);
   const code = run({...inbound, chat:"", code:"123456", at:Date.now()});
   expect(code.args.at(-1)).toBe("Click to copy");
   expect(code.args.join(" ")).not.toContain("123456");

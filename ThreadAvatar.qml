@@ -26,6 +26,12 @@ Rectangle {
   // to `handle` showed whoever spoke last, their contact photo one minute and initials the next.
   readonly property string avatarHandle: !thread ? "" : group ? String(thread.chat) : String(thread.handle || thread.chat || "")
 
+  /** Whether everything it shows is there: each photo asked for has been answered, and has loaded. */
+  function settled() {
+    return avatarFiles[avatarHandle] !== undefined && photo.status !== Image.Loading
+      && (!people.active || people.item !== null && people.item.settled())
+  }
+
   implicitWidth: size
   implicitHeight: size   // never width: a layout, where most of these are, would override it
   radius: width / 2
