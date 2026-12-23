@@ -1238,8 +1238,16 @@ test("a long draft scrolls with the wheel, a short one passes it on", () => {
 });
 
 // A follower bar must never start a collector of its own.
-test("follower bars forward right/middle clicks to the leader", () => {
-  expect(widget).toContain('code === Qt.RightButton ? "read" : "refresh"');
+test("follower bars ask the leader for what their clicks and menu do", () => {
+  const press = widget.slice(widget.indexOf("onPressed: function(code) {"), widget.indexOf("id: content", widget.indexOf("onPressed: function(code) {")));
+  expect(press).not.toMatch(/root\.(refresh|markAllRead|showApp)\(/);
+  expect(press).toContain("code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }");
+  expect(press).toContain("code === Qt.RightButton && root.barMenus && barMenu.item)");   // else it marks all read, as it always has
+  expect(widget).toContain('readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"');
+  const menu = widget.slice(widget.indexOf("function barMenuPick("), widget.indexOf("id: barMenu"));
+  expect(menu).toContain("var w = root.leaderWidget(); if (w.leader) w.markAllRead()");
+  expect(menu).toContain("if (root.leader) root.showApp()");
+  expect(menu).toContain("if (root.leader) root.refresh(");
 });
 
 // QsWindow.window is null while a freshly built bar completes its widgets, so
@@ -2053,4 +2061,14 @@ test("the conversation's header lies over its messages, and what is under it doe
   // a call's banner and an error stand between the header and the messages, in the open
   expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
   expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
+});
+
+test("every module a QML file asks is one it imports", () => {   // qmllint is silent, and so is Blip: the binding just never runs
+  const here = new URL("./", import.meta.url).pathname;
+  const modules = readdirSync(here).filter((f) => f.endsWith(".mjs")).map((f) => f.slice(0, -4));
+  for (const file of readdirSync(here).filter((f) => f.endsWith(".qml"))) {
+    const code = readFileSync(here + file, "utf8").replace(/^\s*\/\/.*$|\s\/\/ .*$|\/\*[\s\S]*?\*\//gm, "");
+    for (const name of modules) if (new RegExp(`(?<![\\w."'/])${name}\\.(?!mjs|qml)\\w`).test(code))
+      expect([file, name, code.includes(` as ${name}\n`)]).toEqual([file, name, true]);
+  }
 });

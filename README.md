@@ -138,7 +138,8 @@ accepted. See the [migration notes](CHANGELOG.md).
 </p>
 
 **In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click to mark everything read. Open the panel and your Mac's pinned
+right-click to mark everything read. With `bar_clicks=menu` a right-click opens a menu with those two and
+**Settings**, and a middle-click the app window. Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
@@ -418,6 +419,17 @@ Right-click an iMessage group, or open its `⋯` menu, and choose **Rename…**.
 on the Mac makes the change, so everyone in the group sees it, and it takes about ten
 seconds. An empty name goes back to listing the members. Messages keeps no name for an
 SMS or RCS group, and a person's name comes from Contacts.
+
+### Settings
+
+Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
+`Ctrl+,`. A change takes effect at once; there is no Save button.
+
+The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
+one line of that file and leaves your comments and every other line alone. An edit made in your editor
+shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
+`bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
+`automation`, which lets any program you run read and send your messages.
 
 ### Notifications
 

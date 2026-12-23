@@ -24,6 +24,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["screen-leader.ts", "ScreenLeader.mjs"],
   ["send-state.ts", "SendState.mjs"],
   ["sidebar-width.ts", "SidebarWidth.mjs"],
+  ["settings.ts", "Settings.mjs"],
   ["source-id.ts", "SourceId.mjs"],
   ["stickers.ts", "Stickers.mjs"],
   ["tapback-actions.ts", "TapbackActions.mjs"],
