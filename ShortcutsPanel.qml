@@ -41,7 +41,7 @@ Popup {
       ["Track its package", "p"],
       ["Copy", "Ctrl C"],
       ["Quote and reply", "Ctrl Q"]
-    ].concat(view.repliesOn ? [["Reply", "Ctrl Shift Q"]] : [], [
+    ].concat(view.repliesOn ? [["Reply", "Ctrl Shift Q"]] : [], view.editsOn ? [["Edit your message", "Ctrl Shift E"]] : [], [
       ["Save", "Ctrl S"],
       ["Remind me in 1 hour", "Ctrl R"],
       ["Remind me in 24 hours", "Ctrl Shift R"],

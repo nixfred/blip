@@ -1002,6 +1002,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Ctrl+C` · `Ctrl+Q` · `Ctrl+S` | copy the text, or the picture itself for a picture-only message · quote it in a reply · save it, or unsave it |
 | messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
 | messages | `Ctrl+Shift+Q` | [reply inline](#native-replies) when enabled and available, otherwise quote it |
+| messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
 | message menu | `c` · `q` · `s` · `r` · `R` · `Q` | the same without `Ctrl`; each row shows its letter |
 | messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
