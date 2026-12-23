@@ -30,6 +30,9 @@ address-find.ts                     where a street address is in a message: thre
                                     (its patterns use \p{L}, which QML's engine refuses). linkify() anchors each one as a link.
 address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
                                     opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
+date-find.ts                        where a day or a time is in a message and which one it means, from when it was sent. Bun only.
+event-links.ts                      the `blip-event:` link it becomes, and the event's first title → EventLinks.mjs. EventCard.qml
+                                    is the card a click opens; calendar-event.ts gives it to the desktop's calendar as an .ics.
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
@@ -678,6 +681,14 @@ what it is handed. Keep it that way.
   message menu an address is *Open in Maps* and *Copy address* (the address, not the link), with no share
   sheet, which is a QR code and LocalSend for a page. And Enter on a selected bubble opens the map only
   when the message has no page. The address click test covers both paths and the ordinary web link.
+- **A day or a time is a link to an event, and the calendar is the desktop's** (Jon, 2026-12-22: "does Omarchy offer
+  a default calendar option"). It does not (its calendar key is HEY's page), so the way in is what every calendar
+  app registers for: `text/calendar`. With nothing registered the file is saved to Downloads and the card says so
+  first. Five things to keep. `findWhens` guesses narrowly, as the address finder does: a `weak` find counts only
+  right beside the other half; a new case goes in `date-find.test.ts` first. A time apart from its day takes the
+  message's one day (Messages gives it the day it was sent). The link never leaves Blip: `openLink` opens the card
+  for it. The words are in the file, 0600 in `$XDG_RUNTIME_DIR/blip/events`, never on argv, and the file stays a day,
+  because a calendar reads it again when its own question is answered. And nothing is added without the card.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on

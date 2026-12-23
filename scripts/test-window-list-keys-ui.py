@@ -172,6 +172,7 @@ def harness(source, window):
         QtObject { id: contactMenu; property bool visible: false; function close() {} }
         QtObject { id: moreMenu; property bool visible: false; function close() {} }
         QtObject { id: composerMenu; property bool visible: false }
+        QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
         property var blockConfirmTarget: null
         property bool blockedDrawerOpen: false
         function closeBlockConfirm() { blockConfirmTarget = null; focusDefault() }

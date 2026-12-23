@@ -12,6 +12,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["city-policy.ts", "City.mjs"],
   ["emoji-picker.ts", "EmojiPicker.mjs"],
   ["emoji-text.ts", "EmojiText.mjs"],
+  ["event-links.ts", "EventLinks.mjs"],
   ["facetime-actions.ts", "FaceTimeActions.mjs"],
   ["group-avatar.ts", "GroupAvatar.mjs"],
   ["list-keys.ts", "ListKeys.mjs"],

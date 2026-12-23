@@ -20,6 +20,8 @@ MESSAGES = [
     {"text": "see https://example.com or 88 Alder Ct", "from_me": False},
     {"text": "See you at 5 PM", "from_me": False},
     {"text": "10000 W O'Hare Ave, Chicago, IL 60666", "from_me": False},
+    # Monday; the place in the same message is the event's
+    {"text": "Skating Wednesday 12/30 from 5-5:50, 1 Other St, Troy, NY 12180", "from_me": False, "ts": "2026-12-21T16:10:00Z"},
 ]
 GEO = "geo:0,0?q=418%20W%20Juniper%20Hl,%20Eau%20Claire,%20WI%2054701"
 WEB = "https://www.openstreetmap.org/search?query=418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701"
@@ -45,7 +47,7 @@ def linkified():
     """Each message with the markup thread.ts gives it."""
     script = ('import { linkify } from %s;\n'
               'const messages = %s;\n'
-              'console.log(JSON.stringify(messages.map((m) => ({ ...m, html: linkify(m.text) }))));\n'
+              'console.log(JSON.stringify(messages.map((m) => ({ ...m, html: linkify(m.text, m.ts) }))));\n'
               % (json.dumps(str(repo / 'thread.ts')), json.dumps(MESSAGES)))
     with tempfile.TemporaryDirectory(prefix='blip-address-linkify-') as folder:
         Path(folder, 'linkify.ts').write_text(script)
@@ -55,7 +57,7 @@ def linkified():
 bubble = block('                  Rectangle {\n                    id: bubble').replace('Style.', 'style.')
 pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.').replace('Commons.Color.background', '"#2e3440"')
 opening = between('  function openLink(u) {', '  // ---------------------------------------------------- contact photos')
-if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 1:
+if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 2:
     sys.exit('openLink and openMap are no longer where this test cuts them from')
 opening = opening.replace('Quickshell.execDetached(', 'root.ran(')
 # its pattern holds a brace of its own, which block() would stop at: the whole function, by its neighbours
@@ -67,6 +69,7 @@ import QtTest
 import "EmojiText.mjs" as EmojiText
 import "Stickers.mjs" as Stickers
 import "AddressLinks.mjs" as AddressLinks
+import "EventLinks.mjs" as EventLinks
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "."
 Item {
@@ -163,6 +166,11 @@ Item {
   Item { id: composeField }
   Item { id: flick; property real contentY: 0; anchors.fill: parent }
   property var messages: @MESSAGES@
+  property var bubbles: messages
+  property bool splitView: false
+  property bool activeIsGroup: false
+  property var active: ({ name: "Ava Brooks" })
+  QtObject { id: eventCard; property var shown: []; function show(link, title, place) { shown = shown.concat([[link, title, place]]) } }
   Item {
     id: content
     width: 520; height: parent.height
@@ -452,6 +460,21 @@ Item {
     function test_a_message_with_neither_keeps_the_plain_path() {
       compare(row(2).textItem.textFormat, TextEdit.PlainText)
     }
+    function test_a_day_opens_the_event_card_and_nothing_else() {
+      var want = ["blip-event:20261230T1700-20261230T1750", "Skating", "1 Other St, Troy, NY 12180"]
+      eventCard.shown = []
+      compare(linkAt(row(4).textItem, "Wednesday"), want[0])
+      click(4, "Wednesday")
+      compare(eventCard.shown, [want])
+      compare(root.runs.length, 0)
+      root.openLink("blip-event:20260230")
+      compare(eventCard.shown.length, 1)
+      // the calendar has it: its window comes forward and the popout goes; saved instead, that is said
+      root.eventAdded({ ok: true, app: "Agenda", wmClass: "Agenda" })
+      compare(root.runs.length, 1); compare(root.runs[0][4], "agenda")
+      root.eventAdded({ ok: true, saved: "Skating.ics" })
+      compare(root.note, "Saved to Downloads: Skating.ics")
+    }
     function test_an_apostrophe_reaches_the_map_as_an_apostrophe() {
       // the one character of a link the markup escapes: by click and by Enter it is the link linkify made
       var want = "geo:0,0?q=10000%20W%20O'Hare%20Ave,%20Chicago,%20IL%2060666"
@@ -537,7 +560,7 @@ def main():
            .replace('@PILL@', pill).replace('@BUBBLE@', bubble)
            .replace('@MESSAGES@', json.dumps(linkified())).replace('@GEO@', GEO).replace('@WEB@', WEB))
     with tempfile.TemporaryDirectory(prefix='blip-address-link-') as folder:
-        for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'FaceTimeActions.mjs']:
+        for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'EventLinks.mjs', 'FaceTimeActions.mjs']:
             shutil.copy2(repo / name, Path(folder) / name)
         Path(folder, 'StickerLayer.qml').write_text(STICKER_LAYER)
         shutil.copyfile(repo / 'BubbleShape.qml', Path(folder, 'BubbleShape.qml'))

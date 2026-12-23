@@ -44,6 +44,7 @@ Item {
   property string note: ""
   property bool rendered: true
   property bool historyOpen: false
+  QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
   property string fetchingId: ""
   property string fetchJobAction: ""
   property var requests: []

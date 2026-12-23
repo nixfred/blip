@@ -180,6 +180,14 @@ require **Copy address**. The setting `map_window=off` in
 instead. Right-click for **Open in Maps** or **Copy address**. North
 American addresses, for now.
 
+**Days and times.** "Wednesday 12/30", "tomorrow at 7" or "from 5-5:50" is
+underlined too. Click it for a small card with the event filled in: a title
+from the message, the place if it names one, the day and the hours. Change
+what you like, and the event goes to the calendar app your desktop opens `.ics`
+files with (`xdg-mime default <app>.desktop text/calendar` chooses one), which
+asks which calendar to put it in. With no calendar app it is saved to
+Downloads as a file any calendar can import. English, for now.
+
 **SMS and RCS.** Conversations your iPhone forwards to Messages can appear
 alongside iMessage, including short codes. Blip shows [delivery and read
 receipts](docs/delivery.md) when the service provides them.
