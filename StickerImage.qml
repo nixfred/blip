@@ -59,7 +59,8 @@ Item {
     // prevents the whole component from loading there. Newer Qt can bound
     // decoder output; older Qt still receives validated <=2048px rasters.
     Component.onCompleted: {
-      try { motion.sourceSize = Qt.size(640, 640) } catch (error) { }
+      // The width alone: given both, Qt makes a moving picture exactly that size, a square.
+      try { motion.sourceSize.width = 640 } catch (error) { }
     }
     cache: false
     smooth: true

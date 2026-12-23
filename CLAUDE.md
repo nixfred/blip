@@ -785,6 +785,10 @@ what it is handed. Keep it that way.
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
   and came back when the map closed; and with the card at the display's left, four runs of four put the
   map 16 px right of it, 902x634, where before the window was moved on appearing three of three were under it.
+- **A moving picture's `sourceSize` is its size, not a ceiling** (Jon, 2026-12-23: a GIF drawn as a square). Qt fits a
+  still picture inside `sourceSize` and scales an AnimatedImage to exactly it. Give it both sides in the picture's own
+  proportions, and only when it is larger, or one side alone. And whether it plays is asked of its row: the picture
+  itself is hidden behind the mask that rounds it, so `playing: visible` never played one. `scripts/test-gif-shape-ui.py` draws real GIFs.
 - **A picture opens in Blip, everything else in the desktop's app** (Jon, 2026-12-21: it "should be dismissable by
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only

@@ -1990,7 +1990,7 @@ describe("QML lifecycle hardening and interface polish", () => {
     expect(contactBtn).not.toContain("Qt.darker(");
     expect(contactSave).not.toContain("Flickable");
     expect(panel).toContain("icon.color: root.foreground");
-    expect(panel).toContain("playing: visible && root.surfaceOpen && root.inThread");
+    expect(panel).toContain("playing: attImage.visible && attImage.animated && root.surfaceOpen && root.inThread");
     expect(panel).toContain('objectName: "blipJumpLatestPill"');
     expect(panel).toContain("function loadEarlierMessages()");
     expect(panel).toContain("function composePlaceholder()");
