@@ -6024,6 +6024,7 @@ FocusScope {
                   // The name's own line is that room, when the name ends short of the pill.
                   readonly property bool besideName: senderName.visible && !linkRow.visible
                     && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && bubbleRow.shownTapbacks.length <= 1
                     && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
                   Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
                                     + (bubbleRow.shownTapbacks.length === 0 ? 0
@@ -6215,7 +6216,7 @@ FocusScope {
                       ? Math.floor(content.width - bubbleRow.metaIn - Math.ceil(Math.min(receiptText.implicitWidth, content.width * 0.78)))
                       : retryText.visible
                       ? Math.floor(Math.min(content.width * 0.78, content.width - Style.space(6) - bubbleRow.metaIn - Math.ceil(retryText.implicitWidth)))
-                      : content.width * 0.78)
+                      : Math.floor(Math.min(content.width * 0.78, content.width - (bubbleRow.mine ? 0 : bubbleRow.gutter) - bubbleRow.metaIn)))
                     wrapMode: Text.Wrap
                     text: [modelData.failed === true ? (modelData.failureReason === SendState.UNCONFIRMED ? "⚠ Delivery unconfirmed" : "⚠ Not Delivered") : "",
                            modelData.failed === true ? String(modelData.failureReason || "")

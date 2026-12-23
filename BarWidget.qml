@@ -2023,7 +2023,7 @@ BarWidget {
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true; root.reloadToastAllowlist() }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName

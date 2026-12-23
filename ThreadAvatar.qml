@@ -19,7 +19,7 @@ Rectangle {
 
   // Messages' own, measured on macOS 27: a row is always 40, a pin grows with the list up to 88
   readonly property var sizes: ({ pin: 88, row: 40, sender: 28 })
-  readonly property real size: Math.floor(Math.min(Style.space(sizes[use]), room))
+  readonly property real size: Math.max(0, Math.floor(Math.min(Style.space(sizes[use] || 40), room)))
   // A group binds to ITS OWN chat id (its Messages group photo); a DM to the person. Binding a group
   // to `handle` showed whoever spoke last, their contact photo one minute and initials the next.
   readonly property string avatarHandle: !thread ? "" : group ? String(thread.chat) : String(thread.handle || thread.chat || "")
@@ -66,8 +66,8 @@ Rectangle {
     anchors.fill: parent
     active: photo.status !== Image.Ready && avatar.group && ((avatar.thread || {}).participants || []).length > 0
     sourceComponent: GroupAvatar {
-      participants: avatar.thread.participants || []
-      speakers: avatar.thread.speakers || []
+      participants: (avatar.thread || {}).participants || []
+      speakers: (avatar.thread || {}).speakers || []
       avatarFiles: avatar.avatarFiles
       fontFamily: avatar.fontFamily
       onRequestAvatar: handle => avatar.requestAvatar(handle)

@@ -18,6 +18,8 @@ Shape {
   readonly property real sideY: height - 3.1 * unit
   function inX(points: real): real { return width - points * unit }
   function downY(points: real): real { return height + points * unit }
+  // On 1-character narrow bubbles, clamp the tail's bottom join to r so the path never backtracks.
+  readonly property real tailJoinX: Math.max(shape.r, shape.inX(16.7))
   preferredRendererType: Shape.CurveRenderer
   transform: Scale { origin.x: shape.width / 2; xScale: shape.mine ? 1 : -1 }
   ShapePath {
@@ -45,9 +47,9 @@ Shape {
       control2X: shape.inX(6.29); control2Y: shape.downY(5.48)
     }
     PathCubic {
-      x: shape.inX(16.7); y: shape.downY(0)
-      control1X: shape.inX(13.25); control1Y: shape.downY(2.41)
-      control2X: shape.inX(14.31); control2Y: shape.downY(0)
+      x: shape.tailJoinX; y: shape.downY(0)
+      control1X: Math.max(shape.r, shape.inX(13.25)); control1Y: shape.downY(2.41)
+      control2X: Math.max(shape.r, shape.inX(14.31)); control2Y: shape.downY(0)
     }
     PathLine { x: shape.r; y: shape.height }
     PathArc { x: 0; y: shape.height - shape.r; radiusX: shape.r; radiusY: shape.r }
