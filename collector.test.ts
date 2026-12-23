@@ -733,6 +733,7 @@ describe("state and allowlist I/O", () => {
       unreadCounts: { A: 2 }, unreadOldest: { A: "2026-08-30T09:01:00Z" },
       unreadInitialized: true, selfChats: ["SELF"],
       readMarks: { A: "2026-08-30T09:30:00Z" }, groups: {}, chatAliases: { OLD: "A" }, pins: { A: 0 }, toasted: [opaque],
+      unselectable: ["49895"],
     }, p)).toBe(true);
     expect(loadState(p)).toEqual({
       watermark: "2026-08-30T10:00:00Z",
@@ -749,6 +750,7 @@ describe("state and allowlist I/O", () => {
       alertsOff: [],
       mutedChats: [],
       muteKey: "",
+      unselectable: ["49895"],
       toasted: [opaque],
     });
     expect(statSync(p).mode & 0o777).toBe(0o600);
@@ -2744,6 +2746,28 @@ test("group labels prefer short names while participant details retain full name
  const fetched=fetchGroups(()=>({status:0,stdout:JSON.stringify([{chat:'chat123',name:'',guid:info.guid,participants:info.participants,participant_names:info.participantNames,participant_short_names:info.participantShortNames}])}));
  expect(fetched.chat123).toEqual(info);
  expect(normalizeGroups({chat123:{...info,participantShortNames:[]}}).chat123.participantShortNames).toBeUndefined();
+});
+
+test("a group carries who wrote last from the bridge to its row", () => {
+ const {normalizeGroups,fetchGroups,buildThreads,mergeChats} = require('./collector');
+ const row={chat:'chat123',name:'',guid:'any;+;chat123',participants:['a@example.com','b@example.com'],speakers:['b@example.com','a@example.com']};
+ const groups=fetchGroups(()=>({status:0,stdout:JSON.stringify([row])}));
+ expect(groups.chat123.speakers).toEqual(row.speakers);
+ expect(normalizeGroups(groups).chat123.speakers).toEqual(row.speakers);
+ // the row built from messages, and the one that only the chat list knows
+ const built=buildThreads([msg({chat:'chat123',handle:'a@example.com',ts:'2026-09-16T15:00:00Z',text:'hi'})],'',{},groups);
+ expect(built[0].speakers).toEqual(row.speakers);
+ const chat={id:'chat123',name:'',service:'iMessage',last:'2026-09-16T15:00:00Z',last_text:'hi',last_from_me:false};
+ expect(mergeChats([],[chat],groups,{})[0].speakers).toEqual(row.speakers);
+ expect(mergeChats(built,[chat],groups,{})[0].speakers).toEqual(row.speakers);
+ // the people themselves, and so the group's label, keep their order
+ expect(mergeChats([],[chat],groups,{})[0].participants.map((p:{handle:string})=>p.handle)).toEqual(row.participants);
+ // an older bridge says nothing, and junk is nothing
+ for (const speakers of [undefined,[],'b@example.com',[7,null,'']]) {
+  const g=fetchGroups(()=>({status:0,stdout:JSON.stringify([{...row,speakers}])}));
+  expect('speakers' in g.chat123).toBe(false);
+  expect('speakers' in mergeChats([],[chat],g,{})[0]).toBe(false);
+ }
 });
 
 test("generated group labels join the last short name with an ampersand", () => {

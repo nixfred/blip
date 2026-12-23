@@ -209,6 +209,15 @@ describe("decorate", () => {
     expect(b[1]!.time).toBe("12:01 PM");
   });
 
+  test("a received bubble says whose photo goes beside it, a sent one nobody's", () => {
+    const [got, sent] = decorate([
+      { from_me: false, handle: "+15550100001", name: "Ava", ts: "2026-08-31T10:00:00Z", text: "hi" },
+      { from_me: true, handle: "+15550100001", ts: "2026-08-31T10:01:00Z", text: "hey" },
+    ] as never, "2026-08-31");
+    expect(got!.sender).toBe("+15550100001");
+    expect(sent!.sender).toBe("");
+  });
+
   test("a sender change breaks the group", () => {
     const b = decorate(
       [

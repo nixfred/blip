@@ -143,6 +143,8 @@ export interface Thread {
   pin_name?: string;
   /** Other people in a group, for explicit per-person contact actions. */
   participants?: GroupParticipant[];
+  /** Handles of a group's latest writers, newest first: the order its avatar draws people in. */
+  speakers?: string[];
   /** Messages Hide Alerts (ignoreAlertsFlag). */
   muted?: boolean;
   /** A group with a name of its own; absent when it is listed by its members. */
@@ -176,6 +178,8 @@ export interface GroupInfo {
   name: string;
   guid: string;
   participants: string[];
+  /** Who wrote here last, newest first. An older bridge does not say. */
+  speakers?: string[];
   participantNames?: Record<string, string>;
   participantShortNames?: Record<string, string>;
 }
@@ -220,6 +224,10 @@ export interface BlipState {
    *  again whenever the window moved on. Ignored when the list has changed. */
   mutedChats?: string[];
   muteKey?: string;
+  /** Chats the last complete unread snapshot said Messages keeps in its Spam list
+   *  (`spam`), with their aliases. Ids only. No link selects them on the Mac, so a
+   *  read stays a local mark for them, as for a service id (`macCanSelect`). */
+  unselectable?: string[];
   toasted: string[];   // recent opaque sha256 keys; never message content
 }
 
@@ -279,6 +287,12 @@ export function nameMap(raw: unknown): Record<string, string> {
     handle.length <= 320 && typeof name === "string" && name.length <= 160 && name.trim() !== ""));
 }
 
+/** A bounded list of handles, or [] for anything else. */
+function handleList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((h): h is string => typeof h === "string" && h !== "" && h.length <= 320).slice(0, 16);
+}
+
 export function normalizeGroups(raw: unknown): Record<string, GroupInfo> {
   const out: Record<string, GroupInfo> = {};
   if (!raw || typeof raw !== "object") return out;
@@ -289,6 +303,7 @@ export function normalizeGroups(raw: unknown): Record<string, GroupInfo> {
       name: typeof r.name === "string" ? r.name : "",
       guid: typeof r.guid === "string" ? r.guid : "",
       participants: Array.isArray(r.participants) ? r.participants.filter((h): h is string => typeof h === "string") : [],
+      ...(handleList(r.speakers).length ? { speakers: handleList(r.speakers) } : {}),
       ...(Object.keys(nameMap(r.participantNames)).length ? {participantNames:nameMap(r.participantNames)} : {}),
       ...(Object.keys(nameMap(r.participantShortNames)).length ? {participantShortNames:nameMap(r.participantShortNames)} : {}),
     };
@@ -361,6 +376,9 @@ export function loadState(path = STATE_PATH): BlipState {
         ? s.mutedChats.filter((id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 512).slice(0, 4000)
         : [],
       muteKey: typeof s.muteKey === "string" ? s.muteKey : "",
+      unselectable: Array.isArray(s.unselectable)
+        ? s.unselectable.filter((id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 512).slice(0, 4000)
+        : [],
       // Older releases stored ts|chat|text verbatim. Hash legacy entries while
       // loading so the next successful save scrubs message bodies from disk.
       toasted: Array.isArray(s.toasted)
@@ -865,7 +883,10 @@ export function buildThreads(
       pinned: false,
       pin_order: null,
       muted: false,
-      ...(isGroupChat(chat) ? { participants: groupParticipants(groups[chat], byHandle) } : {}),
+      ...(isGroupChat(chat) ? {
+        participants: groupParticipants(groups[chat], byHandle),
+        ...(groups[chat]?.speakers ? { speakers: groups[chat]!.speakers } : {}),
+      } : {}),
     });
   }
 
@@ -907,12 +928,48 @@ export function toastKey(m: ImsgMessage): string {
   return digest(identity);
 }
 
+/** Conversations told to stay quiet (`deny` beside `allow`), whatever `notify=` says. */
+export function loadDenylist(path = ALLOWLIST_PATH): string[] {
+  try {
+    const list = JSON.parse(readFileSync(path, "utf8"))?.deny;
+    return Array.isArray(list) ? list.filter((h: unknown) => typeof h === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** `notify=all` in bridge.conf (parsed, never sourced). Anything else is the allowlist alone. */
+export function notifyAll(path = BRIDGE_CONF): boolean {
+  let all = false;
+  try {
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const m = /^\s*notify\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(raw.replace(/#.*$/, ""));
+      if (m) all = m[1]!.toLowerCase() === "all";
+    }
+  } catch { /* no conf: the default */ }
+  return all;
+}
+
+/** Every id of the conversations named: Messages can file one under several (a phone
+ *  number and an email, a group's older rows), and a message carries any of them. */
+export function wholeConversations(ids: string[], chatAliases: Record<string, string>): string[] {
+  const out = new Set<string>();
+  for (const id of ids) {
+    const canonical = chatAliases[id] ?? id;
+    for (const each of [id, canonical, ...aliasesOf(chatAliases, canonical)]) out.add(each);
+  }
+  return [...out];
+}
+
 /**
  * Pick the messages that earn a desktop notification.
  *
  * Gated four ways, because chat.db is mostly bank alerts and 2FA codes:
  *   1. inbound only, and strictly newer than the watermark
- *   2. sender (chat OR handle) is on the allowlist
+ *   2. sender (chat OR handle) is on the allowlist, or `policy.all` (`notify=all`).
+ *      The latter leaves out the self-thread and reactions, which nobody asked for
+ *      by name. `policy.deny` wins over both, and is about a CONVERSATION: a person
+ *      told to be quiet is still heard in a group, as with Messages' Hide Alerts.
  *   3. not already toasted — this is what stops the self-thread echo storm,
  *      where the user's own sent replies come back as from_me=false
  *   4. not the conversation being READ right now. A toast for the thread
@@ -932,9 +989,12 @@ export function selectToasts(
   allow: string[],
   toasted: string[],
   reading: string[] = [],
+  policy: { all?: boolean; deny?: string[]; self?: string[] } = {},
 ): Toast[] {
   if (!watermark) return [];          // never toast the backlog on first run
   const allowed = new Set(allow);
+  const denied = new Set(policy.deny ?? []);
+  const self = new Set(policy.self ?? []);
   const seen = new Set(toasted);
   const open = new Set(reading);
   const out: Toast[] = [];
@@ -949,7 +1009,10 @@ export function selectToasts(
     // keeps the pre-1.9.0 behaviour of trusting the watermark alone.
     if (m.read === true) continue;
     if (open.has(chatKey(m))) continue;
-    if (!allowed.has(chatKey(m)) && !allowed.has(m.handle)) continue;
+    const chat = chatKey(m);
+    if (denied.has(chat) || (!isGroupChat(prettyHandle(chat)) && denied.has(m.handle))) continue;
+    if (!allowed.has(chat) && !allowed.has(m.handle)
+      && !(policy.all === true && !self.has(chat) && m.tapback !== true)) continue;
     const key = toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1399,6 +1462,24 @@ export function canPushChat(chat: string): boolean {
   return /^\+?[0-9]{3,15}$/.test(id)
     || /^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+$/.test(id)
     || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(id);
+}
+
+/** canPushChat, less the conversations the Mac's snapshot says it cannot select:
+ *  Messages keeps them in its Spam list, where `imessage:open` selects nothing, so a
+ *  per-chat read push for one failed every two minutes for good (2026-12-21, a short
+ *  code filed as Spam: 43 retries and a red banner). They keep a local read mark
+ *  and the bounded bulk marker instead, exactly as a service id does. */
+export function macCanSelect(chat: string, unselectable: ReadonlySet<string>): boolean {
+  return canPushChat(chat) && !unselectable.has(chat);
+}
+
+/** Every id the snapshot marked `spam`, aliases included. */
+export function spamChatIds(snapshot: ReadSnapshot): string[] {
+  const out: string[] = [];
+  for (const [chat, row] of Object.entries(snapshot)) {
+    if (row.spam === true) out.push(chat, ...(row.aliases ?? []));
+  }
+  return out.slice(0, 4000);
 }
 
 const CONVERSATION_ACTS: Record<string, string> = {
@@ -2398,6 +2479,7 @@ export function mergeChats(
         participants: groupInfo
           ? groupParticipants(groupInfo, knownParticipantNames)
           : thread.participants ?? [],
+        ...(groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
       } : {}),
     };
   };
@@ -2432,6 +2514,7 @@ export function mergeChats(
       ...(c.pin_name ? { pin_name: c.pin_name } : {}),
       ...(group && (namedGroup(groupInfo?.name, c.id, aliases) || namedGroup(c.name, c.id, aliases)) ? { named: true } : {}),
       ...(group ? { participants: groupParticipants(groupInfo) } : {}),
+      ...(group && groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
     });
   }
   return out.sort(compareThreads);
@@ -2459,6 +2542,7 @@ export function fetchGroups(runner = spawnSync): Record<string, GroupInfo> | nul
         participants: Array.isArray(r.participants)
           ? r.participants.filter((h: unknown) => typeof h === "string")
           : typeof r.participants === "string" ? r.participants.split(",").filter(Boolean) : [],
+        ...(handleList(r.speakers).length ? { speakers: handleList(r.speakers) } : {}),
         ...(Object.keys(participantNames).length ? { participantNames } : {}),
         ...(Object.keys(nameMap(r.participant_short_names)).length
           ? {participantShortNames:nameMap(r.participant_short_names)} : {}),
@@ -2723,11 +2807,13 @@ export function expandFailedMarkAll(
     if (row.latest > cluster.latest) cluster.latest = row.latest;
   }
   const { chats: _scopedChats, ...base } = all;
+  const unselectable = new Set(spamChatIds(snapshot));
   for (const [canon, cluster] of clusters) {
     if ((scope && ![...cluster.ids].some(id => scope.has(id))) || cluster.unread === 0 ||
         cluster.latest > all.seen || [...cluster.ids].some(id => next[id])) continue;
-    if (!canPushChat(canon)) {
-      // Business/service identifiers cannot be opened by --chat. Keep the
+    if (!macCanSelect(canon, unselectable)) {
+      // Business/service identifiers, and conversations Messages keeps in its
+      // Spam list, cannot be opened by --chat. Keep the
       // original bounded suppression until the Mac confirms they are read.
       unaddressable.push(canon);
       continue;
@@ -2754,14 +2840,16 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const state = loadState();
   const readPush = pushReadPolicy();
   let pendingReads = readPush === "off" ? {} : { ...state.pendingReads };
+  // As the last snapshot left it; refreshed below the moment this poll's arrives.
+  let unselectable: ReadonlySet<string> = new Set(state.unselectable ?? []);
   // Persist explicit intent before any network call. An offline click survives
   // the collector exiting and is retried after reconnection.
   if (readPush !== "off") {
     // Stamp the click. Attempt --all once; failed/interrupted attempts become
     // timestamp-bounded per-chat retries, so newer arrivals stay unread.
     if (markRead) pendingReads = queueReadIntent(pendingReads, "*", false, markThrough);
-    if (unreadChat && canPushChat(unreadChat)) pendingReads = queueReadIntent(pendingReads, unreadChat, true);
-    if ((explicitRead || (readPush === "thread" && (state.unreadCounts[readChat] ?? 0) > 0)) && readChat && readChat !== unreadChat && canPushChat(readChat)) pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
+    if (unreadChat && macCanSelect(unreadChat, unselectable)) pendingReads = queueReadIntent(pendingReads, unreadChat, true);
+    if ((explicitRead || (readPush === "thread" && (state.unreadCounts[readChat] ?? 0) > 0)) && readChat && readChat !== unreadChat && macCanSelect(readChat, unselectable)) pendingReads = queueReadIntent(pendingReads, readChat, false, seenTs);
   }
   if (JSON.stringify(pendingReads) !== JSON.stringify(state.pendingReads ?? {}) &&
       !saveState({ ...state, pendingReads })) {
@@ -2793,6 +2881,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const hasNewerUnread = (snapshot: ReadSnapshot, seen: string) =>
     Boolean(seen) && Object.values(snapshot).some(r => r.unread > 0 && r.latest > seen);
   const remoteReads = fetchReadSnapshot();
+  if (remoteReads) unselectable = new Set(spamChatIds(remoteReads));
   // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
   // which the watcher brings within a second (a read on the Mac writes chat.db)
   const macUnread = macUnreadCount(remoteReads, hidesSenders());
@@ -2906,17 +2995,35 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // Under push_read=all, keep unreadSince while Mac shows unread or push is
   // pending, and retire it once the Mac reports unread === 0.
   const readMarks = remoteReads && readPush === "thread"
-    ? Object.fromEntries(Object.entries(state.readMarks).filter(([chat]) => !canPushChat(chat)))
+    ? Object.fromEntries(Object.entries(state.readMarks).filter(([chat]) => !macCanSelect(chat, unselectable)))
     : { ...state.readMarks };
   const unreadSince: Record<string, string> = remoteReads && readPush === "thread"
-    ? Object.fromEntries(Object.entries(state.unreadSince).filter(([chat]) => !canPushChat(chat)))
+    ? Object.fromEntries(Object.entries(state.unreadSince).filter(([chat]) => !macCanSelect(chat, unselectable)))
     : { ...state.unreadSince };
+  // An intent queued before the Mac's snapshot said Messages cannot select its
+  // conversation can never land: it would retry every two minutes for good and keep
+  // the red banner up. It becomes the local mark such a conversation keeps instead,
+  // so the dot stays exactly as the reader left it. Not while its worker runs.
+  for (const [chat, intent] of Object.entries(pendingReads)) {
+    if (chat === "*" || !canPushChat(chat) || macCanSelect(chatAliases[chat] ?? chat, unselectable)) continue;
+    if (outstanding && outstanding.chat === chat) continue;
+    if (intent.unread) {
+      unreadSince[chat] ||= stampBefore(now) || now;
+      delete readMarks[chat];
+    } else if (intent.seen && (readMarks[chat] ?? "") < intent.seen) {
+      readMarks[chat] = intent.seen;
+    }
+    const next = { ...pendingReads };
+    delete next[chat];
+    pendingReads = next;
+    if (settledErrorChat === chat) syncError = "";
+  }
   if (remoteReads && readPush === "all") {
     for (const c of Object.keys(unreadSince)) {
       const canon = chatAliases[c] ?? c;
       const pendingUnread = Boolean(pendingReads[c]?.unread || pendingReads[canon]?.unread);
       const row = remoteReads[c] ?? remoteReads[canon];
-      if (!pendingUnread && canPushChat(canon) && row && row.unread === 0) {
+      if (!pendingUnread && macCanSelect(canon, unselectable) && row && row.unread === 0) {
         delete unreadSince[c];
       }
     }
@@ -3072,7 +3179,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       const reading = canonical === canonReadChat && canonReadChat !== canonUnreadChat;
       // Compare to the visible snapshot BEFORE advancing any read mark. An
       // unseen inbound must keep its dot and must not be cleared on the Mac.
-      if (reading && readPush === "thread" && row.unread > 0 && seenTs && row.latest <= seenTs && canPushChat(canonReadChat)) {
+      if (reading && readPush === "thread" && row.unread > 0 && seenTs && row.latest <= seenTs && macCanSelect(canonReadChat, unselectable)) {
         pendingReads = queueReadIntent(pendingReads, canonReadChat, false, seenTs);
       }
       const intent = pendingReads[canonical] ?? pendingReads[chat] ??
@@ -3086,12 +3193,12 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
           // Exempt explicit Mark as Unread (forcedUnread) so it survives Poll 2
           // under push_read=all.
           (readPush !== "thread" && !forcedUnread && row.latest <= readMark) ||
-          ((readPush !== "thread" || !canPushChat(canonical)) && localMark && row.latest <= localMark) ||
+          ((readPush !== "thread" || !macCanSelect(canonical, unselectable)) && localMark && row.latest <= localMark) ||
           (intent && !intent.unread && intent.seen !== "" && row.latest <= intent.seen)) {
         delete exactCounts[chat]; delete exactOldest[chat];
       }
     }
-  } else if (readPush === "thread" && canonReadChat && canPushChat(canonReadChat) && canonReadChat !== canonUnreadChat) {
+  } else if (readPush === "thread" && canonReadChat && macCanSelect(canonReadChat, unselectable) && canonReadChat !== canonUnreadChat) {
     // Older/offline bridges still retain the transition until it is verified.
     const before = unreadCounts(msgs, state.readMark, state.readMarks, selfChats, state.unreadSince);
     if (seenTs && lastInboundTs(msgs, canonReadChat) > seenTs) {
@@ -3115,7 +3222,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     for (const [chat, since] of Object.entries(unreadSince)) ensureUnread(chat, since);
   } else {
     for (const [chat, since] of Object.entries(unreadSince)) {
-      if (!canPushChat(chatAliases[chat] ?? chat)) ensureUnread(chat, since);
+      if (!macCanSelect(chatAliases[chat] ?? chat, unselectable)) ensureUnread(chat, since);
     }
   }
   for (const [chat, intent] of Object.entries(pendingReads)) {
@@ -3139,8 +3246,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // marks above do: a message arriving under a retired chat row is the same
   // conversation you are looking at.
   const readingNow = canonReadChat ? [canonReadChat, ...aliasesOf(chatAliases, canonReadChat)] : [];
-  const quiet = new Set(alertsOff);
-  const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow)
+  const quiet = new Set(wholeConversations(alertsOff, chatAliases));
+  const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
+    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats })
     .filter((t) => !quiet.has(t.chat));
   const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats);
@@ -3172,6 +3280,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     alertsOff,
     mutedChats: muted.slice(0, 4000),
     muteKey,
+    unselectable: [...unselectable],
     toasted: [...state.toasted, ...toast.map((t) => t.key), ...failures.map((f) => f.key),
       ...links.map((l) => l.key), ...codes.map((c) => c.key)],
   };

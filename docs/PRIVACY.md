@@ -47,12 +47,12 @@ See [shared city setup and limits](SHARED-CITY.md).
 |---|---|---|
 | `~/.config/blip/bridge.conf` (0600) | Mac ssh target, remote tool dir, path of Blip's key, `automation=` switch | credentials |
 | `~/.ssh/blip_ed25519` | Blip's dedicated ssh key — confined on the Mac to the bridge tools | — |
-| `~/.config/blip/allowlist.json` (GUI writes: 0600, atomic) | handles allowed to raise desktop toasts | message text |
+| `~/.config/blip/allowlist.json` (GUI writes: 0600, atomic) | handles allowed to raise desktop toasts, and conversations told not to (`deny`) | message text |
 | `~/.config/blip/blocklist.json` (GUI writes: 0600, atomic) | 1:1 handles blocked in Blip (hidden everywhere locally; also synced to Apple Messages via `imsg-read --block`) | message text |
 | `~/.config/blip/mutelist.json` | handles and phrases you typed, whose conversations Blip hides entirely | message text Blip received |
-| `~/.local/state/blip/state.json` (0600, atomic) | poll watermark, read marks, per-chat unread counts and oldest-unread timestamps, pending read actions and retry status, self-chat ids, group names/members, opaque SHA-256 toast keys | **message bodies — ever** |
+| `~/.local/state/blip/state.json` (0600, atomic) | poll watermark, read marks, per-chat unread counts and oldest-unread timestamps, pending read actions and retry status, self-chat ids, group names/members and which of them wrote last (handles in order, for the group's avatar), opaque SHA-256 toast keys | **message bodies — ever** |
 | `~/.local/state/blip/audit-cache.json` (0600, parent 0700) | bounded contact-scan summaries: handles, candidate names, source labels, counts, opaque card tokens, and freshness fingerprints | message bodies, photos, full contact cards |
-| `~/.local/state/blip/window.json` | whether the app window was open, its size | anything else |
+| `~/.local/state/blip/window.json` | whether the app window was open, its size and sidebar width | anything else |
 | `~/.local/state/blip/emoji-recents.json` (0600, atomic) | the emoji you used lately (picked, typed by name, or given as a tapback) and how often each, in order of use, at most 64. It starts from your own sent messages and tapbacks on the Mac, counted in memory once the bridge answers and once a day | the text around them, which conversation, when, and anything somebody else sent. Deleting the file forgets what was used only on this machine; the rest is counted from the Mac again |
 | `~/.cache/blip/att/` (0700, files 0600, 500 MB LRU, no expiry) | attachments you viewed, plus images ≤ 5 MB and link-preview thumbnails in any conversation you *open* (they render inline, so they are fetched when the thread is). HEIC arrives converted to JPEG. File names carry the Mac's attachment row id and a sanitized name whose extension follows the MIME type | attachments in conversations you never opened |
 | `~/.cache/blip/linkpreview/` (0700, files 0600, 7-day TTL) | title, description and picture of pages linked in your messages, for links Messages did not decorate | anything from a page nobody linked you to |
@@ -60,7 +60,7 @@ See [shared city setup and limits](SHARED-CITY.md).
 | `$XDG_RUNTIME_DIR/blip/` (tmpfs, 0700) | images pasted into the compose box; a 60s AddressBook dump (`contacts-dump.json`, names, phones, emails) for live new-message search; swept after an hour and gone at logout | message bodies |
 | `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`, `~/bin/contacts`, `~/bin/contact-save` (or `bin_dir=` in `bridge.conf`) | the bridge shim (a bash script) | — |
 
-**Desktop-toast controls are local.** A direct conversation's **Allow Blip
+**Desktop-toast controls are local.** A conversation's **Allow Blip
 Notifications / Stop Blip Notifications** menu changes only the existing
 allowlist. It writes no message bodies, calls no Mac tool, and changes neither
 read state nor Messages' Hide Alerts setting. Other entries and object metadata
@@ -84,8 +84,8 @@ redirects, and a host that resolves into your LAN or to a cloud metadata
 address is refused. Turn it off with `link_previews=off` in
 `~/.config/blip/bridge.conf`.
 
-Message previews, pending sends and drafts live in memory on Linux. An
-allowlisted desktop notification shows the sender and **New message**.
+Message previews, pending sends and drafts live in memory on Linux. A
+desktop notification shows the sender and **New message**.
 Your notification daemon can retain that label, the sender and the
 conversation identifier used to reopen Blip. Failure notices can include
 a numeric Messages error. Code notifications say **Click to copy**. Blip

@@ -57,6 +57,7 @@ def harness(source, panel):
         sys.exit("the list and the search field no longer both ask catchTab")
     wiring = "".join(cut(panel, f"      {name}:", "\n") for name in
                      ("onTabRequested", "onMoveRequested", "onActivateRequested", "onReturnRequested"))
+    button = cut(source, "  component TopButton: ", "\n  }\n")
     line, menu = (text.replace("Commons.Color.background", "root.background") for text in (line, menu))
     return '''import QtQuick
 import QtQuick.Controls
@@ -70,14 +71,15 @@ Rectangle {
   component PanelToolTip: Item { property string text; property string fontFamily; width: 0 }
   component PanelActionButton: Rectangle {
     id: button
-    property string iconText; property string tooltipText; property bool focusable; property bool bordered
+    property string tooltipText; property bool focusable; property real size: 23; readonly property bool _hot: false
     activeFocusOnTab: focusable
     property color foreground; property color hoverColor; property string fontFamily
     signal clicked()
-    implicitWidth: 23; implicitHeight: 23
+    implicitWidth: size; implicitHeight: size
     MouseArea { anchors.fill: parent; onClicked: button.clicked() }
   }
 
+''' + button + '''
   property color background: "#2e3440"
   property color foreground: "#d8dee9"
   property color urgent: "#bf616a"
@@ -106,6 +108,9 @@ Rectangle {
   property var blockedList: []
   property bool blockedDrawerOpen: false
   property string version: "9.8.7"
+  property int avatarSize: 56
+  function setAvatarSize(next) { avatarSize = Math.max(32, Math.min(88, next)); note("avatar:" + avatarSize) }
+  function stepAvatarSize(delta) { setAvatarSize(avatarSize + delta) }
   property var hostWidget: ({bridgeHealth: {compatibility: "Compatible"}, savedRows: []})
   property var asked: []
   function note(what) { asked = asked.concat([what]) }
@@ -234,7 +239,7 @@ Rectangle {
             messages(counts[c]); root.canMarkAllRead = true; root.unreadOnly = on === 1; wait(10)
             var at = w + "px, " + counts[c] + (on ? ", filtered" : "")
             verify(titleLine.implicitWidth <= w, at)
-            verify(moreBtn.mapToItem(column, moreBtn.width, 0).x <= w - 23, at)
+            verify(moreBtn.mapToItem(column, moreBtn.width, 0).x <= w - 28, at)
             var parts = [unreadPill, stateText, markAllBtn, syncRow], end = 0
             for (var i = 0; i < parts.length; i++) {
               if (!parts[i].visible) continue
@@ -409,6 +414,8 @@ Rectangle {
       verify(row("Reminders (1)") !== null)
     }
     function test_health_asks_for_a_look() {
+      verify(versionLabel.visible)
+      compare(versionLabel.text, "v9.8.7")
       compare(root.healthAsks, false)
       compare(healthNote.text, "9.8.7")
       root.hostWidget = {bridgeHealth: {compatibility: "Update Mac tools"}, savedRows: []}
@@ -443,6 +450,7 @@ def main():
         dest = Path(directory)
         (dest / "Style.js").write_text(".pragma library\nfunction space(n) { return n }\n")
         (dest / "icons").symlink_to(repo / "icons")
+        (dest / "BarIcon.qml").write_text((repo / "BarIcon.qml").read_text().replace("import qs.Commons", 'import "Style.js" as Style'))
         (dest / "tst_title_line.qml").write_text(harness(source.read_text(), (repo / "Panel.qml").read_text()))
         if os.environ.get("BLIP_KEEP_HARNESS"):
             shutil.copyfile(dest / "tst_title_line.qml", os.environ["BLIP_KEEP_HARNESS"])

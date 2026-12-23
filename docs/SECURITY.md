@@ -11,6 +11,12 @@ The threats Blip *does* defend against are: a hostile sender (attachments,
 message bodies, names), a corrupted or stale local state file, a bad
 `bridge.conf`, and mistakes in the client that would send to the wrong person.
 
+**Renaming a group is seen by everyone in it.** It happens only from its own
+card, for the group that card names, and never through IPC. The name crosses
+on bounded stdin and is in no command line, log or error. On the Mac, Done is
+pressed only while the field holds exactly that name and the group is still
+the selected conversation; anything else cancels.
+
 ## Codex audit, 2026-08-31 (read-only, full repo, 178k tokens)
 
 | # | Severity | Finding | Status |

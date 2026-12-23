@@ -72,6 +72,8 @@ export interface Bubble {
   guid: string;
   from_me: boolean;
   name: string;
+  /** Whose photo goes beside a received message in a group; "" on our own. */
+  sender: string;
   text: string;
   /** Non-empty on the first message of a new calendar day: "Today", "Aug 28". */
   day: string;
@@ -352,6 +354,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       seen_ts: m.activity_ts && m.activity_ts > m.ts ? m.activity_ts : m.ts,
       from_me: m.from_me,
       name: m.name ?? m.handle ?? "",
+      sender: m.from_me ? "" : m.handle ?? "",
       // U+FFFC is the object-replacement placeholder Messages leaves where an
       // attachment sat; the chip row carries that information instead.
       text: (m.text ?? "").replace(/￼/g, "").trim(),
@@ -469,6 +472,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     ts,
     from_me: true,
     name: "",
+    sender: "",
     text: send.text.trim(),
     day: newDay ? dayLabel(ts, today, formats) : "",
     groupStart,

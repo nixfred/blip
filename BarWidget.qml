@@ -1,6 +1,7 @@
 import QtQuick
 import "Inbox.mjs" as Inbox
 import "AddressLinks.mjs" as AddressLinks
+import "AvatarSize.mjs" as AvatarSize
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
 import "SourceId.mjs" as SourceId
@@ -51,6 +52,16 @@ BarWidget {
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
     decodeURIComponent(Qt.resolvedUrl("facetime-launch.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string avatarSizeScript:
+    decodeURIComponent(Qt.resolvedUrl("avatar-size-store.ts").toString().replace(/^file:\/\//, ""))
+  /** User-configurable pinned avatar size in px (`avatar_size=32..88` in bridge.conf, default 56). */
+  property int avatarSize: AvatarSize.DEFAULT_AVATAR_SIZE
+  function setAvatarSize(next) {
+    var clamped = AvatarSize.clampAvatarSize(next)
+    if (clamped === root.avatarSize) return
+    root.avatarSize = clamped
+    Quickshell.execDetached(["bun", root.avatarSizeScript, String(clamped)])
+  }
   // Clock and date patterns from this widget's shell.json entry — Qt format
   // strings, exactly as Omarchy's clock takes `format`. Qt formats the list
   // with them and thread.ts formats the bubbles with the same strings, so the
@@ -534,6 +545,8 @@ BarWidget {
   // Local desktop-toast preferences outlive either view, just like tapbacks.
   // FileView only watches: the TypeScript helper owns parsing and private writes.
   property var toastAllowlist: []
+  property var toastDenylist: []
+  property bool toastEveryone: false      // notify=all in bridge.conf
   property bool toastAllowlistLoaded: false
   property string toastAllowlistAction: ""
   readonly property bool toastAllowlistBusy: toastAllowlistAction !== ""
@@ -573,6 +586,8 @@ BarWidget {
     try { reply = JSON.parse(toastAllowlistProc.reply) } catch (e) {}
     if (code === 0 && reply && reply.ok === true && Array.isArray(reply.allow)) {
       root.toastAllowlist = reply.allow
+      root.toastDenylist = Array.isArray(reply.deny) ? reply.deny : []
+      root.toastEveryone = reply.all === true
       root.toastAllowlistLoaded = true
       root.toastAllowlistLoadError = ""
       if (action === "set") root.toastAllowlistSaveError = ""
@@ -1329,6 +1344,12 @@ BarWidget {
     renameProc.stdinEnabled = false
     return true
   }
+  /** What a rename changes in a row. With no name a group goes by its members, as the collector will say too. */
+  function renamed(t, name) {
+    if (name !== "") return { name: name, named: true }
+    var people = (t.participants || []).map(function(p) { return String(p.name || p.handle || "") }).filter(function(n) { return n !== "" })
+    return { name: people.length > 1 ? people.slice(0, -1).join(", ") + " & " + people[people.length - 1] : people[0] || String(t.name || ""), named: false }
+  }
   function finishRename() {
     if (!renameBusy) return
     var r = null
@@ -1336,8 +1357,8 @@ BarWidget {
     var done = r !== null && r.ok === true
     var name = done ? String(r.name || "") : ""
     renameBusy = false
-    if (name !== "") threads = threads.map(function(t) {
-      return String(t.chat) === renameTarget ? Object.assign({}, t, { name: name, named: true }) : t
+    if (done) threads = threads.map(function(t) {
+      return String(t.chat) === renameTarget ? Object.assign({}, t, renamed(t, name)) : t
     })
     groupRenamed(renameTarget, name, done ? "" : String((r && r.error) || "the rename did not finish"))
     if (done) refresh(true)
@@ -1346,9 +1367,16 @@ BarWidget {
     id: renameProc
     command: ["bun", root.renameGroupScript]
     property string reply: ""
-    stdout: StdioCollector { onStreamFinished: renameProc.reply = text }
-    onRunningChanged: if (!running) Qt.callLater(root.finishRename)
+    // The exit and the end of its output come in either order: the answer is read when both have.
+    property bool heard: false
+    stdout: StdioCollector { onStreamFinished: { renameProc.reply = text; renameProc.heard = true; if (!renameProc.running) Qt.callLater(root.finishRename) } }
+    onRunningChanged: {
+      if (running) { heard = false; renameUnheard.stop() }
+      else if (heard) Qt.callLater(root.finishRename)
+      else renameUnheard.restart()
+    }
   }
+  Timer { id: renameUnheard; interval: 1000; onTriggered: root.finishRename() }   // it never started, so it said nothing
 
   function conversationAct(kind, chat) {
     var c = String(chat)
@@ -2043,6 +2071,7 @@ BarWidget {
       var sf = TapbackActions.confValue(t, "ui_font_size")
       var n = /^\d+$/.test(sf) ? parseInt(sf, 10) : 0
       root.uiFontSize = (!isFinite(n) || n <= 0) ? 0 : Math.min(24, Math.max(9, n))
+      root.avatarSize = AvatarSize.parseAvatarSize(t)
       root.scrollGain = root.parseGain(t, "scroll_gain")
       root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
       root.scrollAccel = Math.max(1, root.parseGain(t, "scroll_accel"))
@@ -2056,8 +2085,9 @@ BarWidget {
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
+      root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2086,6 +2116,7 @@ BarWidget {
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
+        + (root.toastEveryone ? " notify=all" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
     function citystatus(): string {

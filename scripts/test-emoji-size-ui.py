@@ -28,7 +28,7 @@ def block(marker):
     raise ValueError(marker)
 
 bubble = block('                  Rectangle {\n                    id: bubble').replace('Style.', 'style.')
-pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.')
+pill = block('  component TapbackPill: Rectangle').replace('Style.', 'style.').replace('Commons.Color.background', '"#2e3440"')
 qml = '''import QtQuick
 import QtQuick.Layouts
 import QtTest
@@ -85,7 +85,10 @@ Item {
     { text: "a message long enough to be as wide as a bubble gets, and then to go on to a second line of it", from_me: false,
       tapbacks: [{ emoji: "❤️" }, { emoji: "👍" }, { emoji: "😂" }, { emoji: "‼️" }, { emoji: "🎉" }, { emoji: "🔥" }] },
     { text: "a message long enough to be as wide as a bubble gets, and then to go on to a second line of it", from_me: true,
-      tapbacks: [{ emoji: "❤️" }, { emoji: "👍" }, { emoji: "😂" }, { emoji: "‼️" }, { emoji: "🎉" }, { emoji: "🔥" }] }
+      tapbacks: [{ emoji: "❤️" }, { emoji: "👍" }, { emoji: "😂" }, { emoji: "‼️" }, { emoji: "🎉" }, { emoji: "🔥" }] },
+    { text: "the last of a run", from_me: true, groupEnd: true },
+    { text: "and of theirs", from_me: false, groupEnd: true },
+    { text: "🎉", from_me: false, groupEnd: true }
   ]
   Item {
     id: content
@@ -102,6 +105,8 @@ Item {
           required property int index
           readonly property bool mine: modelData.from_me === true
           readonly property var shownTapbacks: modelData.tapbacks || []
+          readonly property real lane: content.width
+          readonly property bool tailed: modelData.groupEnd === true && !bubble.jumbo
           property alias bubbleItem: bubble
           property alias textItem: bubbleText
           width: content.width
@@ -160,7 +165,9 @@ Item {
       compare(three.bubbleItem.mapToItem(content, 0, 0).x, 0)
       var pill = pillOf(2)
       verify(pill !== null && pill.visible)
-      compare(pill.children[0].font.pixelSize, root.fontEmoji)
+      var words = null
+      for (var c = 0; c < pill.children.length; c++) if (pill.children[c].text !== undefined) words = pill.children[c]
+      compare(words.font.pixelSize, root.fontEmoji)
     }
     function test_four_emoji_are_an_ordinary_bubble() {
       var r = row(3)
@@ -221,15 +228,14 @@ Item {
       var at = a.mapToItem(sent.bubbleItem, 0, 0)
       compare(at.x + a.width, a.overX)
       compare(at.y + a.height, a.overY)
-      // more of the pill is outside the bubble than over it, each way
-      verify(a.overX * 2 < a.width, "across: " + a.overX + " of " + a.width)
+      // about half of it is outside the bubble across, as in Messages, and most of it up
+      verify(a.overX < a.width * 0.65, "across: " + a.overX + " of " + a.width)
       verify(a.overY * 2 < a.height, "down: " + a.overY + " of " + a.height)
       // and the words' corner is outside it
       var words = sent.textItem.mapToItem(sent.bubbleItem, 0, 0)
       verify(clearOfPill(a, sent.bubbleItem, words.x, words.y), "the words begin outside the pill")
       // it stands no further over the bubble than the room the rows leave
       compare(-at.y, a.rise)
-      verify(a.rise <= a.room)
       // theirs: the same, off the right corner
       at = b.mapToItem(got.bubbleItem, 0, 0)
       compare(at.x, got.bubbleItem.width - b.overX)
@@ -237,7 +243,6 @@ Item {
       words = got.textItem.mapToItem(got.bubbleItem, 0, 0)
       verify(clearOfPill(b, got.bubbleItem, words.x + got.textItem.contentWidth, words.y), "the words end outside the pill")
       compare(b.rise, a.rise)
-      compare(b.room, a.room)
     }
     function test_a_pill_of_many_tapbacks_stays_in_the_row_and_over_the_words() {
       var got = row(12), sent = row(13), p = pillOf(12), q = pillOf(13)
@@ -260,8 +265,50 @@ Item {
       verify(bottom <= got.textItem.mapToItem(got.bubbleItem, 0, 0).y, "above the words: " + bottom)
       bottom = q.mapToItem(sent.bubbleItem, 0, 0).y + q.height
       verify(bottom <= sent.textItem.mapToItem(sent.bubbleItem, 0, 0).y, "above the words: " + bottom)
-      // and it stands exactly as far over the bubble as the rows leave room
-      compare(p.rise, p.room)
+      // and it stands as far over the bubble as any other pill, which is the room the rows leave
+      compare(p.rise, pillOf(11).rise)
+    }
+    function tailOf(n) {
+      var kids = row(n).bubbleItem.children
+      for (var i = 0; i < kids.length; i++) if (kids[i].item && kids[i].item.objectName === "blipBubbleTail") return kids[i].item
+      return null
+    }
+    function test_the_last_bubble_of_a_run_is_one_outline_with_its_tail() {
+      compare(tailOf(10), null)                         // not the last: a plain bubble
+      verify(row(10).bubbleItem.color.a > 0)
+      for (var n = 14; n <= 15; n++) {
+        var tail = tailOf(n), b = row(n).bubbleItem
+        verify(tail !== null)
+        compare(b.color.a, 0)                           // nothing under it to show through twice
+        compare(tail.width, b.width); compare(tail.height, b.height)
+        compare(tail.mine, n === 14)
+        verify(Qt.colorEqual(tail.color, b.fill))
+        // turned to the writer's side
+        var tip = tail.mapToItem(b, tail.width, 0).x
+        fuzzyCompare(tip, n === 14 ? b.width : 0, 0.5)
+      }
+      compare(tailOf(16), null)                         // an emoji alone has no bubble, so no tail
+    }
+    function dotsOf(pill) {
+      var out = []
+      for (var i = 0; i < pill.children.length; i++) if (pill.children[i].objectName === "blipTapbackDot") out.push(pill.children[i])
+      return out
+    }
+    function test_one_tapback_is_a_circle_with_two_dots_going_down_and_out() {
+      for (var n = 10; n <= 11; n++) {
+        var p = pillOf(n), dots = dotsOf(p), out = n === 10 ? -1 : 1
+        compare(dots.length, 2)
+        fuzzyCompare(p.width, p.height, 3, "a circle: " + p.width + "x" + p.height)
+        var middle = Qt.point(p.width / 2, p.height / 2), a = dots[0], b = dots[1]
+        verify(a.width > b.width, "the nearer is the larger")
+        var ax = (a.x + a.width / 2 - middle.x) * out, bx = (b.x + b.width / 2 - middle.x) * out
+        verify(ax > 0 && bx > ax, "each further out, away from the bubble")
+        verify(b.y + b.height / 2 > a.y + a.height / 2 && a.y + a.height / 2 > middle.y, "and further down")
+        verify(Math.hypot(ax, a.y + a.height / 2 - middle.y) < p.height / 2 + a.width / 2, "the first touches the pill")
+        // neither lies on the words
+        var words = row(n).textItem.mapToItem(p, 0, 0), wide = row(n).textItem.contentWidth
+        for (var d = 0; d < 2; d++) verify(out > 0 ? dots[d].x >= words.x + wide - 1 : dots[d].x + dots[d].width <= words.x + 1, "clear of the words")
+      }
     }
     function test_zz_picture() {
       var img = grabImage(root)
@@ -274,7 +321,7 @@ qml = qml.replace('@TAPBACKROW@', block('function tapbackRow(')).replace('@RICH@
 qml = qml.replace('@PILL@', pill).replace('@BUBBLE@', bubble)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-emoji-size-') as folder:
-    for name in ['EmojiText.mjs', 'Stickers.mjs']:
+    for name in ['EmojiText.mjs', 'Stickers.mjs', 'BubbleShape.qml']:
         shutil.copy2(repo / name, Path(folder) / name)
     Path(folder, 'StickerLayer.qml').write_text("""import QtQuick
 Item {

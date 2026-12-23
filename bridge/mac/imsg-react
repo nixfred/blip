@@ -1156,9 +1156,15 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                 return False
             labels = []
             has_attached_app = False
+            pictures = 0
             for sibling in ax.children(container):
                 # 27.2 draws the target as two AXGroup copies; 27.2.1 as one AXLink.
                 role = ax.attr(sibling, "AXRole")
+                # 27.3 draws a picture as a button that says "Message" and nothing more.
+                if (role == "AXButton" and ax.attr(sibling, "AXIdentifier") == "Sticker"
+                        and ax.attr(sibling, "AXDescription") == "Message"):
+                    pictures += 1
+                    continue
                 if (role not in ("AXGroup", "AXLink")
                         or ax.attr(sibling, "AXIdentifier") == "TapbackPickerCollectionView"):
                     continue
@@ -1173,6 +1179,12 @@ def native_emoji_picker(q, ax=None, pause=time.sleep):
                     has_attached_app = True
             if (q.get("link") or q.get("app_card")) and has_attached_app and not labels:
                 return True
+            # It names no picture, so it only says the picker is on one. Which one was settled when
+            # its bubble was read again right before the press that opened this.
+            if pictures:
+                att = q.get("attachment")
+                return (pictures == 1 and not labels and not has_attached_app and not q.get("text")
+                        and isinstance(att, dict) and att.get("picture") is True)
             return bool(labels) and all(_picker_matches_target(label, q) for label in labels)
 
         if not q.get("emoji"):

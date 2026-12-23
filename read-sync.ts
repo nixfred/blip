@@ -1,6 +1,10 @@
 // QML adapter: see read-sync-qml.ts for the renderer build command.
 /** Read synchronization metadata. No message bodies or contact names. */
-export interface RemoteRead { unread: number; oldest: string; latest: string; aliases?: string[] }
+export interface RemoteRead {
+  unread: number; oldest: string; latest: string; aliases?: string[];
+  /** Messages files the whole conversation under Spam, where no link selects it. */
+  spam?: boolean;
+}
 export type ReadSnapshot = Record<string, RemoteRead>;
 export interface ReadIntent { unread: boolean; seen: string; attempts: number; retryAt: number; error?: string; chats?: string[];
   /** The Mac said imsg-read cannot do this at all (exit 76: no Mark All as Read menu item).
@@ -134,7 +138,8 @@ export function parseReadSnapshot(value: unknown): ReadSnapshot | null {
       if (!validReadId(id) || ids.has(id)) return null;
       ids.add(id);
     }
-    out[r.chat] = { unread: r.unread, oldest: r.oldest, latest: r.latest, aliases: r.aliases ?? [] };
+    out[r.chat] = { unread: r.unread, oldest: r.oldest, latest: r.latest, aliases: r.aliases ?? [],
+      ...(r.spam === true ? { spam: true } : {}) };
   }
   return out;
 }

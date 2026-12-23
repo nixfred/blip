@@ -35,6 +35,8 @@ map-window.ts                       the map as a window of its own: the desktop'
                                     Bun only; address on stdin.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
+QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
+                                    away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
 rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
 RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
@@ -54,6 +56,8 @@ emoji-recents.ts                    the emoji used lately: the 21 most recent, m
                                     keeps them in ~/.local/state/blip/emoji-recents.json and starts them from the Mac's own
                                     messages (`history`: one read-only `recent`); EmojiRecents.qml holds them on BarWidget.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
+BarIcon.qml                         the icons of the top buttons, drawn at the weight of the composer's + and smiley (2 px strokes, the
+                                    theme's colour); a font's arrows and dots are hairlines beside those.
 ComposerMenu.qml                    the draft's right-click menu, in Blip's colours: hunspell's suggestions for the misspelled word
                                     under the pointer (`spellcheck.ts --suggest`, one word on stdin), then Cut, Copy, Paste, Select All.
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
@@ -64,6 +68,7 @@ toast-allowlist.ts                  local allowlist load/set helper; bounded JSO
 blocklist.ts                        local blocklist (~/.config/blip/blocklist.json, 0600 atomic) + normalized DM matching;
                                     hides blocked 1:1 senders locally while `imsg` also hides Apple Blocked Contacts
                                     (com.apple.cmfsyncagent.plist) and `imsg-read --block` syncs blocks to Apple Messages.
+sidebar-width.ts                    how wide the window's list is: 240 to 400, or a 92 rail of avatars → SidebarWidth.mjs.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
@@ -289,6 +294,11 @@ what it is handed. Keep it that way.
   a second. `scripts/test-landing-ui.py` runs the shipping `open()` against a stand-in that reads its
   anchor once, as the panel does. Drop this when Omarchy's panel follows a dragged icon by itself, and
   test that with a drag, not with an edited file.
+- **The resize grip is on the corner that MOVES.** Omarchy holds a card to the display's edge on the side of its
+  icon's section (`sectionAlign`) and to the bar (`barPos`). With the grip on a held corner, dragging grew the card
+  at the far side and the pointer left the grip. `heldEnd` and `growth` (panel-size.ts) say which end is held on each
+  axis and how far a drag moves the size; the corner is fixed for the length of a drag. `scripts/test-popout-resize-ui.py`
+  drags the shipping grip with the card held in every way.
 - **Unread is ledger-backed.** `unreadCounts` and `unreadOldest` persist per-chat
   metadata without message bodies. Catch-up fetches cover new arrivals and the
   oldest outstanding unread so deletions are reconciled; never derive the total
@@ -505,6 +515,18 @@ what it is handed. Keep it that way.
   Business/service ids that cannot
   be opened individually retain the bounded bulk marker until a snapshot
   confirms they are read; the marker never blocks later per-chat gestures.
+  **A conversation Messages keeps in its Spam list is one of those too** (2026-12-21, 27.2.1:
+  a short code filed as Spam, `chat.is_filtered = 2`, failed its read push every two minutes
+  for a day, 43 retries behind a red banner, because no `imessage:open` link selects a Spam
+  conversation; 172 opens never moved the selection, while a short code under Unknown Senders,
+  `is_filtered = 1`, selected at once). `read-state` marks such a row `"spam": true` (only when
+  every row of the conversation is Spam), the collector keeps those ids in state.json
+  (`unselectable`) and asks `macCanSelect`, not `canPushChat`, everywhere a read is pushed or a
+  local mark is dropped for the Mac's: a read there is a local mark, a failed mark-all keeps it
+  under the bounded marker, and an intent queued before the snapshot said Spam becomes that
+  local mark (the one place an intent leaves without the Mac, because it can never land).
+  `imsg-read` refuses one with `IN_SPAM` before opening any link, which is also what the menu's
+  Pin, Hide Alerts and Mark as Unread say for it. Mark-all (`--all`) still reaches it.
   Attempts are persisted before touching Messages. A per-chat intent is NEVER
   dropped, however many attempts. Dropping one after five tries resurrected a dot the user had already read through `intent.seen`, after a
   night of a locked Mac (441 attempts, 2026-10-06). A kept intent cannot
@@ -732,8 +754,53 @@ what it is handed. Keep it that way.
   960x675, centred under the bar on 1280x900, the keyboard went to it, came back at the step a click takes,
   and came back when the map closed; and with the card at the display's left, four runs of four put the
   map 16 px right of it, 902x634, where before the window was moved on appearing three of three were under it.
+- **A picture opens in Blip, everything else in the desktop's app** (Jon, 2026-12-21: it "should be dismissable by
+  pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
+  false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
+  for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
+- **A group without a photo is drawn as Messages draws it, and the last writer is the largest** (Jon,
+  2026-12-21, from macOS 27.3's own avatars). `group-avatar.ts` holds the places: up to seven people, each a
+  centre and a diameter as a fraction of the avatar, fitted to screenshots of groups of 2, 3, 4, 5 and 16 (they
+  agreed to about 1%; six people is the first six places of seven, not measured). Four things to keep. The
+  order is who WROTE last, not the members' order: it reproduced Messages' order for three groups, where the
+  count of messages and the newest row of any kind (a tapback) each got one wrong. Only the Mac knows it
+  beyond the preview window, so `imsg groups` reports `speakers` (`group_speakers`, 34 ms for 664 groups on a
+  real database, along Apple's date index) and an older bridge leaves the members' order. `participants` keeps
+  its own order, because the group's label is made from it. The Repeater's model is the COUNT: a refresh makes
+  a new list every time, and handed the list it built every circle and loaded every photo again. And the
+  purple circle is `Monogram.qml` in all three places somebody has no photo: a group's people, a pinned tile
+  and a list row. Its colour is Messages' own on every theme, as the bubbles' blue is; the circle behind a
+  group's people is only a hint. `scripts/test-group-avatar-ui.py` runs the shipping component. The offscreen platform draws no
+  shader, so a photo's round edge has to be looked at in a real compositor.
+- **A conversation's avatar is `ThreadAvatar.qml`, and its sizes are there and nowhere else.** `avatar-size.ts` /
+  `AvatarSize.mjs` owns the sizing (`avatar_size=32..88` in `bridge.conf`, default pin `56`, proportional row `28..44`
+  and sender `22..28`), with a live `- / px / +` stepper inside `moreMenu` (`avatar-size-store.ts` persists atomically
+  at `0600`). Pinned tiles still shrink to fit narrower sidebars via `room`.
+- **STANDING RULE: The running version MUST stay visibly rendered on the app header** (Fred, 2026-12-23). `BlipView.qml`'s
+  `titleLine` always displays `blipVersion` (`"v" + root.version` from `manifest.json`) directly beside `"Blip"` in both
+  the popout and the full app window. Never hide it inside a menu or tooltip only, and never gate it on `!root.splitView`.
+  Enforced by `ui.test.ts` and `scripts/test-title-line-ui.py`.
+- **A group's messages are drawn as Messages draws them** (Jon, 2026-12-22). `bubbleRow.gutter` is the room beside a
+  received one for whoever wrote it; every row of the delegate starts at it and takes its width from `bubbleRow.lane`.
+  The avatar hangs up from an Item of NO height under the last of the message, so it is level with the tail whether
+  that is text, a picture or a card. The name is written once for as long as one person writes (`named`). The tail is
+  `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
+  shows the join. A tapback stands in the name's own line when the name ends short of it (`besideName`).
+- **The window's list pulls in to a rail of avatars** (Jon, 2026-12-22), as in Messages. `sidebar-width.ts` has the
+  widths, 400 at most, 240 at least and 92 as a rail, and a drag snaps between the last two. In the rail EVERY
+  conversation is a pinned tile (`tiles`, `tileCount`) in a grid of one column, so the dot, the moon, the menu and the
+  keys are the tiles' own, and `rowsBuilt` still bounds how many exist. What needs room takes it: `railed` is false
+  while there is a search, a New Message, the unread filter or no Mac, and the list is 240 for that long. The width
+  is kept in window.json (`sidebar`; 0 is the default 320, which a double-click on the divider gives back).
+- **The conversation's header lies OVER its messages** (Jon, 2026-12-22), as in Messages: the avatar in the middle, the
+  name in a pill under it, and the messages scroll up behind both. `flick` reaches up to the card's edge (`overhang`)
+  and its content starts `headRoom` down, so `contentY` 0 is still the beginning; whatever asks which bubbles are in
+  view adds `headRoom` to the top. The glass is ONE blurred strip of `flick`, masked by the shapes in `GlassShapes`:
+  a new button up there joins that list. Its mask is a hidden item, in which a child said to be `visible` is not drawn.
+  Something to say between the header and the messages (a call, an error) ends the floating (`headerFloats`). The pill
+  shows only what the name does not say (the place, SMS or RCS, alerts hidden); the rest is its tooltip.
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one
@@ -752,7 +819,7 @@ what it is handed. Keep it that way.
   America; before this, every such person, the owner included, was a bare number.
   **Sources are RANKED, never counted** (`_source_ranks`, read from
   `~/Library/Accounts/Accounts4.sqlite`): `0` the local "On My Mac" store,
-  which has no backing account and is what the owner typed; `1` the owner's
+  the database BESIDE `Sources/` (`_ab_local`), which is what the owner typed; `1` the owner's
   own iCloud (CardDAV owned by Apple ID settings); `2` every other synced
   source. The lowest rank offering a name wins outright, and WITHIN a rank the
   LARGEST source wins outright too (`_record_count` over `ZABCDRECORD`, path
@@ -769,6 +836,15 @@ what it is handed. Keep it that way.
   store, flagged `isChildDelegate` in the same Accounts db. Contacts.app hides
   those from All Contacts; `_ab_sources()` drops them entirely, or two sons'
   "Mom" cards outvote your own "Monica Gamble" for the same number.
+  SECOND EXCEPTION: a `Sources/<id>/` folder whose id has NO account is not the
+  local store. It is what a removed account leaves behind: an Apple ID sign-out
+  and back in left the old iCloud copy there, frozen, and Contacts.app lists
+  none of it (`CNContactStore` containers held exactly the folders with an
+  account, macOS 27.3, 2026-12-20). Ranked 0 as the local store, two such
+  copies renamed 6 people and named 7 more over the live books on one Mac.
+  `_ab_sources()` in `imsg` and in `contacts` drops them, but only when
+  Accounts names at least one folder: an unreadable or unfamiliar Accounts db
+  reads every source, as before, never none.
 - **Contact review is read-only and separate from configuration.**
   `ContactReview.qml` opens from a conversation and renders models supplied by
   `contact-review.ts`. Only candidates, audit, fingerprint, exact-card open, exact-card details,
@@ -788,12 +864,17 @@ what it is handed. Keep it that way.
   pinned avatars' 56..88 bounds did exactly that until they were wrapped.
   BlipWindow's saved-size guard compares against `win.minimumSize`, not the
   literal, so a size saved at a smaller base-size is not restored below the
-  scaled minimum. At the default base-size 12 every `Style.space(n)` is `n`.
+  scaled minimum. The popout's limits (280 to 500 wide, 240 high) are plain numbers in `fitSize` and take the
+  scale as `unit`. 500 and not Messages' 400: that is the widest its LIST gets, and the popout is also where
+  a conversation is read (Jon, 2026-12-22). At the default base-size 12 every `Style.space(n)` is `n`.
 - **Blip toast permission is local, not Messages Hide Alerts.** Conversation
   menus use `toast-allowlist.ts` to update the existing `allowlist.json`.
   Matching stays exact chat OR handle, as in `selectToasts`; disabling removes
   both matching keys, preserving unrelated entries and object metadata. Groups
-  never use the last speaker as a notification-settings target. BarWidget owns
+  never use the last speaker as a notification-settings target.
+  `notify=all` (Jon, 2026-12-22) lets everyone in, and the same menu row then keeps `deny` in that file, for a
+  group or a named sender as well, by the conversation's own id. `deny` wins over both, and covers every id the
+  conversation has (`wholeConversations`), but never a person's messages in a group. BarWidget owns
   the process and shared saved state, so closing either view cannot cancel a
   write. Invalid JSON is shown as an error, never silently replaced. No read
   marks, unread counts, bridge calls, or new automation IPC are involved.
@@ -847,9 +928,9 @@ what it is handed. Keep it that way.
   caption from dominating again and pins the anchor.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
-  `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`,
+  `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the
@@ -944,7 +1025,12 @@ what it is handed. Keep it that way.
   another identifier of the same cluster (`selection_ids`: Messages may name a merged 1:1 by its other
   handle), looks once more after the window is rebuilt, and otherwise returns `NOT_SELECTED` with
   nothing clicked. An unreadable record can recover during the window rebuild. If it is still
-  missing or malformed at the final check, stop. Recheck before retries, sidebar fallback
+  missing or malformed at the final check, stop. A selection can also be confirmed and then lost:
+  on 27.2.1 (2026-12-20) a Messages with its New Message pane open selected the conversation from
+  the link and put the pane back 0.6 s later, by itself; the second open stayed. That pane is
+  recorded as `CKConversationListNewMessageCellIdentifier` (`NEW_MESSAGE_CELL`): a known selection,
+  and no conversation. So a final check that finds ANOTHER selection opens the link again, from the
+  same `SELECT_OPENS` budget, and only an unreadable record stops there. Recheck before retries, sidebar fallback
   and unread restoration because another conversation may have been selected. The sidebar helper
   still acts on the one row Messages reports `AXSelected`; a stale one is exactly what it pressed.
   A live test of a Mac action therefore uses a conversation that has NOT been opened since Messages
@@ -1168,7 +1254,7 @@ what it is handed. Keep it that way.
   tapbacks grows away from the bubble, but no further than `reach`, because a bubble at its full width leaves a
   fifth of the row beside it; what is left lies along the bubble's top edge, and there `overY` is less than a
   bubble's top padding, so it stays above the words. The room a row leaves above itself is `root.pillRise`: the most
-  any pill stands over what carries it (`room`), read off a pill nobody sees (`pillMeter`), so the pill's place and
+  any pill stands over what carries it (`rise`), read off a pill nobody sees (`pillMeter`), so the pill's place and
   the room come from one height, in all three rows that carry a pill (text bubble, link card, first attachment). The
   numbers live inside the component, because the harnesses cut the component out alone. And
   `scripts/test-emoji-size-ui.py` measures the shipping pill on the shipping bubble: over it by a corner's worth, the
