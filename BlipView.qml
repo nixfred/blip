@@ -1434,6 +1434,21 @@ FocusScope {
     return "📎"
   }
 
+  // A button at the top: the composer's + and smiley over again, a filled circle with no outline. In
+  // the square with an outline that Omarchy's small button draws, the icon had 3 px around it.
+  component TopButton: PanelActionButton {
+    id: topButton
+    property string icon: ""
+    size: Style.space(28)
+    radius: height / 2
+    color: Qt.alpha(_hot || activeFocus ? root.accent : root.foreground, _hot || activeFocus ? 0.28 : 0.15)
+    focusable: true
+    foreground: root.foreground
+    hoverColor: root.accent
+    fontFamily: root.fontFamily
+    BarIcon { name: topButton.icon; color: root.foreground }
+  }
+
   /** "❤️👍" — the emoji string for a bubble's tapback pill. */
   function tapbackRow(list) {
     var s = ""
@@ -3983,19 +3998,14 @@ FocusScope {
               }
             }
           }
-          PanelActionButton {
+          TopButton {
             id: moreBtn
             objectName: "blipMore"
-            iconText: "⋯"
+            icon: "more"
             tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openMore(activeFocus)
             // something in the menu wants a look: the bridge, or reads there was no room to show
             Rectangle {
@@ -4010,35 +4020,25 @@ FocusScope {
               border.color: Commons.Color.background
             }
           }
-          PanelActionButton {
+          TopButton {
             id: newBtn
             visible: root.online && !root.newMode && !root.searchShowing
             onVisibleChanged: if (!visible && focus) root.buttonGone()
-            iconText: "+"
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
-          PanelActionButton {
+          TopButton {
             id: appBtn
             visible: root.online && !root.splitView
-            iconText: "⇱"
+            icon: "window"
             tooltipText: "Open the app window (o)"
             Accessible.role: Accessible.Button
             Accessible.name: "Open the app window"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openApp()
           }
         }
@@ -4228,6 +4228,9 @@ FocusScope {
             TextField {
               id: newField
               Layout.fillWidth: true
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
               visible: root.online && root.listShowing && root.newMode
               placeholderText: "name, number, or email"
               foreground: root.foreground
@@ -4312,6 +4315,9 @@ FocusScope {
             TextField {
               id: searchField
               Layout.fillWidth: true
+              // round ends, as the draft's
+              horizontalPadding: Style.spacing.controlPaddingX + Style.space(4)
+              Component.onCompleted: background.radius = Qt.binding(function() { return height / 2 })
               visible: root.online && root.listShowing && !root.newMode
               placeholderText: "Search"
               Accessible.name: "Search"
@@ -4873,22 +4879,19 @@ FocusScope {
         anchors.leftMargin: root.splitView ? Style.space(18) : 0
         anchors.rightMargin: root.splitView ? Style.space(18) : 0
         anchors.topMargin: root.splitView ? Style.space(10) : 0
-        anchors.bottomMargin: root.splitView ? Style.space(10) : 0
+        // under the draft as much as the popout's card has, whatever the window's own inset gives of it
+        anchors.bottomMargin: root.splitView ? Math.max(0, Style.spacing.popupPadding - root.cardInset) : 0
         spacing: Style.space(8)
         RowLayout {
           Layout.fillWidth: true
           spacing: Style.space(8)
-          PanelActionButton {
+          TopButton {
             visible: root.inThread && !root.splitView
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            iconText: "←"
+            Layout.topMargin: Style.space(4)
+            icon: "back"
             tooltipText: "Back to messages (Esc)"
             Accessible.name: "Back to messages"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.back()
           }
           PanelHero {
@@ -4918,15 +4921,13 @@ FocusScope {
               onTapped: if (root.active) contactReview.review(root.active)
             }
           }
-          PanelActionButton {
+          TopButton {
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            iconText: "▦"
+            icon: "media"
             tooltipText: "Find messages, photos, files and links"
             Accessible.name: "Conversation gallery"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.showInbox("Photos", String(root.active.chat))
           }
           // Self-contained SVG icon button (do not rely on PanelActionButton.iconSource,
@@ -4935,12 +4936,12 @@ FocusScope {
             id: facetimeButton
             objectName: "blipFaceTimeButton"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread && root.facetimeOn && FaceTimeActions.canStartFaceTime(root.active, root.online, root.isLiveSendable(root.active))
-            readonly property real btnSize: Math.round(Math.max(Style.space(22), Style.font.icon + Style.spacing.sm * 2)) | 1
+            readonly property real btnSize: Style.space(28)
             implicitWidth: btnSize
             implicitHeight: btnSize
-            radius: Style.cornerRadius
+            radius: height / 2
             activeFocusOnTab: visible
             Accessible.role: Accessible.Button
             Accessible.name: root.facetimeRunning ? "End FaceTime call" : "Start FaceTime call"
@@ -4949,8 +4950,8 @@ FocusScope {
             Keys.onEnterPressed: root.startOrStopFaceTime()
             Keys.onSpacePressed: root.startOrStopFaceTime()
             color: (facetimeMouse.containsMouse || activeFocus)
-              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.16)
-              : "transparent"
+              ? Qt.alpha(root.facetimeRunning ? root.urgent : root.accent, 0.28)
+              : Qt.alpha(root.foreground, 0.15)
             border.width: activeFocus ? 1 : 0
             border.color: root.facetimeRunning ? root.urgent : root.accent
             Behavior on color { ColorAnimation { duration: Style.duration(60) } }
@@ -4987,36 +4988,27 @@ FocusScope {
               fontFamily: root.fontFamily
             }
           }
-          PanelActionButton {
+          TopButton {
             id: conversationActions
             objectName: "blipConversationActions"
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
+            Layout.topMargin: Style.space(4)
             visible: root.inThread
-            iconText: "⋯"
+            icon: "more"
             tooltipText: "Conversation actions"
             Accessible.name: "Conversation actions"
-            focusable: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.openContactMenu(root.active, conversationActions)
           }
           // The app's NEW button lives up here (where "Esc = back" used to be).
-          PanelActionButton {
+          TopButton {
             visible: root.splitView && !root.newMode
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Style.space(6)
-            iconText: "+"
+            Layout.topMargin: Style.space(4)
+            icon: "plus"
             tooltipText: "New message (n)"
             Accessible.role: Accessible.Button
             Accessible.name: "New message"
             Accessible.onPressAction: clicked()
-            focusable: true
-            bordered: true
-            foreground: root.foreground
-            hoverColor: root.accent
-            fontFamily: root.fontFamily
             onClicked: root.startNew()
           }
         }
@@ -6396,17 +6388,36 @@ FocusScope {
           Layout.maximumWidth: parent.width
           visible: root.inThread
           // Match the popup's bottom inset above the composer as well.
-          Layout.topMargin: root.splitView ? 0 : Math.max(0, Style.spacing.popupPadding - Style.space(8))
+          Layout.topMargin: Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
+          // The two buttons are circles of one size, centred on the draft's LAST line: a line is
+          // taller than they are, so on the row's bottom edge they hung below its middle.
           Button {
-            text: "+"
-            fontSize: root.fontBody
+            id: attachBtn
             horizontalPadding: 0
             verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
+            radius: height / 2
+            background: Qt.alpha(root.foreground, 0.15)
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
+            // Drawn, not typed: the font's own "+" is small and sits off the middle.
+            Repeater {
+              model: 2
+              Rectangle {
+                required property int index
+                readonly property real reach: 2 * Math.round(attachBtn.height * 0.23)
+                readonly property real stroke: 2 * Math.max(1, Math.round(attachBtn.height / 28))
+                anchors.centerIn: parent
+                width: index === 0 ? reach : stroke
+                height: index === 0 ? stroke : reach
+                radius: stroke / 2
+                color: root.foreground
+                opacity: attachBtn.enabled ? 1 : 0.4
+              }
+            }
+            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
             Accessible.name: "Attach files"
             tooltipText: "Attach files"
@@ -6422,13 +6433,14 @@ FocusScope {
             Layout.preferredWidth: 0
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredHeight: {
-              // a line is tall enough for an emoji, so typing one does not move the draft
-              var line = Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
-              var pad = composeField.topPadding + composeField.bottomPadding
-              var h = composeField.contentHeight + pad
-              return Math.round(Math.min(Math.max(h, line + pad), line * 5 + pad))
-            }
+            // a line is tall enough for an emoji, so typing one does not move the draft
+            readonly property real line: Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
+            readonly property real pad: composeField.topPadding + composeField.bottomPadding
+            readonly property real oneLine: Math.round(line + pad)
+            // of the same parity as the line, or the middle of one is half a pixel off the other's
+            readonly property real buttonSize: Style.space(28) + (oneLine - Style.space(28)) % 2
+            readonly property real buttonInset: Math.max(0, (oneLine - buttonSize) / 2)
+            Layout.preferredHeight: Math.round(Math.min(Math.max(composeField.contentHeight + pad, line + pad), line * 5 + pad))
             clip: true
 
             // The border belongs to the SLOT, not the field: inside composeFlick
@@ -6438,7 +6450,7 @@ FocusScope {
               anchors.fill: parent
               color: Style.controlFill(composeField.activeFocus, composeField.hovered, root.foreground, root.mineFill)
               borderSpec: composeField._composeBorder
-              radius: Style.cornerRadius
+              radius: composeSlot.oneLine / 2   // round ends, like the buttons; the same corners on a longer draft
             }
 
             // A long draft reads back with the wheel (#62). The caret keeps what
@@ -6539,8 +6551,8 @@ FocusScope {
                 readonly property var _composeBorder: Border.controlSpec(
                   activeFocus ? "focus" : (hovered ? "hover-cursor" : "normal"),
                   root.foreground, root.mineFill)
-                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder)
-                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder)
+                leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder) + Style.space(4)
+                rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder) + Style.space(4)
                 topPadding: Style.spacing.inputPaddingY + Border.top(_composeBorder)
                 bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_composeBorder)
                 // While a typed `:name` shows its matches, the picker gets
@@ -6614,46 +6626,35 @@ FocusScope {
             }
           }
 
-          // The glyph is drawn large and the box is the send circle's, with no
-          // padding of its own: a Button's padding around a glyph this size made
-          // a box taller than the draft beside it.
-          Button {
-            text: "☺"
-            fontSize: Math.round(root.fontEmoji * 1.2)
-            horizontalPadding: 0
-            verticalPadding: 0
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.online && root.inThread && root.isSendable(root.active)
-            Accessible.name: "Choose emoji"
-            tooltipText: "Choose emoji"
-            onClicked: root.openEmojiPicker()
-          }
-          // send button — the blue arrow circle (lit when text OR a file is queued)
+          // As Messages draws it: a plain smiley in the circle the + has, always there. Nothing
+          // follows it: Enter sends, as on the Mac, and every way to attach a file ends in the draft.
           Rectangle {
+            id: emojiBtn
+            Layout.preferredWidth: composeSlot.buttonSize
+            Layout.preferredHeight: composeSlot.buttonSize
             Layout.alignment: Qt.AlignBottom
-            Layout.preferredWidth: Style.space(28)
-            Layout.preferredHeight: Style.space(28)
-            readonly property bool armed: root.online && root.isSendable(root.active)
-                                         && (composeField.text.trim() !== "" || root.attachCount > 0)
-            radius: Style.space(14)
-            color: armed
-              ? (sendHover.hovered ? Qt.lighter(root.mineFill, 1.12) : root.mineFill)
-              : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.15)
+            Layout.bottomMargin: composeSlot.buttonInset
+            enabled: root.online && root.inThread && root.isSendable(root.active)
+            opacity: enabled ? 1 : 0.4
+            radius: height / 2
+            color: Qt.alpha(root.foreground, emojiHover.hovered ? 0.24 : 0.15)
             Accessible.role: Accessible.Button
-            Accessible.name: "Send message"
-            Text {
+            Accessible.name: "Choose emoji"
+            Accessible.onPressAction: root.openEmojiPicker()
+            Image {
               anchors.centerIn: parent
-              text: "↑"
-              textFormat: Text.PlainText
-              color: parent.armed ? "#ffffff" : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: root.fontBody
-              font.bold: true
+              width: 2 * Math.round(emojiBtn.width * 0.27)   // even, as the circle is, so it sits in its middle
+              height: width
+              source: root.menuIcon("smiley")
+              sourceSize: Qt.size(width * 4, height * 4)
+              smooth: true
+              mipmap: true
+              layer.enabled: true
+              layer.smooth: true
+              layer.effect: MultiEffect { colorization: 1; colorizationColor: root.foreground }
             }
-            HoverHandler { id: sendHover; enabled: parent.armed; cursorShape: Qt.PointingHandCursor }
-            TapHandler { enabled: parent.armed; onTapped: root.send() }
+            HoverHandler { id: emojiHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.openEmojiPicker() }
           }
         }
 

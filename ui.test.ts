@@ -22,10 +22,10 @@ function qmlFunction(name: string) {
 
 describe("QML safety invariants", () => {
   test("both new-message buttons are recognizable without a fullwidth glyph", () => {
-    const buttons = [...panel.matchAll(/PanelActionButton \{([^{}]*onClicked: root\.startNew\(\)[^{}]*)\}/g)];
+    const buttons = [...panel.matchAll(/TopButton \{([^{}]*onClicked: root\.startNew\(\)[^{}]*)\}/g)];
     expect(buttons).toHaveLength(2);
     for (const [, button] of buttons) {
-      expect(button).toContain('iconText: "+"');
+      expect(button).toContain('icon: "plus"');
       expect(button).toContain("Accessible.role: Accessible.Button");
       expect(button).toContain('Accessible.name: "New message"');
       expect(button).toContain("Accessible.onPressAction: clicked()");
@@ -1995,4 +1995,13 @@ test("an empty section says what goes there, with an icon that ships", () => {
 test("the conversation search field is drawn in the theme", () => {
   const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
   expect(inbox).toMatch(/Ui\.TextField \{\n      id: field\n      foreground: view\.foreground/);
+});
+
+test("every icon at the top is drawn, at one weight, and ships", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  const names = [...view.matchAll(/TopButton \{[^{}]*icon: "([a-z]+)"/g)].map((m) => m[1]);
+  expect(names.sort()).toEqual(["back", "media", "more", "more", "plus", "plus", "window"]);
+  for (const name of names) expect(existsSync(new URL(`./icons/bar-${name}.svg`, import.meta.url))).toBe(true);
+  // the font's own are hairlines beside them
+  expect(view).not.toMatch(/iconText: "[⋯+⇱←▦]"/);
 });

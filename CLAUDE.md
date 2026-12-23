@@ -54,6 +54,8 @@ emoji-recents.ts                    the emoji used lately: the 21 most recent, m
                                     keeps them in ~/.local/state/blip/emoji-recents.json and starts them from the Mac's own
                                     messages (`history`: one read-only `recent`); EmojiRecents.qml holds them on BarWidget.
 paste.ts                            clipboard snapshot → draft image in $XDG_RUNTIME_DIR/blip or text.
+BarIcon.qml                         the icons of the top buttons, drawn at the weight of the composer's + and smiley (2 px strokes, the
+                                    theme's colour); a font's arrows and dots are hairlines beside those.
 ComposerMenu.qml                    the draft's right-click menu, in Blip's colours: hunspell's suggestions for the misspelled word
                                     under the pointer (`spellcheck.ts --suggest`, one word on stdin), then Cut, Copy, Paste, Select All.
 list-landing.ts                     where the list cursor starts when Blip opens: the conversation holding the newest
