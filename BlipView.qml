@@ -5752,10 +5752,13 @@ FocusScope {
                           source: chipRow.showImage && attImage.animated ? chipRow.fileUrl : ""
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
-                          // AnimatedImage honours sourceSize (measured), so the
-                          // same decode ceiling applies to a huge GIF.
-                          sourceSize.width: 800
-                          sourceSize.height: 800
+                          // The same decode ceiling, for a GIF known to be larger. Qt makes a moving
+                          // picture EXACTLY this size, where a still one keeps its shape inside it:
+                          // 800 x 800 drew every GIF as a square (measured, 6.12).
+                          readonly property real pw: Number(chipRow.imageMetrics.pixelWidth || 0)
+                          readonly property real ph: Number(chipRow.imageMetrics.pixelHeight || 0)
+                          readonly property real shrink: 800 / Math.max(800, pw, ph)
+                          sourceSize: shrink < 1 ? Qt.size(Math.max(1, Math.round(pw * shrink)), Math.max(1, Math.round(ph * shrink))) : undefined
                           // Nothing animates off-screen or while hidden: a thread full
                           // of GIFs would otherwise decode frames nobody is looking at.
                           playing: visible && root.surfaceOpen && root.inThread

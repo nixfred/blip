@@ -68,6 +68,8 @@ jobs:
         run: python3 scripts/test-window-list-keys-ui.py
       - name: The picture view's way in and out (synthetic QtTest)
         run: python3 scripts/test-quick-look-ui.py
+      - name: A moving picture keeps its shape (real GIFs, synthetic QtTest)
+        run: python3 scripts/test-gif-shape-ui.py
       - name: Reply target banner (synthetic QtTest)
         run: python3 scripts/test-reply-ui.py
       - name: Esc after the bubbles are rebuilt under the keyboard (synthetic QtTest)
