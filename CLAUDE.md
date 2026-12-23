@@ -34,6 +34,8 @@ date-find.ts                        where a day or a time is in a message and wh
 place-search.ts                     places for the event card's Location while it is typed (`place_search=on`): stdin words → Photon.
 event-links.ts                      the `blip-event:` link it becomes, and the event's first title → EventLinks.mjs. EventCard.qml
                                     is the card a click opens; calendar-event.ts gives it to the desktop's calendar as an .ics.
+track-links.ts                      parcel numbers in a message, each held to its carrier's check digit, and the `blip-track:` link one
+                                    becomes → TrackLinks.mjs. It opens the carrier's page through map-window.ts; TrackMenu.qml picks of several.
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
@@ -731,6 +733,11 @@ what it is handed. Keep it that way.
   `e` (historyKey, and the menu's letter) names no link, so `firstAhead` picks the first that is not over. Every link
   of the message is in the card's `choices`; `take()` changes when it is and never the title or place, which may have
   been typed. Along the choices the arrows and digits pick, and Tab only moves, or tabbing past them would change the day. The menu closing gives the keyboard back to the message only when no card has opened over it.
+- **A tracking number is a link to its carrier's page, in the map's window** (Jon, 2026-12-23). `findTracking` takes a
+  number only when the carrier's check digit fits; a plain 10, 12, 15 or 20 digit one also needs the message to say
+  whose it is, because one order number in ten passes any check. It runs before the date finder. The view hands
+  map-window.ts the `blip-track:` link on stdin, where the page is made from a fixed list (`PAGES`), so a message can
+  name the number and never the site. One launch, one window, one rule for both: the map's machinery is not copied.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on

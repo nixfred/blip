@@ -66,6 +66,7 @@ Item {
   QtObject { id: historyKeys; property bool activeFocus: false }
   QtObject { id: contactMenu; property bool visible: false }
   QtObject { id: moreMenu; property bool visible: false }
+  QtObject { id: trackMenu; property bool visible: false }
   QtObject { id: composerMenu; property bool visible: false }
   QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
   QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }

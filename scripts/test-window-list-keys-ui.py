@@ -176,6 +176,7 @@ def harness(source, window):
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
         QtObject { id: contactMenu; property bool visible: false; function close() {} }
         QtObject { id: moreMenu; property bool visible: false; function close() {} }
+        QtObject { id: trackMenu; property bool visible: false }
         QtObject { id: composerMenu; property bool visible: false }
         QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
         property var blockConfirmTarget: null

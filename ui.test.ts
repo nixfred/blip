@@ -1474,20 +1474,28 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   // the menu: Maps, the address itself on Copy, and no share sheet
   const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
   expect(menu).toContain("readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)");
-  expect(menu).toContain('text: menu.eventLink ? "Add to calendar…" : menu.mapLink ? "Open in Maps" : "Open in browser"');
-  expect(menu).toContain('text: menu.mapLink ? "Copy address" : "Copy link"');
+  expect(menu).toContain('text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"');
+  expect(menu).toContain('text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"');
   expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink');
-  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
+  expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
   // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
   const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");
   expect(thread).toContain('import { findAddresses } from "./address-find";');
   expect(panel).not.toContain("findAddresses");
 });
 
+test("p tracks a message's parcel, and its number copies as the number", () => {
+  expect(qmlFunction("historyKey")).toContain("else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }");
+  expect(readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8")).toContain("TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number");
+  const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
+  expect(menu).toContain("!menu.eventLink && !menu.trackLink");       // no share sheet for it
+});
+
 test("an address opens the map in a window of its own, and the desktop's way is what is left", () => {
   const open = qmlFunction("openMap");
   // only a link Blip made, and only for a host that wants the window (the default; `map_window=off` says no)
-  expect(open).toContain('var query = AddressLinks.mapQuery(u)');
+  expect(open).toContain('var query = windowQuery(u)');
+  expect(qmlFunction("windowQuery")).toContain('TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u)');
   expect(open).toContain('if (query === "") return');
   expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
   expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');

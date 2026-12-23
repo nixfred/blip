@@ -72,6 +72,7 @@ Item {
   function openBubble(b) { act("open", b) }
   function hasEvent(b) { return !!b && b.dated === true }
   function openEvent(u, b) { act("event" + u, b) }
+  function trackBubble(b) { act("track", b); return true }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
   function quoteBubble(b) { act("quote", b); leaveBubbles() }
@@ -226,6 +227,11 @@ Item {
       keyClick("e"); compare(root.did, [])
       keyClick("k"); keyClick("e")
       compare(root.did, ["event:" + some[13].guid]); compare(composeField.text, "hello there")
+    }
+    function test_p_tracks_the_package_of_the_message() {
+      keyClick(Qt.Key_PageUp); compare(root.bubbleCursor, 14)
+      keyClick("p"); compare(root.did, ["track:" + root.bubbles[14].guid])
+      compare(composeField.text, "hello there")
     }
     function test_a_withdrawn_message_is_not_saved() {
       root.bubbles = [{ guid: "gone", text: "", retracted: true }]

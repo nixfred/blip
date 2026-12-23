@@ -22,6 +22,8 @@ MESSAGES = [
     {"text": "10000 W O'Hare Ave, Chicago, IL 60666", "from_me": False},
     # Monday; the place in the same message is the event's
     {"text": "Skating Wednesday 12/30 from 5-5:50, 1 Other St, Troy, NY 12180", "from_me": False, "ts": "2026-12-21T16:10:00Z"},
+    {"text": "Shipped: 1Z5R89390357567127", "from_me": False},
+    {"text": "1Z5R89390357567127 and FedEx 986578788855", "from_me": True},
 ]
 GEO = "geo:0,0?q=418%20W%20Juniper%20Hl,%20Eau%20Claire,%20WI%2054701"
 WEB = "https://www.openstreetmap.org/search?query=418%20W%20Juniper%20Hl%2C%20Eau%20Claire%2C%20WI%2054701"
@@ -70,6 +72,7 @@ import "EmojiText.mjs" as EmojiText
 import "Stickers.mjs" as Stickers
 import "AddressLinks.mjs" as AddressLinks
 import "EventLinks.mjs" as EventLinks
+import "TrackLinks.mjs" as TrackLinks
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "."
 Item {
@@ -136,14 +139,19 @@ Item {
     property bool running: false
     property bool stdinEnabled: false
     property var command: []
+    property string link: ""
     function write(text) {
       if (running && stdinEnabled) root.ran([command, AddressLinks.mapHref(text.trim())])
+      root.told = text
       running = false
     }
   }
   property var runs: []
+  property string told: ""
   function ran(argv) { runs = runs.concat([argv]) }
   property var menus: []
+  property var bubbleCursorItem: null
+  TrackMenu { id: trackMenu; onChosen: function(link) { root.openLink(link) } }
   function openMessageMenu(m, l) { menus = menus.concat([String(l)]) }
   property var sheets: []
   property var shareUrls: []
@@ -249,6 +257,52 @@ Item {
       compare(root.runs.length, 1)
       compare(root.runs[0][0], ["bun", "/blip/map-window.ts", "--browser"])
       compare(root.runs[0][1], geo)
+    }
+    function test_a_parcel_number_opens_its_carrier_in_the_maps_window() {
+      root.hostWidget = windowHost
+      click(5, "5R89")
+      compare(mapWindowProc.command, ["bun", "/blip/map-window.ts"])
+      compare(mapWindowProc.written, [{ text: "blip-track:ups:1Z5R89390357567127\n", open: true }])
+      compare(root.runs.length, 0)
+      // no window for it: the browser, by the same helper, and a failure that names what to do
+      mapWindowProc.running = false
+      root.mapWindowDone(3)
+      compare(root.runs[0][0], ["bun", "/blip/map-window.ts", "--browser"])
+      compare(root.told, "blip-track:ups:1Z5R89390357567127\n")
+      root.windowFailed(mapBrowserProc.link)
+      verify(root.note.indexOf("Copy tracking number") > 0)
+    }
+    function test_the_key_opens_one_parcel_and_lists_several() {
+      root.hostWidget = windowHost
+      verify(root.trackBubble(root.messages[5]))
+      compare(mapWindowProc.link, "blip-track:ups:1Z5R89390357567127")
+      verify(!trackMenu.visible)
+      verify(!root.trackBubble(root.messages[2]))
+      init()
+      root.hostWidget = windowHost
+      // Space or o on the message comes here too
+      root.openBubble(root.messages[6])
+      tryVerify(function() { return trackMenu.opened })
+      compare(trackMenu.count, 2)
+      compare(trackMenu.itemAt(0).text, "UPS  …567127")
+      compare(trackMenu.itemAt(1).text, "FedEx  …788855")
+      compare(mapWindowProc.written.length, 0)
+      keyClick(Qt.Key_2)
+      tryVerify(function() { return !trackMenu.visible })
+      compare(mapWindowProc.link, "blip-track:fedex:986578788855")
+      compare(mapWindowProc.written.length, 1)
+      init()
+      root.hostWidget = windowHost
+      root.trackBubble(root.messages[6])
+      tryVerify(function() { return trackMenu.opened })
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Return)
+      tryVerify(function() { return !trackMenu.visible })
+      compare(mapWindowProc.link, "blip-track:fedex:986578788855")
+      root.trackBubble(root.messages[6])
+      tryVerify(function() { return trackMenu.opened })
+      keyClick(Qt.Key_Escape)
+      tryVerify(function() { return !trackMenu.visible })
+      compare(mapWindowProc.written.length, 1)
     }
     function test_a_clicked_link_is_not_left_selected() {
       // Qt marks an activated link by selecting its text, and the selection colours of a sent
@@ -562,7 +616,7 @@ def main():
            .replace('@PILL@', pill).replace('@BUBBLE@', bubble)
            .replace('@MESSAGES@', json.dumps(linkified())).replace('@GEO@', GEO).replace('@WEB@', WEB))
     with tempfile.TemporaryDirectory(prefix='blip-address-link-') as folder:
-        for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'EventLinks.mjs', 'FaceTimeActions.mjs']:
+        for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'EventLinks.mjs', 'TrackLinks.mjs', 'TrackMenu.qml', 'FaceTimeActions.mjs']:
             shutil.copy2(repo / name, Path(folder) / name)
         Path(folder, 'StickerLayer.qml').write_text(STICKER_LAYER)
         for name in ['BubbleShape.qml', 'EditBubble.qml']:

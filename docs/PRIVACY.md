@@ -19,7 +19,8 @@ versions. Copying one uses the system clipboard.
 URL expires after 12 seconds. A local process that obtains the launch
 URL during that interval could redeem it first. The browser receives
 a no-store redirect and may retain the destination in history. The
-chosen map provider receives the query. Blip keeps no map history.
+chosen map provider receives the query. Blip keeps no map history. A
+tracking number opens the same way, on its carrier's own site.
 
 **Shared city is optional and ephemeral.** With `shared_city=on`, the visible
 direct conversation requests a city once a minute. The Mac reads Find My's
