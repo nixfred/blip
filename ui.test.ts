@@ -1474,9 +1474,9 @@ test("an address opens in the desktop's map, and only as a link Blip made", () =
   // the menu: Maps, the address itself on Copy, and no share sheet
   const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
   expect(menu).toContain("readonly property bool mapLink: /^geo:/i.test(menu.linkUrl)");
-  expect(menu).toContain('text: menu.mapLink ? "Open in Maps" : "Open in browser"');
+  expect(menu).toContain('text: menu.eventLink ? "Add to calendar…" : menu.mapLink ? "Open in Maps" : "Open in browser"');
   expect(menu).toContain('text: menu.mapLink ? "Copy address" : "Copy link"');
-  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink');
+  expect(menu).toContain('visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink');
   expect(panel).toContain("onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }");
   // thread.ts is the one place an address becomes a link, and it asks the finder that only bun can run
   const thread = readFileSync(new URL("./thread.ts", import.meta.url), "utf8");

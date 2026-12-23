@@ -1,6 +1,7 @@
 import "Inbox.mjs" as Inbox
 import "EmojiText.mjs" as EmojiText
 import "AddressLinks.mjs" as AddressLinks
+import "EventLinks.mjs" as EventLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
@@ -150,7 +151,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    editOpen && editHasKeys || root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -1493,7 +1494,9 @@ FocusScope {
     if (openShare(urls, false)) return
     // An address has nowhere to lead but the map, so it opens there at once.
     var places = AddressLinks.mapLinks(b.html)
-    if (places.length > 0) openLink(places[0])
+    if (places.length > 0) { openLink(places[0]); return }
+    var whens = EventLinks.eventLinks(b.html)
+    if (whens.length > 0) openEvent(whens[0], b)
   }
   /** Ctrl+C on the selected bubble: its text, or — for a bubble that is only
    *  a picture — the first image attachment, as an image. */
@@ -1801,6 +1804,7 @@ FocusScope {
   function openLink(u) {
     u = String(u || "")
     if (AddressLinks.isMapLink(u)) { openMap(u); return }
+    if (EventLinks.isEventLink(u)) { openEvent(u, null); return }
     if (!/^https?:\/\//i.test(u)) return
     if (FaceTimeActions.isFaceTimeUrl(u) && hostWidget && hostWidget.openFaceTimeLink(u)) return
     // Open, then FOCUS the default browser's window: Omarchy sets
@@ -1811,6 +1815,22 @@ FocusScope {
     Quickshell.execDetached(["sh", "-c",
       'xdg-open "$1" >/dev/null 2>&1; b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
       focusWindowOf, "blip", u, windowOfClass])
+  }
+  /** A day or a time in a message: the card that makes an event of it. `b` is the message; a click
+   *  names only the link, and the first message on show that has it is the one. */
+  function openEvent(u, b) {
+    for (var i = root.bubbles.length - 1; !b && i >= 0; i--) if (EventLinks.eventLinks(root.bubbles[i].html).indexOf(u) >= 0) b = root.bubbles[i]
+    if (!b) return
+    var places = AddressLinks.mapLinks(b.html)
+    eventCard.show(u, EventLinks.eventTitle(b.html, root.active && !root.activeIsGroup ? root.active.name : ""),
+                   places.length > 0 ? AddressLinks.mapQuery(places[0]) : "")
+  }
+  /** The calendar has the event: bring its window forward, and take the popout off it. */
+  function eventAdded(reply) {
+    if (!reply.app) { root.note = "Saved to Downloads: " + String(reply.saved || ""); return }
+    var name = String(reply.wmClass || "").toLowerCase()
+    if (name !== "") Quickshell.execDetached(["sh", "-c", 'b=$1; ' + focusWindowOf, "blip", name, windowOfClass])
+    if (!root.splitView && root.hostWidget) root.hostWidget.close()
   }
   /** The end of an open: bring forward the window whose class holds $b. */
   readonly property string focusWindowOf:
@@ -2058,6 +2078,7 @@ FocusScope {
     if (!surfaceOpen) root.stopAudio()
     if (!surfaceOpen && root.historyOpen) root.closeSheets()
     if (!surfaceOpen) quickLook.close()
+    if (!surfaceOpen) eventCard.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
   }
   function pumpAvatar() {
@@ -7498,6 +7519,12 @@ FocusScope {
       }
     }
   }
+  EventCard {
+    id: eventCard
+    view: root
+    script: root.fetchScript.replace(/fetch\.ts$/, "calendar-event.ts")
+    onAdded: function(reply) { root.eventAdded(reply) }
+  }
   MessageMenu {
     id: messageMenu
     canSaveMessage: root.canSaveBubble(root.messageContext)
@@ -7522,7 +7549,7 @@ FocusScope {
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
-    onOpenRequested: function(url) { root.openLink(url) }
+    onOpenRequested: function(url) { if (EventLinks.isEventLink(url)) root.openEvent(url, root.messageContext); else root.openLink(url) }
     // an address copies as the address, not as the link that opens it
     onCopyLinkRequested: function(url) { root.copyText(AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
     onShareRequested: function(url) { root.openShare(url) }
@@ -7975,7 +8002,7 @@ FocusScope {
     objectName: "blipInboxScrim"
     anchors.fill: parent
     anchors.margins: -root.cardInset
-    visible: root.historyOpen || renameCard.visible
+    visible: root.historyOpen || renameCard.visible || eventCard.visible
     z: 700
     radius: root.cardRadius
     color: Qt.rgba(0, 0, 0, 0.5)
