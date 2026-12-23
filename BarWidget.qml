@@ -1,6 +1,7 @@
 import QtQuick
 import "Inbox.mjs" as Inbox
 import "AddressLinks.mjs" as AddressLinks
+import "AvatarSize.mjs" as AvatarSize
 import "ReadSync.mjs" as ReadSync
 import "SendState.mjs" as SendState
 import "SourceId.mjs" as SourceId
@@ -50,6 +51,16 @@ BarWidget {
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
     decodeURIComponent(Qt.resolvedUrl("facetime-launch.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string avatarSizeScript:
+    decodeURIComponent(Qt.resolvedUrl("avatar-size-store.ts").toString().replace(/^file:\/\//, ""))
+  /** User-configurable pinned avatar size in px (`avatar_size=32..88` in bridge.conf, default 56). */
+  property int avatarSize: AvatarSize.DEFAULT_AVATAR_SIZE
+  function setAvatarSize(next) {
+    var clamped = AvatarSize.clampAvatarSize(next)
+    if (clamped === root.avatarSize) return
+    root.avatarSize = clamped
+    Quickshell.execDetached(["bun", root.avatarSizeScript, String(clamped)])
+  }
   // Clock and date patterns from this widget's shell.json entry — Qt format
   // strings, exactly as Omarchy's clock takes `format`. Qt formats the list
   // with them and thread.ts formats the bubbles with the same strings, so the
@@ -2021,6 +2032,7 @@ BarWidget {
       var sf = TapbackActions.confValue(t, "ui_font_size")
       var n = /^\d+$/.test(sf) ? parseInt(sf, 10) : 0
       root.uiFontSize = (!isFinite(n) || n <= 0) ? 0 : Math.min(24, Math.max(9, n))
+      root.avatarSize = AvatarSize.parseAvatarSize(t)
       root.scrollGain = root.parseGain(t, "scroll_gain")
       root.touchpadScrollGain = root.parseGain(t, "touchpad_scroll_gain")
       root.scrollAccel = Math.max(1, root.parseGain(t, "scroll_accel"))
@@ -2036,7 +2048,7 @@ BarWidget {
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.facetime = false; root.replies = false; root.unsend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import qs.Commons
+import "AvatarSize.mjs" as AvatarSize
 
 // An avatar: a photo, a group's people, or a monogram. The one place it is drawn and the one place
 // its size is, for a pinned tile, a row and a message's sender, in the popout and in the window.
@@ -10,6 +11,7 @@ Rectangle {
   property var thread: null
   property bool group: false
   property string use: "row"             // "pin", "row" or "sender"
+  property int pinCap: AvatarSize.DEFAULT_AVATAR_SIZE  // custom user size (`avatar_size=32..88`, default 56)
   property real room: Infinity          // what a pinned tile has for it: a pin grows with the list, up to its size
   property var avatarFiles: ({})
   property color foreground: "white"
@@ -17,9 +19,9 @@ Rectangle {
   signal requestAvatar(string handle)
   signal photoFailed(string handle)
 
-  // Messages' own, measured on macOS 27: a row is always 40, a pin grows with the list up to 88
-  readonly property var sizes: ({ pin: 88, row: 40, sender: 28 })
-  readonly property real size: Math.max(0, Math.floor(Math.min(Style.space(sizes[use] || 40), room)))
+  // User-resizable avatar sizes (`avatar-size.ts` / `AvatarSize.mjs`, default pin 56, range 32..88).
+  readonly property var sizes: AvatarSize.avatarSizes(pinCap)
+  readonly property real size: Math.max(0, Math.floor(Math.min(Style.space(sizes[use] || 36), room)))
   // A group binds to ITS OWN chat id (its Messages group photo); a DM to the person. Binding a group
   // to `handle` showed whoever spoke last, their contact photo one minute and initials the next.
   readonly property string avatarHandle: !thread ? "" : group ? String(thread.chat) : String(thread.handle || thread.chat || "")
