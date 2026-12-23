@@ -741,6 +741,9 @@ what it is handed. Keep it that way.
   and a list row. Its colour is Messages' own on every theme, as the bubbles' blue is; the circle behind a
   group's people is only a hint. `scripts/test-group-avatar-ui.py` runs the shipping component. The offscreen platform draws no
   shader, so a photo's round edge has to be looked at in a real compositor.
+- **A conversation's avatar is `ThreadAvatar.qml`, and its sizes are there and nowhere else.** Messages' own, measured
+  on macOS 27: a row is 40, and a pin grows with the list up to 88 (46, 73 and 88 in one 239, 320 and 399 wide). The popout and the
+  window ask with the same rule, so lists of one width show pins of one size; each used to have a share of its own.
 - **One person lives in several Contacts sources** (iCloud, Exchange, On My
   Mac) under slightly different spellings. That is NOT ambiguity — names
   (`name_for`) and photos (`cmd_avatar`) treat a collision only WITHIN one
