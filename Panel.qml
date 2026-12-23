@@ -167,7 +167,7 @@ Panel {
       onMoveRequested: function(dx, dy) { view.leaveButton(); view.moveCursor(dy, dx) }
       onActivateRequested: if (!view.pressFocused()) view.activateCursor()
       onReturnRequested:   if (!view.pressFocused()) view.activateCursor()
-      onTextKey: function(text) { view.handleTextKey(text) }
+      onTextKey: function(text, modifiers) { view.handleTextKey(text, modifiers) }
 
       BlipView {
         id: view

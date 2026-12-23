@@ -327,7 +327,7 @@ what it is handed. Keep it that way.
   twice (`from_me` true and false, same ts+text). `dedupeSelfEcho()` runs before
   `buildThreads()` and before `decorate()`.
 - **The window's list and the popout's are one keyboard** (Jon, 2026-12-09). `j`/`k` move (and `h`/`l`
-  among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` mark all read, `/` search and
+  among the pinned tiles), `Enter` or `Space` opens, `n` is New Message, `u` Mark as Unread or Read, `r` refresh, `a` or `Shift+U` mark all read, `?` the shortcut sheet, `/` search and
   `1` to `9` open a row, in both; `m` opens the `⋯` menu, and `o` the app window, which only the popout
   has a use for. Type-to-reply (#179: every key in the window's list started a reply)
   was tried for a day and removed: it took every letter from the list, so the window needed Ctrl chords
@@ -355,8 +355,10 @@ what it is handed. Keep it that way.
   and as the conversation menu has one slot: on a row with unread it is the menu's Mark as Read
   (`markContextRead`, which also ends a peek of that row, so what arrives while it is on screen is
   read), otherwise Mark as Unread (`markUnread`, which in the window makes it a peek again). It
-  reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Do not split it
-  into `u` and `Shift+U`: the letters are matched in both cases so that Caps Lock changes nothing.
+  reads `unread` exactly as the menu's two `visible:` lines do; keep them one rule. Never split it
+  by the letter's CASE, which Caps Lock changes. `Shift+U` is mark all read (Jon, 2026-12-22) by asking for
+  Shift itself, which both hosts hand on beside the text. A key added anywhere gets a line in
+  `ShortcutsPanel.qml`; `ui.test.ts` holds the list's letters to it.
   **The pinned tiles are a grid to the keys, as they are to the eye** (Jon, 2026-12-16: "navigate them
   with up/down/left/right, not just left to right by pressing down or j"). The cursor is one index over
   tiles and rows, pins first, and every key used to be "one index on", so Down walked the tiles left to
@@ -1561,8 +1563,15 @@ works the same way). Local
 send IDs distinguish same-second sends. A reload started before a local send
 or failure is discarded and retried, so it cannot erase the new state. Failed
 local bubbles remain provisional and never advance read marks.
-The composer keeps arrow/Home/End keys for native text editing; PageUp/PageDown
-select history bubbles. `ComposerInput.qml` exposes the editable accessibility
+The composer keeps arrow/Home/End keys for native text editing. PageUp, from any caret, and Up at position 0
+take the keyboard to the messages (Jon, 2026-12-22): `historyKeys` has the focus then, not the draft, so
+plain letters act (`j` `k` walk, `r` `t` open the menu with the tapbacks) and the draft keeps its caret for the
+Enter or Esc that comes back. Its keys are `historyKey()` and nowhere else;
+the menu's letters (`letter` on a `MessageRow`) are the same ones without Ctrl, and never act on a held key. Four things to keep. A selected
+bubble and a focused draft never coexist (the draft taking the keyboard clears the selection), and a bubble
+that goes in a reload hands the keyboard back (`settleHistoryKeys`). `j` and a HELD Down stop at the newest:
+the step after it is the draft, where the next `j` would be typed. A held Up does not leave the draft. And a held
+Enter never sends, or the Enter that leaves the messages would. `ComposerInput.qml` exposes the editable accessibility
 field and draws spelling ranges supplied by `spellcheck.ts`. Draft text stays
 on bounded stdin, never argv or disk; the helper emits only UTF-16 ranges.
 

@@ -120,7 +120,7 @@ Rectangle {
             var row = findChild(picker, "reactionRecentRow")
             compare(row.visible, false)
             compare(row.height, 0)
-            tryCompare(picker, "implicitHeight", 44)       // the strip alone, once the last case's grid is folded away
+            tryCompare(picker, "implicitHeight", 40)       // the strip alone, once the last case's grid is folded away
             var bare = picker.implicitHeight
             picker.first = ["🚀"]
             verify(row.visible)
@@ -331,6 +331,84 @@ Rectangle {
             tryVerify(function() { return !menu.visible })
             menu.keyHints = false
         }
+        function test_in_the_menu_up_from_the_top_is_the_last_row_data() {
+            return [{ tag: "tapbacks", strip: true, link: "" }, { tag: "opened with the mouse", strip: true, mouse: true, link: "" },
+                    { tag: "a link, no tapbacks", strip: false, link: "https://example.com" }]
+        }
+        function test_in_the_menu_up_from_the_top_is_the_last_row(row) {
+            picker.visible = false
+            var strip = menu.tapbacksShown, save = menu.canSaveMessage
+            menu.tapbacksShown = row.strip; menu.linkUrl = row.link; menu.canSaveMessage = true
+            menu.keyHints = !row.mouse
+            menu.popup(root, 20, 120)
+            tryVerify(function() { return menu.opened })
+            var rows = shownRows()
+            keyClick(Qt.Key_Up)
+            tryVerify(function() { return menu.itemAt(menu.currentIndex) === rows["Remind me in 24 hours"] })
+            verify(rows["Remind me in 24 hours"].activeFocus)
+            keyClick(Qt.Key_Up)                      // from there it is an ordinary list
+            compare(menu.itemAt(menu.currentIndex), rows["Remind me in 1 hour"])
+            keyClick(Qt.Key_Down)
+            var asked = [], take = function(action) { asked.push(action) }
+            menu.saveMessage.connect(take)
+            keyClick(Qt.Key_Return)
+            menu.saveMessage.disconnect(take)
+            compare(asked, ["day"])
+            tryCompare(menu, "visible", false)
+            menu.tapbacksShown = strip; menu.linkUrl = ""; menu.canSaveMessage = save; menu.keyHints = false
+        }
+        function test_the_menus_letters_data() {
+            return [{ tag: "c", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy" },
+                    { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
+                    { tag: "Q", key: Qt.Key_Q, mod: Qt.ShiftModifier, row: "Reply", did: "reply" },
+                    { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
+                    { tag: "r", key: Qt.Key_R, mod: 0, row: "Remind me in 1 hour", did: "hour" },
+                    { tag: "R", key: Qt.Key_R, mod: Qt.ShiftModifier, row: "Remind me in 24 hours", did: "day" },
+                    { tag: "with ctrl", key: Qt.Key_R, mod: Qt.ControlModifier, row: "Remind me in 1 hour", did: "hour", shows: "r" },
+                    { tag: "from a row", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy", down: true, shows: "c" }]
+        }
+        function test_the_menus_letters(row) {
+            picker.visible = false
+            var was = [menu.canReply, menu.canQuote, menu.canCopy, menu.canSaveMessage]
+            menu.canReply = menu.canQuote = menu.canCopy = menu.canSaveMessage = true
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var item = shownRows()[row.row] || shownRows()["Bookmark message"]
+            compare(findChild(item, "letter").text, row.shows || row.tag)
+            var did = []
+            var copy = function() { did.push("copy") }, quote = function() { did.push("quote") }
+            var reply = function() { did.push("reply") }, save = function(action) { did.push(action) }
+            menu.copyRequested.connect(copy); menu.quoteRequested.connect(quote)
+            menu.replyRequested.connect(reply); menu.saveMessage.connect(save)
+            if (row.down) keyClick(Qt.Key_Up)
+            keyClick(row.key, row.mod)
+            menu.copyRequested.disconnect(copy); menu.quoteRequested.disconnect(quote)
+            menu.replyRequested.disconnect(reply); menu.saveMessage.disconnect(save)
+            compare(did, [row.did])
+            tryCompare(menu, "visible", false)
+            menu.canReply = was[0]; menu.canQuote = was[1]; menu.canCopy = was[2]; menu.canSaveMessage = was[3]
+        }
+        function test_letters_are_typed_in_the_catalogues_search() {
+            picker.visible = false
+            var was = menu.canSaveMessage; menu.canSaveMessage = true
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var inner = findChild(menu, "blipReactionPicker"), search = findChild(inner, "reactionEmojiSearch")
+            keyClick(Qt.Key_0); tryVerify(function() { return search.activeFocus })
+            keyClick("s"); keyClick("r"); compare(search.text, "sr"); verify(menu.opened)
+            menu.close(); menu.canSaveMessage = was
+        }
+        function test_the_grid_in_the_menu_is_the_seven_the_keys_count() {
+            picker.visible = false
+            menu.popup(root, 20, 20)
+            tryVerify(function() { return menu.opened })
+            var inner = findChild(menu, "blipReactionPicker"), grid = findChild(inner, "reactionEmojiGrid")
+            inner.toggleCatalogue()
+            tryVerify(function() { return grid.itemAtIndex(7) !== null })
+            compare(grid.itemAtIndex(6).y, grid.itemAtIndex(0).y)
+            verify(grid.itemAtIndex(7).y > grid.itemAtIndex(0).y)
+            menu.close()
+        }
         // ---- the grid, every way, and back out the way in ----
         function openGrid(query) {
             picker.cursor = 6
@@ -511,6 +589,19 @@ Rectangle {
             search.forceActiveFocus(); keyClick(Qt.Key_Return)
             compare(choice.signalArguments[0][0], "emoji:👩🏽‍💻")
             compare(glyph.signalArguments[0][0], "👩🏽‍💻")
+        }
+        function test_zero_is_the_plus() {
+            var search = findChild(picker, "reactionEmojiSearch")
+            picker.forceActiveFocus(); keyClick(Qt.Key_0)
+            verify(picker.expanded); tryVerify(function() { return search.activeFocus })
+            compare(search.text, "")                     // it opened the search, and is not in it
+            keyClick(Qt.Key_0); compare(search.text, "0")   // there it is a letter like any other
+            picker.forceActiveFocus(); keyClick(Qt.Key_0); verify(!picker.expanded)
+            compare(choice.count, 0)
+            picker.busy = true
+            picker.cursor = 6
+            keyClick(Qt.Key_0); keyClick(Qt.Key_Return)
+            verify(!picker.expanded); compare(choice.count, 0)
         }
         function test_grid_navigation_and_choice() {
             picker.expanded = true

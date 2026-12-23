@@ -62,6 +62,7 @@ Item {
   onNavigationFocusRequested: navKeys.forceActiveFocus()
   QtObject { id: contactReview; property bool opened: false }
   QtObject { id: emojiPopup; property bool visible: false }
+  QtObject { id: historyKeys; property bool activeFocus: false }
   QtObject { id: contactMenu; property bool visible: false }
   QtObject { id: moreMenu; property bool visible: false }
   QtObject { id: composerMenu; property bool visible: false }

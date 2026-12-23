@@ -8,7 +8,7 @@ import QtQuick.Controls
 // in place of the text rows; which rows show comes from
 // MessageActions.attachmentActions. With
 // tapbacks=on, classic tapbacks and the expandable emoji picker lead it:
-// 1–6 pick a classic, or Left/Right and Enter/Space choose from the strip;
+// 1–6 pick a classic and 0 opens the picker, or Left/Right and Enter/Space choose from the strip;
 // Down goes on to the row of emoji used lately, and from there to the rows below.
 Menu {
   id: menu
@@ -33,6 +33,9 @@ Menu {
         event.accepted = true
         return
       }
+      // (a held Up stops at the top, it does not go round)
+      if (event.key === Qt.Key_Up && !event.isAutoRepeat && menu.upToLast()) event.accepted = true
+      else if (menu.chooseLetter(event)) event.accepted = true
     }
     ScrollIndicator.vertical: ScrollIndicator {}
   }
@@ -40,6 +43,14 @@ Menu {
     color: menu.palette.window
     border.color: Qt.alpha(menu.palette.windowText, 0.25)
     radius: 14
+  }
+  /** Up with nothing above is the last row: the reminders are a long way down from the tapbacks. */
+  function upToLast() {
+    function row(i) { var it = menu.itemAt(i); return !!it && it.visible && it.enabled && it.text !== undefined }
+    if (menu.currentIndex > 0 && menu.tapbacksShown) return false
+    for (var i = 0; i < menu.currentIndex; i++) if (row(i)) return false
+    for (var last = menu.count - 1; last > menu.currentIndex; last--) if (row(last)) { menu.currentIndex = last; return true }
+    return false
   }
   property string linkUrl: ""
   /** A street address: the only `geo:` links a bubble holds are the ones address-links.ts makes. */
@@ -99,6 +110,41 @@ Menu {
       menu.contentItem.forceActiveFocus()
     }
   }
+  // A row and the letter that chooses it, drawn at its right end. Case matters: R is Shift+R.
+  // With a message selected and no menu, the same letters work with Ctrl (BlipView's historyKey).
+  component MessageRow: MenuItem {
+    id: messageRow
+    property string letter: ""
+    Text {
+      objectName: "letter"
+      anchors.right: parent.right
+      anchors.rightMargin: 12
+      anchors.verticalCenter: parent.verticalCenter
+      text: messageRow.letter
+      textFormat: Text.PlainText
+      font: messageRow.font
+      color: messageRow.highlighted ? menu.palette.highlightedText : menu.palette.windowText
+      opacity: messageRow.highlighted ? 0.85 : 0.5
+      Accessible.ignored: true
+    }
+  }
+  /** A letter, with or without Ctrl: the row on show that carries it. Not a held key: the r that
+   *  opened this menu must not go on to set a reminder. Nor one typed over the open catalogue. */
+  function chooseLetter(event) {
+    if (event.isAutoRepeat || event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
+    if (event.key < Qt.Key_A || event.key > Qt.Key_Z) return false
+    if (tapbackStrip.visible && tapbackStrip.expanded && menu.currentIndex <= 0) return false
+    var letter = String.fromCharCode(event.key)
+    if (!(event.modifiers & Qt.ShiftModifier)) letter = letter.toLowerCase()
+    for (var i = 0; i < menu.count; i++) {
+      var it = menu.itemAt(i)
+      if (!it || it.letter !== letter || !it.visible || !it.enabled) continue
+      it.triggered()
+      menu.close()
+      return true
+    }
+    return false
+  }
   onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()
 
   ReactionPicker {
@@ -121,52 +167,56 @@ Menu {
     height: visible ? implicitHeight : 0
   }
 
-  MenuItem {
+  MessageRow {
     text: "Open"
     visible: menu.attachmentShown
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.openAttachmentRequested()
   }
-  MenuItem {
+  MessageRow {
     text: "Copy image"
+    letter: menu.canCopy ? "" : "c"
     visible: menu.attachmentShown && menu.attachmentRows.copy === true
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.copyImageRequested()
   }
-  MenuItem {
+  MessageRow {
     text: menu.attachmentShown ? String(menu.attachmentRows.saveLabel || "Save…") : "Save…"
     visible: menu.attachmentShown && menu.attachmentRows.save === true
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.saveAttachmentRequested()
   }
-  MenuItem {
+  MessageRow {
     text: "Reply"
+    letter: "Q"
     visible: menu.canReply && menu.linkUrl === ""
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.replyRequested()
   }
   // (a row shown but not offered is dimmed, icon and all: the palette's text colour is the disabled rows' too)
-  MenuItem {
+  MessageRow {
     text: "Quote and reply"
+    letter: "q"
     visible: menu.textRowsShown || menu.canQuote
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canQuote
     opacity: enabled ? 1 : 0.4
     onTriggered: menu.quoteRequested()
   }
-  MenuItem {
+  MessageRow {
     text: "Copy message"
+    letter: "c"
     visible: menu.textRowsShown || menu.canCopy
     height: visible ? implicitHeight : 0
     enabled: visible && menu.canCopy
     opacity: enabled ? 1 : 0.4
     onTriggered: menu.copyRequested()
   }
-  MenuItem {
+  MessageRow {
     text: "Undo Send"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
@@ -174,21 +224,21 @@ Menu {
     opacity: enabled ? 1 : 0.4
     onTriggered: menu.unsendRequested()
   }
-  MenuItem {
+  MessageRow {
     text: menu.eventLink ? "Add to calendar…" : menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.openRequested(menu.linkUrl)
   }
-  MenuItem {
+  MessageRow {
     text: menu.mapLink ? "Copy address" : "Copy link"
     visible: menu.linkUrl !== "" && !menu.eventLink
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.copyLinkRequested(menu.linkUrl)
   }
-  MenuItem {
+  MessageRow {
     text: "Share link…"
     // the share sheet is for a page: a QR code and LocalSend take an http(s) link
     visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink
@@ -196,22 +246,25 @@ Menu {
     height: visible ? implicitHeight : 0
     onTriggered: menu.shareRequested(menu.linkUrl)
   }
-  MenuItem {
+  MessageRow {
     text: menu.messageSaved ? "Unsave message" : "Save message"
+    letter: "s"
     visible: menu.canSaveMessage
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.saveMessage("star")
   }
-  MenuItem {
+  MessageRow {
     text: menu.reminderSet ? "Cancel reminder" : "Remind me in 1 hour"
+    letter: "r"
     visible: menu.canSaveMessage
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.saveMessage(menu.reminderSet ? "clear" : "hour")
   }
-  MenuItem {
+  MessageRow {
     text: "Remind me in 24 hours"
+    letter: "R"
     visible: menu.canSaveMessage && !menu.reminderSet
     height: visible ? implicitHeight : 0
     enabled: visible

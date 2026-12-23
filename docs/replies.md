@@ -1,10 +1,10 @@
 # Native replies
 
-Reply in the message menu, or `Ctrl+R` on a selected bubble, sends a real inline
+Reply in the message menu, or `Ctrl+Shift+Q` on a selected bubble, sends a real inline
 reply: the same thing Messages sends, recorded in `chat.db` with
 `thread_originator_guid`. It needs `replies=on` in `bridge.conf` and the Mac's
 existing Accessibility and Automation grants. `Quote and reply` is still there, and
-`Ctrl+R` falls back to it on anything a native reply refuses.
+`Ctrl+Shift+Q` falls back to it on anything a native reply refuses.
 
 Update the Mac bridge alongside the plugin. The reply process now sends
 `--text-stdin-bytes N` with `--text-stdin` so a cut connection cannot turn

@@ -205,19 +205,19 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("reactProc.stdinEnabled = false");
   });
 
-  test("keyboard: Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
-    expect(view).toContain("if (event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; root.openMessageMenuAt(b, root.bubbleCursorItem); return }");
-    // among the selected-bubble keys, so only with an empty draft and a bubble selected
-    const keys = view.slice(view.indexOf("var b = empty && root.attachCount === 0 ? root.selectedBubble() : null"));
-    expect(keys.indexOf("root.openMessageMenuAt(b")).toBeLessThan(keys.indexOf("root.send()"));
+  test("keyboard: r, t or Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
+    // the bubbles have the keyboard then, not the draft: scripts/test-message-keys-ui.py presses them
+    const keys = view.slice(view.indexOf("function historyKey(event)"), view.indexOf("function moveBubbleCursor("));
+    expect(keys).toContain("if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }");
+    expect(keys).toContain("key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }");
     expect(view).toContain("messageMenu.keyHints = true");
-    expect(view).toContain("if (keyHints) composeField.forceActiveFocus()");
+    expect(view).toContain("historyKeys.forceActiveFocus()\n        Qt.callLater(root.settleHistoryKeys)");
     // the row has the keys on open, and Menu's Up/Down reach it: Qt skips an
     // item without activeFocusOnTab and gives focus only to a MenuItem
     expect(menu).toMatch(/if \(menu\.tapbacksShown\)\s*\{?\s*menu\.currentIndex = 0/);
     expect(menu).toContain("onCurrentIndexChanged: if (menu.currentIndex === 0 && menu.tapbacksShown) tapbackStrip.forceActiveFocus()");
     expect(menu).toContain("    activeFocusOnTab: menu.tapbacksShown");
-    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("MenuItem {"));
+    expect(menu.indexOf("id: tapbackStrip")).toBeLessThan(menu.indexOf("\n  MessageRow {"));
     // a marked cell is a classic, or one of the emoji used lately in the row under the strip
     expect(picker).toContain("var kind = !marked ? TapbackActions.tapbackForKey(event.text)");
     expect(picker).toContain(": cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || \"\")");
