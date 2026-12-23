@@ -1200,6 +1200,8 @@ class NativeEmojiPickerTests(unittest.TestCase):
             ("Message, Track Title, soundcloud.com", True),
             ("Message, Track Title, soundcloud.com, 1 image, Ann loved this", True),
             ("Message, soundcloud.com", True),
+            ("Message, Track Title, soundcloud.com, Some words: a shared post goes on.", True),
+            ("Message, Other Title, soundcloud.com, Some words: a shared post goes on.", False),
             ("Message, Unrelated Page, other.example", False),
         ):
             with self.subTest(case="link-card", desc=desc):
