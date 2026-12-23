@@ -11,7 +11,14 @@ var SECTIONS = [
       hint: "A conversation's own menu stops or allows its notifications.",
       choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }]
     },
-    toggle("notify_preview", "Show what the message says", "Such a notification is not kept in the notification center."),
+    {
+      key: "notify_preview",
+      label: "Show what the message says",
+      kind: "choice",
+      fallback: "off",
+      hint: "“Keep” leaves it in the notification center, which is a file on this computer.",
+      choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }]
+    },
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
     toggle("hide_spam", "Hide spam"),
     toggle("hide_unknown", "Hide unknown senders"),
@@ -115,6 +122,8 @@ function meaning(key, value) {
       return "off";
     if (key === "push_read" && low === "chat")
       return "thread";
+    if (key === "notify_preview" && /^(yes|true|1)$/.test(low))
+      return "on";
     return s.choices.some((c) => c.value === low) ? low : s.fallback;
   }
   if (s.kind === "number") {

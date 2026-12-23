@@ -24,7 +24,7 @@ const onOff = (b: boolean) => (b ? "on" : "off");
 describe("the sheet says what each key's own reader does", () => {
   const read: Record<string, (conf: string, file: string) => string> = {
     notify: (_, f) => (notifyAll(f) ? "all" : "allowed"),
-    notify_preview: (_, f) => onOff(notifyPreview(f)),
+    notify_preview: (_, f) => notifyPreview(f),
     push_read: (_, f) => pushReadPolicy(f),
     prefer_imessage: (_, f) => onOff(preferImessagePolicy(f)),
     link_previews: (_, f) => onOff(previewsEnabled(f)),
@@ -42,7 +42,7 @@ describe("the sheet says what each key's own reader does", () => {
     touchpad_momentum: (c) => onOff(confOn(c, "touchpad_momentum")),
     sms_links: (c) => onOff(confOn(c, "sms_links")),
   };
-  const values = ["on", "off", "ON", "yes", "no", "true", "false", "1", "0", "all", "allowed", "thread", "chat", "browser", "nonsense", ""];
+  const values = ["on", "off", "ON", "keep", "yes", "no", "true", "false", "1", "0", "all", "allowed", "thread", "chat", "browser", "nonsense", ""];
   for (const [key, reader] of Object.entries(read)) test(key, () => {
     const texts = ["host=example\n", ...values.flatMap((v) => [`${key}=${v}\n`, `  ${key} = ${v}   # why\n`, `#${key}=${v}\n`]),
       `${key}=on\n${key}=off\n`, `${key}=off\n${key}=on\n`];
