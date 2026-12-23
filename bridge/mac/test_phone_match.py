@@ -31,9 +31,10 @@ def load(tool: str):
 class FakeAddressBook:
     """One Contacts source under a temp dir, with the three tables the bridge reads."""
 
-    def __init__(self, root: str, source: str = "SRC-A") -> None:
-        folder = os.path.join(root, "Sources", source)
-        os.makedirs(folder)
+    def __init__(self, root: str, source: str | None = "SRC-A") -> None:
+        # source=None is the On My Mac store: the database beside Sources/.
+        folder = root if source is None else os.path.join(root, "Sources", source)
+        os.makedirs(folder, exist_ok=True)
         self.path = os.path.join(folder, "AddressBook-v22.abcddb")
         self.con = sqlite3.connect(self.path)
         self.con.executescript(
@@ -302,6 +303,87 @@ class Photos(Base):
         self.book.card("Ada", "One", phones=["123 45 678"], photo=JPEG)
         self.book.card("Bea", "Two", phones=["7 123 45 678"], photo=JPEG)
         self.assertEqual(self.imsg._avatar_candidates("+4712345678"), [])
+
+
+class LeftoverSources(Base):
+    """A Sources/<id>/ folder with no account is a removed account's leftover,
+    which Contacts.app does not show; the On My Mac store is the database
+    beside Sources/. Measured on macOS 27.3: an Apple ID sign-out left the old
+    iCloud copy there, and ranked as the local store it renamed people."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.book.con.close()
+        self.live = FakeAddressBook(self.tmp.name, "LIVE-ICLOUD")
+        self.leftover = FakeAddressBook(self.tmp.name, "OLD-ICLOUD")
+        self.accounts([("LIVE-ICLOUD", "com.apple.systempreferences.AppleIDSettings", "iCloud")])
+
+    def tearDown(self) -> None:
+        self.live.con.close()
+        self.leftover.con.close()
+        super().tearDown()
+
+    def accounts(self, rows) -> None:
+        path = os.path.join(self.tmp.name, "Accounts4.sqlite")
+        if os.path.exists(path):
+            os.remove(path)
+        with sqlite3.connect(path) as con:
+            con.executescript(
+                """
+                CREATE TABLE ZACCOUNTTYPE (Z_PK INTEGER PRIMARY KEY, ZIDENTIFIER TEXT);
+                CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZIDENTIFIER TEXT, ZACCOUNTTYPE INTEGER,
+                  ZOWNINGBUNDLEID TEXT, ZACCOUNTDESCRIPTION TEXT);
+                CREATE TABLE ZACCOUNTPROPERTY (ZOWNER INTEGER, ZKEY TEXT, ZVALUE BLOB);
+                INSERT INTO ZACCOUNTTYPE VALUES (1, 'com.apple.account.CardDAV');
+                """
+            )
+            con.executemany(
+                "INSERT INTO ZACCOUNT (ZIDENTIFIER, ZACCOUNTTYPE, ZOWNINGBUNDLEID, ZACCOUNTDESCRIPTION) "
+                "VALUES (?, 1, ?, ?)", rows)
+        con.close()
+        self.imsg._ACCOUNTS_DB = path
+
+    def test_a_leftover_does_not_outrank_the_live_icloud_book(self) -> None:
+        self.leftover.card("Old", "Spelling", phones=["+1 555 555 0100"])
+        self.live.card("Alex", "Rivera", phones=["+1 555 555 0100"])
+        self.assertEqual(self.imsg.name_for("+15555550100"), "Alex Rivera")
+
+    def test_a_leftover_alone_names_nobody(self) -> None:
+        self.leftover.card("Only", "Leftover", phones=["+1 555 555 0101"])
+        self.assertIsNone(self.imsg.name_for("+15555550101"))
+
+    def test_a_leftover_photo_is_not_offered(self) -> None:
+        self.leftover.card("Only", "Leftover", phones=["+1 555 555 0102"], photo=JPEG)
+        self.assertEqual(self.imsg._avatar_candidates("+15555550102"), [])
+
+    def test_on_my_mac_is_read_and_outranks_icloud(self) -> None:
+        local = FakeAddressBook(self.tmp.name, None)
+        try:
+            local.card("Typed", "ByOwner", phones=["+1 555 555 0103"])
+            self.live.card("Synced", "Spelling", phones=["+1 555 555 0103"])
+            self.assertEqual(self.imsg._ab_sources()[0], local.path)
+            self.assertEqual(self.imsg.name_for("+15555550103"), "Typed ByOwner")
+        finally:
+            local.con.close()
+
+    def test_without_accounts_every_source_is_still_read(self) -> None:
+        self.imsg._ACCOUNTS_DB = os.path.join(self.tmp.name, "no-such-Accounts4.sqlite")
+        self.leftover.card("Only", "Leftover", phones=["+1 555 555 0104"])
+        self.assertEqual(self.imsg.name_for("+15555550104"), "Only Leftover")
+
+    def test_accounts_that_name_no_folder_drop_nothing(self) -> None:
+        self.accounts([("SOMETHING-ELSE", "", "Google")])
+        self.leftover.card("Only", "Leftover", phones=["+1 555 555 0105"])
+        self.assertEqual(self.imsg.name_for("+15555550105"), "Only Leftover")
+
+    def test_the_channel_cache_key_covers_on_my_mac(self) -> None:
+        before = self.imsg._contacts_generation()
+        local = FakeAddressBook(self.tmp.name, None)
+        try:
+            local.card("New", "Card", phones=["+1 555 555 0106"])
+            self.assertNotEqual(self.imsg._contacts_generation(), before)
+        finally:
+            local.con.close()
 
 
 if __name__ == "__main__":

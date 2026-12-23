@@ -722,7 +722,7 @@ what it is handed. Keep it that way.
   America; before this, every such person, the owner included, was a bare number.
   **Sources are RANKED, never counted** (`_source_ranks`, read from
   `~/Library/Accounts/Accounts4.sqlite`): `0` the local "On My Mac" store,
-  which has no backing account and is what the owner typed; `1` the owner's
+  the database BESIDE `Sources/` (`_ab_local`), which is what the owner typed; `1` the owner's
   own iCloud (CardDAV owned by Apple ID settings); `2` every other synced
   source. The lowest rank offering a name wins outright, and WITHIN a rank the
   LARGEST source wins outright too (`_record_count` over `ZABCDRECORD`, path
@@ -739,6 +739,15 @@ what it is handed. Keep it that way.
   store, flagged `isChildDelegate` in the same Accounts db. Contacts.app hides
   those from All Contacts; `_ab_sources()` drops them entirely, or two sons'
   "Mom" cards outvote your own "Monica Gamble" for the same number.
+  SECOND EXCEPTION: a `Sources/<id>/` folder whose id has NO account is not the
+  local store. It is what a removed account leaves behind: an Apple ID sign-out
+  and back in left the old iCloud copy there, frozen, and Contacts.app lists
+  none of it (`CNContactStore` containers held exactly the folders with an
+  account, macOS 27.3, 2026-12-20). Ranked 0 as the local store, two such
+  copies renamed 6 people and named 7 more over the live books on one Mac.
+  `_ab_sources()` in `imsg` and in `contacts` drops them, but only when
+  Accounts names at least one folder: an unreadable or unfamiliar Accounts db
+  reads every source, as before, never none.
 - **Contact review is read-only and separate from configuration.**
   `ContactReview.qml` opens from a conversation and renders models supplied by
   `contact-review.ts`. Only candidates, audit, fingerprint, exact-card open, exact-card details,

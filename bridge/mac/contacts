@@ -109,14 +109,38 @@ def _child_delegate_sources() -> set[str]:
     return out
 
 
+def _account_sources() -> set[str]:
+    """Identifiers of every account in the Accounts database: a Sources/<id>/
+    folder whose id is not here belongs to an account that was removed.
+    Any failure -> empty set, i.e. the old read-every-source behavior."""
+    try:
+        with open_db(_ACCOUNTS_DB) as con:
+            rows = con.execute("SELECT ZIDENTIFIER FROM ZACCOUNT").fetchall()
+    except sqlite3.DatabaseError:
+        return set()
+    return {str(row[0]) for row in rows if row[0]}
+
+
 def _ab_sources() -> list[str]:
     """Every AddressBook source db that belongs to the user, sorted, minus the
-    child-delegate mirrors. The Sources/<id>/ folder name IS the account id."""
+    child-delegate mirrors and the leftovers of removed accounts. The
+    Sources/<id>/ folder name IS the account id.
+
+    A folder with no account is what removing an account leaves behind (an
+    Apple ID sign-out and back in leaves the old iCloud copy, frozen), and
+    Contacts.app shows none of it. The On My Mac store is not one of these: it
+    is the database beside Sources/, which source_dbs adds. Leftovers are
+    dropped only when Accounts names at least one folder, so an unreadable or
+    unfamiliar Accounts database reads every source, as before. imsg's
+    _ab_sources applies the same rule, so both name a handle alike."""
     skip = _child_delegate_sources()
-    return [
+    paths = [
         p for p in sorted(glob(os.path.join(ADDRESSBOOK_DIR, "Sources", "*", "AddressBook-v22.abcddb")))
         if os.path.basename(os.path.dirname(p)) not in skip
     ]
+    accounts = _account_sources()
+    owned = [p for p in paths if os.path.basename(os.path.dirname(p)) in accounts]
+    return owned or paths
 
 
 def source_dbs() -> list[str]:

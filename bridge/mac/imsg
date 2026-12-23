@@ -175,7 +175,9 @@ def _child_delegate_sources() -> set[str]:
 # A synced directory — a work Exchange account, a Google export, a company
 # address book — can hold thousands of rows and outvote the one card the owner
 # typed themselves. Rank the sources instead of tallying them:
-#   0  the local store, "On My Mac": no backing account. The owner typed it.
+#   0  the local store, "On My Mac": the database beside Sources/, with no
+#      account. The owner typed it. (A Sources/ folder with no account is a
+#      removed account's leftover and is not read; see _ab_sources.)
 #   1  the owner's own iCloud (a CardDAV account owned by Apple ID settings).
 #   2  every other synced source.
 # Lowest rank that offers a name wins. WITHIN a rank the LARGEST source wins
@@ -217,15 +219,35 @@ def _record_count(path: str) -> int:
         return 0
 
 
+def _ab_local() -> str:
+    """The "On My Mac" store: the AddressBook folder's own database, beside
+    Sources/, not one of the folders inside it."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_AB_GLOB))),
+                        "AddressBook-v22.abcddb")
+
+
 def _rank_of(path: str, ranks: dict) -> int:
-    """A source directory with no account behind it is the local store."""
+    """The On My Mac store is rank 0. So is a source with no account behind it,
+    which _ab_sources only keeps when Accounts cannot be read: then every
+    source shares one rank and size decides."""
     return ranks.get(os.path.basename(os.path.dirname(path)), _RANK_LOCAL)
 
 
 def _ab_sources() -> list[str]:
     """Every AddressBook source db that belongs to the user, minus the
-    child-delegate mirrors, NEAREST SOURCE FIRST. The Sources/<id>/ folder name
-    IS the account id.
+    child-delegate mirrors and the leftovers of removed accounts, plus the On
+    My Mac store, NEAREST SOURCE FIRST. The Sources/<id>/ folder name IS the
+    account id.
+
+    A Sources/<id>/ folder with no account is NOT the owner's local book. It
+    is what an account leaves behind when it is removed: signing out of an
+    Apple ID and back in leaves the old iCloud copy there, frozen, and
+    Contacts.app shows none of it (2026-12-20, macOS 27.3: Contacts' container
+    list held exactly the three folders with an account). Ranked as the local
+    store, such a copy named people over the live iCloud book. The local store
+    is the database beside Sources/. Leftovers are dropped only when Accounts
+    names at least one source, so an unreadable or unfamiliar Accounts
+    database reads every source, as before, instead of none.
 
     Order matters beyond names: cmd_avatar takes the first source that has a
     photo, so glob order let a synced directory's stock headshot beat the one
@@ -237,6 +259,12 @@ def _ab_sources() -> list[str]:
         p for p in sorted(glob(_AB_GLOB))
         if os.path.basename(os.path.dirname(p)) not in skip
     ]
+    owned = [p for p in paths if os.path.basename(os.path.dirname(p)) in ranks]
+    if owned:
+        paths = owned
+    local = _ab_local()
+    if os.path.isfile(local):
+        paths.append(local)
     return sorted(paths, key=lambda p: (_rank_of(p, ranks), -_record_count(p), p))
 
 
@@ -2500,7 +2528,7 @@ def _contacts_generation() -> tuple:
     Mac's region from the global preferences. Every SQLite file is fingerprinted
     with its WAL, and nothing here opens a database — stat() only, per request.
     """
-    books = tuple((p, _sqlite_generation(p)) for p in sorted(glob(_AB_GLOB)))
+    books = tuple((p, _sqlite_generation(p)) for p in sorted(glob(_AB_GLOB)) + [_ab_local()])
     return (books, _sqlite_generation(_ACCOUNTS_DB), _file_generation(_GLOBAL_PREFS))
 
 
