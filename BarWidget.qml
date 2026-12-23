@@ -47,6 +47,8 @@ BarWidget {
 
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string renameGroupScript:
+    decodeURIComponent(Qt.resolvedUrl("rename-group.ts").toString().replace(/^file:\/\//, ""))
   readonly property string blocklistScript:
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
@@ -1326,6 +1328,56 @@ BarWidget {
     unread = unreadChatCount(list)
     refresh(true, false, "", "", c)
   }
+
+  // ---- a group's name (rename-group.ts). Here and not in the view: it takes about ten seconds
+  // on the Mac, and the popout may be closed and rebuilt before it has answered.
+  property bool renameBusy: false
+  property string renameTarget: ""
+  signal groupRenamed(string chat, string name, string problem)
+  function renameGroup(chat, name) {
+    if (renameBusy || renameProc.running) return false
+    renameBusy = true
+    renameTarget = String(chat)
+    renameProc.reply = ""
+    renameProc.stdinEnabled = true
+    renameProc.running = true
+    renameProc.write(JSON.stringify({ chat: renameTarget, name: String(name) }))
+    renameProc.stdinEnabled = false
+    return true
+  }
+  /** What a rename changes in a row. With no name a group goes by its members, as the collector will say too. */
+  function renamed(t, name) {
+    if (name !== "") return { name: name, named: true }
+    var people = (t.participants || []).map(function(p) { return String(p.name || p.handle || "") }).filter(function(n) { return n !== "" })
+    return { name: people.length > 1 ? people.slice(0, -1).join(", ") + " & " + people[people.length - 1] : people[0] || String(t.name || ""), named: false }
+  }
+  function finishRename() {
+    if (!renameBusy) return
+    var r = null
+    try { r = JSON.parse(renameProc.reply) } catch (e) {}
+    var done = r !== null && r.ok === true
+    var name = done ? String(r.name || "") : ""
+    renameBusy = false
+    if (done) threads = threads.map(function(t) {
+      return String(t.chat) === renameTarget ? Object.assign({}, t, renamed(t, name)) : t
+    })
+    groupRenamed(renameTarget, name, done ? "" : String((r && r.error) || "the rename did not finish"))
+    if (done) refresh(true)
+  }
+  Process {
+    id: renameProc
+    command: ["bun", root.renameGroupScript]
+    property string reply: ""
+    // The exit and the end of its output come in either order: the answer is read when both have.
+    property bool heard: false
+    stdout: StdioCollector { onStreamFinished: { renameProc.reply = text; renameProc.heard = true; if (!renameProc.running) Qt.callLater(root.finishRename) } }
+    onRunningChanged: {
+      if (running) { heard = false; renameUnheard.stop() }
+      else if (heard) Qt.callLater(root.finishRename)
+      else renameUnheard.restart()
+    }
+  }
+  Timer { id: renameUnheard; interval: 1000; onTriggered: root.finishRename() }   // it never started, so it said nothing
 
   function conversationAct(kind, chat) {
     var c = String(chat)

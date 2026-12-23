@@ -412,6 +412,13 @@ touchpad ends the coast. The finger's own movement is still applied at once;
 only what comes after the lift is animated. `status` reports it as
 `touchpad_momentum=on`.
 
+### Name a group
+
+Right-click an iMessage group, or open its `⋯` menu, and choose **Rename…**. Messages
+on the Mac makes the change, so everyone in the group sees it, and it takes about ten
+seconds. An empty name goes back to listing the members. Messages keeps no name for an
+SMS or RCS group, and a person's name comes from Contacts.
+
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything

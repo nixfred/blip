@@ -37,6 +37,8 @@ emoji-text.ts                       which parts of a message are emoji → Emoji
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
                                     away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
+rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
+RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
@@ -1554,6 +1556,17 @@ to whatever has focus otherwise.
   the list is read is tested on a group as well as a DM.
   Not measured: macOS 26, where Pin and Unpin are Conversation-menu items and
   the mute is `ignoreAlertsFlag`. The code path is the DM's.
+
+- **Naming a group** (2026-12-21, macOS 27.3): Conversation > Show Details, the panel's Edit button, `Edit Name & Photo`,
+  and a sheet with ONE text field, Cancel and Done. Setting the field's AXValue leaves Done disabled: Messages counts
+  only typing as a change, so `imsg-read --rename` sets one letter too many and sends Messages one real Backspace. That Backspace needs its flags
+  cleared: made after a menu action it can carry Command, and then it empties the field (a real group, 2026-12-23: the
+  tool refused, as it should). And with something typed, Cancel is answered by an alert: `cancel` presses Discard
+  Changes too, or the alert stays up and blocks every later action in Messages. Done
+  is pressed only while the field holds exactly the name and the group is still the selected conversation; any other end
+  cancels the sheet, and `chat.display_name` is the referee. iMessage groups only: an RCS group's Edit menu has the
+  background and nothing else, so the menu row is dimmed there. The name rides stdin on both machines and is in no log.
+  A person's name belongs to Contacts and is never touched.
 
 ## Things that ARE possible (verified 2026-08-31)
 

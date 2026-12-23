@@ -150,7 +150,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    root.historyOpen || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    root.historyOpen || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -365,6 +365,7 @@ FocusScope {
     contactMenu.close()
     moreMenu.close()
     messageMenu.close()
+    renameCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -1075,6 +1076,7 @@ FocusScope {
     // by itself) otherwise floats over this one, offering a QR for a link that
     // is no longer on screen. Found by driving the live panel, 2026-09-07.
     closeShare()
+    renameCard.close()   // and a name typed for that group is not for this one
     blockConfirmTarget = null
     blockedDrawerOpen = false
     contactMenu.close()
@@ -7232,6 +7234,16 @@ FocusScope {
     }
   }
 
+  RenameGroup { id: renameCard; view: root }
+  Connections {
+    target: root.hostWidget
+    ignoreUnknownSignals: true
+    // The title of an open conversation is its own copy of the row.
+    function onGroupRenamed(chat, name, problem) {
+      if (problem === "" && root.active && String(root.active.chat) === chat)
+        root.active = Object.assign({}, root.active, root.hostWidget.renamed(root.active, name))
+    }
+  }
   ComposerMenu {
     id: composerMenu
     objectName: "blipComposerMenu"
@@ -7264,6 +7276,10 @@ FocusScope {
     var c = t ? String(t.chat || "").replace(/\(filtered\)$/i, "") : ""
     return isDmChat(t) || /^(?:chat[0-9]{1,40}|[a-fA-F0-9]{32})$/.test(c)
   }
+  function isGroupThread(t) {
+    return t !== null && t !== undefined && root.macAddressable(t) && !root.isDmChat(t)
+  }
+  function canRename(t) { return root.isGroupThread(t) && root.online && String(t.service || "") === "iMessage" }
   function blipNotificationsAllowed(t) {
     if (!t) return false
     // a group's handle is whoever spoke last, and says nothing about the group
@@ -7516,6 +7532,19 @@ FocusScope {
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.pinned ? "unpin" : "pin", t.chat)
       }
     }
+    MenuItem {
+      // Off, not hidden, for a group Messages keeps no name for: it offers one for iMessage
+      // groups only (27.3; an RCS group's Edit menu has the background and nothing else).
+      objectName: "blipRenameGroup"
+      visible: root.isGroupThread(root.contactContext)
+      height: root.isGroupThread(root.contactContext) ? implicitHeight : 0
+      text: "Rename…"
+      icon.source: root.menuIcon("rename")
+      icon.color: root.foreground
+      enabled: visible && root.canRename(root.contactContext)
+      opacity: enabled ? 1 : 0.4
+      onTriggered: renameCard.show(root.contactContext)
+    }
     MenuSeparator {}
     MenuItem {
       visible: !(root.contactContext && Number(root.contactContext.unread || 0) > 0)
@@ -7600,14 +7629,14 @@ FocusScope {
     onContactSaved: if (root.hostWidget) root.hostWidget.refresh(true)
   }
 
-  // Behind the saved messages, reminders, gallery and health: this card (or window) dimmed, edge to
-  // edge, and nothing outside it.
+  // Behind the saved messages, reminders, gallery, health and a group's rename: this card (or
+  // window) dimmed, edge to edge, and nothing outside it.
   Rectangle {
     id: inboxScrim
     objectName: "blipInboxScrim"
     anchors.fill: parent
     anchors.margins: -root.cardInset
-    visible: root.historyOpen
+    visible: root.historyOpen || renameCard.visible
     z: 700
     radius: root.cardRadius
     color: Qt.rgba(0, 0, 0, 0.5)

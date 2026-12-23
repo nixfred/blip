@@ -134,6 +134,7 @@ Item {
       Keys.onEscapePressed: root.backs++
     }
   }
+  QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
   MessageMenu {
     id: messageMenu
     tapbacksShown: true
