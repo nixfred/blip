@@ -80,10 +80,11 @@ function uiFixture(labels:string[], bodyValue="", focused=true, prepareOnly=true
   Object.defineProperty(body,"value",{get:()=>()=>bodyValue,set:(value:string)=>{bodyValue=value;if(afterFill)labels=afterFill;}});
   const field:any={role:()=>"AXTextField",attributes:{byName:()=>({value:()=>null})},popUpButtons:()=>labels.map(label=>({attributes:{byName:(name:string)=>({value:()=>name==="AXUserInputLabels"?[label]:null})}})),uiElements:()=>[]};
   const win:any={role:()=>"AXWindow",attributes:{byName:()=>({value:()=>null})},uiElements:()=>[field,body]};
-  const process:any={windows:Object.assign(()=>[win],{0:win}),frontmost:()=>focused};
-  const events:any={processes:{byName:()=>process},keyCode:()=>{sent++;}};
+  const process:any={windows:Object.assign(()=>[win],{0:win}),frontmost:()=>focused,unixId:()=>42};
+  const events:any={processes:{byName:()=>process}};
+  const $={CGEventCreateKeyboardEvent:(_:any,code:number,down:boolean)=>({code,down}),CGEventSetFlags:()=>{},CGEventPostToPid:(pid:number,key:any)=>{if(pid===42&&key.code===36&&key.down)sent++;}};
   const app:any={activate:()=>{},running:()=>true};
-  const api=new Function("Application","delay","request","console",js.replace("JSON.stringify(main());","return {matches,verifyRecipients,checkDraft,main};"))((name:string)=>name.includes("systemevents")?events:app,()=>{}, {...request,prepareOnly}, {log:()=>{}});
+  const api=new Function("ObjC","$","Application","delay","request","console",js.replace("JSON.stringify(main());","return {matches,verifyRecipients,checkDraft,main};"))({import(){}},$,(name:string)=>name.includes("systemevents")?events:app,()=>{}, {...request,prepareOnly}, {log:()=>{}});
   return {...api, sent:()=>sent, closeWindow:()=>{process.windows=()=>[];}};
 }
 test("native compose refuses wrong or collapsed recipients", () => {

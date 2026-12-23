@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -364,6 +365,13 @@ class LockAndCLITests(unittest.TestCase):
             os.close(r_fd)
             os.close(w_fd)
 
+
+class EscapeKey(unittest.TestCase):
+    def test_escape_goes_to_the_app_itself(self):
+        ui = mock.Mock(ESCAPE=53)
+        with mock.patch.object(ft, "sibling", return_value=ui), mock.patch.object(ft, "facetime_pid", return_value=42):
+            ft.dismiss_facetime_sheets()
+        ui.press_key.assert_called_once_with(42, 53, 2)
 
 if __name__ == "__main__":
     unittest.main()

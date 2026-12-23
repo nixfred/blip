@@ -110,10 +110,20 @@ def run_script(source, deadline=150, language="JavaScript"):
 # This script only traverses composer controls. Sidebar and transcript trees
 # are excluded: it never inspects message bubbles or contact conversation names.
 UI_SCRIPT = r'''
+ObjC.import("CoreGraphics");
 var events = Application("com.apple.systemevents");
 var messages = Application("com.apple.MobileSMS");
 var process = events.processes.byName("Messages");
 var visits = 0;
+// To Messages' own process: System Events' keys reach nothing on some Macs, and say nothing.
+function pressReturn(pid) {
+    [true, false].forEach(function(down) {
+        var key = $.CGEventCreateKeyboardEvent(null, 36, down);
+        $.CGEventSetFlags(key, 0);
+        $.CGEventPostToPid(pid, key);
+        delay(0.03);
+    });
+}
 function attr(node, name) { try { return node.attributes.byName(name).value(); } catch (_) { return null; } }
 function find(node, wanted, depth) {
     if (++visits > 180 || depth > 24) throw new Error("controls");
@@ -203,9 +213,10 @@ function main() {
             try { body.value = ""; } catch (_) {}
             return {ok:false, error:"Messages focus changed. The draft was not sent.", uncertain:false};
         }
+        var pid = Number(process.unixId());
         console.log("BLIP_GROUP_SEND_ATTEMPT");
         attempted = true;
-        events.keyCode(36);
+        pressReturn(pid);
         return {ok:true, submitted:true};
     } catch (problem) {
         var error = problem.message === "noWindow"
