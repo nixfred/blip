@@ -366,7 +366,7 @@ class Files(Run):
             self.assertEqual(self.outbox.did, [])   # no copy of its own yet: the sweep has it
 
     def test_what_does_not_prove_the_reply_is_unconfirmed_and_keeps_the_stage(self):
-        for text, rows in (("", []), ("", [("\ufffc", [PNG], {})]), ("", [("\ufffc", [GIF], {"thread_originator_guid": None})]),
+        for text, rows in (("", []), ("", [("\ufffc", [("application/pdf", "a.pdf", 0)], {})]), ("", [("\ufffc", [GIF], {"thread_originator_guid": None})]),
                            ("look", [("\ufffc", [GIF], {})]), ("", [("\ufffc", [GIF], {"error": 25})])):
             db = Db(self); db.msg("T", "hello")
             with self.assertRaises(rx.Stop) as e:
@@ -380,11 +380,11 @@ class Files(Run):
         self.assertEqual((e.exception.exit_code, self.outbox.did), (tool.EX_TEMPFAIL, ["unstaged"]))
         self.assertIn("nothing was sent", e.exception.why)
 
-    def test_a_picture_messages_renamed_is_known_by_its_size_and_the_stage_goes(self):
+    def test_a_picture_messages_renamed_and_wrote_again_counts_and_the_stage_goes(self):
         db = Db(self); db.msg("T", "hello")
         def land():
             self.lands(db, ("\ufffc", [("image/gif", "IMG_1234.gif", 0)], {}))()
-            db.con.execute("UPDATE attachment SET total_bytes = 9, filename = ?", (__file__,))
+            db.con.execute("UPDATE attachment SET total_bytes = 515, filename = ?", (__file__,))
         self.assertEqual(self.file(db, Script(land=land)), {"ok": True, "result": "sent", "seconds": 0.0})
         self.assertEqual(self.outbox.did, ["unstaged"])
 

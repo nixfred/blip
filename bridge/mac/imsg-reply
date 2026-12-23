@@ -62,6 +62,7 @@ EX_UNCONFIRMED = 76
 
 REPLY_ACTION = "Reply…"
 PICTURE_LABEL = "Includes picture"   # a picture bubble's whole body, measured on 27.2
+PICTURE = re.compile(r"\.(?:png|jpe?g|gif|heics?|heif|webp|tiff?|bmp)\Z", re.I)
 MAX_CHARS = 4000
 MAX_BYTES = 16000
 CONFIRM_SECONDS = 15
@@ -435,14 +436,15 @@ def threads(con, target: dict) -> set:
 
 
 def find_file_reply(con, imsg, expected: set, file: tuple, text: str, since: int):
-    """Your row with this file, (name, size), in the target's thread. Messages names a pasted
-    picture itself (IMG_1234.gif, 27.3), so the size counts as well. Its caption is in that row, or
+    """Your row with this file, (name, size, mime type), in the target's thread. Messages names a
+    pasted picture itself (IMG_1234.gif, 27.3) and writes a PNG again at another size, so for a
+    picture any picture there since Return is it. Its caption is in that row, or
     in a row of its own beside it; a caption that is in neither is not confirmed."""
     marks = ",".join("?" * len(expected))
     row = con.execute(
         f"""SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.error, a.filename FROM message m
               JOIN message_attachment_join j ON j.message_id = m.ROWID JOIN attachment a ON a.ROWID = j.attachment_id
-             WHERE m.is_from_me = 1 AND m.date >= ? AND m.thread_originator_guid IN ({marks}) AND (a.transfer_name = ? OR a.total_bytes = ?)
+             WHERE m.is_from_me = 1 AND m.date >= ? AND m.thread_originator_guid IN ({marks}) AND (a.transfer_name = ? OR a.total_bytes = ? OR a.mime_type LIKE ?)
              ORDER BY m.ROWID DESC LIMIT 1""", (since, *expected, *file)).fetchone()
     if row is None or not text or rx.norm(imsg.message_text(row)) == rx.norm(text):
         return row
@@ -501,7 +503,8 @@ NOT_SENT = {
 
 def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=time.sleep, staged: str = "") -> dict:
     perform = perform or rx.perform
-    file = (os.path.basename(staged), os.path.getsize(staged)) if staged else ()
+    file = (os.path.basename(staged), os.path.getsize(staged),
+            "image/%" if PICTURE.search(staged) else "") if staged else ()
     ask = run
     run = lambda request: ask({**request, "pid": ui.messages_pid() or 0})
     why = rx.system_events_consent()

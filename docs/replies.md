@@ -94,8 +94,9 @@ never reaches Linux disk or argv.
 goes on the clipboard, for this Mac only (`NSPasteboardContentsCurrentHostOnly`), Command-V
 puts it in the field as one U+FFFC, and the clipboard gets back what it held. The caption is
 set through AX first, then the caret goes to its start. Measured in a self-thread with a GIF:
-one row holds the file and the caption, the bytes are the ones sent, and **Messages names
-the picture itself** (`IMG_1234.gif`), so the row is known by its size as well as its name.
+one row holds the file and the caption and the bytes are the ones sent. **Messages names a
+picture itself** (`IMG_1234.gif`) and writes a PNG again at another size, so for a picture any
+picture of yours in that thread since Return confirms it; another file by its name or size.
 
 **Bubble labels.** Times can be 12-hour, and the sender comes first:
 
