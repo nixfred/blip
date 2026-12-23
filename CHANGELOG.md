@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.1 - 2026-12-23 - Custom contact photo sizing, visible app version, and macOS 27 polish
+
+- Restore the running version (`v3.2.1`) visibly beside `Blip` in the main header in both the popout and the full app window, enforced as a standing UI invariant.
+- Lower default pinned contact photo size from 88 px to 56 px and add custom user resizing (`avatar_size=32..88` in `bridge.conf` plus a live **Photo size** `-` / `px` / `+` control in the `⋯` menu that persists atomically).
+- Merge macOS 27 group avatars, sender avatars, single-path bubble tails, floating glass conversation header, Quick Look photo viewer, collapsible avatar rail, `notify=all`, popout corner resize grip, and Spam / On My Mac / New Message bridge fixes (`#217`–`#234`).
+
 ## 3.2.0 - 2026-12-19 - Message search, reminders and bridge health
 
 Update the plugin and Mac helpers together and restart the shell.

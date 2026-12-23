@@ -394,6 +394,10 @@ FocusScope {
   readonly property bool canMarkAllRead: root.online && (root.unread > 0 || !hostWidget || hostWidget.readPush !== "off" && root.macHasUnread)
   /** The plugin's version, from the host (manifest.json). "" hides the tag. */
   readonly property string version: hostWidget && hostWidget.version ? String(hostWidget.version) : ""
+  /** User-configurable pinned avatar size (`avatar_size=32..88` in bridge.conf, default 56). */
+  readonly property int avatarSize: hostWidget && hostWidget.avatarSize ? hostWidget.avatarSize : 56
+  function setAvatarSize(next) { if (hostWidget && typeof hostWidget.setAvatarSize === "function") hostWidget.setAvatarSize(next) }
+  function stepAvatarSize(delta) { setAvatarSize(avatarSize + delta) }
 
   // ---- share sheet (right-click a link in a bubble, or a link card)
   property string shareUrl: ""        // "" = closed
@@ -3942,13 +3946,29 @@ FocusScope {
           visible: !root.railed
           Layout.fillWidth: true
           spacing: Style.space(8)
-          Text {
-            text: "Blip"
-            textFormat: Text.PlainText
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: root.fontTitle
-            font.bold: true
+          RowLayout {
+            spacing: Style.space(5)
+            Text {
+              text: "Blip"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fontTitle
+              font.bold: true
+            }
+            // Standing rule (2026-12-23): the running version MUST stay visibly rendered on the app
+            // header in both the popout and the full window so updates are always verifiable at a glance.
+            Text {
+              id: versionLabel
+              objectName: "blipVersion"
+              visible: root.version !== ""
+              Layout.alignment: Qt.AlignBaseline
+              text: "v" + root.version
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: root.fontCaption
+            }
           }
           // What is unread and what to do about it. This takes the room the title and the buttons leave,
           // never more: a line wider than its column would push the whole list out of the pane. Short of
@@ -3978,8 +3998,9 @@ FocusScope {
               readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
               visible: root.online && !root.newMode && (root.unread > 0 || on)
               anchors.verticalCenter: parent.verticalCenter
-              width: implicitWidth
+              width: Math.min(implicitWidth, titleState.width)
               height: implicitHeight
+              clip: true
               implicitWidth: Math.ceil(unreadPillText.implicitWidth) + Style.space(16)
               implicitHeight: Math.ceil(pillFont.height) + Style.space(6)
               radius: height / 2
@@ -3998,6 +4019,9 @@ FocusScope {
               Text {
                 id: unreadPillText
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(6)))
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
                 text: root.unread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
                 textFormat: Text.PlainText
                 color: unreadPill.on ? root.mineText : root.foreground
@@ -4581,6 +4605,7 @@ FocusScope {
                     ThreadAvatar {
                       id: pinnedAvatar
                       use: root.railed ? "row" : "pin"
+                      pinCap: root.avatarSize
                       Layout.alignment: Qt.AlignHCenter
                       thread: modelData
                       group: root.isGroupId(String(modelData.chat || ""))
@@ -4843,6 +4868,7 @@ FocusScope {
                     // initials otherwise (the iMessage sidebar look)
                     ThreadAvatar {
                       id: avatarCircle
+                      pinCap: root.avatarSize
                       thread: modelData
                       group: root.isGroupId(String(modelData.chat || ""))
                       avatarFiles: root.avatarFiles
@@ -5281,6 +5307,7 @@ FocusScope {
               id: headAvatar
               objectName: "blipHeaderAvatar"
               anchors.fill: parent
+              pinCap: root.avatarSize
               thread: root.active
               group: root.activeIsGroup
               avatarFiles: root.avatarFiles
@@ -6296,6 +6323,7 @@ FocusScope {
                     sourceComponent: ThreadAvatar {
                       objectName: "blipSender"
                       use: "sender"
+                      pinCap: root.avatarSize
                       y: (bubbleRow.tailed ? Style.space(5) : 0) - height
                       thread: ({ handle: bubbleRow.modelData.sender, name: bubbleRow.modelData.name })
                       avatarFiles: root.avatarFiles
@@ -7401,6 +7429,82 @@ FocusScope {
         color: parent.highlighted ? "#ffffff" : root.dim
         font.family: root.fontFamily
         font.pixelSize: root.fontCaption
+      }
+    }
+    MenuSeparator {}
+    Item {
+      id: avatarSizeRow
+      objectName: "blipAvatarSizeRow"
+      implicitWidth: Math.max(Style.space(200), avatarSizeLayout.implicitWidth + Style.space(20))
+      implicitHeight: Style.space(32)
+      RowLayout {
+        id: avatarSizeLayout
+        anchors.fill: parent
+        anchors.leftMargin: Style.space(10)
+        anchors.rightMargin: Style.space(10)
+        spacing: Style.space(6)
+        Text {
+          text: "Photo size"
+          textFormat: Text.PlainText
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: root.fontBodySmall
+          Layout.fillWidth: true
+        }
+        Rectangle {
+          id: avatarSmallerBtn
+          objectName: "blipAvatarSmaller"
+          implicitWidth: Style.space(24); implicitHeight: Style.space(22)
+          radius: Style.space(5)
+          readonly property bool enabledBtn: root.avatarSize > 32
+          color: enabledBtn && smallerHover.hovered ? Qt.alpha(root.foreground, 0.16) : Qt.alpha(root.foreground, 0.08)
+          opacity: enabledBtn ? 1.0 : 0.4
+          Text {
+            anchors.centerIn: parent
+            text: "-"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fontBodySmall
+            font.bold: true
+          }
+          HoverHandler { id: smallerHover; cursorShape: parent.enabledBtn ? Qt.PointingHandCursor : Qt.ArrowCursor }
+          TapHandler { onTapped: if (parent.enabledBtn) root.stepAvatarSize(-4) }
+        }
+        Text {
+          id: avatarSizeValue
+          objectName: "blipAvatarSizeValue"
+          text: root.avatarSize + "px"
+          textFormat: Text.PlainText
+          color: valueHover.hovered ? root.accent : root.dim
+          font.family: root.fontFamily
+          font.pixelSize: root.fontCaption
+          Layout.minimumWidth: Style.space(32)
+          horizontalAlignment: Text.AlignHCenter
+          HoverHandler { id: valueHover; cursorShape: Qt.PointingHandCursor }
+          TapHandler { onTapped: root.setAvatarSize(56) }
+          PanelToolTip { visible: valueHover.hovered; text: "Reset photo size to default (56px)"; fontFamily: root.fontFamily }
+        }
+        Rectangle {
+          id: avatarLargerBtn
+          objectName: "blipAvatarLarger"
+          implicitWidth: Style.space(24); implicitHeight: Style.space(22)
+          radius: Style.space(5)
+          readonly property bool enabledBtn: root.avatarSize < 88
+          color: enabledBtn && largerHover.hovered ? Qt.alpha(root.foreground, 0.16) : Qt.alpha(root.foreground, 0.08)
+          opacity: enabledBtn ? 1.0 : 0.4
+          Text {
+            anchors.centerIn: parent
+            text: "+"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: root.fontBodySmall
+            font.bold: true
+          }
+          HoverHandler { id: largerHover; cursorShape: parent.enabledBtn ? Qt.PointingHandCursor : Qt.ArrowCursor }
+          TapHandler { onTapped: if (parent.enabledBtn) root.stepAvatarSize(4) }
+        }
       }
     }
   }
