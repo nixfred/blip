@@ -6,6 +6,14 @@ reply: the same thing Messages sends, recorded in `chat.db` with
 existing Accessibility and Automation grants. `Quote and reply` is still there, and
 `Ctrl+R` falls back to it on anything a native reply refuses.
 
+**A reply can carry one file**, with a caption or without. Attach it as for any
+message while the reply is open; `imsg-reply --file-stdin` sends both with one Return.
+
+**It looks as it does in Messages.** The conversation goes out of focus, the message
+being answered and the rest of its thread stay sharp where they are, and the draft says
+`Reply`. Esc, or a click on the conversation, gives the reply up. When that message is not
+among those loaded, a line over the draft names it instead.
+
 Update the Mac bridge alongside the plugin. The reply process now sends
 `--text-stdin-bytes N` with `--text-stdin` so a cut connection cannot turn
 a partial reply into a complete one. An older helper can reject the new
@@ -66,8 +74,11 @@ status and duration, never a GUID or text.
   the target. That is the check before anything is typed.
 - **It stays open after sending.** Escape closes it.
 - **There is no send button and no confirm action on the field.** The only `send`
-  match is `Send Later`. Return via System Events is the only way, and it goes to
-  whichever app is in front, which is why focus is rechecked immediately before.
+  match is `Send Later`. Return is the only way, and focus is rechecked immediately
+  before it.
+- **Keys go to Messages' own process** (`CGEventPostToPid`). System Events' `keyCode`
+  did nothing on a macOS 27.3 VM (2026-12-23): no error, the words stayed in the field, and
+  Escape did not close the view.
 
 **Drafts.** A draft in the composer moves into the reply field when the view opens,
 and Escape hands it back intact. Filling the field replaces the draft, and sending
@@ -78,6 +89,13 @@ around the send, but that wasn't worth the risk of losing someone's words.
 breaks and emoji. Pasting would put the message on the Mac's clipboard, where any
 clipboard sync can carry it to another machine, breaking the rule that message text
 never reaches Linux disk or argv.
+
+**A file is pasted, because nothing else attaches one** (27.3, 2026-12-23). Its address
+goes on the clipboard, for this Mac only (`NSPasteboardContentsCurrentHostOnly`), Command-V
+puts it in the field as one U+FFFC, and the clipboard gets back what it held. The caption is
+set through AX first, then the caret goes to its start. Measured in a self-thread with a GIF:
+one row holds the file and the caption, the bytes are the ones sent, and **Messages names
+the picture itself** (`IMG_1234.gif`), so the row is known by its size as well as its name.
 
 **Bubble labels.** Times can be 12-hour, and the sender comes first:
 
@@ -137,7 +155,7 @@ fixtures for groups. Use only your own self-thread for live tests.
 | Uncaptioned videos and files, voice messages | Each label |
 | Link and app cards | The label is the page's title, not the text, so `chat.db` can't predict it |
 | Two pictures in one minute | Whether bubble order can be trusted, and how to check it in the reply view |
-| Replying with an attachment | How to attach in the reply view without the clipboard |
+| Replying with several files | Whether one paste of several arrives as one row |
 | Thread view like Apple's | Blip only; `thread_originator_guid` has what it needs |
 | Replying while a draft exists | Save and restore around the send |
 | Replies with the Mac locked | Not possible through Accessibility |

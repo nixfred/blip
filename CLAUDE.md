@@ -432,6 +432,12 @@ what it is handed. Keep it that way.
   AppleEvents` (Apple's tool, SIP intact; it clears every app's Automation
   grants — a path-identified client like sshd-keygen-wrapper cannot be reset
   alone), then re-run and click Allow in time.
+- **A key press on the Mac goes to Messages' own process, never through System Events** (2026-12-23). On the
+  macOS 27.3 VM a System Events `keyCode` reached nothing and raised nothing: a reply stayed in its field. `press` in
+  `imsg-reply` makes a CGEvent with its flags set and posts it to the pid. Pasting is the only way to attach a file to a
+  reply, and the clipboard then holds the file's address for that Mac alone, never any words, until it gets back what it held.
+- **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
+  through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
 - **Desktop notifications use fixed labels.** `notify-send` exposes arguments

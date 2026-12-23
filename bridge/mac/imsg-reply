@@ -2,6 +2,7 @@
 """imsg-reply: send one native inline reply through Messages. Dry run unless --yes.
 
     imsg-reply --guid GUID --text-stdin [--text-stdin-bytes N] [--yes]
+    imsg-reply --guid GUID --file-stdin --file-bytes N --name X [--text-stdin-bytes N] [--yes]
 
 AppleScript cannot reply, so this drives the bubble's "Reply…" action through
 Accessibility, the way imsg-react drives "Tapback Details…". Measured on macOS
@@ -16,9 +17,13 @@ How one run goes:
   3. Press "Reply…" once on the target. The reply view must name that target.
   4. Fill the field through AX, never the clipboard: the clipboard would carry the
      text to other machines. Read it back, recheck focus, press Return.
+     A file is staged as imsg-send stages one and PASTED ahead of its caption: AX has
+     no way to attach. The clipboard then holds the file's address, for this Mac only,
+     and gets back what it held.
   5. chat.db decides. A row of yours with this text must name the target's thread.
 
-The text arrives on stdin and is never in argv or a log.
+The text arrives on stdin and is never in argv or a log. With a file, the caption's
+bytes (--text-stdin-bytes) come first and the file's follow, as for imsg-send.
 
 Exit codes: 0 sent and confirmed; 75 nothing sent, try again; 76 Return was pressed
 but chat.db did not confirm it, so the caller must NOT resend; others as imsg-react.
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -65,6 +71,20 @@ LOG = os.path.expanduser("~/.blip/reply.log")
 # Answers with no message text in them. The request (text included) is on stdin.
 JXA = r"""
 ObjC.import("Foundation");
+ObjC.import("AppKit");
+ObjC.import("CoreGraphics");
+const COMMAND = 0x100000, OBJECT = "\uFFFC";
+let pid = 0;
+// To Messages' own process, never to whatever is in front. A key from System Events
+// does not arrive at all on a gateway VM (27.3): the reply stayed in the field.
+function press(code, flags) {
+  for (const down of [true, false]) {
+    const key = $.CGEventCreateKeyboardEvent(null, code, down);
+    $.CGEventSetFlags(key, flags || 0);   // or it can carry a Command held elsewhere
+    $.CGEventPostToPid(pid, key);
+    delay(0.03);
+  }
+}
 const se = Application("System Events");
 const proc = se.processes.byName("Messages");
 const REACTED = new RegExp(REACTED_SOURCE);
@@ -171,6 +191,44 @@ function replyContext(q, el) {
   if (!field) return { ok: false, error: "focus-moved" };
   return { ok: true, field };
 }
+/** Put the file on the clipboard, for this Mac only, paste it, and give the clipboard back. */
+function paste(path, el) {
+  const pb = $.NSPasteboard.generalPasteboard, kept = [];
+  const items = pb.pasteboardItems;
+  for (let i = 0; i < (items.isNil() ? 0 : Number(items.count)); i++) {
+    const from = items.objectAtIndex(i), copy = $.NSPasteboardItem.alloc.init;
+    for (let k = 0; k < Number(from.types.count); k++) {
+      const type = from.types.objectAtIndex(k), data = from.dataForType(type);
+      if (!data.isNil()) copy.setDataForType(data, type);
+    }
+    kept.push(copy);
+  }
+  pb.prepareForNewContentsWithOptions(1);   // NSPasteboardContentsCurrentHostOnly
+  pb.writeObjects($.NSArray.arrayWithObject($.NSURL.fileURLWithPath(path)));
+  const mine = Number(pb.changeCount);
+  press(9, COMMAND);
+  let there = false;
+  for (let n = 0; n < 40 && !there; n++) { delay(0.25); there = String(safe(() => el.value(), "")).includes(OBJECT); }
+  if (Number(pb.changeCount) === mine) {
+    pb.clearContents;
+    if (kept.length) pb.writeObjects($(kept));
+  }
+  return there;
+}
+/** The field holds what was asked for: the words alone, or one file and its caption. */
+function holds(value, q) {
+  if (value === null) return false;
+  if (!q.file) return value === q.body;
+  return value.split(OBJECT).length === 2 && value.replace(OBJECT, "").trim() === q.body;
+}
+/** Take back what this run put in. A pasted file does not leave with the value. */
+function empty(el) {
+  safe(() => { el.value = ""; });
+  delay(0.2);
+  const i = info(focused());
+  if (i.id !== "messageBodyField" || i.placeholder !== "Reply" || i.length === 0) return;
+  press(0, COMMAND); delay(0.2); press(51); delay(0.3);
+}
 function send(q) {
   let el = null, i = null;
   for (let n = 0; n < q.polls; n++) {
@@ -186,17 +244,24 @@ function send(q) {
   if (!before.ok) return before;
   el = before.field;
   if (safe(() => el.value() || "", null) !== "") return { ok: false, error: "draft" };
-  try { el.value = q.body; } catch (e) { return { ok: false, error: "fill-failed" }; }
-  delay(0.3);
-  if (String(safe(() => el.value(), "")) !== q.body) { safe(() => { el.value = ""; }); return { ok: false, error: "fill-failed" }; }
+  if (q.body) {
+    try { el.value = q.body; } catch (e) { return { ok: false, error: "fill-failed" }; }
+    delay(0.3);
+    if (String(safe(() => el.value(), "")) !== q.body) { safe(() => { el.value = ""; }); return { ok: false, error: "fill-failed" }; }
+  }
+  if (q.file) {
+    if (q.body) { press(126, COMMAND); delay(0.2); }   // the file goes ahead of its caption
+    if (!paste(q.file, el)) { empty(el); return { ok: false, error: "paste-failed" }; }
+    delay(0.5);
+  }
   const check = replyContext(q, focused());
   const now = info(focused());
   if (!check.ok || !front() || now.id !== "messageBodyField" || now.placeholder !== "Reply" ||
-      safe(() => check.field.value(), null) !== q.body || safe(() => focused().value(), null) !== q.body) {
-    safe(() => { if (el.value() === q.body) el.value = ""; });
+      !holds(safe(() => check.field.value(), null), q) || !holds(safe(() => focused().value(), null), q)) {
+    if (holds(safe(() => el.value(), null), q)) { if (q.file) empty(el); else safe(() => { el.value = ""; }); }
     return { ok: false, error: "focus-moved" };
   }
-  se.keyCode(36);
+  press(36);
   delay(0.8);
   const left = info(focused());
   if (left.length > 0) return { ok: false, error: "unconfirmed" };
@@ -205,6 +270,8 @@ function send(q) {
 function run() {
   const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
   const q = JSON.parse(String(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding))));
+  pid = Number(q.pid);
+  if (!(pid > 0) && q.mode !== "composer") return JSON.stringify({ ok: false, error: "no-pid" });
   if (q.mode === "composer") {
     const c = composer();
     return JSON.stringify(c ? { ok: true, length: c.length, inReply: c.placeholder === "Reply" } : { ok: false, error: "no-conversation" });
@@ -213,7 +280,7 @@ function run() {
   if (q.mode === "close") {
     const el = singleWindow() ? focused() : focusedReply(safe(() => conversationWindow().entireContents(), []));
     const i = info(el);
-    if (front() && i.id === "messageBodyField" && i.placeholder === "Reply") { se.keyCode(53); return JSON.stringify({ ok: true, closed: true }); }
+    if (front() && i.id === "messageBodyField" && i.placeholder === "Reply") { press(53); return JSON.stringify({ ok: true, closed: true }); }
     return JSON.stringify({ ok: true, closed: false });
   }
   return JSON.stringify({ ok: false, error: "bad-mode" });
@@ -254,6 +321,16 @@ def read_text(stream, expected=None) -> str:
     if len(text) > MAX_CHARS:
         raise Stop("too-long", EX_USAGE, f"replies are limited to {MAX_CHARS} characters; nothing was sent")
     return text
+
+
+def read_caption(stream, expected=None) -> str:
+    """The caption ahead of a file: exactly its own bytes, so the file's are left to read."""
+    if not expected:
+        return ""
+    if not 0 < expected <= MAX_BYTES:
+        raise Stop("too-long", EX_USAGE, f"replies are limited to {MAX_CHARS} characters; nothing was sent")
+    head = io.TextIOWrapper(io.BytesIO(stream.buffer.read(expected)))
+    return read_text(head, expected)
 
 
 def _attachments(con, rowid: int) -> list:
@@ -357,6 +434,22 @@ def threads(con, target: dict) -> set:
     return set(guids) | set(roots)
 
 
+def find_file_reply(con, imsg, expected: set, file: tuple, text: str, since: int):
+    """Your row with this file, (name, size), in the target's thread. Messages names a pasted
+    picture itself (IMG_1234.gif, 27.3), so the size counts as well. Its caption is in that row, or
+    in a row of its own beside it; a caption that is in neither is not confirmed."""
+    marks = ",".join("?" * len(expected))
+    row = con.execute(
+        f"""SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.error, a.filename FROM message m
+              JOIN message_attachment_join j ON j.message_id = m.ROWID JOIN attachment a ON a.ROWID = j.attachment_id
+             WHERE m.is_from_me = 1 AND m.date >= ? AND m.thread_originator_guid IN ({marks}) AND (a.transfer_name = ? OR a.total_bytes = ?)
+             ORDER BY m.ROWID DESC LIMIT 1""", (since, *expected, *file)).fetchone()
+    if row is None or not text or rx.norm(imsg.message_text(row)) == rx.norm(text):
+        return row
+    beside = find_reply(con, imsg, expected, text, since)
+    return beside if beside is not None and beside["error"] else row if beside is not None else None
+
+
 def find_reply(con, imsg, expected: set, text: str, since: int):
     """Your row with this text in the target's thread. Not filtered by chat: a reply
     can land under another address of the same person (seen in a self-thread)."""
@@ -371,13 +464,14 @@ def find_reply(con, imsg, expected: set, text: str, since: int):
     return None
 
 
-def confirm(con, imsg, expected: set, text: str, since: int, pause=time.sleep) -> dict:
+def confirm(con, imsg, expected: set, text: str, since: int, pause=time.sleep, file: tuple = ()) -> dict:
     for _ in range(int(CONFIRM_SECONDS * 2)):
-        row = find_reply(con, imsg, expected, text, since)
+        row = (find_file_reply(con, imsg, expected, file, text, since) if file
+               else find_reply(con, imsg, expected, text, since))
         if row is not None:
             if row["error"]:
                 raise Stop("failed", EX_UNCONFIRMED, "Messages could not deliver the reply; check it in Messages", error=row["error"])
-            return {"ok": True, "result": "sent"}
+            return {"ok": True, "result": "sent", **({"copy": row["filename"] or ""} if file and "filename" in row.keys() else {})}
         pause(0.5)
     raise Stop("unconfirmed", EX_UNCONFIRMED,
                "the reply was submitted but Messages did not record it yet; check before sending it again")
@@ -398,13 +492,18 @@ NOT_SENT = {
     "not-front": "Messages was not in front; nothing was sent",
     "reply-elsewhere": "the reply view opened on a different message; nothing was sent",
     "fill-failed": "the reply could not be filled in; nothing was sent",
+    "paste-failed": "Messages did not take the file in the reply; nothing was sent",
+    "no-pid": "Messages is not running; nothing was sent",
     "focus-moved": "focus moved away from the reply; nothing was sent",
     "wrong-conversation": "Messages did not verify the recipient; nothing was sent",
 }
 
 
-def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=time.sleep) -> dict:
+def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=time.sleep, staged: str = "") -> dict:
     perform = perform or rx.perform
+    file = (os.path.basename(staged), os.path.getsize(staged)) if staged else ()
+    ask = run
+    run = lambda request: ask({**request, "pid": ui.messages_pid() or 0})
     why = rx.system_events_consent()
     if why:
         raise Stop("consent", EX_NOPERM, why)
@@ -421,7 +520,7 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
         why = ui.select_chat(target["chat"])
         if why:
             raise Stop("unavailable", EX_TEMPFAIL, why)
-        if run is jxa:
+        if ask is jxa:
             rx.clear_stale_picker()
         state = run({"mode": "composer"})
         if state.get("inReply"):   # left open by a run that died
@@ -445,16 +544,16 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
         if name: chat_names.append(name)
         try:
             sent = run({"chatNames": chat_names, "mode": "send", "body": text, "text": target["text"],
-                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture"))})
+                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture")), "file": staged})
         except Exception:
-            return confirm_safely(con, imsg, expected, text, since, pause)
+            return confirm_safely(con, imsg, expected, text, since, pause, file)
         if not sent.get("ok"):
             code = sent.get("error", "error")
             if code not in NOT_SENT:
                 # osascript died or timed out, possibly after Return. Never resend.
-                return confirm_safely(con, imsg, expected, text, since, pause)
+                return confirm_safely(con, imsg, expected, text, since, pause, file)
             raise Stop(code, EX_TEMPFAIL, NOT_SENT.get(code, "the reply could not be sent; nothing was sent"))
-        result = confirm_safely(con, imsg, expected, text, since, pause)
+        result = confirm_safely(con, imsg, expected, text, since, pause, file)
         result["seconds"] = round(time.monotonic() - started, 1)
         return result
     finally:
@@ -469,6 +568,28 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
                 ui.restore_front(prev)
             except Exception:
                 pass
+
+
+def reply_file(con, imsg, find, text: str, ui, name: str, size: int, **how) -> dict:
+    """A reply that carries one file, staged and kept the way imsg-send does it. The file is here
+    before the Messages lock is taken, so a slow upload keeps nothing else waiting."""
+    outbox = rx.sibling("imsg-send")
+    try:
+        staged = outbox.stage_stdin_file(name, size)
+    except SystemExit as exc:
+        raise Stop("file", EX_USAGE, str(exc.code).replace("error: ", "", 1) + "; nothing was sent")
+    try:
+        with ui.messages_ui_lock():
+            result = reply(con, imsg, find(), text, ui, staged=staged, **how)
+    except (Stop, TimeoutError) as why:
+        if getattr(why, "exit_code", 0) != EX_UNCONFIRMED:   # Messages may still be reading it otherwise
+            outbox.unstage(staged)
+        raise
+    # Once Messages has a copy of its own the stage is done with; otherwise the hourly sweep has it.
+    copy = os.path.realpath(os.path.expanduser(result.pop("copy", "") or staged))
+    if copy != os.path.realpath(staged) and os.path.isfile(copy):
+        outbox.unstage(staged)
+    return result
 
 
 def log_outcome(code: str, exit_code: int, seconds=None) -> None:
@@ -501,17 +622,22 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="imsg-reply", allow_abbrev=False,
                                 description="Send one native reply. Dry run unless --yes.")
     p.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
-    p.add_argument("--text-stdin", action="store_true", required=True, help="read the reply from stdin")
+    p.add_argument("--text-stdin", action="store_true", help="read the reply from stdin")
+    p.add_argument("--file-stdin", action="store_true", help="read a file from stdin and reply with it")
+    p.add_argument("--file-bytes", type=int, default=0, metavar="N", help="with --file-stdin: the file's exact size")
+    p.add_argument("--name", default="file", help="with --file-stdin: the file's name, as the other person sees it")
     p.add_argument("--text-stdin-bytes", type=int, metavar="N", help="require exactly N bytes of UTF-8 on stdin")
     p.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
         return EX_USAGE if e.code else 0
+    if a.text_stdin == a.file_stdin or (a.file_stdin and a.file_bytes <= 0):
+        return emit(Stop("usage", EX_USAGE, "give --text-stdin, or --file-stdin with --file-bytes"))
     if not re.fullmatch(r"[A-Za-z0-9:/_-]{1,128}", a.guid):
         return emit(Stop("usage", EX_USAGE, "that is not a message GUID"))
     try:
-        text = read_text(sys.stdin, a.text_stdin_bytes)
+        text = read_caption(sys.stdin, a.text_stdin_bytes) if a.file_stdin else read_text(sys.stdin, a.text_stdin_bytes)
         imsg = rx.sibling("imsg")
         try:
             self_handles = rx.sibling("imsg-send").detect_self_handles()
@@ -524,6 +650,8 @@ def main(argv=None) -> int:
             if not a.yes:
                 return emit({"ok": True, "result": "dry-run", "target": "picture" if target.get("picture") else "text"})
             ui = rx.sibling("imsg-read")
+            if a.file_stdin:
+                return emit(reply_file(con, imsg, lambda: resolve(con, imsg, a.guid, self_handles), text, ui, a.name, a.file_bytes))
             with ui.messages_ui_lock():
                 target = resolve(con, imsg, a.guid, self_handles)
                 return emit(reply(con, imsg, target, text, ui))

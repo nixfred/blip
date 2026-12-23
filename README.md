@@ -564,6 +564,8 @@ for the CLI, custom emoji and verification details.
 ### Native replies
 
 With `replies=on`, select a bubble and press `Ctrl+R` or choose **Reply**.
+The conversation goes out of focus around the message you answer, as in
+Messages. A reply can carry one file; `Esc` or a click on the conversation cancels it.
 Blip supports direct messages with plain text, a single picture or an
 attachment with a text caption. Links, app cards, voice messages and groups
 are outside this feature. `Ctrl+R` falls back to quoting when a native reply

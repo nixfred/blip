@@ -64,6 +64,7 @@ Item {
     property string sendDraftPath: "fixture.png"
     property string sendFileScript: "synthetic"
     property string sendGroupGuid: ""
+    property string fileReplyGuid: ""
     property string sendService: ""
     property string sendCaption: ""
     property var attachDrafts: []
@@ -273,6 +274,27 @@ Item {
             compare(root.attachDrafts, [{path:"two.png"}])
             compare(root.fileSendChat, "")
             verify(root.note.indexOf("Check Messages") >= 0)
+        }
+        function test_a_file_reply_names_its_message_and_ends_only_when_it_went() {
+            for (var went of [false, true]) {
+                root.active = {chat:"+15551234567"}
+                root.fileSendChat = "+15551234567"
+                root.replyTarget = {guid:"AB-12", chat:"+15551234567"}
+                root.fileReplyGuid = "AB-12"
+                root.sendGroupGuid = ""
+                root.sendDraftPath = ""
+                root.attachDrafts = [{path:"one.gif"}]
+                root.fileQueue = ["one.gif"]
+                root.pumpFileSend()
+                compare(fileSendProc.command.slice(-2), ["--reply-guid", "AB-12"])
+                fileSendProc.running = false
+                fileSendProc.sawExit = true
+                fileSendProc.output = went ? '{"ok":true,"fileSent":true}' : '{"ok":false,"fileSent":false,"error":"draft"}'
+                root.finishFileSend(fileSendProc.part)
+                compare(root.replyTarget === null, went)
+                compare(root.attachDrafts.length, went ? 0 : 1)
+                compare(root.fileReplyGuid, "")
+            }
         }
         function test_partial_file_receipts_only_retire_the_confirmed_part() {
             root.fileSendChat = "chat123"

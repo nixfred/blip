@@ -734,6 +734,7 @@ FocusScope {
   // from sendChat/sendText so concurrent text and file sends never clobber.
   property var fileQueue: []
   property string fileSendChat: ""
+  property string fileReplyGuid: ""   // the message this file answers (replies=on), or none
   property string fileSendText: ""
   property string sendCaption: ""
   // The service is captured when the batch STARTS, never re-read per part:
@@ -1368,6 +1369,8 @@ FocusScope {
   // composer holds one target at a time; send() hands it to the send queue.
   readonly property bool repliesOn: hostWidget ? hostWidget.replies === true : false
   property var replyTarget: null
+  // The rows that stay sharp while one is answered. None: the message is not loaded, and the banner says which it is.
+  readonly property var replyRows: replyTarget && inThread ? MessageActions.replyThread(bubbles, replyTarget.guid) : []
   onActiveChanged: if (root.replyTarget && (!root.active || String(root.active.chat) !== root.replyTarget.chat)) root.replyTarget = null
   function canReplyTo(b) {
     return root.repliesOn && root.online && !!root.active && root.isSendable(root.active) && MessageActions.canReply(b, root.activeIsGroup)
@@ -2558,8 +2561,8 @@ FocusScope {
 
     if (NewConversation.isDraftChat(root.active.chat)) { sendNewGroup(trimmed); return }
 
-    if (root.replyTarget && root.attachCount > 0) {
-      note = "a reply can't carry attachments yet — remove them or cancel the reply"
+    if (root.replyTarget && root.attachCount > 1) {
+      note = "a reply carries one file: remove the others or cancel the reply"
       return
     }
 
@@ -2577,6 +2580,7 @@ FocusScope {
       root.sendCaption = trimmed
       root.sendService = root.sendServiceFor(root.fileSendChat)
       root.sendGroupGuid = root.activeIsGroup ? String(root.active.guid) : ""
+      root.fileReplyGuid = root.replyTarget ? String(root.replyTarget.guid) : ""
       pumpFileSend()
       return
     }
@@ -2835,6 +2839,7 @@ FocusScope {
     fileSendProc.command = ["bun", root.sendFileScript, root.fileSendChat, path, "--caption-stdin"]
       .concat(root.sendService !== "" ? ["--service", root.sendService] : [])
       .concat(root.sendGroupGuid !== "" ? ["--group-guid", root.sendGroupGuid] : [])
+      .concat(root.fileReplyGuid !== "" ? ["--reply-guid", root.fileReplyGuid] : [])
     fileSendProc.stdinEnabled = true
     fileSendProc.running = true
     fileSendProc.write(root.sendCaption)
@@ -3317,6 +3322,8 @@ FocusScope {
     var receipt = SendState.fileSendReceipt(fileSendProc.output)
     root.applyFileReceipt(receipt, belongsHere)
     root.sendDraftPath = ""
+    // Sent, the reply is over; refused, its target stays beside the file for another try.
+    if (receipt.fileSent && root.replyTarget && String(root.replyTarget.guid) === root.fileReplyGuid) root.replyTarget = null
     if (receipt.ok) {
       if (root.fileQueue.length > 0) {
         Qt.callLater(root.pumpFileSend)
@@ -3336,6 +3343,7 @@ FocusScope {
     root.sendCaption = ""
     root.sendService = ""
     root.sendGroupGuid = ""
+    root.fileReplyGuid = ""
     root.fileSendChat = ""
     root.fileSendText = ""
     if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()
@@ -5432,6 +5440,22 @@ FocusScope {
             }
           }
 
+          Loader {
+            parent: flick
+            anchors.fill: parent
+            z: 4
+            active: root.replyRows.length > 0 && root.surfaceOpen
+            sourceComponent: ReplyFocus {
+              list: flick
+              rows: bubbleRepeater
+              held: root.replyRows
+              target: root.replyRows.find(function(i) { return String(root.bubbles[i].guid) === String(root.replyTarget ? root.replyTarget.guid : "") }) ?? -1
+              headRoom: flick.headRoom
+              unit: Style.space(100) / 100
+              surface: Commons.Color.background
+              onCancelled: { root.replyTarget = null; composeField.forceActiveFocus() }
+            }
+          }
           // The bubble cursor: one translucent band behind the selected row,
           // the list rows' fill. A sibling of `content`, not a child of the
           // layout, so no delegate carries a background of its own; the row's
@@ -6463,7 +6487,7 @@ FocusScope {
           readonly property string thumb: att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
           Layout.fillWidth: true
           Layout.preferredHeight: Math.max(replyBannerText.implicitHeight, thumb !== "" ? Style.space(28) : 0) + Style.space(12)
-          visible: root.inThread && target !== null
+          visible: root.inThread && target !== null && root.replyRows.length === 0
           radius: Style.space(12)
           color: Qt.alpha(root.foreground, 0.08)
           clip: true
@@ -6760,6 +6784,7 @@ FocusScope {
                 readOnly: !root.online || !root.isSendable(root.active)
                 placeholderText: root.attachCount > 0
                   ? "caption (optional) — Enter sends the file"
+                  : root.replyTarget ? "Reply"
                   : typeof root.composePlaceholder === "function" ? root.composePlaceholder()
                   : root.isSendable(root.active) ? "iMessage" : "Read-only — group id unknown"
                 color: root.foreground
