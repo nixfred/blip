@@ -108,6 +108,9 @@ Rectangle {
   property var blockedList: []
   property bool blockedDrawerOpen: false
   property string version: "9.8.7"
+  property int avatarSize: 56
+  function setAvatarSize(next) { avatarSize = Math.max(32, Math.min(88, next)); note("avatar:" + avatarSize) }
+  function stepAvatarSize(delta) { setAvatarSize(avatarSize + delta) }
   property var hostWidget: ({bridgeHealth: {compatibility: "Compatible"}, savedRows: []})
   property var asked: []
   function note(what) { asked = asked.concat([what]) }
@@ -411,6 +414,8 @@ Rectangle {
       verify(row("Reminders (1)") !== null)
     }
     function test_health_asks_for_a_look() {
+      verify(versionLabel.visible)
+      compare(versionLabel.text, "v9.8.7")
       compare(root.healthAsks, false)
       compare(healthNote.text, "9.8.7")
       root.hostWidget = {bridgeHealth: {compatibility: "Update Mac tools"}, savedRows: []}
