@@ -2,7 +2,8 @@
 // An event for the desktop's calendar: {"title","place","day","start","endDay","end"} on stdin becomes an
 // .ics file, and whatever this desktop opens those with gets it (`text/calendar`). The calendar asks which
 // of its calendars to put it in. With none set up the file goes to Downloads, where any web calendar can
-// import it from. `--app` only says which application that is.
+// import it from. `--app` only says which application that is,
+// and whether the card may look places up (place-search.ts).
 //
 // The words come from a message: they are in the file (0600, in the session's own memory-backed folder)
 // and on no command line. Bun only.
@@ -12,6 +13,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { validWhen, type When } from "./event-links";
+import { placeSearchOn } from "./place-search";
 
 export interface EventRequest extends When { title: string; place: string }
 export interface CalendarApp { id: string; name: string; wmClass: string }
@@ -122,7 +124,7 @@ if (import.meta.main) {
   (async () => {
     let reply: unknown;
     try {
-      reply = process.argv[2] === "--app" ? { app: calendarApp()?.name ?? "" } : addEvent(JSON.parse((await Bun.stdin.text()).slice(0, 8192)));
+      reply = process.argv[2] === "--app" ? { app: calendarApp()?.name ?? "", places: placeSearchOn() } : addEvent(JSON.parse((await Bun.stdin.text()).slice(0, 8192)));
     } catch { reply = { ok: false, error: "The event could not be made" }; }
     process.stdout.write(JSON.stringify(reply) + "\n");
   })();

@@ -31,6 +31,7 @@ address-find.ts                     where a street address is in a message: thre
 address-links.ts                    that link, `geo:0,0?q=<address>`, made and read back in one place → AddressLinks.mjs. A click
                                     opens it in the desktop's map, or in OpenStreetMap in the browser when the desktop has none.
 date-find.ts                        where a day or a time is in a message and which one it means, from when it was sent. Bun only.
+place-search.ts                     places for the event card's Location while it is typed (`place_search=on`): stdin words → Photon.
 event-links.ts                      the `blip-event:` link it becomes, and the event's first title → EventLinks.mjs. EventCard.qml
                                     is the card a click opens; calendar-event.ts gives it to the desktop's calendar as an .ics.
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
@@ -724,6 +725,9 @@ what it is handed. Keep it that way.
   message's one day (Messages gives it the day it was sent). The link never leaves Blip: `openLink` opens the card
   for it. The words are in the file, 0600 in `$XDG_RUNTIME_DIR/blip/events`, never on argv, and the file stays a day,
   because a calendar reads it again when its own question is answered. And nothing is added without the card.
+  The location's suggestions are Photon's, OmaCal's choice too, and off by default because what is typed leaves the
+  machine. Its owners ask for light use (Nominatim forbids this outright), so one lookup runs at a time, after a
+  pause. The bias it is given is the time zone's own city in whole degrees, never where the reader is.
 - **The map an address opens is a window of its own, and the popout steps aside for it** (Jon, 2026-12-16:
   "a real floating window like 1/4 screen size or 1/3 screen size same aspect ratio centered in the display",
   with Blip left open, and "this should be the default"). `openMap` runs `map-window.ts` with the address on
@@ -982,7 +986,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `notify`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the

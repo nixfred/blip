@@ -15,6 +15,9 @@ QQC.Popup {
   required property string script
   property string day: ""
   property string error: ""
+  property bool looksUp: false      // place_search=on: the location is looked up as it is typed
+  property var places: []           // what that found, shown under the field while it has the keyboard
+  property int pick: -1             // the one the arrows are on
   property var app: null            // the calendar's name, "" for none, null while that is not known
   readonly property bool twelve: /ap/i.test(Qt.locale().timeFormat(Locale.ShortFormat))
   readonly property string from: EventLinks.parseClock(startField.text)
@@ -33,10 +36,49 @@ QQC.Popup {
     endField.text = EventLinks.clockText(w.start === "" ? "" : EventLinks.whenFrom(w.day, w.start, w.end).end, twelve)
     error = ""
     app = null
+    looksUp = false
+    dropPlaces()
     who.running = true
     open()
     titleField.forceActiveFocus()
     titleField.select(titleField.length, 0)      // from the end back, so a long title shows its start
+  }
+  function dropPlaces() { pause.stop(); places = []; pick = -1 }
+  function typedPlace() {
+    dropPlaces()
+    if (looksUp && placeField.text.trim().length >= 3) pause.restart()
+  }
+  // One at a time, and an answer to words that have changed since is not shown: the pause asks again.
+  function lookUp() {
+    if (look.running) { pause.restart(); return }
+    look.asked = placeField.text
+    look.stdinEnabled = true
+    look.running = true
+    look.write(look.asked)
+    look.stdinEnabled = false
+  }
+  function found(line) {
+    var reply = null
+    try { reply = JSON.parse(line) } catch (e) { reply = null }
+    if (!visible || !placeField.activeFocus || look.asked !== placeField.text || !reply || !Array.isArray(reply.places)) return
+    places = reply.places
+    pick = -1
+  }
+  function choose(n) {
+    if (!places[n]) return
+    placeField.text = String(places[n].value)
+    placeField.cursorPosition = 0
+    dropPlaces()
+    placeField.forceActiveFocus()
+  }
+  function placeKey(event) {
+    if (places.length === 0) return
+    if (event.key === Qt.Key_Down) pick = Math.min(pick + 1, places.length - 1)
+    else if (event.key === Qt.Key_Up) pick = Math.max(pick - 1, -1)
+    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && pick >= 0) choose(pick)
+    else if (event.key === Qt.Key_Escape) dropPlaces()
+    else return
+    event.accepted = true
   }
   function submit() {
     if (add.running || !when || titleField.text.trim() === "") return
@@ -61,8 +103,9 @@ QQC.Popup {
   modal: true
   dim: false      // the view's inboxScrim dims Blip; Qt's would dim the popout's window, the whole screen
   focus: true
-  closePolicy: QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
-  onClosed: view.focusDefault()
+  // (Esc takes the list of places away first)
+  closePolicy: places.length > 0 ? QQC.Popup.CloseOnPressOutside : QQC.Popup.CloseOnEscape | QQC.Popup.CloseOnPressOutside
+  onClosed: { dropPlaces(); view.focusDefault() }
   background: Rectangle {
     radius: Style.cornerRadius
     color: Commons.Color.background
@@ -71,7 +114,16 @@ QQC.Popup {
   Process {
     id: who
     command: ["bun", card.script, "--app"]
-    stdout: SplitParser { onRead: function(line) { try { card.app = String(JSON.parse(line).app || "") } catch (e) { card.app = "" } } }
+    stdout: SplitParser { onRead: function(line) { 
+      try { var reply = JSON.parse(line); card.app = String(reply.app || ""); card.looksUp = reply.places === true } catch (e) { card.app = "" }
+    } }
+  }
+  Timer { id: pause; interval: 450; onTriggered: card.lookUp() }
+  Process {
+    id: look
+    property string asked: ""
+    command: ["bun", card.script.replace(/calendar-event\.ts$/, "place-search.ts")]
+    stdout: SplitParser { onRead: function(line) { card.found(line) } }
   }
   Process {
     id: add
@@ -112,7 +164,64 @@ QQC.Popup {
       font.weight: Font.DemiBold
     }
     Field { id: titleField; objectName: "blipEventTitle"; maximumLength: 200; placeholderText: "Title"; Accessible.name: "Title" }
-    Field { id: placeField; objectName: "blipEventPlace"; maximumLength: 300; placeholderText: "Location"; Accessible.name: "Location" }
+    Field {
+      id: placeField
+      objectName: "blipEventPlace"
+      z: 1        // its list lies over what is under it
+      maximumLength: 300
+      placeholderText: "Location"
+      Accessible.name: "Location"
+      onTextEdited: card.typedPlace()
+      onActiveFocusChanged: if (!activeFocus) card.dropPlaces()
+      Keys.onPressed: function(event) { card.placeKey(event) }
+      Rectangle {
+        objectName: "blipEventPlaces"
+        visible: card.places.length > 0
+        y: parent.height + Style.space(4)
+        width: parent.width
+        height: list.height + Style.space(8)
+        radius: Style.cornerRadius
+        color: Commons.Color.background
+        border.color: Qt.alpha(card.view.foreground, 0.3)
+        // a press here is the list's, not a loss of the field's keyboard
+        MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: function(wheel) { wheel.accepted = true } }
+        Column {
+          id: list
+          x: Style.space(4); y: Style.space(4)
+          width: parent.width - Style.space(8)
+          Repeater {
+            model: card.places
+            Rectangle {
+              id: row
+              required property var modelData
+              required property int index
+              objectName: "blipEventPlace" + index
+              width: list.width
+              height: words.height + Style.space(8)
+              radius: Math.max(0, Style.cornerRadius - Style.space(2))
+              color: card.pick === index ? Qt.alpha(card.view.accent, 0.35) : "transparent"
+              Accessible.role: Accessible.ListItem
+              Accessible.name: String(modelData.value)
+              Column {
+                id: words
+                x: Style.space(6); y: Style.space(4)
+                width: parent.width - Style.space(12)
+                Small { width: parent.width; elide: Text.ElideRight; color: card.view.foreground; text: String(row.modelData.name) }
+                Small { width: parent.width; elide: Text.ElideRight; visible: text !== ""; font.pixelSize: card.view.fontCaption; text: String(row.modelData.detail) }
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onPositionChanged: card.pick = row.index
+                onClicked: card.choose(row.index)
+              }
+            }
+          }
+          Small { width: parent.width - Style.space(6); horizontalAlignment: Text.AlignRight; font.pixelSize: card.view.fontCaption; text: "© OpenStreetMap" }
+        }
+      }
+    }
     RowLayout {
       Layout.fillWidth: true
       spacing: Style.space(6)
