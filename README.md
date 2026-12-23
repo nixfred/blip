@@ -410,13 +410,25 @@ only what comes after the lift is animated. `status` reports it as
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything
-else still counts and still shows. Right-click a person's conversation row or
+else still counts and still shows. To hear about everyone instead, put this in
+`~/.config/blip/bridge.conf`:
+
+```ini
+notify=all
+```
+
+Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
+person, a group or a business. It is kept under `deny` in the file below. A
+person you quiet is still heard in a group. Conversations with **Hide Alerts**
+on, blocked and muted ones, your own thread and reactions stay quiet.
+
+Without that key you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
 **Allow Blip Notifications**. The same menu offers **Stop Blip Notifications**
 when that conversation's phone number or email is already allowed.
 These are local desktop toasts, separate from Messages' **Hide Alerts** on the
-Mac. The control is available for direct phone/email conversations, not groups;
-it does not send messages, mark them read, or require `automation=on`.
+Mac. Without `notify=all` the control is available for direct phone/email conversations,
+not groups; it does not send messages, mark them read, or require `automation=on`.
 
 The menu updates `~/.config/blip/allowlist.json` immediately. You can still edit
 the file yourself; it is re-read every poll, so no restart:
