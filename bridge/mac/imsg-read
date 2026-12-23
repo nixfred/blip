@@ -745,6 +745,37 @@ def messages_pid() -> Optional[int]:
     return int(pids[0]) if len(pids) == 1 and pids[0].isdigit() else None
 
 
+# A key for one process. System Events' `key code` reached nothing on a macOS 27.3 VM and raised
+# nothing. Flags are set, or the event can carry a modifier left from an earlier one.
+KEY_JS = """
+ObjC.import("CoreGraphics");
+function run(argv) {
+  const pid = Number(argv[0]), code = Number(argv[1]);
+  for (let n = Number(argv[2]); n > 0; n--) {
+    for (const down of [true, false]) {
+      const key = $.CGEventCreateKeyboardEvent(null, code, down);
+      $.CGEventSetFlags(key, 0);
+      $.CGEventPostToPid(pid, key);
+      delay(0.03);
+    }
+    if (n > 1) delay(0.2);
+  }
+}
+"""
+ESCAPE = 53
+
+
+def press_key(pid: Optional[int], code: int, times: int = 1) -> bool:
+    """Press `code` in that process and no other, whatever is in front."""
+    if not pid:
+        return False
+    try:
+        return subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", KEY_JS, str(pid), str(code), str(times)],
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def sidebar_action(item: str) -> tuple[bool, str]:
     """Pin or Unpin the selected conversation through its sidebar entry.
     Returns (did_it_or_already_so, error). The last thing tried, so a

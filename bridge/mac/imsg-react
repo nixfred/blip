@@ -1619,11 +1619,8 @@ def close_picker() -> None:
     """Escape out of a picker a run left open. Left there it blocks the next run,
     and the JXA scan's entireContents would then walk the whole emoji catalogue,
     pinning Messages' main thread for minutes (27.2). Only ever to Messages."""
-    script = 'tell application "System Events"\nif frontmost of process "Messages" then\nkey code 53\ndelay 0.2\nkey code 53\nend if\nend tell'
-    try:
-        subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, timeout=10)
-    except subprocess.TimeoutExpired:
-        pass
+    ui = sibling("imsg-read")
+    ui.press_key(ui.messages_pid(), ui.ESCAPE, 2)
 
 
 def clear_stale_picker() -> None:

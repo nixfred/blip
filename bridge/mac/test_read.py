@@ -1385,5 +1385,22 @@ class PlistDateTolerance(unittest.TestCase):
         self.assertIsNone(self.imsg._clamp_bplist_dates(bytes(blob)))
 
 
+class Keys(unittest.TestCase):
+    def test_a_key_goes_to_one_process(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run:
+            self.assertTrue(read.press_key(42, read.ESCAPE, 2))
+        self.assertEqual(run.call_args.args[0][-3:], ["42", "53", "2"])
+        self.assertIn("CGEventPostToPid", run.call_args.args[0][4])
+
+    def test_no_process_no_key(self):
+        with patch.object(read.subprocess, "run") as run:
+            self.assertFalse(read.press_key(None, read.ESCAPE))
+        run.assert_not_called()
+
+    def test_no_tool_presses_keys_through_system_events(self):
+        for name in ("group_compose.py", "imsg-react", "imsg-facetime"):
+            source = Path(__file__).with_name(name).read_text()
+            self.assertNotRegex(source, r"keyCode\(|key code \d|keystroke ", name)
+
 if __name__ == "__main__":
     unittest.main()

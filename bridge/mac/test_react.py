@@ -7,6 +7,7 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -1372,6 +1373,14 @@ class EarlyGateTests(unittest.TestCase):
             self.assertEqual(react._pid_of("Messages"), 4242)
         self.assertEqual(run_mock.call_args.args[0], ["/usr/bin/pgrep", "-x", "-U", str(react.os.getuid()), "Messages"])
 
+
+class EscapeKey(unittest.TestCase):
+    def test_escape_goes_to_the_app_itself(self):
+        ui = mock.Mock(ESCAPE=53)
+        ui.messages_pid.return_value = 42
+        with mock.patch.object(react, "sibling", return_value=ui):
+            react.close_picker()
+        ui.press_key.assert_called_once_with(42, 53, 2)
 
 if __name__ == "__main__":
     unittest.main()

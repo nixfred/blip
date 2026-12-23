@@ -100,6 +100,10 @@ what it is handed. Keep it that way.
   AppleScript send instead. If several groups have exactly those recipients,
   resume the most recently active one. Confirm the send only in that chat;
   never include groups with extra members or use an old service row's recipients.
+- **Keys on the Mac go to one process, never through System Events.** On a macOS 27.3 VM (2026-12-23) its `key code`
+  reached nothing and raised nothing: a new group's first message stayed in its field. `press_key` in `imsg-read` posts a
+  CGEvent to a pid (Escape in `imsg-react` and `imsg-facetime`); `group_compose.py` does the same for Return inside its
+  script, right after its last check. Measured there: a group made and confirmed in 16 s, and a tapback picker closed.
 - **Two read marks.** `watermark` = what the collector has seen (drives toasts).
   `readMark` / `readMarks[chat]` = what the user has looked at (drives the badge
   and the blue dots). Collapsing them makes the badge flash and reset.
