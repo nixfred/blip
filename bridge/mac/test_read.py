@@ -204,13 +204,33 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(read.select_chat("+15550100001"), "")
         self.assertEqual(len(self.opens(run)), 1)
 
-    def test_a_selection_that_moved_away_before_the_click_is_refused(self):
-        looks = iter(["chat12345", "chat999"])     # selected, then somebody clicked elsewhere
-        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)), \
+    def test_a_selection_that_moves_away_and_stays_away_is_refused(self):
+        # selected after every open, and somewhere else by the look before the click, every time
+        looks = iter(["chat12345", "chat999"] * read.SELECT_OPENS)
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
              patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
              patch.object(read, "selection_ids", return_value={"chat12345"}), \
              patch.object(read, "osa", return_value=(0, "1")):
             self.assertEqual(read.select_chat("chat12345"), read.NOT_SELECTED)
+        self.assertEqual(len(self.opens(run)), read.SELECT_OPENS)
+
+    def test_a_new_message_pane_that_comes_back_is_left_by_opening_the_link_again(self):
+        """27.2.1, 2026-12-20: Messages selected the conversation from the link
+        and put its New Message pane back 0.6 s later. The tapback stopped after
+        one open; a second open selected the conversation and it stayed."""
+        looks = iter(["+15550100001", read.NEW_MESSAGE_CELL, "+15550100001", "+15550100001"])
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0)) as run, \
+             patch.object(read, "selected_identifier", side_effect=lambda: next(looks)), \
+             patch.object(read, "selection_ids", return_value={"+15550100001"}), \
+             patch.object(read, "osa", return_value=(0, "1")):
+            self.assertEqual(read.select_chat("+15550100001"), "")
+        self.assertEqual(len(self.opens(run)), 2)
+
+    def test_the_new_message_pane_is_never_the_conversation(self):
+        out = (read.NEW_MESSAGE_CELL + "\n").encode()
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0, stdout=out)):
+            self.assertEqual(read.selected_identifier(), read.NEW_MESSAGE_CELL)
+            self.assertIs(read.selection_is({"+15550100001", "chat12345"}), False)
 
     def test_the_identifiers_of_a_conversation_survive_an_unreadable_database(self):
         with patch.object(read, "open_db", side_effect=sqlite3.OperationalError("no chat.db")):
