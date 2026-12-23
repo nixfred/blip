@@ -571,6 +571,7 @@ FocusScope {
   function loadEarlierMessages() {
     if (!root.inThread || !root.active || root.loading || root.threadLimit >= 1600) return
     if (NewConversation.isDraftChat(root.active.chat)) return
+    root.placeItem = null
     root.earlierAnchorH = flick.contentHeight
     root.earlierAnchorY = flick.contentY
     root.pinToBottom = false
@@ -816,7 +817,7 @@ FocusScope {
         if (!busyHere) {
           if (!flick.stick) { pushPending = true }  // reading history — defer
           else {
-            pinToBottom = true
+            pinToBottom = !placeItem
             requestThreadLoad(String(t.chat))
           }
         }
@@ -1191,15 +1192,58 @@ FocusScope {
    *  so the bottom-stick (which gates the deferred push reload) behaves the
    *  same whichever way the reader moves. */
   function scrollConversation(dy) {
+    placeItem = null
     var max = Math.max(0, flick.contentHeight - flick.height)
     flick.contentY = Math.max(0, Math.min(max, flick.contentY + dy))
     flick.stick = flick.contentY >= max - 4
   }
+  // A reload builds every row again (a tapback landing is one), and a reader up in the history must not
+  // move for it: the message at the top of the view stays where it is, whatever loads above it or
+  // drops off the far end, until the reader scrolls. At the newest message the bottom-stick rules, but
+  // for a tapback given there: its pill needs room, and the stick took that from everything above it.
+  // The newest row's time goes under the edge instead, until something arrives or the reader scrolls.
+  property Item placeItem: null
+  property real placeAt: 0
+  /** Where the reader is. `list`: what is about to be shown, for a reader at the newest message. */
+  function notePlace(list) {
+    if (firstLoad || earlierAnchorH >= 0) return null
+    if (flick.stick || pinToBottom) {
+      var last = bubbles.length > 0 ? String(bubbles[bubbles.length - 1].guid || "") : ""
+      if (!placeItem || last === "" || list.length === 0 || String(list[list.length - 1].guid || "") !== last) return null
+    }
+    return topPlace()
+  }
+  function topPlace() {
+    var items = repeaterItems(bubbleRepeater), i = edgeVisible(flick, items, -1)
+    while (i >= 0 && i < items.length && !(items[i] && bubbles[i] && bubbles[i].guid)) i++
+    return i >= 0 && i < items.length ? { guid: String(bubbles[i].guid), at: items[i].y - flick.contentY } : null
+  }
+  function holdPlace(place) {
+    placeItem = null
+    if (!place) return
+    var i = MessageActions.bubbleIndexByGuid(bubbles, place.guid)
+    if (i < 0) return
+    placeAt = place.at
+    placeItem = bubbleRepeater.itemAt(i)
+  }
+  Connections {
+    target: root.placeItem
+    // (the row is laid out after it is made, and again as a picture above it finishes)
+    function onYChanged() { root.keepPlace() }
+  }
+  function keepPlace() {
+    if (placeItem && !pinToBottom) flick.contentY = Math.max(0, placeItem.y - placeAt)
+  }
+  /** How large each picture came out, {w, h} by attachment id. A row built again takes its height from
+   *  here at once, not from the placeholder until the file is decoded. Written, never bound to. */
+  readonly property var pictureSizes: ({})
+
   /** The wheel's animated twin of scrollConversation: the stick follows where
    *  the glide is HEADING, so a glide toward the newest re-arms it at once
    *  (a new message then snaps to the bottom and ends the glide) and one
    *  away releases it before anything can pull the view back down. */
   function glideConversation(dy, ms) {
+    placeItem = null
     var max = Math.max(0, flick.contentHeight - flick.height)
     flick.stick = convGlide.by(dy, ms) >= max - 4
   }
@@ -2467,7 +2511,7 @@ FocusScope {
     if (!inThread || !surfaceOpen) return
     if (!flick.stick) { pushPending = true; return }
     if (threadProc.running && pendingThreadChat === String(active.chat)) return
-    pinToBottom = true
+    pinToBottom = !placeItem
     requestThreadLoad(String(active.chat))
   }
 
@@ -2653,6 +2697,7 @@ FocusScope {
       root.pinToBottom = false
       var maxY = Math.max(0, flick.contentHeight - flick.height)
       var desired = Math.max(0, Math.min(maxY, item.y - Math.round(flick.height * 0.25)))
+      root.placeItem = null
       flick.contentY = desired
       root.flashGuid = target
       flashGuidTimer.restart()
@@ -3004,13 +3049,15 @@ FocusScope {
               root.markRead(root.threadRunningChat, seen)
               return
             }
+            var place = root.notePlace(list)
             root.bubbles = list
             root.bubblesJson = j
+            root.holdPlace(place)
             root.rendered = true
             root.seenTs = seen
             // Pin only on the thread's FIRST load or when the user was
             // already at the bottom — never while they read history.
-            root.pinToBottom = root.firstLoad || flick.stick
+            root.pinToBottom = root.firstLoad || (flick.stick && !root.placeItem)
             root.firstLoad = false
             Qt.callLater(root.autoFetchImages)
             // A dot means "looked at", so clear it only after content loaded —
@@ -5333,7 +5380,7 @@ FocusScope {
           ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
             onPressedChanged: {
-              if (pressed) { flick.stick = false; root.pinToBottom = false }
+              if (pressed) { root.placeItem = null; flick.stick = false; root.pinToBottom = false }
               else flick.stick = flick.atYEnd
             }
           }
@@ -5352,9 +5399,14 @@ FocusScope {
               return
             }
             if (root.pinToBottom) {
+              root.placeItem = null
               stick = true
               contentY = Math.max(0, contentHeight - height)
               if (!root.loading) root.pinToBottom = false
+            } else if (root.placeItem) {
+              root.keepPlace()
+              // (a tapback taken back at the newest message leaves nothing under it)
+              contentY = Math.min(contentY, Math.max(0, contentHeight - height))
             } else if (stick) {
               contentY = Math.max(0, contentHeight - height)
             }
@@ -5649,7 +5701,7 @@ FocusScope {
                       if (prevH < 0) { prevH = height; return }
                       var d = height - prevH
                       prevH = height
-                      if (d === 0 || flick.stick || root.pinToBottom) return
+                      if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
                       var yc = chipRow.mapToItem(content, 0, 0).y
                       if (yc < flick.contentY)
                         convGlide.shift(d)
@@ -5712,14 +5764,18 @@ FocusScope {
                       readonly property real naturalWidth:
                         Number(chipRow.imageMetrics.pixelWidth || 0) > 0
                           ? Number(chipRow.imageMetrics.pixelWidth) / pixelRatio
-                          : view.implicitWidth
+                          : status === Image.Ready ? view.implicitWidth : known ? known.w : 0
                       readonly property real naturalHeight:
                         Number(chipRow.imageMetrics.pixelHeight || 0) > 0
                           ? Number(chipRow.imageMetrics.pixelHeight) / pixelRatio
-                          : view.implicitHeight
+                          : status === Image.Ready ? view.implicitHeight : known ? known.h : 0
+                      // what it came out as the last time this conversation was drawn
+                      readonly property var known: root.pictureSizes[chipRow.attId]
+                      readonly property bool sized: naturalWidth > 0
+                      function remember() { root.pictureSizes[chipRow.attId] = { w: view.implicitWidth, h: view.implicitHeight } }
 
-                      Layout.preferredWidth: status === Image.Ready ? Math.min(maxW, naturalWidth) : maxW
-                      Layout.preferredHeight: status === Image.Ready && naturalWidth > 0
+                      Layout.preferredWidth: sized ? Math.min(maxW, naturalWidth) : maxW
+                      Layout.preferredHeight: sized
                         ? Layout.preferredWidth * naturalHeight / naturalWidth
                         : Style.space(120)
 
@@ -5769,7 +5825,7 @@ FocusScope {
                           // 50 MB of texture (Codex review points 19 and #3)
                           sourceSize.width: 800
                           sourceSize.height: 800
-                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                          onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attStill) attImage.remember()
                         }
 
                         AnimatedImage {
@@ -5788,7 +5844,7 @@ FocusScope {
                           playing: visible && root.surfaceOpen && root.inThread
                             && bubbleRow.y + chipRow.y + height >= flick.contentY
                             && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
-                          onStatusChanged: if (status === Image.Error) attImage.forget()
+                          onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attAnimated) attImage.remember()
                         }
                       }
                       Item {
@@ -5944,7 +6000,7 @@ FocusScope {
                     if (prevH < 0) { prevH = height; return }
                     var d = height - prevH
                     prevH = height
-                    if (d === 0 || flick.stick || root.pinToBottom) return
+                    if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
                     var yc = linkRow.mapToItem(content, 0, 0).y
                     if (yc < flick.contentY)
                       convGlide.shift(d)
@@ -6437,6 +6493,7 @@ FocusScope {
             HoverHandler { id: jumpBottomHover; cursorShape: Qt.PointingHandCursor }
             TapHandler {
               onTapped: {
+                root.placeItem = null
                 flick.contentY = Math.max(0, flick.contentHeight - flick.height)
                 flick.stick = true
               }
@@ -7001,6 +7058,7 @@ FocusScope {
     var argv = SourceId.bridgeArgv(chat, "imsg-react", hostWidget.binDir).concat(request.args)
     // the dimmed pill says it is on its way; an earlier failure is old news
     if (root.note.indexOf("tapback: ") === 0) root.note = ""
+    root.holdPlace(root.notePlace(root.bubbles) || root.topPlace())
     hostWidget.takeTapbackFailure(chat)
     root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
     if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null

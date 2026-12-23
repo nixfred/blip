@@ -108,6 +108,7 @@ Item {
     property string pendingThreadChat: ""
     property bool pushPending: false
     property bool pinToBottom: false
+    property Item placeItem: null
     // a conversation that is shown has loaded (openThread reloads a peek whose load failed)
     property bool rendered: true
     property bool loading: false
