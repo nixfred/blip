@@ -783,6 +783,8 @@ what it is handed. Keep it that way.
   `BubbleShape.qml`, the WHOLE bubble in one outline: a received bubble is translucent, and a tail laid against it
   shows the join. The lowest piece of the message has the tail (`tailOn`): text, a card, a file, or a picture, whose
   tail is cut out of its own height (measured: Messages' picture keeps its proportions only with the tail counted).
+  `layer.enabled` is `true` or absent, never a binding: switching a layer off deletes two items on the spot, and a new
+  display scale reloads a picture while Qt walks the items, so `layer.enabled: visible` crashed the shell (2026-12-23).
   A tapback stands in the name's own line when the name ends short of it (`besideName`).
 - **The window's list pulls in to a rail of avatars** (Jon, 2026-12-22), as in Messages. `sidebar-width.ts` has the
   widths, 400 at most, 240 at least and 92 as a rail, and a drag snaps between the last two. In the rail EVERY

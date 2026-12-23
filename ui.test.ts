@@ -2023,3 +2023,13 @@ test("the conversation's header lies over its messages, and what is under it doe
   expect(view).toContain("readonly property bool headerFloats: inThread && !facetimeBanner.visible");
   expect(view).toContain("Item { visible: !root.headerFloats; implicitHeight: conversationHeader.height }");
 });
+
+test("a layer is never switched off by what its item shows", () => {
+  // Switching one off deletes two items beside it at once. Bound to a picture being loaded, that happened while Qt was
+  // walking the items for a new display scale (the picture loads again for it), and the shell crashed (2026-12-23).
+  for (const file of readdirSync(new URL(".", import.meta.url)).filter((f) => f.endsWith(".qml"))) {
+    for (const [, value] of readFileSync(new URL(file, import.meta.url), "utf8").matchAll(/layer\.enabled:\s*([^;}\n]+)/g)) {
+      expect(`${file}: ${value!.trim()}`).toBe(`${file}: true`);
+    }
+  }
+});

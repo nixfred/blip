@@ -6006,7 +6006,9 @@ FocusScope {
                             ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
                             : 0
                           source: linkCard.small ? "" : linkCard.imgUrl
-                          layer.enabled: visible
+                          // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
+                          // Qt is walking these items, and a layer switched off deletes two of them there and then.
+                          layer.enabled: true
                           layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
