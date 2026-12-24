@@ -196,6 +196,7 @@ Item {
           readonly property bool mine: modelData.from_me === true
           readonly property var shownTapbacks: modelData.tapbacks || []
           readonly property real lane: content.width
+          readonly property var words: modelData
           readonly property string tailOn: ""
           property alias bubbleItem: bubble
           property alias textItem: bubbleText

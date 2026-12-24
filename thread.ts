@@ -116,6 +116,9 @@ export interface Bubble {
   /** Escaped rich text with clickable anchors; "" when the text has no URL
    *  (QML keeps the cheap PlainText path then). */
   html: string;
+  /** What to show of the text while the link's card is on screen; absent when the text is no more than the link,
+   *  or has several. */
+  cut?: { text: string; html: string };
   /** A message of yours that Messages could not deliver (chat.db error≠0) —
    *  rendered as a red "Not Delivered" tag. */
   failed: boolean;
@@ -382,6 +385,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       effect: m.effect ?? "",
       audio: m.audio === true,
       html: linkify((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
+      ...cutOf((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
       failed,
       ...(m.scheduled === true
         ? { scheduled: true, scheduledFor: `${dayLabel(m.ts, today, formats)} ${clockLabel(m.ts, formats.time)}` }
@@ -390,6 +394,30 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
   }
 
   return out;
+}
+
+/** The words beside a card. The address leaves a message it starts or ends, as Messages sends the two apart; in the
+ *  middle of a sentence it stays, short, because the sentence needs it. */
+export function cutLink(text: string, toHtml = linkify): { text: string; html: string } | null {
+  const urls = findUrls(text);
+  if (urls.length !== 1) return null;
+  const { start, end, url, href } = urls[0]!;
+  const before = text.slice(0, start).trimEnd(), after = text.slice(end).trimStart();
+  if (before === "" && after === "") return null;
+  if (before === "" || after === "") {
+    const words = before || after;
+    // Always markup: a bubble already drawn as rich text shows its source when it is told to be plain.
+    return { text: words, html: toHtml(words) || escapeHtml(words).replace(/\n/g, "<br>") };
+  }
+  const m = /^(?:https?:\/\/)?(?:www\.)?([^/?#]+)(\/[^/?#]+)?/i.exec(url)!;
+  const short = m[1]! + (m[2] && m[2].length <= 24 ? m[2] : "");
+  return { text: text.slice(0, start) + short + text.slice(end),
+           html: toHtml(text).replace(`<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>`, () => `<a href="${escapeHtml(href)}">${escapeHtml(short)}</a>`) };
+}
+
+function cutOf(text: string, ts = ""): { cut?: { text: string; html: string } } {
+  const cut = cutLink(text, (t) => linkify(t, ts));
+  return cut ? { cut } : {};
 }
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -406,6 +434,24 @@ const URL_RE = new RegExp(
   "gi",
 );
 
+/** Every web address in a message, in order. */
+function findUrls(t: string): { start: number; end: number; url: string; href: string }[] {
+  const found: { start: number; end: number; url: string; href: string }[] = [];
+  URL_RE.lastIndex = 0;
+  for (let m = URL_RE.exec(t); m !== null; m = URL_RE.exec(t)) {
+    // Reject email domains (user@example.com) and mid-path/mid-word matches
+    if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]!)) continue;
+    // Trailing punctuation reads as prose, not URL: "see https://x.com."
+    let url = m[0].replace(/[.,;:!?\]]+$/, "");
+    // A ")" that closes a "(" inside the URL belongs to it (Wikipedia_(band)).
+    while (url.endsWith(")") && (url.split("(").length) < (url.split(")").length)) url = url.slice(0, -1);
+    url = url.replace(/[.,;:!?\]]+$/, "");
+    const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
+    found.push({ start: m.index, end: m.index + url.length, url, href });
+  }
+  return found;
+}
+
 /**
  * Message text → rich text with clickable anchors. The text is UNTRUSTED
  * (anyone can send "<img src=x>"), so non-link segments are HTML-escaped and
@@ -419,18 +465,7 @@ const URL_RE = new RegExp(
 export function linkify(text: string, ts = ""): string {
   const t = String(text ?? "");
   const links: { start: number; end: number; html: string }[] = [];
-  URL_RE.lastIndex = 0;
-  for (let m = URL_RE.exec(t); m !== null; m = URL_RE.exec(t)) {
-    // Reject email domains (user@example.com) and mid-path/mid-word matches
-    if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]!)) continue;
-    // Trailing punctuation reads as prose, not URL: "see https://x.com."
-    let url = m[0].replace(/[.,;:!?\]]+$/, "");
-    // A ")" that closes a "(" inside the URL belongs to it (Wikipedia_(band)).
-    while (url.endsWith(")") && (url.split("(").length) < (url.split(")").length)) url = url.slice(0, -1);
-    url = url.replace(/[.,;:!?\]]+$/, "");
-    const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
-    links.push({ start: m.index, end: m.index + url.length, html: `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>` });
-  }
+  for (const u of findUrls(t)) links.push({ start: u.start, end: u.end, html: `<a href="${escapeHtml(u.href)}">${escapeHtml(u.url)}</a>` });
   // A parcel's number goes to its carrier's page, before anything reads its digits as a date.
   for (const parcel of findTracking(t)) {
     if (links.some((link) => parcel.start < link.end && link.start < parcel.end)) continue;
@@ -508,6 +543,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     effect: "",
     audio: false,
     html: linkify(send.text.trim(), send.ts),
+    ...cutOf(send.text.trim(), send.ts),
     failed: send.failed === true,
     pending: true,
     ...(send.localId ? { localId: send.localId } : {}),

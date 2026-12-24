@@ -830,6 +830,14 @@ what it is handed. Keep it that way.
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
   for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
+- **A link's card is under the words, and the address is written once** (Jon, 2026-12-23). `cutLink` (thread.ts) makes
+  the words beside a card: a link at either end goes, one inside the sentence is shortened. `bubbleRow.words` is what
+  the bubble draws, and only while the card is on screen; every action still reads `modelData.text`.
+  A card is the title and the site, as Messages draws it, with no description. A link the reader sent is a card from the
+  first frame (`linkRow.loading`): only its site until the page is read (`cutWords` is `cutLink` for the
+  bubble the view draws itself, before thread.ts has seen the send), and the address is back in the words if there is
+  no card. Its picture stays when Apple's own card lands (`early`). A message with two links or more has no card, only
+  its links: Messages sends it whole (30 of 30 in one chat.db, and two tests on macOS 27.3).
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **A group without a photo is drawn as Messages draws it, and the last writer is the largest** (Jon,

@@ -166,7 +166,7 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("function requestPreview(url)");
     expect(panel).toContain("root.previewScript");
     expect(panel).toContain("readonly property var fetched:");
-    expect(panel).toContain("linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))");
+    expect(panel).toContain("linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({ url: linkRow.bareUrl }))");
     // an Apple card still comes from the ssh-fetched attachment, ours from disk
     expect(panel).toContain("String((linkRow.fetched && linkRow.fetched.image)");
   });
