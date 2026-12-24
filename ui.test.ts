@@ -1244,6 +1244,7 @@ test("a security code never rides the environment", () => {
 test("a long draft scrolls with the wheel, a short one passes it on", () => {
   const slot = panel.slice(panel.indexOf("id: composeSlot"), panel.indexOf("id: composeFlick"));
   expect(slot).toContain("onWheel: function(wheel)");
+  expect(slot).toContain("cursorShape: Qt.IBeamCursor");   // or the draft shows an arrow
   expect(slot).toContain("acceptedButtons: Qt.NoButton");
   expect(slot).toContain("if (max === 0) { wheel.accepted = false; return }");
   expect(slot).toContain("composeFlick.contentY = Math.max(0, Math.min(max, composeFlick.contentY - d))");
