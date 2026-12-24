@@ -16,7 +16,7 @@ const done = { inFlight: false };
 
 test("only a link that starts or ends the message asks for a card", () => {
   for (const t of [L, `look ${L}`, `${L} look`, `look\n${L}`, ` ${L} `]) expect(linkAtEdge(t)).toBe(true);
-  for (const t of ["", "look", `see ${L} now`, `look ${L}.`, "example.com", "xhttps://example.com/a"]) expect(linkAtEdge(t)).toBe(false);
+  for (const t of ["", "look", `see ${L} now`, `look ${L}.`, "example.com", "xhttps://example.com/a", `look ${L} ${L}`, `${L} look ${L}`]) expect(linkAtEdge(t)).toBe(false);
   expect(linkCardArg(true, L, ["--to", "x"])).toEqual(["--link-card"]);
   expect(linkCardArg(false, L, ["--to", "x"])).toEqual([]);
   expect(linkCardArg(true, L, ["--to", "x", "--service", "RCS"])).toEqual([]);

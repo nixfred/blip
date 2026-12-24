@@ -2,8 +2,10 @@
 // Rebuild the QML module: bun build send-state.ts --target browser --format esm --outfile SendState.mjs
 import { groupDestination, recipient } from "./new-conversation";
 
-/** A link that starts or ends the message is the one Messages makes a card for. */
+/** A link that starts or ends the message is the one Messages makes a card for. With two or more it
+ *  makes none and splits nothing (macOS 27.3). */
 export function linkAtEdge(text: string): boolean {
+  if ((text.match(/https?:\/\//gi) || []).length > 1) return false;
   return /^https?:\/\/[^\s<>"']+(?=\s|$)|(?:^|\s)https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]$/i.test(text.trim());
 }
 

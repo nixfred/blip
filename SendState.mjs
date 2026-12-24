@@ -25,6 +25,8 @@ function groupDestination(chat, guid, aliases) {
 
 // send-state.ts
 function linkAtEdge(text) {
+  if ((text.match(/https?:\/\//gi) || []).length > 1)
+    return false;
   return /^https?:\/\/[^\s<>"']+(?=\s|$)|(?:^|\s)https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]$/i.test(text.trim());
 }
 function linkCardArg(on, text, target) {
