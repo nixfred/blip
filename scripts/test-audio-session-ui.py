@@ -30,6 +30,7 @@ Item {
   property int rowBatch: 1
   function retryBareAvatars() {}
   function endLanding() {}
+  function stopVideo() {}
   @SURFACE@
   property bool surfaceOpen: true
   property bool inThread: true

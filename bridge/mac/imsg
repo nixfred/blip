@@ -2959,6 +2959,39 @@ def _avatar_candidates(handle: str) -> list[tuple[str, int]]:
     return exact_cands if exact_cands else ([] if exact_any else near_cands)
 
 
+def video_poster(path, max_dim) -> str:
+    """A video's first frame as a JPEG in $TMPDIR; the caller unlinks it."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    work = tempfile.mkdtemp(prefix="blip-poster-")   # 0700
+    done = ""
+    try:
+        subprocess.run(["qlmanage", "-t", "-s", str(max_dim), "-o", work, path],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        # qlmanage exits 0 whatever happened: the picture is the answer
+        frames = [n for n in os.listdir(work) if n.endswith(".png")]
+        if len(frames) != 1:
+            sys.exit("error: Quick Look made no picture of this video")
+        fd_t, out = tempfile.mkstemp(suffix=".jpg")
+        os.close(fd_t)
+        done = out
+        r = subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "80",
+                            os.path.join(work, frames[0]), "--out", out],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        if r.returncode != 0:
+            sys.exit(f"error: sips conversion failed: {r.stderr.decode()[:200]}")
+        done = ""
+        return out
+    except subprocess.TimeoutExpired:
+        sys.exit("error: the video's first frame timed out")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if done:
+            os.unlink(done)
+
+
 def cmd_attachment(con, args):
     """Stream one attachment's bytes to stdout, for a remote client to cache.
 
@@ -2977,6 +3010,9 @@ def cmd_attachment(con, args):
     full-resolution iPhone HEIC becomes a JPEG roughly HALF AGAIN AS BIG as the
     source (5.07 MB HEIC → 7.80 MB JPEG, measured), which is how photos ended
     up too large to auto-load. Clicking one still fetches it whole.
+    --poster streams a video's first frame as a JPEG instead of the video, the
+    picture Messages shows for it, made by Quick Look (0.25 s, macOS 27.3; it
+    turns a phone's video upright and brings HDR down to what a JPEG holds).
     """
     if not re.fullmatch(r"[0-9]{1,18}", args.id):
         sys.exit("error: attachment id must be decimal digits")
@@ -3019,6 +3055,10 @@ def cmd_attachment(con, args):
 
     src = path
     tmp = None
+    if getattr(args, "poster", False):
+        if not (row["mime_type"] or "").startswith("video/"):
+            sys.exit("error: only a video has a first frame")
+        src = tmp = video_poster(path, int(getattr(args, "max_dim", 0) or 1600))
     image_format = "png" if getattr(args, "png", False) else "jpeg"
     if (getattr(args, "jpeg", False) or getattr(args, "png", False)) and (row["mime_type"] or "").startswith("image/"):
         import subprocess
@@ -3497,8 +3537,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="convert image/* (HEIC) to JPEG via sips before streaming")
     conversion.add_argument("--png", action="store_true",
                    help="convert image/* to PNG via sips, preserving sticker transparency")
+    conversion.add_argument("--poster", action="store_true",
+                   help="a video's first frame as a JPEG, not the video")
     s.add_argument("--max-dim", type=int, default=0, dest="max_dim",
-                   help="with --jpeg/--png, resample to N px on the long edge (inline previews)")
+                   help="with --jpeg/--png/--poster, resample to N px on the long edge (inline previews)")
     s.set_defaults(func=cmd_attachment)
     s = sub.add_parser("avatar", parents=[common], help="stream a contact photo (JPEG) for a handle, or a group's own photo with --chat")
     s.add_argument("handle", nargs="?", default="")

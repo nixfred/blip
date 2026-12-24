@@ -1510,7 +1510,7 @@ FocusScope {
   /** Space or o on the selected bubble: its first attachment, else its link card,
    *  else the first URL in its text, else the first address — the same handlers a click reaches. */
   function openBubble(b) {
-    if (b.attachments && b.attachments.length > 0) { openAttachment(b.attachments[0]); return }
+    if (b.attachments && b.attachments.length > 0) { activateAttachment(b.attachments[0]); return }
     // A link goes to the share sheet, not straight to the browser: the sheet
     // shows the host and the URL and makes opening a deliberate second step.
     var urls = allUrls(b.text)
@@ -1547,6 +1547,7 @@ FocusScope {
     target.chat = String(root.active.chat)
     root.replyTarget = target
     if (target.attachment && root.isImageMime(target.attachment.mime)) root.enqueueFetch(target.attachment, "", true)
+    else if (target.attachment) root.enqueuePoster(target.attachment)
     leaveBubbles()
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
@@ -1819,6 +1820,15 @@ FocusScope {
   // ---------------------------------------------------- attachment fetching
 
   function isImageMime(m) { return String(m || "").indexOf("image/") === 0 }
+  /** Videos drawn and played in the conversation (video-playback.ts takes only these containers). */
+  function isVideoMime(m) { return ["video/mp4", "video/quicktime", "video/x-m4v"].indexOf(String(m || "").toLowerCase()) >= 0 }
+  /** A video's first frame has a place of its own in attFiles: the video itself may be there as well. */
+  function posterKey(att) { return String(att.id || "") + "-poster" }
+  /** The picture an attachment is drawn with: itself, or a video's first frame. "" until there is one. */
+  function pictureOf(att) {
+    if (!att || att.sticker) return ""
+    return String((isImageMime(att.mime) ? attFiles[String(att.id || "")] : isVideoMime(att.mime) ? attFiles[posterKey(att)] : "") || "")
+  }
   /** Formats that MOVE — they render through AnimatedImage, not Image, and
    *  fetch.ts keeps them off the resampling path that would flatten them.
    *  Mirrors isAnimatedMime() in fetch.ts; keep the two in step. */
@@ -2212,6 +2222,70 @@ FocusScope {
     function onPlaybackEnded() { root.audioPlaying = false }
     function onPlaybackFailed() { root.failAudio(root.playingAudio) }
   }
+  // ---- a video plays in its bubble. As with a voice message there is one player, and it is the view's, not
+  // the bubble's: a reload builds every bubble again and must not stop what plays. The bubble that shows it
+  // only lends the surface it is drawn on. Whatever stops a voice message stops a video (stopAudio).
+  property string playingVideo: ""
+  property bool videoPlaying: false
+  property bool videoMuted: false
+  property string pendingVideoId: ""
+  property string pendingVideoChat: ""
+  readonly property bool videoReady: videoPlayer.item !== null && videoPlayer.item.ready
+  Loader {
+    id: videoPlayer
+    active: root.playingVideo !== ""
+    source: "AudioPlayback.qml"
+    onStatusChanged: if (status === Loader.Error && root.playingVideo !== "") root.playVideoElsewhere()
+    onLoaded: {
+      item.source = Qt.binding(function() { return ((root.attMetrics[root.playingVideo] || {}).video || {}).playbackUrl || "" })
+      item.playing = Qt.binding(function() { return root.videoPlaying })
+      item.muted = Qt.binding(function() { return root.videoMuted || root.audioMuted })
+    }
+  }
+  Connections {
+    target: videoPlayer.item
+    function onPlaybackEnded() { root.stopVideo() }   // back to its first frame
+    function onPlaybackFailed() { root.playVideoElsewhere() }
+  }
+  function toggleVideo(att) {
+    var id = String(att.id || "")
+    if (id === "" || !root.inThread || !root.surfaceOpen) return
+    if (root.pendingVideoId === id) { root.stopVideo(); return }
+    if (root.playingVideo === id) { root.videoPlaying = !root.videoPlaying; return }
+    root.stopAudio()
+    root.pendingVideoId = id
+    root.pendingVideoChat = String(root.active.chat)
+    root.enqueueFetch(att, "video-play", false)
+  }
+  function settleVideoFetch(id, ok, error) {
+    if (id === "" || root.pendingVideoId !== id) return
+    var belongsHere = root.surfaceOpen && root.inThread && String(root.active.chat) === root.pendingVideoChat
+    root.pendingVideoId = ""
+    root.pendingVideoChat = ""
+    if (!belongsHere) return
+    if (!ok) { root.note = "fetch failed — " + String(error || "could not load the video").replace(/^error:\s*/, ""); return }
+    root.playingVideo = id
+    root.videoPlaying = true
+    var video = (root.attMetrics[id] || {}).video
+    if (!video || video.playable !== true) root.playVideoElsewhere()
+  }
+  /** What cannot be played here is still the desktop's player's to open. */
+  function playVideoElsewhere() {
+    var url = String(root.attFiles[root.playingVideo] || "")
+    root.stopVideo()
+    if (url !== "") root.openInViewer(url)
+  }
+  function stopVideo() {
+    root.videoPlaying = false
+    root.playingVideo = ""
+    root.pendingVideoId = ""
+    root.pendingVideoChat = ""
+  }
+  /** A click on what is drawn in a bubble, and Space or o on the selected one: a video plays there. */
+  function activateAttachment(att) {
+    if (isVideoMime(att.mime) && pictureOf(att) !== "") toggleVideo(att)
+    else openAttachment(att)
+  }
   function toggleAudio(att) {
     var id = String(att.id || "")
     if (id === "" || !root.inThread || !root.surfaceOpen) return
@@ -2264,6 +2338,7 @@ FocusScope {
   }
   Process { id: externalAudio }
   function stopAudio() {
+    root.stopVideo()
     externalAudio.running = false
     root.audioPlaying = false
     root.playingAudio = ""
@@ -2292,7 +2367,8 @@ FocusScope {
    *  save-attachment.ts (picker, then a copy that never overwrites). */
   function enqueueFetch(att, action, auto) {
     var id = String(att.id || "")
-    if (id === "" || fetchingId === id) return
+    // (a fetch under way may be for something else than playing: that one is asked for again)
+    if (id === "" || fetchingId === id && action !== "video-play") return
     if (attFiles[id] !== undefined && !action) return
     for (var i = 0; i < fetchQueue.length; i++) {
       if (fetchQueue[i].id === id) {
@@ -2305,6 +2381,18 @@ FocusScope {
     fetchQueue.push({ id: id, name: String(att.name || "file"),
                       mime: String(att.mime || ""), sticker: !!att.sticker, action: action || "",
                       auto: auto === true })
+    pumpFetch()
+  }
+
+  /** A video's first frame, made on the Mac. One that cannot be had leaves the file's name, without a mark. */
+  function enqueuePoster(att) {
+    var bytes = att.bytes
+    if (!isVideoMime(att.mime) || att.sticker || String(att.id || "") === "") return
+    if (typeof bytes !== "number" || bytes <= 0 || bytes > root.videoMaxSource) return
+    var key = posterKey(att)
+    if (attFiles[key] !== undefined || fetchingId === key || fetchQueue.some(function(job) { return job.id === key })) return
+    fetchQueue.push({ id: key, source: String(att.id), name: String(att.name || "video"), mime: String(att.mime),
+                      sticker: false, action: "", auto: true, poster: true })
     pumpFetch()
   }
 
@@ -2324,7 +2412,8 @@ FocusScope {
     fetchProc.sawExit = false
     fetchProc.streamDone = false
     // Auto-pulls carry a hard transfer cap: claimed metadata is not the limit.
-    fetchProc.command = ["bun", root.fetchScript, job.id, job.name, job.mime, job.auto ? "5242880" : ""].concat(job.sticker ? ["--sticker"] : [])
+    fetchProc.command = ["bun", root.fetchScript, job.source || job.id, job.name, job.mime, job.auto ? "5242880" : ""]
+      .concat(job.sticker ? ["--sticker"] : job.poster ? ["--poster"] : job.action === "video-play" ? ["--play"] : [])
     fetchProc.running = true
   }
 
@@ -2333,13 +2422,17 @@ FocusScope {
   /** Source-size ceiling for an auto-fetch. Bigger than any photo a phone
    *  produces, small enough that a raw camera dump is still a click. */
   readonly property int autoFetchMaxSource: 32 * 1024 * 1024
+  /** The bridge's own ceiling. A first frame of a longer video would promise what cannot be fetched. */
+  readonly property int videoMaxSource: 100 * 1024 * 1024
   function autoFetchImages() {
     if (!inThread) return
     for (var i = 0; i < bubbles.length; i++) {
       var atts = (bubbles[i].attachments || []).concat((bubbles[i].stickers || []).map(function(sticker) { return sticker.attachment }))
       var replied = bubbles[i].replyAttachment
       if (replied && isImageMime(replied.mime) && typeof replied.bytes === "number" && replied.bytes > 0 && replied.bytes <= root.autoFetchMaxSource) enqueueFetch(replied, "", true)
+      if (replied) enqueuePoster(replied)
       for (var j = 0; j < atts.length; j++) {
+        enqueuePoster(atts[j])
         // Bytes must be KNOWN — null/0 must not slip through and auto-pull
         // something the click-path 100 MB ceiling would allow. The SOURCE cap
         // is generous because the Mac resamples an auto-fetch to 1600 px
@@ -3516,10 +3609,11 @@ FocusScope {
           if (!isFinite(pixelHeight) || pixelHeight < 1 || pixelHeight > 100000) pixelHeight = 0
           if (!keepInline) {
             var metrics = Object.assign({}, root.attMetrics)
-            metrics[id] = { pixelRatio: ratio, pixelWidth: pixelWidth, pixelHeight: pixelHeight, animated: d.animated === true, renderMime: String(d.renderMime || ""), animationUnavailable: d.animationUnavailable === true, audio: d.audio || null }
+            metrics[id] = { pixelRatio: ratio, pixelWidth: pixelWidth, pixelHeight: pixelHeight, animated: d.animated === true, renderMime: String(d.renderMime || ""), animationUnavailable: d.animationUnavailable === true, audio: d.audio || null, video: d.video || (root.attMetrics[id] || {}).video || null }
             root.attMetrics = metrics
           }
           root.settleAudioFetch(id, d.ok === true, d.error || "")
+          if (root.fetchJobAction === "video-play") root.settleVideoFetch(id, d.ok === true, d.error || "")
           if (d.ok === true && root.fetchJobAction === "copy") {
             // The Mac converts HEIC/HEIF to JPEG on the way (fetch.ts wantsJpeg),
             // so the clipboard type must say what the bytes are. Path and type
@@ -3557,6 +3651,7 @@ FocusScope {
             root.note = "fetch failed — " + String(d.error || "unknown error").replace(/^error:\s*/, "")
         } catch (e) {
           root.settleAudioFetch(id, false, "invalid fetch response")
+          root.settleVideoFetch(id, false, "invalid fetch response")
           var m2 = Object.assign({}, root.attFiles)
           m2[id] = ""
           root.attFiles = m2
@@ -3566,6 +3661,7 @@ FocusScope {
     function finishFetch(runId) {
       if (runId !== fetchProc.runId || fetchProc.running || root.fetchingId === "") return
       if (!fetchProc.streamDone) root.settleAudioFetch(root.fetchingId, false, "fetch process ended")
+      if (!fetchProc.streamDone) root.settleVideoFetch(root.fetchingId, false, "fetch process ended")
       root.fetchingId = ""
       Qt.callLater(root.pumpFetch)
     }
@@ -5872,7 +5968,7 @@ FocusScope {
                   : lastFile && !lastFile.sticker ? "file" : ""
                 readonly property bool tailed: tailOn !== ""
                 // A picture's tail is cut out of the picture; any other hangs below its row.
-                readonly property bool tailInside: tailOn === "file" && root.isImageMime(lastFile.mime) && !!root.attFiles[String(lastFile.id || "")]
+                readonly property bool tailInside: tailOn === "file" && root.pictureOf(lastFile) !== ""
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
                 readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
                 // the name, once for as long as they are the one writing, and again on a new day
@@ -5949,7 +6045,7 @@ FocusScope {
                   Rectangle {
                     id: replyChip
                     readonly property var att: modelData.replyAttachment || null
-                    readonly property string thumb: att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
+                    readonly property string thumb: root.pictureOf(att)
                     readonly property int thumbSpace: thumb !== "" ? Style.space(28) + Style.space(6) : 0
                     Layout.preferredWidth: Math.min(Math.ceil(replySnippet.implicitWidth) + Style.space(18) + thumbSpace, Math.round(content.width * 0.7))
                     Layout.preferredHeight: Math.max(Math.ceil(replySnippet.implicitHeight), thumb !== "" ? Style.space(28) : 0) + Style.space(10)
@@ -6030,12 +6126,18 @@ FocusScope {
                     // undefined = not fetched, "" = failed, else file:// url
                     readonly property var fileUrl: root.attFiles[chipRow.attId]
                     readonly property bool failed: chipRow.fileUrl === ""
-                    readonly property var imageMetrics: root.attMetrics[chipRow.attId] || ({})
+                    readonly property var imageMetrics: root.attMetrics[root.isVideoMime(modelData.mime) && !modelData.sticker ? root.posterKey(modelData) : chipRow.attId] || ({})
                     readonly property bool isSticker: !!modelData.sticker
                     readonly property bool isAudio: String(modelData.mime || "").toLowerCase().indexOf("audio/") === 0
-                    readonly property bool showImage: !isSticker &&
-                      root.isImageMime(chipRow.modelData.mime) &&
-                      chipRow.fileUrl !== undefined && chipRow.fileUrl !== ""
+                    readonly property bool isVideo: !isSticker && root.isVideoMime(modelData.mime)
+                    readonly property string pictureUrl: root.pictureOf(modelData)
+                    readonly property bool showImage: pictureUrl !== ""
+                    // this is the video that is playing, or paused part-way
+                    readonly property bool onAir: isVideo && root.playingVideo === attId
+                    readonly property bool inView: bubbleRow.y + y + height >= flick.contentY
+                      && bubbleRow.y + y <= flick.contentY + flick.height
+                    // nothing talks on from a place nobody can see
+                    onInViewChanged: if (!inView && onAir) root.videoPlaying = false
                     Layout.fillWidth: true
                     Layout.leftMargin: bubbleRow.gutter
                     Layout.topMargin: (index === 0 && bubbleRow.modelData.groupStart ? Style.space(6) : 0)
@@ -6100,7 +6202,7 @@ FocusScope {
                       // (⚠ marker); a click re-fetches through fetch.ts.
                       function forget() {
                         var m = Object.assign({}, root.attFiles)
-                        m[chipRow.attId] = ""
+                        m[chipRow.isVideo ? root.posterKey(chipRow.modelData) : chipRow.attId] = ""
                         root.attFiles = m
                       }
 
@@ -6129,7 +6231,7 @@ FocusScope {
                           visible: !attImage.animated
                           // Only the ACTIVE renderer loads: two sources would
                           // decode every photo twice.
-                          source: chipRow.showImage && !attImage.animated ? chipRow.fileUrl : ""
+                          source: chipRow.showImage && !attImage.animated ? chipRow.pictureUrl : ""
                           asynchronous: true
                           fillMode: Image.PreserveAspectFit
                           // iPhone photos store rotation as an EXIF tag, not in
@@ -6167,6 +6269,13 @@ FocusScope {
                             && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
                           onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attAnimated) attImage.remember()
                         }
+                        // The video itself, over its first frame and cut to the same outline.
+                        Loader {
+                          anchors.fill: parent
+                          active: chipRow.onAir && videoPlayer.status === Loader.Ready
+                          source: "VideoSurface.qml"
+                          onLoaded: videoPlayer.item.output = item
+                        }
                       }
                       Item {
                         id: attImageMask
@@ -6192,8 +6301,29 @@ FocusScope {
                         maskSpreadAtMin: 1
                       }
 
+                      Loader {
+                        anchors.fill: parent
+                        // clear of a tail, which is cut out of the picture's own height
+                        anchors.bottomMargin: chipRow.tailed ? Style.space(5) : 0
+                        active: chipRow.isVideo && chipRow.showImage && attImage.status === Image.Ready
+                        sourceComponent: VideoControls {
+                          started: chipRow.onAir && root.videoReady
+                          playing: chipRow.onAir && root.videoPlaying
+                          loading: root.pendingVideoId === chipRow.attId
+                          muted: root.videoMuted
+                          positionMs: started ? videoPlayer.item.position : 0
+                          durationMs: started ? videoPlayer.item.duration : 0
+                          seekable: started && videoPlayer.item.seekable
+                          fontFamily: root.fontFamily
+                          fontSize: root.fontCaption
+                          unit: Style.space(100) / 100
+                          onToggleRequested: root.toggleVideo(chipRow.modelData)
+                          onSeekRequested: function(ms) { if (started) videoPlayer.item.seek(Math.round(ms)) }
+                          onMuteRequested: root.videoMuted = !root.videoMuted
+                        }
+                      }
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
-                      TapHandler { onTapped: root.openAttachment(chipRow.modelData) }
+                      TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }
                       TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
@@ -6783,7 +6913,7 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Flow {
                     id: unplacedStickerFlow
-                    readonly property bool imageSurface: (bubbleRow.modelData.attachments || []).length > 0 && (root.isImageMime(bubbleRow.modelData.attachments[0].mime) || !!bubbleRow.modelData.attachments[0].sticker) && !!root.attFiles[String(bubbleRow.modelData.attachments[0].id)]
+                    readonly property bool imageSurface: (bubbleRow.modelData.attachments || []).length > 0 && (bubbleRow.modelData.attachments[0].sticker ? !!root.attFiles[String(bubbleRow.modelData.attachments[0].id)] : root.pictureOf(bubbleRow.modelData.attachments[0]) !== "")
                     readonly property var stickers: textBubbleRow.visible || imageSurface ? (bubbleRow.modelData.stickers || []).filter(function(sticker) { return sticker.reaction === true || !sticker.placement || sticker.part !== 0 }) : (bubbleRow.modelData.stickers || [])
                     Layout.preferredWidth: Math.min(content.width * 0.78, stickers.length * Style.space(58))
                     Layout.preferredHeight: childrenRect.height
@@ -6929,7 +7059,7 @@ FocusScope {
           id: replyBanner
           readonly property var target: root.replyTarget
           readonly property var att: target ? target.attachment : null
-          readonly property string thumb: att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
+          readonly property string thumb: root.pictureOf(att)
           Layout.fillWidth: true
           Layout.preferredHeight: Math.max(replyBannerText.implicitHeight, thumb !== "" ? Style.space(28) : 0) + Style.space(12)
           visible: root.inThread && target !== null && root.replyRows.length === 0
