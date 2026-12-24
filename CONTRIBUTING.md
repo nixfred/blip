@@ -58,7 +58,9 @@ For the city component, run `python3 scripts/test-city-ui.py` with Quickshell.
 The full conversation test also needs the Omarchy shell modules. Run
 `python3 scripts/test-city-view.py` with the installed modules, or set
 `BLIP_TEST_SHELL` to the `shell` directory of a trusted local Omarchy
-checkout. Both tests use a fake bridge. Use synthetic data for screenshots.
+checkout. Both tests use a fake bridge. Use synthetic data for screenshots. With Quickshell installed,
+also run `python3 scripts/test-sms-draft-socket.py` for the SMS link's
+private socket (no Mac or real conversation).
 
 ## Updating a local installation
 

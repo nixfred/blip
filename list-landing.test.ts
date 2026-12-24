@@ -145,7 +145,7 @@ describe("the hosts ask for the landing", () => {
   const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
   test("the popout: after the list is reset, before it shows", () => {
     const panel = read("Panel.qml");
-    const open = panel.slice(panel.indexOf("function open() {"), panel.indexOf("function close()"));
+    const open = panel.slice(panel.indexOf("function open(preparedSmsDraft) {"), panel.indexOf("function close()"));
     const order = ["view.resetToList()", "view.land()", "controller.show()"].map((call) => open.indexOf(call));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);

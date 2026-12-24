@@ -6,14 +6,12 @@
  *
  * Reads ONE phone number out of the link and asks the running bar to show
  * that conversation (IPC `smslink`, which answers only with `sms_links=on` in
- * bridge.conf). That is all a link can do: nothing is sent, nothing is read
+ * bridge.conf). That is all the number-only path can do: nothing is sent, nothing is read
  * back, and the bar's answer is the same whether or not the conversation
  * exists.
  *
- * A link's `body` is DROPPED. xdg-open already put it on this process's argv,
- * which cannot be helped; handing it on to `qs ipc` would put message text on
- * a second argv, and Blip keeps message text off argv. The conversation opens
- * with an empty field.
+ * By default the body is dropped. With the private draft socket enabled, a
+ * valid body is sent only through that socket, never to qs or another argv.
  *
  * Several recipients are refused, never narrowed to the first one: a link
  * meant for a group must not open a 1:1 with whoever happened to be listed
@@ -22,6 +20,8 @@
 
 import { defaultCountryCode, normalizeHandle } from "./contact-search";
 import { spawnSync } from "node:child_process";
+import { extractSmsBody, normalizeSmsUri } from "./sms-draft";
+import { draftSocketPath, deliverSmsDraft } from "./sms-draft-socket";
 
 /** Longer than any real sms: link; a bound on what gets parsed at all. */
 export const MAX_LINK_CHARS = 2048;
@@ -43,7 +43,10 @@ function recipientPart(scheme: string, rest: string): string | null {
   const open = /^\/?open\?(.*)$/i.exec(rest);
   if (open) {
     const found: string[] = [];
-    for (const pair of open[1]!.split("&")) {
+    // Only the legacy ;body= separator can safely end an address.
+    // Splitting arbitrary semicolons can silently discard a recipient or extension.
+    if (/;(?!body=)/i.test(open[1]!)) return null;
+    for (const pair of open[1]!.split(/[&;]/)) {
       const eq = pair.indexOf("=");
       if (eq > 0 && pair.slice(0, eq).toLowerCase() === "addresses") found.push(pair.slice(eq + 1));
     }
@@ -65,7 +68,7 @@ function recipientPart(scheme: string, rest: string): string | null {
 export function parseSmsLink(url: unknown, cc: string = defaultCountryCode()): SmsLink {
   const raw = String(url ?? "").trim();
   if (raw.length > MAX_LINK_CHARS) return refuse("too-long");
-  const m = /^(sms|smsto):(.*)$/is.exec(raw);
+  const m = /^(sms|smsto):(.*)$/is.exec(normalizeSmsUri(raw));
   if (!m) return refuse("not-sms");
   const part = recipientPart(m[1]!.toLowerCase(), m[2]!.replace(/^\/\//, ""));
   if (part === null) return refuse("not-a-number");
@@ -136,9 +139,28 @@ export function openSmsLink(url: unknown, runner: Runner, notify: (note: string)
   return 69;
 }
 
-if (import.meta.main) {
+async function main() {
   const run: Runner = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
   const notify = (note: string) => { spawnSync("notify-send", ["-a", "Blip", "--", "Blip", note], { stdio: "ignore", timeout: 3000 }); };
   // Exactly one argument, the %u. More than one is not what the handler passes.
-  process.exit(process.argv.length === 3 ? openSmsLink(process.argv[2], run, notify) : 64);
+  if (process.argv.length !== 3) process.exit(64);
+  const url = process.argv[2]!;
+  const link = parseSmsLink(url);
+  const body = link.ok ? extractSmsBody(url) : null;
+  const path = body !== null ? draftSocketPath() : null;
+  if (link.ok && body !== null && path) {
+    const result = await deliverSmsDraft(path, { digits: link.digits, body });
+    if (result === "shown") process.exit(0);
+    if (result === "kept") {
+      notify("SMS draft not inserted. An existing draft or conversation is being kept.");
+      process.exit(77);
+    }
+    if (result === "uncertain") {
+      notify("Blip did not confirm the SMS draft. Check the composer before trying again.");
+      process.exit(69);
+    }
+  }
+  process.exit(openSmsLink(url, run, notify));
 }
+
+if (import.meta.main) void main().catch(() => { process.exit(69); });
