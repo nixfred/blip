@@ -776,6 +776,8 @@ def main():
         dest = Path(directory)
         for name in ("ReactionPicker.qml", "MessageMenu.qml", "TapbackActions.mjs", "EmojiPicker.mjs", "SourceId.mjs"):
             shutil.copyfile(repo / name, dest / name)
+        (dest / "icons").mkdir()
+        shutil.copyfile(repo / "icons/smiley.svg", dest / "icons/smiley.svg")
         view, send, note = view_parts(repo)
         harness = HARNESS.replace("@VIEW@", view).replace("@SEND@", send).replace("@NOTE@", note)
         (dest / "tst_reactions.qml").write_text(harness.replace("@SCREENSHOT@", screenshot))
