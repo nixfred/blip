@@ -824,7 +824,7 @@ describe("QML safety invariants", () => {
     const open = qmlFunction("openBubble");
     expect(open).toContain("activateAttachment(b.attachments[0])");
     // a click on what the bubble draws goes the same way: a video plays where it is
-    expect(view).toContain("TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }");
+    expect(panel).toContain("TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }");
     expect(open).toContain("openShare(urls, false)");   // a link goes to the sheet, never straight to the browser
     expect(keys).toContain("copyBubble(b)");
     const copy = qmlFunction("copyBubble");
