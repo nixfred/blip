@@ -87,7 +87,7 @@ prompt is accepted, to make Blip open a conversation of its choosing. Opening
 one marks it read, and with `push_read=thread` that reaches the Mac and the
 phone.
 
-What it cannot do is bounded in three places. `sms-link.ts` reads one phone
+By default, what it cannot do is bounded in three places. `sms-link.ts` reads one phone
 number out of the link and drops everything else, the `body` included; several
 recipients, an extension, an email address or a group id open nothing. The
 number crosses to the bar as bare digits in its own argv element.
@@ -96,6 +96,20 @@ conversation: no text is placed in the field, nothing is sent, and the reply is
 the same whether or not the conversation exists. Refusals are announced with a
 fixed sentence, never the link, because the notification daemon stores toast
 bodies on disk.
+
+With the separate, default-off `sms_link_bodies=on` switch (also requiring
+`sms_links=on`), a valid body may be supplied as a draft. It is decoded once,
+bounded, and sent with the normalised digits as one JSON frame over the
+per-display socket in the user's private runtime directory. No file contains
+the body; only the unavoidable original desktop URI is on argv. The receiving
+side validates the frame and both opt-ins and will not replace an existing
+draft, reply, or attachments. A refusal must not switch conversations or mark
+one read. Duplicate body fields are ambiguous; bidi overrides and isolate
+controls are rejected along with command-like `/attach` text. It never
+dispatches a send, and returns only a fixed result, never message content.
+No retry after a potentially accepted delivery. Like number-only links, this
+opt-in is not a security boundary against processes already running as the
+user. Keep it off if unsolicited draft suggestions are undesirable.
 
 ## Optional tapbacks
 

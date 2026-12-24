@@ -1011,7 +1011,8 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Ctrl+C` · `Ctrl+Q` · `Ctrl+S` | copy the text, or the picture itself for a picture-only message · quote it in a reply · save it, or unsave it |
 | messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
 | messages | `Ctrl+Shift+Q` | [reply inline](#native-replies) when enabled and available, otherwise quote it |
-| message menu | `c` · `q` · `s` · `r` · `R` · `Q` | the same without `Ctrl`; each row shows its letter |
+| messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
+| message menu | `c` · `q` · `s` · `r` · `R` · `Q` · `E` | the same without `Ctrl`. Each row shows its letter. Lowercase `e` adds an event. |
 | messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |
@@ -1116,7 +1117,7 @@ a browser, a contact card or a QR-code reader, or running
 `xdg-open sms:+15551234567`, opens the panel on that conversation, or on a new
 one if you have never written to that number.
 
-A link opens a conversation and nothing more. Nothing is sent, and the link's
+A link opens a conversation and nothing more by default. Nothing is sent, and the link's
 `body` is dropped, so the field starts empty: message text stays off argv. The
 link has to name one phone number or short code. A national number gets
 `country_code=` the way a number typed into New Conversation does. A link to
@@ -1127,6 +1128,16 @@ the default with `xdg-mime`. Remove the key and re-run it to take the entry out
 again. The key also gates the IPC behind the handler, `smslink`, which needs no
 `automation=on`: with the key on, any local process can make Blip show a
 conversation, and showing one marks it read.
+
+Optionally set `sms_link_bodies=on` alongside `sms_links=on` in
+`bridge.conf` to prefill a single link body into an empty, editable draft.
+The body travels over a private local Unix socket, never a second argv or a
+file. Blip never sends it automatically, never replaces an existing draft,
+and refuses bodies that would invoke the `/attach` command. If an otherwise
+valid draft is refused by the composer, the current conversation and its read
+state stay unchanged. If the socket is
+unavailable before delivery, the ordinary number-only handler still works.
+A missing confirmation is not retried.
 
 ## Design notes worth knowing
 

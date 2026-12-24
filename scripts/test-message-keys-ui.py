@@ -49,6 +49,7 @@ Item {
   property var bubbles: []
   property string bubblesJson: ""
   property bool bubbleFocused: false
+  property bool editOpen: false
   property var selectingBubble: null
   property var messageContext: null
   property var attachmentContext: null
@@ -75,6 +76,7 @@ Item {
   function trackBubble(b) { act("track", b); return true }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
+  function startEdit(b) { act("edit", b) }
   function quoteBubble(b) { act("quote", b); leaveBubbles() }
   function canQuoteBubble(b) { return b.text !== "" }
   // the host keeps the saved list; here it answers when the test says so
@@ -191,6 +193,13 @@ Item {
       keyClick(Qt.Key_Escape); tryCompare(messageMenu, "visible", false)
       tryCompare(historyKeys, "activeFocus", true); compare(root.bubbleCursor, 15)   // still on it
       keyClick("j"); compare(root.bubbleCursor, 16)
+    }
+    function test_edit_shortcut_is_distinct_from_the_menu() {
+      keyClick(Qt.Key_PageUp)
+      keyClick(Qt.Key_E, Qt.ControlModifier | Qt.ShiftModifier)
+      compare(root.did, ["edit:m14"])
+      verify(!messageMenu.visible)
+      compare(composeField.text, "hello there")
     }
     function test_actions() {
       keyClick(Qt.Key_PageUp)

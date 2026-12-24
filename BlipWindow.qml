@@ -51,6 +51,7 @@ FloatingWindow {
   readonly property bool peeking: view.peeking
   readonly property string activeLastTs: view.activeLastTs
   function openThread(t) { view.openThread(t) }
+  function prefillSmsDraft(chat, body) { return visible && view.prefillSmsDraft(chat, body) }
   function shareLink(url) { return view.shareLink(url) }
   function pushReload() { view.pushReload() }
   function cityStatus() { return view.cityStatus() }

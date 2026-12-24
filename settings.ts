@@ -52,10 +52,10 @@ export const SECTIONS: Section[] = [
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
     toggle("unsend", "Undo Send", "Within two minutes of sending."),
+    toggle("edit", "Edit messages", "Your own, within fifteen minutes of sending."),
     toggle("facetime", "FaceTime links"),
     toggle("typing", "Show when someone is typing"),
     toggle("prefer_imessage", "Prefer iMessage", "For anyone an iMessage has reached before."),
-    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
   ] },
   { title: "Look & scrolling", rows: [
     { key: "ui_font", label: "Font", kind: "choice", fallback: "auto",
@@ -74,8 +74,10 @@ export const SECTIONS: Section[] = [
     toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
+    toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
     toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
+    { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
   ] },
 ];
 

@@ -6,6 +6,7 @@ import "TrackLinks.mjs" as TrackLinks
 import "EmojiPicker.mjs" as EmojiPicker
 import "Stickers.mjs" as Stickers
 import "SendState.mjs" as SendState
+import "SmsDraft.mjs" as SmsDraft
 import "MessageActions.mjs" as MessageActions
 import "ListLanding.mjs" as ListLanding
 import "ListKeys.mjs" as ListKeys
@@ -482,22 +483,9 @@ FocusScope {
   }
   /** A message that is one link and nothing else. */
   function onlyUrl(t) { return /^\S+$/.test(String(t || "").trim()) && firstUrl(t) !== "" }
-  /** Every link in a message, in order, exactly as linkify() anchors them
-   *  (same pattern, same trailing-punctuation rule; www. and bare domains get https://). */
+  /** The share sheet lists each destination once. */
   function allUrls(t) {
-    var s = String(t || "")
-    var re = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw)(?=$|[/?#.,;:!?\s)\]}'"])(?:\/[^\s<>"']*)?/gi
-    var out = [], m
-    while ((m = re.exec(s)) !== null) {
-      if (m.index > 0 && /[@./\w-]/.test(s[m.index - 1])) continue
-      var u = m[0].replace(/[.,;:!?\]]+$/, "")
-      while (u.endsWith(")") && u.split("(").length < u.split(")").length) u = u.slice(0, -1)
-      u = u.replace(/[.,;:!?\]]+$/, "")
-      if (/^www\./i.test(u)) u = "https://" + u
-      else if (!/^https?:\/\//i.test(u)) u = "https://" + u
-      if (out.indexOf(u) < 0) out.push(u)
-    }
-    return out
+    return MessageActions.distinctUrls(String(t || ""))
   }
   /** IPC `share <url>` (host gates it behind automation=on), and the host's
    *  arriving-link path, which hands over every link of the message. */
@@ -1100,6 +1088,37 @@ FocusScope {
     return true
   }
 
+  // Validate everything before changing the active thread, visibility or read state.
+  function canOpenSmsDraft(t, body) {
+    if (!t || !SmsDraft.validDraftBody(body) || !root.isSendable(t)
+        || root.historyOpen || root.contactsOpen || root.newMode || root.editOpen
+        || root.blockedList.indexOf(String(t.chat)) >= 0
+        || root.blockedList.indexOf(String(t.handle || "")) >= 0) return false
+    var chat = String(t.chat)
+    return SmsDraft.canPrefillDraft(root.drafts[chat], root.attachCount, !!root.replyTarget)
+        && (!root.isShowing(t) || SmsDraft.canPrefillDraft(composeField.text, root.attachCount, !!root.replyTarget))
+  }
+  function openSmsDraft(t, body) {
+    if (!root.canOpenSmsDraft(t, body)) return false
+    if (root.isShowing(t)) {
+      root.endLanding()
+      peekTimer.stop()
+      composeField.text = body
+      composeField.cursorPosition = composeField.length
+      root.commitPeek()
+      root.focusDefault()
+    } else {
+      // The ordinary thread open loads its draft from this shared in-memory
+      // cache. There is no second validation that could refuse after the switch.
+      root.drafts[String(t.chat)] = body
+      root.openThread(t)
+    }
+    return true
+  }
+  function prefillSmsDraft(chat, body) {
+    return root.inThread && String(root.active.chat) === chat && root.openSmsDraft(root.active, body)
+  }
+
   function isShowing(t) { return inThread && String(active.chat) === String(t.chat) }
   function openThread(t) {
     root.stopAudio() // another conversation: the last one's voice message stops
@@ -1398,7 +1417,7 @@ FocusScope {
       if (key === Qt.Key_R) { if (once) saveBubble(b, shift ? "day" : "hour"); return true }
       if (key === Qt.Key_S) { if (once) saveBubble(b, "star"); return true }
       if (key === Qt.Key_Q) { if (once) { if (shift) replyToBubble(b); else if (canQuoteBubble(b)) quoteBubble(b) } return true }
-      if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
+      if (key === Qt.Key_E) { if (shift) { if (once) startEdit(b) } else if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
       return false
     }
     if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
@@ -1569,6 +1588,7 @@ FocusScope {
   property int editCaret: -1
   property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
   readonly property bool editOpen: !!editing && inThread && !!active && String(active.chat) === editing.chat
+  readonly property bool editsOn: !!hostWidget && hostWidget.edit === true
   function canEditTo(b) {
     return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
       && MessageActions.canEdit(b, root.activeIsGroup, Date.now())
@@ -1971,6 +1991,7 @@ FocusScope {
   // this Mac: 7 of 27). linkpreview.ts fetches the page's own Open Graph card
   // for the rest, so a bare URL still shows its picture and title.
   property var linkCards: ({})       // url → {title,summary,image,host}, null = none
+  readonly property bool previewsOn: !hostWidget || hostWidget.linkPreviews !== false
   property var previewQueue: []
   function requestPreview(url) {
     url = String(url || "")
@@ -3073,7 +3094,7 @@ FocusScope {
                groupStart: start, groupEnd: true, time: Qt.formatTime(new Date(), root.timeFormat),
                receipt: "", tapbacks: [], attachments: [], replyText: reply ? reply.text : "", replyGuid: reply ? reply.guid : "",
                replyMine: reply ? reply.mine : false, replyAttachment: reply ? reply.attachment : null, edited: false,
-               link: null, retracted: false, effect: "", audio: false, html: "", failed: false, pending: true })
+               link: null, retracted: false, effect: "", audio: false, html: "", cut: MessageActions.cardWords(String(text).trim()), failed: false, pending: true })
     return out
   }
 
@@ -5839,10 +5860,12 @@ FocusScope {
                 readonly property real lane: content.width - gutter
                 // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
                 // An emoji alone and a sticker have no bubble for one to be on.
+                // Beside its card a link is not written out again (thread.ts cutLink).
+                readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
                 readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
-                  : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : linkRow.visible ? "card"
+                  : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : lastFile && !lastFile.sticker ? "file" : ""
                 readonly property bool tailed: tailOn !== ""
                 // A picture's tail is cut out of the picture; any other hangs below its row.
@@ -6288,182 +6311,6 @@ FocusScope {
                   }
                 }
 
-                // rich-link card (URL balloons): preview image + title + host;
-                // click opens the link. A message that is ONLY the URL shows
-                // just the card, like Messages.
-                RowLayout {
-                  id: linkRow
-                  // Apple's card if it has metadata; otherwise fetch the page's
-                  // Open Graph card (for bare URLs or empty Apple URL stubs).
-                  readonly property bool appleHasMeta: !!modelData.link
-                    && (String(modelData.link.title || "") !== ""
-                        || String(modelData.link.summary || "") !== ""
-                        || String(modelData.link.image_id || "") !== "")
-                  readonly property string bareUrl: appleHasMeta ? "" : root.firstUrl(modelData.link ? modelData.link.url : modelData.text)
-                  readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
-                  // URL-only messages hide textBubbleRow, so the link card carries the pill.
-                  readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
-                  Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl)
-                  onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
-                  visible: !modelData.retracted && (!!modelData.link || !!fetched)
-                  Layout.fillWidth: true
-                  Layout.leftMargin: bubbleRow.gutter
-                  Layout.topMargin: (modelData.groupStart ? Style.space(6) : 0)
-                                    + (linkRow.pillHere ? root.pillRise : 0)
-                  spacing: 0
-                  // same anchoring as the chips: a card image completing ABOVE
-                  // the viewport must not shove the reader's position.
-                  property real prevH: -1
-                  onHeightChanged: {
-                    if (prevH < 0) { prevH = height; return }
-                    var d = height - prevH
-                    prevH = height
-                    if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
-                    var yc = linkRow.mapToItem(content, 0, 0).y
-                    if (yc < flick.contentY)
-                      convGlide.shift(d)
-                  }
-                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  // The card, with its tail behind it and the pill in front.
-                  Item {
-                    id: linkCardWrap
-                    Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
-                    Layout.preferredHeight: linkCol.implicitHeight
-                    Loader {
-                      anchors.fill: parent
-                      active: bubbleRow.tailOn === "card"
-                      sourceComponent: BubbleShape { objectName: "blipCardTail"; mine: bubbleRow.mine; color: linkCard.fill; unit: Style.space(100) / 100 }
-                    }
-                    Rectangle {
-                      id: linkCard
-                      readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
-                      anchors.fill: parent
-                      readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))
-                      // Apple's preview is an attachment id fetched over ssh;
-                      // ours is already a file on disk.
-                      readonly property string imgUrl: linkRow.appleHasMeta
-                        ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
-                        : String((linkRow.fetched && linkRow.fetched.image) || "")
-                      // Only an icon to show (a post's author): small beside the title, as in
-                      // Messages, and what a post says comes first.
-                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
-                      readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
-                      radius: Style.space(16)
-                      color: bubbleRow.tailOn === "card" ? "transparent" : fill
-                      // the picture's top corners are the card's (`clip` cuts to a rectangle)
-                      Item {
-                        id: linkImageMask
-                        width: linkImage.width; height: linkImage.height
-                        visible: false
-                        layer.enabled: true
-                        Rectangle { anchors.fill: parent; topLeftRadius: linkCard.radius; topRightRadius: linkCard.radius }
-                      }
-                      ColumnLayout {
-                        id: linkCol
-                        width: parent.width
-                        spacing: 0
-                        Image {
-                          id: linkImage
-                          visible: !linkCard.small && linkCard.imgUrl !== "" && status === Image.Ready
-                          Layout.fillWidth: true
-                          // Link artwork is often portrait or square. Preserve
-                          // its natural aspect ratio instead of clipping every
-                          // preview to the old shallow 220-unit banner.
-                          Layout.preferredHeight: visible && implicitWidth > 0
-                            ? Math.min(Style.space(480), Math.round(linkCard.width * implicitHeight / implicitWidth))
-                            : 0
-                          source: linkCard.small ? "" : linkCard.imgUrl
-                          // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
-                          // Qt is walking these items, and a layer switched off deletes two of them there and then.
-                          layer.enabled: true
-                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
-                          asynchronous: true
-                          fillMode: Image.PreserveAspectFit
-                          autoTransform: true
-                          sourceSize.width: 960
-                          sourceSize.height: 960
-                        }
-                        Text {
-                          visible: linkCard.post
-                          Layout.fillWidth: true
-                          Layout.margins: Style.space(10)
-                          Layout.bottomMargin: 0
-                          text: linkCard.post ? String(linkCard.link.summary) : ""
-                          textFormat: Text.PlainText
-                          wrapMode: Text.Wrap
-                          maximumLineCount: 12
-                          elide: Text.ElideRight
-                          color: bubbleRow.mine ? root.mineText : root.theirsText
-                          font.family: root.fontFamily
-                          font.pixelSize: root.fontBody
-                        }
-                        RowLayout {
-                          Layout.fillWidth: true
-                          Layout.margins: Style.space(10)
-                          spacing: Style.space(10)
-                          Image {
-                            objectName: "blipLinkIcon"
-                            visible: linkCard.small && status === Image.Ready
-                            Layout.preferredWidth: Style.space(36)
-                            Layout.preferredHeight: Style.space(36)
-                            source: linkCard.small ? linkCard.imgUrl : ""
-                            asynchronous: true
-                            fillMode: Image.PreserveAspectFit
-                            autoTransform: true
-                            sourceSize.width: 144
-                            sourceSize.height: 144
-                          }
-                          ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: Style.space(2)
-                            Text {
-                              Layout.fillWidth: true
-                              visible: text !== ""
-                              text: String(linkCard.link.title || "")
-                              textFormat: Text.PlainText
-                              wrapMode: Text.Wrap
-                              maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
-                              elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
-                              font.family: root.fontFamily
-                              font.pixelSize: root.fontBody
-                              font.bold: true
-                            }
-                            Text {
-                              Layout.fillWidth: true
-                              visible: text !== "" && !linkCard.post
-                              text: String(linkCard.link.summary || "")
-                              textFormat: Text.PlainText
-                              wrapMode: Text.Wrap
-                              maximumLineCount: 2
-                              elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
-                              opacity: 0.85
-                              font.family: root.fontFamily
-                              font.pixelSize: root.fontBodySmall
-                            }
-                            Text {
-                              Layout.fillWidth: true
-                              text: root.linkHost(String(linkCard.link.url || ""))
-                              textFormat: Text.PlainText
-                              elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
-                              opacity: 0.6
-                              font.family: root.fontFamily
-                              font.pixelSize: root.fontBodySmall
-                            }
-                          }
-                        }
-                      }
-                      HoverHandler { cursorShape: Qt.PointingHandCursor }
-                      TapHandler { onTapped: root.openLink(String(linkCard.link.url || "")) }
-                      TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
-                    }
-                    TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
-                  }
-                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
-                }
-
                 // the bubble in an explicit spacer row: a stretchy Item on
                 // the sender's far side guarantees right/left placement even
                 // when the delegate's own width collapses to its content.
@@ -6473,7 +6320,7 @@ FocusScope {
                   // a tapback pill stands over the top edge — leave it its room
                   Layout.leftMargin: bubbleRow.gutter
                   // The name's own line is that room, when the name ends short of the pill.
-                  readonly property bool besideName: senderName.visible && !linkRow.visible
+                  readonly property bool besideName: senderName.visible
                     && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
                     && bubbleRow.shownTapbacks.length <= 1
                     && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
@@ -6486,7 +6333,7 @@ FocusScope {
                            // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
                            // always the one that was sent (a shared post's "?s=42" is gone from it).
                            !(modelData.link && root.onlyUrl(modelData.text)) &&
-                           !(!modelData.link && !!linkRow.fetched
+                           !(!modelData.link && (!!linkRow.fetched || linkRow.loading)
                              && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
                   spacing: 0
 
@@ -6499,7 +6346,7 @@ FocusScope {
                     // three times the size and without a bubble (emoji-text.ts
                     // decides which messages those are). The Rectangle stays, clear,
                     // because the tapback pill and the stickers hang on it.
-                    readonly property bool jumbo: EmojiText.jumboEmoji(String(modelData.text || "")) > 0
+                    readonly property bool jumbo: EmojiText.jumboEmoji(String(bubbleRow.words.text || "")) > 0
                     readonly property real padX: jumbo ? Style.space(2) : Style.space(11)
                     readonly property real padY: jumbo ? Style.space(2) : Style.space(7)
                     readonly property bool editing: root.editOpen && String(modelData.guid || "") === root.editing.guid
@@ -6543,19 +6390,19 @@ FocusScope {
                       width: bubble.maxInner
                       // html is pre-escaped + linkified in thread.ts (tested);
                       // plain messages keep the cheap PlainText path.
-                      readonly property bool hasLink: String(modelData.html || "") !== ""
+                      readonly property bool hasLink: String(bubbleRow.words.html || "") !== ""
                       // Emoji among words are drawn larger than the words, which
                       // Qt can only do as rich text: emoji-text.ts escapes the
                       // message and sizes its emoji, or returns "" when it has none.
                       readonly property string emojiHtml: bubble.jumbo ? ""
-                        : EmojiText.emojiHtml(String(modelData.text || ""), String(modelData.html || ""), root.fontEmoji)
+                        : EmojiText.emojiHtml(String(bubbleRow.words.text || ""), String(bubbleRow.words.html || ""), root.fontEmoji)
                       readonly property bool rich: hasLink || emojiHtml !== ""
                       text: rich
                         ? root.richMessageHtml(
-                            emojiHtml !== "" ? emojiHtml : modelData.html,
+                            emojiHtml !== "" ? emojiHtml : bubbleRow.words.html,
                             bubbleRow.mine ? root.mineText : root.theirsText
                           )
-                        : String(modelData.text || "")
+                        : String(bubbleRow.words.text || "")
                       textFormat: rich ? TextEdit.RichText : TextEdit.PlainText
                       // The TapHandler below opens links (it survives selectByMouse);
                       // opening them here as well opened every link twice. What this
@@ -6636,6 +6483,179 @@ FocusScope {
                     TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
                   }
 
+                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
+                }
+
+                // rich-link card (URL balloons): preview image + title + host;
+                // click opens the link. Under the message's own words, as Messages has it. A message that is ONLY the URL shows
+                // just the card, like Messages.
+                RowLayout {
+                  id: linkRow
+                  // Apple's card if it has metadata; otherwise fetch the page's
+                  // Open Graph card (for bare URLs or empty Apple URL stubs).
+                  readonly property bool appleHasMeta: !!modelData.link
+                    && (String(modelData.link.title || "") !== ""
+                        || String(modelData.link.summary || "") !== ""
+                        || String(modelData.link.image_id || "") !== "")
+                  // Several links stay links, with no card, as in Messages.
+                  readonly property var urls: appleHasMeta ? [] : MessageActions.findUrls(String((modelData.link ? modelData.link.url : modelData.text) || ""))
+                  readonly property string bareUrl: urls.length === 1 ? urls[0].href : ""
+                  readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
+                  // URL-only messages hide textBubbleRow, so the link card carries the pill.
+                  readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
+                  Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl)
+                  onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
+                  // A link you sent is its card from the start, only the site until the page has been
+                  // read. With no card to be had the address goes back into the words.
+                  readonly property bool loading: bubbleRow.mine && root.previewsOn && !modelData.link
+                    && bareUrl !== "" && root.linkCards[bareUrl] === undefined
+                  // The card a send was drawn with: its picture stays while Apple's is on its way.
+                  readonly property var early: appleHasMeta && root.linkCards[root.firstUrl(modelData.text)] || null
+                  visible: !modelData.retracted && (!!modelData.link || !!fetched || loading)
+                  Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
+                  Layout.topMargin: (modelData.groupStart && !textBubbleRow.visible ? Style.space(6) : 0)
+                                    + (linkRow.pillHere ? root.pillRise : 0)
+                  spacing: 0
+                  // same anchoring as the chips: a card image completing ABOVE
+                  // the viewport must not shove the reader's position.
+                  property real prevH: -1
+                  onHeightChanged: {
+                    if (prevH < 0) { prevH = height; return }
+                    var d = height - prevH
+                    prevH = height
+                    if (d === 0 || flick.stick || root.pinToBottom || root.placeItem) return
+                    var yc = linkRow.mapToItem(content, 0, 0).y
+                    if (yc < flick.contentY)
+                      convGlide.shift(d)
+                  }
+                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
+                  // The card, with its tail behind it and the pill in front.
+                  Item {
+                    id: linkCardWrap
+                    Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
+                    Layout.preferredHeight: linkCol.implicitHeight
+                    Loader {
+                      anchors.fill: parent
+                      active: bubbleRow.tailOn === "card"
+                      sourceComponent: BubbleShape { objectName: "blipCardTail"; mine: bubbleRow.mine; color: linkCard.fill; unit: Style.space(100) / 100 }
+                    }
+                    Rectangle {
+                      id: linkCard
+                      readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      anchors.fill: parent
+                      readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({ url: linkRow.bareUrl }))
+                      // Apple's preview is an attachment id fetched over ssh;
+                      // ours is already a file on disk.
+                      readonly property string imgUrl: linkRow.appleHasMeta
+                        ? (linkRow.early && linkRow.early.image && linkRow.early.icon !== true && link.icon !== true ? String(linkRow.early.image)
+                          : link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
+                        : String((linkRow.fetched && linkRow.fetched.image) || "")
+                      // Only an icon to show (a post's author): small beside the title, as in
+                      // Messages, and what a post says comes first.
+                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
+                      readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
+                      radius: Style.space(16)
+                      color: bubbleRow.tailOn === "card" ? "transparent" : fill
+                      // the picture's top corners are the card's (`clip` cuts to a rectangle)
+                      Item {
+                        id: linkImageMask
+                        width: linkImage.width; height: linkImage.height
+                        visible: false
+                        layer.enabled: true
+                        Rectangle { anchors.fill: parent; topLeftRadius: linkCard.radius; topRightRadius: linkCard.radius }
+                      }
+                      ColumnLayout {
+                        id: linkCol
+                        width: parent.width
+                        spacing: 0
+                        Image {
+                          id: linkImage
+                          visible: !linkCard.small && linkCard.imgUrl !== "" && status === Image.Ready
+                          Layout.fillWidth: true
+                          // Link artwork is often portrait or square. Preserve
+                          // its natural aspect ratio instead of clipping every
+                          // preview to the old shallow 220-unit banner.
+                          Layout.preferredHeight: visible && implicitWidth > 0
+                            ? Math.min(Style.space(480), Math.ceil(linkCard.width * implicitHeight / implicitWidth))   // up: rounded down, a line of the card shows beside it
+                            : 0
+                          source: linkCard.small ? "" : linkCard.imgUrl
+                          // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
+                          // Qt is walking these items, and a layer switched off deletes two of them there and then.
+                          layer.enabled: true
+                          layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
+                          asynchronous: true
+                          fillMode: Image.PreserveAspectFit
+                          autoTransform: true
+                          sourceSize.width: 960
+                          sourceSize.height: 960
+                        }
+                        Text {
+                          visible: linkCard.post
+                          Layout.fillWidth: true
+                          Layout.margins: Style.space(10)
+                          Layout.bottomMargin: 0
+                          text: linkCard.post ? String(linkCard.link.summary) : ""
+                          textFormat: Text.PlainText
+                          wrapMode: Text.Wrap
+                          maximumLineCount: 12
+                          elide: Text.ElideRight
+                          color: bubbleRow.mine ? root.mineText : root.theirsText
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBody
+                        }
+                        RowLayout {
+                          Layout.fillWidth: true
+                          Layout.margins: Style.space(10)
+                          spacing: Style.space(10)
+                          Image {
+                            objectName: "blipLinkIcon"
+                            visible: linkCard.small && status === Image.Ready
+                            Layout.preferredWidth: Style.space(36)
+                            Layout.preferredHeight: Style.space(36)
+                            source: linkCard.small ? linkCard.imgUrl : ""
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectFit
+                            autoTransform: true
+                            sourceSize.width: 144
+                            sourceSize.height: 144
+                          }
+                          ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Style.space(2)
+                            Text {
+                              Layout.fillWidth: true
+                              visible: text !== ""
+                              // the title and the site, as Messages has it: what the page says of itself only without a title
+                              text: String(linkCard.link.title || (linkCard.post ? "" : linkCard.link.summary) || "")
+                              textFormat: Text.PlainText
+                              wrapMode: Text.Wrap
+                              maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBody
+                              font.bold: true
+                            }
+                            Text {
+                              Layout.fillWidth: true
+                              text: root.linkHost(String(linkCard.link.url || ""))
+                              textFormat: Text.PlainText
+                              elide: Text.ElideRight
+                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              opacity: 0.6
+                              font.family: root.fontFamily
+                              font.pixelSize: root.fontBodySmall
+                            }
+                          }
+                        }
+                      }
+                      HoverHandler { cursorShape: Qt.PointingHandCursor }
+                      TapHandler { onTapped: root.openLink(String(linkCard.link.url || "")) }
+                      TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
+                    }
+                    TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                  }
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
@@ -7141,6 +7161,7 @@ FocusScope {
               anchors.fill: parent
               z: 1
               acceptedButtons: Qt.NoButton
+              cursorShape: Qt.IBeamCursor   // it lies over the field, and a MouseArea's own is the arrow
               onWheel: function(wheel) {
                 var max = Math.max(0, composeFlick.contentHeight - composeFlick.height)
                 if (max === 0) { wheel.accepted = false; return }

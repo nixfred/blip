@@ -230,7 +230,7 @@ describe("message menu: tapbacks", () => {
   test("keyboard: r, t or Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
     // the bubbles have the keyboard then, not the draft: scripts/test-message-keys-ui.py presses them
     const keys = view.slice(view.indexOf("function historyKey(event)"), view.indexOf("function moveBubbleCursor("));
-    expect(keys).toContain("if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }");
+    expect(keys).toContain("if (key === Qt.Key_E) { if (shift) { if (once) startEdit(b) } else if (b) openMessageMenuAt(b, bubbleCursorItem); return true }");
     expect(keys).toContain("key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }");
     expect(view).toContain("messageMenu.keyHints = true");
     expect(view).toContain("historyKeys.forceActiveFocus()\n        Qt.callLater(root.settleHistoryKeys)");

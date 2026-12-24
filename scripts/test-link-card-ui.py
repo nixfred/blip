@@ -7,6 +7,7 @@ shared post says comes before who said it, and a message that is one link and no
 also when Apple's link has lost the "?s=42" that was sent. BLIP_SHOT=<file> keeps a picture.
 """
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -38,10 +39,19 @@ row = block('                RowLayout {\n                  id: linkRow').replac
 text_row = block('                RowLayout {\n                  id: textBubbleRow')
 shown = text_row[text_row.index('visible: !modelData.retracted'):text_row.index('spacing: 0')]
 rule = source[source.index('readonly property var lastFile:'):source.index('readonly property bool tailed: tailOn')]
+# what thread.ts makes of the same words
+SENT = ['look https://example.org/a', 'https://example.org/a look', 'look\nhttps://example.org/a?b=1&c=$&', 'Is https://www.example.org/a/b/c?d=1 real?',
+        'try example.com/x now', 'see www.example.com', 'see https://example.org/a.', 'https://example.org/a', 'no link',
+        'https://example.org/a https://example.org/b', 'Try https://example.org/a-very-long-first-part-of-a-path/x now',
+        'See mail@example.com and example.com', 'https://example.org/a https://example.org/a']
+CUTS = subprocess.run(['bun', '-e', 'import { cutLink } from "./thread.ts"; console.log(JSON.stringify(%s.map((t) => [t, cutLink(t)?.text ?? null])))' % json.dumps(SENT)],
+                      cwd=repo, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+words = source.split('readonly property var words: ')[1].split('\n')[0]
 qml = '''import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtTest
+import "MessageActions.mjs" as MessageActions
 Item {
   id: root
   width: 420; height: 1100
@@ -59,9 +69,13 @@ Item {
   property var placeItem: null
   readonly property string bare: "https://x.com/avabrooks/status/2134000000000000002"
   // a post Messages made no card for, as linkpreview.ts reads it
-  property var linkCards: { var m = {}; m[bare] = { url: bare, title: "Ava Brooks (@avabrooks)", summary: "Snow today.", image: "", post: true }; return m }
+  property var linkCards: { var m = {}; m[bare] = { url: bare, title: "Ava Brooks (@avabrooks)", summary: "Snow today.", image: "", post: true }
+    m["https://example.org/sent"] = { url: "https://example.org/sent", title: "Sent", summary: "", image: String(Qt.resolvedUrl("page.png")) }; return m }
   property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png") })
+  property bool previewsOn: true
+  property string timeFormat: "HH:mm"
   function requestPreview(u) {}
+  readonly property string slow: "https://example.org/slow"
   function openLink(u) {}
   function openMessageMenu(m, l) {}
   @FUNCTIONS@
@@ -81,6 +95,12 @@ Item {
     { text: "", from_me: true, groupEnd: true, attachments: [{ id: "1", mime: "image/png", sticker: {} }] },
     { text: "", from_me: true, groupEnd: true, retracted: true },
     { text: post, from_me: false, groupEnd: true, link: card },
+    { text: "wait " + slow, from_me: true, cut: { text: "wait", html: "wait" } },
+    { text: slow, from_me: true },
+    { text: "theirs https://example.org/t", from_me: false },
+    { text: post + " and " + bare, from_me: true },
+    { text: "https://example.org/sent", from_me: true, link: { url: "https://example.org/sent/", title: "Sent", summary: "", image_id: "9" } },
+    { text: bare + " and " + bare, from_me: true },
     { text: "neat " + bare, from_me: true }
   ]
   ColumnLayout {
@@ -100,6 +120,7 @@ Item {
         @RULE@
         readonly property alias card: linkRow
         readonly property alias words: textBubbleRow
+        readonly property var said: @WORDS@
         Layout.fillWidth: true
         RowLayout { @ROW@ }
         Item { id: textBubbleRow; implicitHeight: 4; @SHOWN@ }
@@ -139,11 +160,52 @@ Item {
     function test_a_picture_of_the_page_stays_wide() {
       verify(!icon(1).visible)
       verify(wide(1).width > 200)
-      verify(place(line(1, "Ava Brooks")) < place(line(1, "With a picture")))
+      verify(line(1, "Ava Brooks") !== null)
     }
     function test_an_icon_on_any_other_page_is_small_too() {
       compare(icon(2).width, 36)
-      verify(place(line(2, "A page")) < place(line(2, "About it")))
+      verify(place(line(2, "A page")) < place(line(2, "example.com")))
+      compare(line(2, "About it"), null)   // the title and the site, as in Messages
+    }
+    function test_a_link_you_sent_is_a_card_from_the_start() {
+      var it = list.itemAt(10)
+      verify(it.card.visible); compare(it.said.text, "wait")
+      verify(line(10, "example.org") !== null)
+      verify(!list.itemAt(11).words.visible, "only the link: only its card")
+      verify(!list.itemAt(12).card.visible, "somebody else's waits for its page")
+      var before = root.linkCards, m = Object.assign({}, before)
+      m[root.slow] = null
+      root.linkCards = m                       // no card to be had
+      verify(!it.card.visible); compare(it.said.text, "wait " + root.slow)
+      verify(list.itemAt(11).words.visible)
+      root.linkCards = before
+      verify(it.card.visible)
+      root.previewsOn = false
+      verify(!it.card.visible); compare(it.said.text, "wait " + root.slow)
+      root.previewsOn = true
+    }
+    function test_the_first_bubble_of_a_send_has_no_address_in_it() {
+      // drawn before anything is read back: the words must be what thread.ts will say
+      var cuts = @CUTS@
+      for (var i = 0; i < cuts.length; i++) {
+        var b = root.appendPendingBubble([], cuts[i][0], "2026-12-23T19:00:00Z", "1", null)[0]
+        compare(b.cut ? b.cut.text : null, cuts[i][1], cuts[i][0])
+        compare(b.text, cuts[i][0].trim())
+      }
+      var kept = root.messages
+      root.messages = root.appendPendingBubble([], "wait " + root.slow, "2026-12-23T19:00:00Z", "1", null)
+      verify(list.itemAt(0).card.visible)
+      compare(list.itemAt(0).said.text, "wait")
+      root.messages = kept
+      tryVerify(function () { return icon(0).visible && wide(1).visible && icon(2).visible }, 5000)
+    }
+    function test_several_links_have_no_card() {
+      verify(!list.itemAt(13).card.visible); verify(list.itemAt(13).words.visible)
+      verify(!list.itemAt(15).card.visible); verify(list.itemAt(15).words.visible)
+      compare(root.allUrls(bare + " and " + bare), [bare])  // one choice in the share sheet
+    }
+    function test_the_picture_stays_until_apples_is_here() {
+      tryVerify(function () { return wide(14).visible })
     }
     function test_only_a_link_is_only_its_card() {
       verify(!list.itemAt(0).words.visible, "the link sent with ?s=42")
@@ -154,7 +216,7 @@ Item {
     function test_the_lowest_piece_has_the_tail() {
       var on = []
       for (var i = 0; i < list.count; i++) on.push(list.itemAt(i).tailOn)
-      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", ""])
+      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", "", "", "", "", "", "", ""])
       var tail = function (n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipCardTail" }) }
       verify(tail(0) === null, "in the middle of a run")
       verify(tail(9) !== null && !tail(9).mine)
@@ -166,9 +228,9 @@ Item {
   }
 }
 '''
-names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost')
+names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost', 'stampMs', 'localDay', 'appendPendingBubble')
 qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).replace('@ROW@', row)
-          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
+          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@WORDS@', words).replace('@CUTS@', CUTS).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
 
 PNG = {  # one flat square and one flat landscape picture
     'face.png': (120, 120, (200, 120, 90)),
@@ -191,6 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, spec in PNG.items():
         (Path(tmp) / name).write_bytes(png(*spec))
     shutil.copy2(repo / 'BubbleShape.qml', tmp)
+    shutil.copy2(repo / 'MessageActions.mjs', tmp)
     (Path(tmp) / 'tst_link_card.qml').write_text(qml)
     result = subprocess.run([runner, '-input', tmp], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
 raise SystemExit(result.returncode)

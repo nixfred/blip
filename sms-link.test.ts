@@ -63,6 +63,14 @@ describe("an sms: link names exactly one phone number", () => {
     expect(parseSmsLink("sms:5551234567 x89", "1")).toEqual(no("not-a-number"));
   });
 
+  test("Apple links never discard a second address or extension after a semicolon", () => {
+    const one = "sms:/open?addresses=+15551234567";
+    for (const extra of [";ext=89", ";phone-context=+1", ";+15557654321", ";addresses=+15557654321"]) {
+      expect(parseSmsLink(one + extra + "&body=hello", "1")).toEqual(no("not-a-number"));
+    }
+    expect(parseSmsLink(one + ";body=hello", "1")).toEqual(ok("+15551234567"));
+  });
+
   test("anything that is not a phone number opens nothing", () => {
     expect(parseSmsLink("tel:+15551234567", "1")).toEqual(no("not-sms"));
     expect(parseSmsLink("https://example.com/sms:+15551234567", "1")).toEqual(no("not-sms"));

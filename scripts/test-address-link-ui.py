@@ -62,13 +62,13 @@ opening = between('  function openLink(u) {', '  // ----------------------------
 if 'function openMap(u) {' not in opening or opening.count('Quickshell.execDetached(') != 2:
     sys.exit('openLink and openMap are no longer where this test cuts them from')
 opening = opening.replace('Quickshell.execDetached(', 'root.ran(')
-# its pattern holds a brace of its own, which block() would stop at: the whole function, by its neighbours
 all_urls = between('  function allUrls(t) {', '  /** IPC `share <url>`')
 
 QML = '''import QtQuick
 import QtQuick.Layouts
 import QtTest
 import "EmojiText.mjs" as EmojiText
+import "MessageActions.mjs" as MessageActions
 import "Stickers.mjs" as Stickers
 import "AddressLinks.mjs" as AddressLinks
 import "EventLinks.mjs" as EventLinks
@@ -196,6 +196,7 @@ Item {
           readonly property bool mine: modelData.from_me === true
           readonly property var shownTapbacks: modelData.tapbacks || []
           readonly property real lane: content.width
+          readonly property var words: modelData
           readonly property string tailOn: ""
           property alias bubbleItem: bubble
           property alias textItem: bubbleText
@@ -616,7 +617,7 @@ def main():
            .replace('@PILL@', pill).replace('@BUBBLE@', bubble)
            .replace('@MESSAGES@', json.dumps(linkified())).replace('@GEO@', GEO).replace('@WEB@', WEB))
     with tempfile.TemporaryDirectory(prefix='blip-address-link-') as folder:
-        for name in ['EmojiText.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'EventLinks.mjs', 'TrackLinks.mjs', 'TrackMenu.qml', 'FaceTimeActions.mjs']:
+        for name in ['EmojiText.mjs', 'MessageActions.mjs', 'Stickers.mjs', 'AddressLinks.mjs', 'EventLinks.mjs', 'TrackLinks.mjs', 'TrackMenu.qml', 'FaceTimeActions.mjs']:
             shutil.copy2(repo / name, Path(folder) / name)
         Path(folder, 'StickerLayer.qml').write_text(STICKER_LAYER)
         for name in ['BubbleShape.qml', 'EditBubble.qml']:

@@ -166,7 +166,7 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("function requestPreview(url)");
     expect(panel).toContain("root.previewScript");
     expect(panel).toContain("readonly property var fetched:");
-    expect(panel).toContain("linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))");
+    expect(panel).toContain("linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({ url: linkRow.bareUrl }))");
     // an Apple card still comes from the ssh-fetched attachment, ours from disk
     expect(panel).toContain("String((linkRow.fetched && linkRow.fetched.image)");
   });
@@ -941,7 +941,7 @@ describe("QML safety invariants", () => {
     expect(seat).toContain("if (!seat) return");
     expect(seat.indexOf("root.anchorItem = null")).toBeGreaterThan(0);
     expect(seat.indexOf("root.anchorItem = seat")).toBeGreaterThan(seat.indexOf("root.anchorItem = null"));
-    const at = panelQml.indexOf("  function open() {");
+    const at = panelQml.indexOf("  function open(preparedSmsDraft) {");
     const open = panelQml.slice(at, panelQml.indexOf("\n  }", at));
     // the panel takes its screen from its anchor, so not while its window is mapped (open or fading)
     expect(open).toContain("if (!panel.visible) root.seatAnchor()");
@@ -1260,6 +1260,7 @@ test("a security code never rides the environment", () => {
 test("a long draft scrolls with the wheel, a short one passes it on", () => {
   const slot = panel.slice(panel.indexOf("id: composeSlot"), panel.indexOf("id: composeFlick"));
   expect(slot).toContain("onWheel: function(wheel)");
+  expect(slot).toContain("cursorShape: Qt.IBeamCursor");   // or the draft shows an arrow
   expect(slot).toContain("acceptedButtons: Qt.NoButton");
   expect(slot).toContain("if (max === 0) { wheel.accepted = false; return }");
   expect(slot).toContain("composeFlick.contentY = Math.max(0, Math.min(max, composeFlick.contentY - d))");
@@ -1451,7 +1452,7 @@ test("a selected link opens the share sheet, and the sheet has keys", () => {
 test("the share sheet steps through a message's links", () => {
   expect(qmlFunction("openBubble")).toContain("var urls = allUrls(b.text)");
   expect(qmlFunction("openBubble")).toContain("openShare(urls, false)");
-  expect(qmlFunction("allUrls")).toContain('if (/^www\\./i.test(u)) u = "https://" + u');
+  expect(qmlFunction("allUrls")).toContain("MessageActions.distinctUrls(");
   expect(qmlFunction("shareKey")).toContain("if ((key === Qt.Key_Left || key === Qt.Key_Right) && shareUrls.length > 1) { shareStep(key === Qt.Key_Right ? 1 : -1); return true }");
   expect(panel).toContain('" of " + root.shareUrls.length');
   // The sheet's taps stop in the sheet: an exclusive grab on press, or the
