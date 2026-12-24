@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1 - 2026-12-24 - New group notifications carry group name and avatars on first arrival
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **New group metadata on background polls (`#260`)**: When a message arrives in a group created while Blip was closed, a background poll now fetches the group list once (`newGroupWrote()` in `collector.ts`) so the very first desktop notification carries the group's name and participant avatars instead of a placeholder silhouette.
+
 ## 3.4.0 - 2026-12-24 - Mac link cards, link cards on send, and opt-in notification previews
 
 Update the plugin (including `notify-preview.py`), Mac helpers (`link-card`, `link-card.js`, `link_send.py`, `imsg-send`, `blip-dispatch`, `imsg`), and Linux shims (`link-card` + refreshed `blip-shim`) together, then restart the shell.
