@@ -576,6 +576,7 @@ permissions. Messages can briefly take focus on the Mac.
 | `replies=on` | [Native inline replies](#native-replies) in direct conversations |
 | `unsend=on` | [Undo Send](#undo-send) for your own plain text in a direct chat, within two minutes |
 | `edit=on` | [Edit](#edit) your own plain text in a direct iMessage chat, within fifteen minutes |
+| `link_card_send=on` | Send a link through Messages' own window, so the other person gets its preview. Needs Accessibility; brings Messages forward for a few seconds |
 | `typing=on` | [Incoming typing indicators](#incoming-typing-indicators) for conversations visible to Messages |
 | `facetime=on` | [Creating FaceTime links](#facetime-web-links) in sendable direct and group chats |
 

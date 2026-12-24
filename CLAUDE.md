@@ -839,6 +839,16 @@ what it is handed. Keep it that way.
   `cutLink` use `cardWords` in message-actions.ts. The address is back in the words if there is
   no card. Its picture stays when Apple's own card lands (`early`). A message with two links or more has no card, only
   its links: Messages sends it whole (30 of 30 in one chat.db, and two tests on macOS 27.3).
+- **A link gets its card only when Messages itself sends it** (Jon, 2026-12-23; `link_card_send=on`, off by default).
+  AppleScript sends a link as bare text, with no card data in chat.db, and the reader is shown "Tap to Load Preview".
+  Typed in the composer (`link_send.py`, behind `imsg-send --link-card`), Messages splits the words from the link and gives
+  the link its card: 4 s, macOS 27.3. Blip never splits a message. AppleScript is the fallback for ONE answer, `"no"`: nothing
+  was pressed. After Return it is `"sent"` or `"uncertain"`, and an uncertain send is not repeated. The field must say
+  `iMessage` and be empty, in the one window, with the conversation confirmed before and after. The link's row
+  is written with the words but leaves seconds later, and until then its time is BEFORE theirs. So the tool says `sent`
+  only when every row has left, and until then the pending bubble stands for all of it: `landedParts` (thread.ts) finds
+  its rows in any order and holds them back. Drawn as they landed, the card was there twice, above the words and below. A link inside a
+  sentence gets no card from Messages either, so it goes the ordinary way.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **The Mac opens a web page only for `mac_link_cards=on`, and only a public one** (Fred's review of #246, 2026-12-23).

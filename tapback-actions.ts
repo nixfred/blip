@@ -109,6 +109,11 @@ export function unsendOn(conf: string): boolean {
   return confOn(conf, "unsend");
 }
 
+/** `link_card_send=on`: a message with a link goes through Messages' window. OFF by default. */
+export function linkCardSendOn(conf: string): boolean {
+  return confOn(conf, "link_card_send");
+}
+
 /** `edit=`, the menu's half of the shim's gate on imsg-edit. */
 export function editOn(conf: string): boolean {
   return confOn(conf, "edit");

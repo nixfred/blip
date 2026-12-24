@@ -4032,6 +4032,9 @@ function repliesOn(conf) {
 function unsendOn(conf) {
   return confOn(conf, "unsend");
 }
+function linkCardSendOn(conf) {
+  return confOn(conf, "link_card_send");
+}
 function editOn(conf) {
   return confOn(conf, "edit");
 }
@@ -4274,6 +4277,7 @@ export {
   myTapback,
   moveTapbackCursorRows,
   moveTapbackCursor,
+  linkCardSendOn,
   initialTapbackCursor,
   emojiKind,
   editOn,

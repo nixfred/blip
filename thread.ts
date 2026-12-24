@@ -18,6 +18,7 @@ import { dayComesFirst, findWhens } from "./date-find";
 import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
+import { linkAtEdge } from "./send-state";
 import { findTracking, trackHref } from "./track-links";
 import { cardWords, escapeHtml, findUrls } from "./message-actions";
 export { escapeHtml };
@@ -509,6 +510,33 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
 }
 
 /**
+ * Messages splits words and a link typed together into rows of their own (`link_card_send=on`),
+ * and for some seconds the link's row can carry an earlier time than the words' (2026-12-23). So
+ * in any order: which of these rows are pieces of the text, and whether they are all of it.
+ */
+function landedParts(bubbles: Bubble[], text: string, after: number, usable: (b: Bubble, i: number) => boolean): { rows: number[]; whole: boolean } {
+  const rows: number[] = [];
+  if (!linkAtEdge(text)) return { rows, whole: false };
+  let rest = text.trim();
+  for (let found = true; found && rest !== "";) {
+    found = false;
+    for (let i = after + 1; i < bubbles.length && rest !== ""; i++) {
+      if (rows.includes(i) || !usable(bubbles[i]!, i)) continue;
+      const part = bubbles[i]!.text.trim();
+      if (part === "" || part.length > rest.length) continue;
+      // whole words only: "see" is no piece of "seen https://..."
+      const cut = rest === part ? "" : rest.startsWith(part) && /\s/.test(rest[part.length]!) ? rest.slice(part.length)
+        : rest.endsWith(part) && /\s/.test(rest[rest.length - part.length - 1]!) ? rest.slice(0, -part.length) : null;
+      if (cut === null) continue;
+      rest = cut.trim();
+      rows.push(i);
+      found = true;
+    }
+  }
+  return { rows, whole: rest === "" };
+}
+
+/**
  * Fold sends in flight into a freshly loaded thread. A pending send is
  * RESOLVED by a real bubble of yours with the same text that is not older
  * than the send (minus clock skew) — each real bubble resolves one send, so
@@ -525,6 +553,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
   bubbles.forEach((b, i) => { if (b.guid && !b.pending) positions.set(b.guid, i); });
   const taken = new Set<number>();
   const open: PendingSend[] = [];
+  const held = new Set<number>();
   for (const p of live) {
     // A repeat or retry may have the exact text and timestamp of an older
     // message. Only a row after the last one visible at Enter can match it.
@@ -538,7 +567,9 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     if (p.failed === true) {
       const want = p.text.trim();
       const sent = bubbles.some((b, i) => i > after && b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
-        && b.text === want && stampMs(b.ts) > stampMs(p.ts));
+        && b.text === want && stampMs(b.ts) > stampMs(p.ts))
+        || landedParts(bubbles, want, after, (b) => b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
+          && stampMs(b.ts) > stampMs(p.ts)).whole;
       if (!sent) open.push(p);
       continue;
     }
@@ -550,10 +581,18 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
       if (b.text !== want || stampMs(b.ts) < stampMs(p.ts) - PENDING_SKEW_MS) continue;
       hit = i; break;
     }
-    if (hit >= 0) taken.add(hit); else open.push(p);
+    if (hit >= 0) { taken.add(hit); continue; }
+    const parts = landedParts(bubbles, want, after, (b, i) => !taken.has(i) && b.from_me && !b.retracted && !b.pending
+      && !b.scheduled && stampMs(b.ts) >= stampMs(p.ts) - PENDING_SKEW_MS);
+    for (const i of parts.rows) taken.add(i);
+    if (parts.whole && p.inFlight !== true) continue;
+    open.push(p);
+    // Until the send is over its bubble stands for all of it, and changes for the rows once.
+    for (const i of parts.rows) held.add(i);
   }
   // Splice pending bubbles BEFORE any trailing future-scheduled Send Later bubbles
   // so a freshly sent message never appears below a queued future Send Later card.
+  if (held.size) bubbles = bubbles.filter((_, i) => !held.has(i));
   let split = bubbles.length;
   while (split > 0 && bubbles[split - 1]!.scheduled === true) split--;
   const head = bubbles.slice(0, split);
