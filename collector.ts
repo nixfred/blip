@@ -971,7 +971,7 @@ export function labelToasts(toasts: Toast[], threads: Pick<Thread, "chat" | "nam
     const chat = aliases[t.chat] ?? t.chat;
     const name = isGroupChat(prettyHandle(chat)) ? String(threads.find((x) => x.chat === chat)?.name ?? "").trim() : "";
     const row = rows.find((m) => !m.from_me && toastKey(m) === t.key);
-    const preview = row ? messagePreview(row.text, row.attachments?.[0]).slice(0, 300) : "";
+    const preview = row && !extractCode(row.text) ? messagePreview(row.text, row.attachments?.[0]).slice(0, 300) : "";
     return { ...t, ...(name && name !== chat ? { group: name } : {}), ...(preview ? { preview } : {}), ...(preview && keep ? { keep: true as const } : {}) };
   });
 }

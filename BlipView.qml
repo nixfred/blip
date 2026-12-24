@@ -6556,7 +6556,7 @@ FocusScope {
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
                       // Only an icon to show (a post's author): small beside the title, as in
                       // Messages, and what a post says comes first.
-                      readonly property bool small: linkRow.appleHasMeta && link.icon === true
+                      readonly property bool small: link.icon === true
                       readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
                       radius: Style.space(16)
                       color: bubbleRow.tailOn === "card" ? "transparent" : fill

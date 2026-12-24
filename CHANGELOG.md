@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.4.0 - 2026-12-24 - Mac link cards, link cards on send, and opt-in notification previews
+
+Update the plugin (including `notify-preview.py`), Mac helpers (`link-card`, `link-card.js`, `link_send.py`, `imsg-send`, `blip-dispatch`, `imsg`), and Linux shims (`link-card` + refreshed `blip-shim`) together, then restart the shell.
+
+- **Mac-rendered link cards (`#246`, opt-in `mac_link_cards=on`)**: Ask Apple's `LinkPresentation` framework on the Mac for rich cards on links you sent and posts on X (author + post id only), with full Python 3.9 SSRF validation, IP-pinned redirects, post-fetch URL re-checks, and small-icon rendering for author avatars.
+- **Rich link cards on send (`#256`, opt-in `link_card_send=on`)**: Send iMessages containing links through Messages' composer (`link_send.py`) so recipients get full link previews instead of bare text, with stdin-only JXA, zero clipboard use, System Events consent pre-check, empty-draft and iMessage-only guards, and strict no-retry semantics after Return.
+- **Group names & opt-in notification previews (`#258`, `notify_preview=on|keep`)**: Desktop notifications now name the group while keeping default message bodies generic (`New message from <sender>`). Opt into `notify_preview=on` (transient, memory-only via `notify-preview.py` stdin JSON + D-Bus) or `notify_preview=keep` (persisted in Omarchy notification center with content-hashed `0600` icons), while keeping security codes out of previews.
+- **Earlier 2026-12-24 polish (`#233`, `#254`, `#255`, `#257`, `#259`)**: Popout sizing & polish, Settings sheet refinements, and Mac bridge cleanups merged ahead of 3.4.0.
+
 ## 3.3.0 - 2026-12-23 - Settings sheet, message editing, file replies, calendar events, tracking links, and full keyboard control
 
 Update the plugin, Mac helpers (`imsg-edit`, `blip-dispatch`, `imsg-reply`, `imsg-read`, `imsg-react`, `imsg-facetime`, `imsg`, `group_compose.py`), and Linux shims (`imsg-edit`) together, then restart the shell.

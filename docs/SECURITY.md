@@ -169,6 +169,17 @@ it differently than it answered the check, and so make the Mac send a request in
 private page the framework ended on comes back. Blip itself asks only for links its owner sent and for posts on X. The
 tool needs no permission, opens no window, and never touches Messages or `chat.db`.
 
+## Optional link cards on send (`link_card_send=on`)
+
+With `link_card_send=on` (off by default), `imsg-send --link-card` types an iMessage that contains a link into
+Messages' own composer (`link_send.py`) so Messages attaches a rich link card instead of sending bare text via
+AppleScript. It requires explicit `--yes` consent (same as AppleScript sends), checks System Events Automation
+consent before touching Messages, holds `messages-ui.lock`, and verifies single-window, zero-sheet, empty-draft,
+`iMessage`-only placeholder, and double conversation-selection identity before posting Return via `CGEventPostToPid`.
+Message text travels only on stdin and never touches the clipboard or argv. If any pre-send guard fails, nothing has
+been sent and `imsg-send` falls back cleanly to AppleScript; once Return is posted, `link_send.py` never retries or
+falls back (unconfirmed deliveries return `"uncertain"`).
+
 ## Optional incoming typing indicators
 
 The confined key can invoke `imsg-typing`. That adds one read-only tool to

@@ -64,7 +64,8 @@ def world(rows=(), said=None, chat=CHAT, **over):
             con.execute("UPDATE message SET is_sent = 1")
             con.commit()
     world.pauses = 0
-    how = link_send.send(chat, TEXT, read=read, imsg=imsg, run=run, pause=pause, db=db)
+    how = link_send.send(chat, TEXT, read=read, imsg=imsg, run=run, pause=pause, db=db,
+                         consent=lambda: over.get("consent", ""))
     world.held = held
     con.close()
     return how, steps, front
@@ -91,7 +92,7 @@ class LinkSend(unittest.TestCase):
             self.assertEqual(world(rows)[0], "uncertain", rows)
 
     def test_nothing_is_typed_unless_the_conversation_is_open(self):
-        for over in ({"locked": True}, {"denied": "no"}, {"unselected": "another one"}):
+        for over in ({"locked": True}, {"consent": "not yet"}, {"denied": "no"}, {"unselected": "another one"}):
             self.assertEqual(world(**over)[:2], ("no", []), over)
 
     def test_a_field_that_will_not_do_is_left_alone(self):

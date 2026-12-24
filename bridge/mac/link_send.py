@@ -128,17 +128,17 @@ def wait_until_gone(db, imsg, ids, baseline, text, pause):
         pass   # it is in chat.db: sent, whatever this could not read
 
 
-def send(chat, text, read=None, imsg=None, run=jxa, pause=time.sleep, db=None):
+def send(chat, text, read=None, imsg=None, run=jxa, pause=time.sleep, db=None, consent=None):
     """`chat` is a chat identifier: a handle, or a group's own id."""
     imsg = imsg or tool_module("imsg")
     db = db or CHAT_DB
-    how, ids, baseline = type_and_send(chat, text, read or tool_module("imsg-read"), imsg, run, pause, db)
+    how, ids, baseline = type_and_send(chat, text, read or tool_module("imsg-read"), imsg, run, pause, db, consent=consent)
     if how == "sent":   # Messages is free again: this only looks
         wait_until_gone(db, imsg, ids, baseline, text, pause)
     return how
 
 
-def type_and_send(chat, text, read, imsg, run, pause, db):
+def type_and_send(chat, text, read, imsg, run, pause, db, consent=None):
     ids, baseline = set(), 0
     try:
         lock = read.messages_ui_lock()
@@ -147,7 +147,12 @@ def type_and_send(chat, text, read, imsg, run, pause, db):
         return "no", ids, baseline
     pressed = False
     try:
-        if read.ensure_messages() or read.accessibility():
+        # Check System Events Automation consent before ensure_messages(), which already calls
+        # System Events and would otherwise trigger an unattended TCC dialog (finding #36).
+        check = consent if consent is not None else getattr(read, "system_events_consent", None)
+        if check is None:
+            check = tool_module("imsg-react").system_events_consent
+        if check() or read.ensure_messages() or read.accessibility():
             return "no", ids, baseline
         previous = read.frontmost()
         con = None

@@ -33,6 +33,15 @@ test("what a message says comes along only when it is asked for", () => {
   expect(labelToasts(toasts(rows), [], {}, [], true).some((t) => "keep" in t)).toBe(false);   // a fixed label is no preview
 });
 
+test("security codes never appear in notification previews, even in groups or after sleep", () => {
+  const rows = [
+    row({ ts: "2026-12-23T10:03:00Z", text: "Your verification code is 482913." }),
+    row({ ts: "2026-12-23T10:04:00Z", chat: GROUP, text: "Use 918273 to sign in to Example." }),
+  ];
+  const out = labelToasts(toasts(rows), [{ chat: GROUP, name: "Ops" }], {}, rows, true);
+  expect(out.every((t) => t.preview === undefined && t.keep === undefined)).toBe(true);
+});
+
 test("notify_preview is off unless bridge.conf says on", () => {
   const home = mkdtempSync(join(tmpdir(), "blip-np-")), conf = join(home, "bridge.conf");
   try {

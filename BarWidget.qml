@@ -2064,7 +2064,8 @@ BarWidget {
     target: notifyProc
     function onExited(code, status) {
       toastWatchdog.stop()
-      var again = code === 3 ? notifyProc.unsaid : null
+      notifyProc.said = ""
+      var again = code !== 0 ? notifyProc.unsaid : null
       notifyProc.unsaid = null
       if (again) root.toastQueue = [again].concat(root.toastQueue)
       Qt.callLater(root.drainToasts)

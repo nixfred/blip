@@ -68,7 +68,7 @@ Re-run the setup wizard for bridge changes. A plugin copy alone leaves
 the shims, persistent channel and Mac helpers at their previous versions.
 
 ```sh
-cp -r *.qml *.ts *.mjs otp-desktop.py manifest.json icons ~/.config/omarchy/plugins/nixfred.blip/
+cp -r *.qml *.ts *.mjs otp-desktop.py notify-preview.py manifest.json icons ~/.config/omarchy/plugins/nixfred.blip/
 omarchy-restart-shell                      # QML changes need a restart, not a hot-reload (see CLAUDE.md)
 qs -p /usr/share/omarchy/shell ipc call nixfred.blip status
 ```
