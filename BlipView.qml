@@ -1430,7 +1430,7 @@ FocusScope {
       if (key === Qt.Key_R) { if (once) saveBubble(b, shift ? "day" : "hour"); return true }
       if (key === Qt.Key_S) { if (once) saveBubble(b, "star"); return true }
       if (key === Qt.Key_Q) { if (once) { if (shift) replyToBubble(b); else if (canQuoteBubble(b)) quoteBubble(b) } return true }
-      if (key === Qt.Key_E) { if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
+      if (key === Qt.Key_E) { if (shift) { if (once) startEdit(b) } else if (b) openMessageMenuAt(b, bubbleCursorItem); return true }
       return false
     }
     if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return false
@@ -1601,6 +1601,7 @@ FocusScope {
   property int editCaret: -1
   property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
   readonly property bool editOpen: !!editing && inThread && !!active && String(active.chat) === editing.chat
+  readonly property bool editsOn: !!hostWidget && hostWidget.edit === true
   function canEditTo(b) {
     return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
       && MessageActions.canEdit(b, root.activeIsGroup, Date.now())
