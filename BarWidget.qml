@@ -568,6 +568,7 @@ BarWidget {
   property string confText: ""
   // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
   readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
+  readonly property bool linkPreviews: Settings.settingValue(confText, "link_previews") !== "off"
   property var confPending: ({})
   property string confError: ""
   function setSetting(key, value) {

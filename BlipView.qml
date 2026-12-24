@@ -1971,6 +1971,7 @@ FocusScope {
   // this Mac: 7 of 27). linkpreview.ts fetches the page's own Open Graph card
   // for the rest, so a bare URL still shows its picture and title.
   property var linkCards: ({})       // url → {title,summary,image,host}, null = none
+  readonly property bool previewsOn: !hostWidget || hostWidget.linkPreviews !== false
   property var previewQueue: []
   function requestPreview(url) {
     url = String(url || "")
@@ -6312,7 +6313,7 @@ FocusScope {
                            // like Messages — for Apple's card and for ours. Apple's own link is the page's, not
                            // always the one that was sent (a shared post's "?s=42" is gone from it).
                            !(modelData.link && root.onlyUrl(modelData.text)) &&
-                           !(!modelData.link && !!linkRow.fetched
+                           !(!modelData.link && (!!linkRow.fetched || linkRow.loading)
                              && String(modelData.text || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "") === linkRow.bareUrl.toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
                   spacing: 0
 
@@ -6476,13 +6477,21 @@ FocusScope {
                     && (String(modelData.link.title || "") !== ""
                         || String(modelData.link.summary || "") !== ""
                         || String(modelData.link.image_id || "") !== "")
-                  readonly property string bareUrl: appleHasMeta ? "" : root.firstUrl(modelData.link ? modelData.link.url : modelData.text)
+                  // Several links stay links, with no card, as in Messages.
+                  readonly property var urls: appleHasMeta ? [] : root.allUrls(modelData.link ? modelData.link.url : modelData.text)
+                  readonly property string bareUrl: urls.length === 1 ? urls[0] : ""
                   readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
                   // URL-only messages hide textBubbleRow, so the link card carries the pill.
                   readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0
                   Component.onCompleted: if (bareUrl !== "") root.requestPreview(bareUrl)
                   onBareUrlChanged: if (bareUrl !== "") root.requestPreview(bareUrl)
-                  visible: !modelData.retracted && (!!modelData.link || !!fetched)
+                  // A link you sent is its card from the start, only the site until the page has been
+                  // read. With no card to be had the address goes back into the words.
+                  readonly property bool loading: bubbleRow.mine && root.previewsOn && !modelData.link
+                    && bareUrl !== "" && root.linkCards[bareUrl] === undefined
+                  // The card a send was drawn with: its picture stays while Apple's is on its way.
+                  readonly property var early: appleHasMeta && root.linkCards[root.firstUrl(modelData.text)] || null
+                  visible: !modelData.retracted && (!!modelData.link || !!fetched || loading)
                   Layout.fillWidth: true
                   Layout.leftMargin: bubbleRow.gutter
                   Layout.topMargin: (modelData.groupStart && !textBubbleRow.visible ? Style.space(6) : 0)
@@ -6515,11 +6524,12 @@ FocusScope {
                       id: linkCard
                       readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
                       anchors.fill: parent
-                      readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({}))
+                      readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({ url: linkRow.bareUrl }))
                       // Apple's preview is an attachment id fetched over ssh;
                       // ours is already a file on disk.
                       readonly property string imgUrl: linkRow.appleHasMeta
-                        ? (link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
+                        ? (linkRow.early && linkRow.early.image && linkRow.early.icon !== true && link.icon !== true ? String(linkRow.early.image)
+                          : link.image_id ? String(root.attFiles[String(link.image_id)] || "") : "")
                         : String((linkRow.fetched && linkRow.fetched.image) || "")
                       // Only an icon to show (a post's author): small beside the title, as in
                       // Messages, and what a post says comes first.
@@ -6596,7 +6606,8 @@ FocusScope {
                             Text {
                               Layout.fillWidth: true
                               visible: text !== ""
-                              text: String(linkCard.link.title || "")
+                              // the title and the site, as Messages has it: what the page says of itself only without a title
+                              text: String(linkCard.link.title || (linkCard.post ? "" : linkCard.link.summary) || "")
                               textFormat: Text.PlainText
                               wrapMode: Text.Wrap
                               maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
@@ -6605,19 +6616,6 @@ FocusScope {
                               font.family: root.fontFamily
                               font.pixelSize: root.fontBody
                               font.bold: true
-                            }
-                            Text {
-                              Layout.fillWidth: true
-                              visible: text !== "" && !linkCard.post
-                              text: String(linkCard.link.summary || "")
-                              textFormat: Text.PlainText
-                              wrapMode: Text.Wrap
-                              maximumLineCount: 2
-                              elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
-                              opacity: 0.85
-                              font.family: root.fontFamily
-                              font.pixelSize: root.fontBodySmall
                             }
                             Text {
                               Layout.fillWidth: true
