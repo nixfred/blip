@@ -3060,6 +3060,21 @@ FocusScope {
     return Qt.formatDate(new Date(ms), "yyyy-MM-dd")
   }
 
+  /** The words beside the card of a message not yet read back: cutLink() in thread.ts, as plain text.
+   *  Without it the address stood in the bubble until the first reload. */
+  function cutWords(text) {
+    var t = String(text || "").trim(), urls = root.allUrls(t)
+    if (urls.length !== 1) return null
+    var url = urls[0], at = t.indexOf(url)
+    if (at < 0) { url = url.replace(/^https:\/\//, ""); at = t.indexOf(url) }
+    if (at < 0) return null
+    var before = t.slice(0, at).trim(), after = t.slice(at + url.length).trim()
+    if (before === "" && after === "") return null
+    if (before === "" || after === "") return { text: before || after, html: "" }
+    var m = /^(?:https?:\/\/)?(?:www\.)?([^\/?#]+)(\/[^\/?#]+)?/i.exec(url)
+    return { text: t.slice(0, at) + m[1] + (m[2] && m[2].length <= 24 ? m[2] : "") + t.slice(at + url.length), html: "" }
+  }
+
   /** The instant echo: thread.ts's pendingBubble() in miniature — enough to
    *  draw the bubble in the right run with the right clock. Every reload
    *  replaces it with the TypeScript version until the real row lands. */
@@ -3074,7 +3089,7 @@ FocusScope {
                groupStart: start, groupEnd: true, time: Qt.formatTime(new Date(), root.timeFormat),
                receipt: "", tapbacks: [], attachments: [], replyText: reply ? reply.text : "", replyGuid: reply ? reply.guid : "",
                replyMine: reply ? reply.mine : false, replyAttachment: reply ? reply.attachment : null, edited: false,
-               link: null, retracted: false, effect: "", audio: false, html: "", failed: false, pending: true })
+               link: null, retracted: false, effect: "", audio: false, html: "", cut: root.cutWords(text), failed: false, pending: true })
     return out
   }
 

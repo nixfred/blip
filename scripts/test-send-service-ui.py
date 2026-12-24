@@ -330,7 +330,7 @@ Item {
 }
 '''.replace("@FUNCTIONS@", "\n".join(function(name) for name in (
         "noteThreadService", "sendServiceFor", "sendTargetFor", "isSendable", "send", "pumpSend",
-        "isLiveSendable", "wireStamp", "stampMs", "localDay", "appendPendingBubble", "retryFailedBubble",
+        "isLiveSendable", "wireStamp", "stampMs", "localDay", "allUrls", "cutWords", "appendPendingBubble", "retryFailedBubble",
         "removeAttachment", "clearAttachments", "applyFileReceipt", "pumpFileSend", "finishFileSend")))
 
 

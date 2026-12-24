@@ -7,6 +7,7 @@ shared post says comes before who said it, and a message that is one link and no
 also when Apple's link has lost the "?s=42" that was sent. BLIP_SHOT=<file> keeps a picture.
 """
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +39,12 @@ row = block('                RowLayout {\n                  id: linkRow').replac
 text_row = block('                RowLayout {\n                  id: textBubbleRow')
 shown = text_row[text_row.index('visible: !modelData.retracted'):text_row.index('spacing: 0')]
 rule = source[source.index('readonly property var lastFile:'):source.index('readonly property bool tailed: tailOn')]
+# what thread.ts makes of the same words
+SENT = ['look https://example.org/a', 'https://example.org/a look', 'look\nhttps://example.org/a?b=1&c=$&', 'Is https://www.example.org/a/b/c?d=1 real?',
+        'try example.com/x now', 'see www.example.com', 'see https://example.org/a.', 'https://example.org/a', 'no link',
+        'https://example.org/a https://example.org/b', 'Try https://example.org/a-very-long-first-part-of-a-path/x now']
+CUTS = subprocess.run(['bun', '-e', 'import { cutLink } from "./thread.ts"; console.log(JSON.stringify(%s.map((t) => [t, cutLink(t)?.text ?? null])))' % json.dumps(SENT)],
+                      cwd=repo, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 words = source.split('readonly property var words: ')[1].split('\n')[0]
 qml = '''import QtQuick
 import QtQuick.Effects
@@ -64,6 +71,7 @@ Item {
     m["https://example.org/sent"] = { url: "https://example.org/sent", title: "Sent", summary: "", image: String(Qt.resolvedUrl("page.png")) }; return m }
   property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png") })
   property bool previewsOn: true
+  property string timeFormat: "HH:mm"
   function requestPreview(u) {}
   readonly property string slow: "https://example.org/slow"
   function openLink(u) {}
@@ -173,6 +181,21 @@ Item {
       verify(!it.card.visible); compare(it.said.text, "wait " + root.slow)
       root.previewsOn = true
     }
+    function test_the_first_bubble_of_a_send_has_no_address_in_it() {
+      // drawn before anything is read back: the words must be what thread.ts will say
+      var cuts = @CUTS@
+      for (var i = 0; i < cuts.length; i++) {
+        var b = root.appendPendingBubble([], cuts[i][0], "2026-12-23T19:00:00Z", "1", null)[0]
+        compare(b.cut ? b.cut.text : null, cuts[i][1], cuts[i][0])
+        compare(b.text, cuts[i][0].trim())
+      }
+      var kept = root.messages
+      root.messages = root.appendPendingBubble([], "wait " + root.slow, "2026-12-23T19:00:00Z", "1", null)
+      verify(list.itemAt(0).card.visible)
+      compare(list.itemAt(0).said.text, "wait")
+      root.messages = kept
+      tryVerify(function () { return icon(0).visible && wide(1).visible && icon(2).visible }, 5000)
+    }
     function test_several_links_have_no_card() {
       verify(!list.itemAt(13).card.visible); verify(list.itemAt(13).words.visible)
     }
@@ -200,9 +223,9 @@ Item {
   }
 }
 '''
-names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost')
+names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost', 'stampMs', 'localDay', 'cutWords', 'appendPendingBubble')
 qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).replace('@ROW@', row)
-          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@WORDS@', words).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
+          .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@WORDS@', words).replace('@CUTS@', CUTS).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
 
 PNG = {  # one flat square and one flat landscape picture
     'face.png': (120, 120, (200, 120, 90)),
