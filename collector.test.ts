@@ -15,6 +15,7 @@ import {
   CATCHUP_MAX_ROWS,
   fetchChats,
   fetchGroups,
+  newGroupWrote,
   groupName,
   dedupeSelfEcho,
   mergeTapbacks,
@@ -1182,6 +1183,19 @@ describe("text-bearing self twins", () => {
     ];
     expect(detectSelfChats(msgs)).toEqual([]);
     expect(dedupeSelfEcho(msgs)).toHaveLength(2);
+  });
+});
+
+describe("newGroupWrote", () => {
+  const group = "ce5a593a78af408282d61461ade89135", at = "2026-09-01T10:00:00Z", later = "2026-09-01T11:00:00Z";
+  const row = (chat: string, ts: string) => ({ chat, ts, handle: "+15550001111", from_me: false, text: "" }) as never;
+  const known = { name: "", guid: "", participants: [] };
+  test("asks once, for a message just in from a group not known yet", () => {
+    expect(newGroupWrote([row(group, later)], at, {})).toBe(true);
+    expect(newGroupWrote([row(group, at)], at, {})).toBe(false);
+    expect(newGroupWrote([row(group, later)], at, { [group]: known })).toBe(false);
+    expect(newGroupWrote([row(group, later)], at, { chat123: known }, { [group]: "chat123" })).toBe(false);
+    expect(newGroupWrote([row("+15550001111", later), row("ava@example.test", later)], at, {})).toBe(false);
   });
 });
 

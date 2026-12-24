@@ -2591,6 +2591,20 @@ export function fetchGroups(runner = spawnSync): Record<string, GroupInfo> | nul
   }
 }
 
+/**
+ * Whether something just arrived in a group nobody has told us about. Without its people the
+ * notification bore the sender's name alone and a stranger's silhouette, for as long as Blip stayed
+ * closed. Only a message past the watermark asks, so a group the Mac never lists costs one lookup per
+ * message and not one per poll.
+ */
+export function newGroupWrote(msgs: ImsgMessage[], watermark: string, groups: Record<string, GroupInfo>,
+  aliases: Record<string, string> = {}): boolean {
+  return msgs.some((m) => {
+    const chat = chatKey(m);
+    return m.ts > watermark && isGroupChat(chat) && !groups[chat] && !groups[aliases[chat] ?? chat];
+  });
+}
+
 // ---------------------------------------------------------------- main
 
 export function runReadAction(args: string[], runner = spawnSync): { ok: boolean; error: string; unsupported?: boolean } {
@@ -3093,9 +3107,10 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
       if (mark > (readMarks[a] ?? "")) readMarks[a] = mark;
     }
   }
-  // Group metadata is ~1000 rows; refresh it only on a deep (panel) fetch and
-  // keep the last good copy if the lookup fails.
-  const groups = (deep ? fetchGroups() : null) ?? state.groups;
+  // Group metadata is ~1000 rows; refresh it only on a deep (panel) fetch, or for a group made
+  // since the last one, and keep the last good copy if the lookup fails.
+  const groups = (deep || newGroupWrote(fetched.msgs, state.watermark, state.groups, chatAliases) ? fetchGroups() : null)
+    ?? state.groups;
   // persist only on two independent twins; one may be a coincidence (#6)
   const selfChats = [...new Set([...state.selfChats, ...detectSelfChats(fetched.msgs, 2)])];
   // The mute list cuts here, upstream of every count: a muted conversation is
