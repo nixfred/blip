@@ -115,7 +115,7 @@ if ctl.get('offline'): sys.exit(69)
 if 'read-state' in args:
  if ctl.get('snapshot_fail'): sys.exit(64)
  print(open(home+'/remote.json').read())
-elif 'groups' in args: print('[]')
+elif 'groups' in args: print(json.dumps(ctl.get('groups',[])))
 elif 'chats' in args: print(json.dumps([{'id':'${id}','last':'${old}','last_text':'fixture','last_from_me':False}]))
 else:
  print(json.dumps([{'id':1,'chat':'${id}','handle':'${handle}','name':None,'service':'iMessage','ts':ctl.get('latest','${old}'),'from_me':False,'text':'fixture','read':False}]))
@@ -148,9 +148,9 @@ print('verified')
   const statePath = join(home, ".local/state/blip/state.json");
   const state = () => JSON.parse(readFileSync(statePath, "utf8"));
   const extraEnv: Record<string, string> = {};
-  const run = (...args: string[]) => {
+  const collect = (args: string[]) => {
     // HOME isolates the shims; the runtime dir isolates the live accelerator.
-    const result = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts"), "--deep", ...args], {
+    const result = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts"), ...args], {
       encoding: "utf8", env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: home, ...extraEnv }, timeout: 10000,
     });
     expect(result.status).toBe(0);
@@ -158,9 +158,28 @@ print('verified')
     expect(out.error).not.toContain("TypeError");
     return out;
   };
+  const run = (...args: string[]) => collect(["--deep", ...args]);
+  const shallow = () => collect([]);
   const actions = () => { try { return readFileSync(join(home, "actions.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
-  return { home, put, run, state, actions, extraEnv, save: (s: unknown) => writeFileSync(statePath, JSON.stringify(s)) };
+  return { home, put, run, shallow, state, actions, extraEnv, save: (s: unknown) => writeFileSync(statePath, JSON.stringify(s)) };
 }
+
+test("a group made while Blip is closed has its people by its first notification", () => {
+  const group = "ce5a593a78af408282d61461ade89135", people = [chat, "+15550001111"];
+  const f = fixture(1, group, chat);
+  writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify=all\n");
+  f.run();                                       // the Mac lists no group yet
+  expect(f.state().groups).toEqual({});
+  const now = new Date().toISOString().slice(0, 19) + "Z";
+  f.put("remote.json", snapshot(1, now, group));
+  f.put("control.json", { latest: now, groups: [{ chat: group, guid: `any;+;${group}`, name: "Trail Crew", participants: people }] });
+  const out = f.shallow();
+  expect(out.toast).toHaveLength(1);
+  expect(out.threads[0].name).toBe("Trail Crew");
+  expect(out.threads[0].participants.map((p: { handle: string }) => p.handle)).toEqual(people);
+  f.put("control.json", { latest: now, groups: [] });
+  expect(f.shallow().threads[0].name).toBe("Trail Crew");   // known now: not asked again
+});
 
 describe("collector read sync lifecycle", () => {
   test("every poll says how many conversations the Mac still has unread, when it can", () => {
