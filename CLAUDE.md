@@ -480,19 +480,29 @@ what it is handed. Keep it that way.
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
   Street addresses always travel to map-window.ts over stdin. Both launch modes pass only a one-use loopback URL.
-- **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
+- **The number-only `sms:` path carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
   and refuses everything else: several recipients are never narrowed to the first, and a `;ext=` is never
-  dropped, because either would open somebody else's conversation. The `body` is dropped, not forwarded.
-  xdg-open has already put it on the launcher's argv; `qs ipc` would be a second argv, and nothing in Blip
-  prefills a field from outside. The number crosses as bare digits (`qs ipc` takes a leading "+" for a flag):
+  dropped, because either would open somebody else's conversation. By default the `body` is dropped, not forwarded.
+  xdg-open has already put it on the launcher's argv; `qs ipc` would be a second argv, and the number-only path
+  never prefills a field from outside. The number crosses as bare digits (`qs ipc` takes a leading "+" for a flag):
   3 to 6 digits is a short code, anything longer gets its "+" back in `openSmsLink()`. That IPC, `smslink`,
   is the ONE call that shows an arbitrary conversation without `automation=on`, which is exactly what
   `notified` was built not to be (showing a conversation reads it), so it answers only with the key on and
   gives the same answer whether or not the conversation exists. Do not widen it: no text argument, no
   group ids, no emails, no send. A refusal toast is a fixed sentence, never the link (toast bodies are
   persisted by Omarchy's daemon).
+- **Optional SMS draft prefilling is separate from `smslink`.** Both
+  `sms_links=on` and `sms_link_bodies=on` enable a private per-display
+  runtime socket. The number-only IPC is unchanged. The socket carries one
+  bounded JSON frame and no disk content/argv; accept only an empty composer,
+  never an attachment or reply, and never send. Reject command-like
+  `/attach` text and bidi override/isolate controls; no retry after possible delivery.
+  Prefer a matching visible window over the popout, commit a successful peek
+  through the ordinary read gate, and focus the composer. Validate before
+  opening/switching any thread: a refused draft must not change the surface
+  or mark a conversation read.
 - **Security codes remain ephemeral and expire after five minutes.** With
   `otp_autofill=on`, `noteCode()` hands each new code to `OtpAutofill.qml` and
   its private-pipe helper; the legacy toast/clipboard/typecode path receives

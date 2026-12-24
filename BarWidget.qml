@@ -17,6 +17,7 @@ import "FaceTimeActions.mjs" as FaceTimeActions
 import "ScreenLeader.mjs" as ScreenLeader
 import "TapbackActions.mjs" as TapbackActions
 import "TypingState.mjs" as TypingState
+import "SmsDraft.mjs" as SmsDraft
 
 // blip — iMessage in the bar.
 //
@@ -1184,6 +1185,27 @@ BarWidget {
     return "shown"
   }
 
+  // Only the opt-in socket calls this; smslink itself remains number-only.
+  function openSmsDraft(draft) {
+    var chat = draft.digits.length > 6 ? "+" + draft.digits : draft.digits
+    if ((root.draftCache[chat] || "") !== "") return "kept"
+    // Prefer the matching visible app. A different popout is not its composer.
+    var w = windowLoader.item
+    if (w && root.windowVisible && w.inThread && String(w.active.chat) === chat) {
+      if (!w.prefillSmsDraft(chat, draft.body)) return "kept"
+      root.showApp()
+      return "shown"
+    }
+    // Do not use openSmsLink: it commits a read before draft acceptance.
+    var p = panelLoader.item
+    if (!p) return "kept"
+    var t = null
+    for (var i = 0; i < threads.length; i++) {
+      if (String(threads[i].chat) === chat) { t = threads[i]; break }
+    }
+    return p.openSmsDraft(t || { chat: chat, handle: chat, name: chat }, draft.body) ? "shown" : "kept"
+  }
+
   /** Newest arriving link → the share sheet on whichever surface is open. */
   function shareArrivingLink(link) {
     if (!link || !link.url) return
@@ -2205,6 +2227,29 @@ BarWidget {
   }
   readonly property string automationOff: "blip: automation=off — set automation=on in ~/.config/blip/bridge.conf to allow ipc send/read"
   property bool smsLinks: false
+  property bool smsLinkBodies: false
+  readonly property string smsDraftRuntime: Quickshell.env("XDG_RUNTIME_DIR")
+  readonly property string smsDraftDisplay: Quickshell.env("WAYLAND_DISPLAY")
+  SocketServer {
+    active: root.leader && root.smsLinks && root.smsLinkBodies && root.smsDraftRuntime !== "" && root.smsDraftDisplay !== ""
+    path: root.smsDraftRuntime + "/blip-sms-draft-" + Qt.md5(root.smsDraftDisplay).slice(0, 16) + ".sock"
+    handler: Socket {
+      id: smsDraftConnection
+      property bool received: false
+      parser: SplitParser {
+        splitMarker: "\n"
+        onRead: function(data) {
+          if (smsDraftConnection.received) return
+          smsDraftConnection.received = true
+          var draft = SmsDraft.parseDraftFrame(String(data))
+          var answer = root.smsLinks && root.smsLinkBodies && draft ? root.openSmsDraft(draft) : "kept"
+          smsDraftConnection.write(answer + "\n")
+          smsDraftConnection.flush()
+          smsDraftConnection.connected = false
+        }
+      }
+    }
+  }
   readonly property string smsLinksOff: "blip: sms_links=off — set sms_links=on in ~/.config/blip/bridge.conf to open sms: links"
   FileView {
     id: bridgeConf
@@ -2219,6 +2264,7 @@ BarWidget {
       root.binDir = BinDir.parseBinDir(t, root.home)
       root.automationOn = TapbackActions.confOn(t, "automation")
       root.smsLinks = TapbackActions.confOn(t, "sms_links")
+      root.smsLinkBodies = TapbackActions.confOn(t, "sms_link_bodies")
       // ui_font=theme keeps Omarchy's family even where SF Pro is installed.
       root.uiFontTheme = TapbackActions.confValue(t, "ui_font").toLowerCase() === "theme"
       var sf = TapbackActions.confValue(t, "ui_font_size")
@@ -2241,7 +2287,7 @@ BarWidget {
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2270,6 +2316,7 @@ BarWidget {
         + (root.edit ? " edit=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")
+        + (root.smsLinks && root.smsLinkBodies ? " sms_link_bodies=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
         + (root.toastEveryone ? " notify=all" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
