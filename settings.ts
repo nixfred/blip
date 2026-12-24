@@ -73,6 +73,7 @@ export const SECTIONS: Section[] = [
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
     toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
+    toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
     toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
     { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" },
   ] },

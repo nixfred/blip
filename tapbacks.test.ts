@@ -85,6 +85,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     }
     expect(run("imsg-edit", "edit=on\n").log).toContain("imsg-edit '--guid' 'ABC'");
   });
+  test("the Mac opens a page only when it is told it may, and never with previews off", () => {
+    for (const conf of ["", "mac_link_cards=off\n", "link_previews=on\n", "mac_link_cards=on\nlink_previews=off\n", "link_previews=NO\nmac_link_cards=1\n"]) {
+      const r = run("link-card", conf);
+      expect([conf, r.code, r.log]).toEqual([conf, 78, ""]);
+    }
+    expect(run("link-card", "").err).toContain("mac_link_cards=on");
+    expect(run("link-card", "mac_link_cards=on\n").code).toBe(0);
+  });
   test("the key gates nothing else", () => {
     const r = run("imsg", "");
     expect(r.code).toBe(0);
@@ -96,10 +104,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-react"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-edit"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"link-card"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-edit\b/);
+    expect(install).toMatch(/for t in [^;]*\blink-card link-card\.js\b/);
+    const health = readFileSync(new URL("./bridge/mac/imsg", import.meta.url), "utf8");
+    expect(health).toMatch(/for tool in \([^)]*"imsg-edit"[^)]*"link-card"\)/);
   });
 });
 

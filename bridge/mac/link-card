@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""link-card: what Messages would show for a link, as one line of JSON.
+
+    printf %s https://example.com/page | link-card
+      -> {"ok": true, "title": "…", "summary": "…", "image": "<base64 JPEG>", "icon": "<base64 PNG>"}
+
+Messages makes its cards with Apple's LinkPresentation framework, and only for a link sent from its own window. This
+asks the same framework (link-card.js). It needs no permission, opens no window and touches neither Messages nor
+chat.db. The address comes on stdin, never argv.
+
+The Mac is inside its owner's network, and may be on a tailnet, so only public web hosts are asked for: every address a
+name stands for must be public, and every redirect is followed here first, each hop held to the same rule and connected
+to at the address that was checked. The framework gets the address at the end of that, and its answer is dropped when
+the page it ended on is not public. What it does in between (a page's own scripts) cannot be watched from here, so this
+is opt-in on the Linux side (mac_link_cards=on), and Blip asks only for links its owner sent and for posts on X.
+"""
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from urllib.parse import urljoin, urlsplit
+
+MAX_URL = 2048
+MAX_OUT = 8 * 1024 * 1024
+TIMEOUT_S = 24
+HOPS = 5
+WALK_S = 5
+AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+PRIVATE_NAMES = ("localhost", "local", "internal", "lan", "home.arpa", "intranet", "corp", "home", "ts.net")
+
+
+def valid(url):
+    return len(url) <= MAX_URL and re.fullmatch(r"https?://[^\s/?#@\\]+(?:[/?#][^\s\\]*)?", url, re.I | re.A) is not None \
+        and not re.search(r"[\x00-\x20\x7f-\x9f]", url)
+
+
+def public(address):
+    """An address on the open internet, also when it is an IPv4 one written inside an IPv6 one."""
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None)
+        if inner is None and (ip in ipaddress.ip_network("64:ff9b::/96") or int(ip) >> 32 == 0):
+            inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if inner is not None:
+            return public(str(inner))
+        if ip.is_site_local or ip not in ipaddress.ip_network("2000::/3"):
+            return False
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def host_of(url):
+    """The host of a web address on its usual port, or "" for one never to ask for."""
+    if not valid(url):
+        return ""
+    try:
+        parts = urlsplit(url)
+        host, port = (parts.hostname or "").rstrip(".").lower(), parts.port
+    except ValueError:
+        return ""
+    if port not in (None, 443 if parts.scheme.lower() == "https" else 80):
+        return ""
+    if ":" in host:
+        return host if public(host) else ""
+    if "." not in host or any(host == name or host.endswith("." + name) for name in PRIVATE_NAMES):
+        return ""
+    return host
+
+
+def addresses(url):
+    """Where that host is, or [] unless every answer is public."""
+    host = host_of(url)
+    if not host:
+        return []
+    try:
+        found = [info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return []
+    return list(dict.fromkeys(found)) if found and all(public(address) for address in found) else []
+
+
+def hop(url, address, timeout):
+    """One request, to the address that was checked. (status, Location)"""
+    parts = urlsplit(url)
+    secure = parts.scheme.lower() == "https"
+    host = parts.hostname.rstrip(".")
+    sock = socket.create_connection((address, 443 if secure else 80), timeout)
+    try:
+        if secure:
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        conn = http.client.HTTPConnection(host, timeout=timeout)
+        conn.sock = sock
+        conn.request("GET", (parts.path or "/") + ("?" + parts.query if parts.query else ""),
+                     headers={"Host": "[%s]" % host if ":" in host else host, "User-Agent": AGENT, "Accept": "text/html,*/*;q=0.8", "Connection": "close"})
+        reply = conn.getresponse()
+        return reply.status, reply.getheader("Location") or ""
+    finally:
+        sock.close()
+
+
+def settle(url):
+    """The address at the end of the redirects, or "" when any of them is not public."""
+    end = time.monotonic() + WALK_S
+    for _ in range(HOPS + 1):
+        found = addresses(url)
+        left = end - time.monotonic()
+        if not found or left <= 0:
+            return ""
+        # a Mac without IPv6 still gets IPv6 answers
+        found.sort(key=lambda address: ":" in address)
+        try:
+            status, to = hop(url, found[0], min(left, 5))
+        except (OSError, ValueError, http.client.HTTPException):
+            return ""
+        if 200 <= status < 300:
+            return url
+        if status not in (301, 302, 303, 307, 308) or not to:   # it may well answer the framework otherwise
+            return ""
+        url = urljoin(url, to).split("#")[0]
+    return ""
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_URL + 1)
+    try:
+        url = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        url = ""
+    if not valid(url):
+        print(json.dumps({"ok": False, "error": "not an http(s) address"}))
+        return 64
+    if not host_of(url):
+        print(json.dumps({"ok": False, "error": "not a public web address"}))
+        return 64
+    url = settle(url)
+    if not url:
+        print(json.dumps({"ok": False, "error": "not a public web address, or no answer"}))
+        return 1
+    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "link-card.js")
+    try:
+        done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", script], input=url.encode("utf-8"),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT_S)
+        if done.returncode or len(done.stdout) > MAX_OUT:
+            raise ValueError
+        card = json.loads(done.stdout)
+        if not isinstance(card, dict) or card.get("ok") is not True:
+            raise ValueError
+        if not addresses(str(card.get("url") or "")):   # where a page's own script went
+            raise ValueError
+        if not (card.get("title") or card.get("summary")):
+            raise ValueError
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print(json.dumps({"ok": False, "error": "no card"}))
+        return 1
+    print(json.dumps({"ok": True, **{key: str(card.get(key) or "") for key in ("title", "summary", "image", "icon")}}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

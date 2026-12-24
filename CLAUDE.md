@@ -841,6 +841,13 @@ what it is handed. Keep it that way.
   its links: Messages sends it whole (30 of 30 in one chat.db, and two tests on macOS 27.3).
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
+- **The Mac opens a web page only for `mac_link_cards=on`, and only a public one** (Fred's review of #246, 2026-12-23).
+  `link-card` asks Apple's LinkPresentation, the framework Messages uses, for a link the reader SENT and for an X post,
+  asked for as `x.com/<user>/status/<id>`; never for anybody else's link. The framework follows redirects by itself, so
+  the tool follows them first: every address a name has must be public (no loopback, LAN, metadata, `.local`, `.ts.net`,
+  no odd port), each hop is connected to at the address that was checked, and a card is dropped when the page it ended on
+  is not public. What a page's own scripts ask for in between cannot be seen, which is why the key is off by default and
+  the shim refuses the tool without it, or with `link_previews=off`.
 - **A group without a photo is drawn as Messages draws it, and the last writer is the largest** (Jon,
   2026-12-21, from macOS 27.3's own avatars). `group-avatar.ts` holds the places: up to seven people, each a
   centre and a diameter as a fraction of the avatar, fitted to screenshots of groups of 2, 3, 4, 5 and 16 (they
