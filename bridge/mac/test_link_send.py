@@ -23,12 +23,12 @@ def world(rows=(), said=None, chat=CHAT, **over):
     folder = tempfile.mkdtemp()
     db = os.path.join(folder, "chat.db")
     con = sqlite3.connect(db)
-    con.executescript("""CREATE TABLE message (text, attributedBody, is_from_me, item_type, associated_message_type);
+    con.executescript("""CREATE TABLE message (text, attributedBody, is_from_me, item_type, associated_message_type, is_sent, error);
         CREATE TABLE chat (chat_identifier); CREATE TABLE chat_message_join (chat_id, message_id);
         INSERT INTO chat VALUES ('+15550100001'), ('+15550100002');""")
 
-    def add(text, mine=1, where=1):
-        cur = con.execute("INSERT INTO message VALUES (?, NULL, ?, 0, 0)", (text, mine))
+    def add(text, mine=1, where=1, sent=1, error=0):
+        cur = con.execute("INSERT INTO message VALUES (?, NULL, ?, 0, 0, ?, ?)", (text, mine, sent, error))
         con.execute("INSERT INTO chat_message_join VALUES (?, ?)", (where, cur.lastrowid))
         con.commit()
     add("look"), add(LINK)   # the same words, sent before
@@ -55,7 +55,17 @@ def world(rows=(), said=None, chat=CHAT, **over):
             raise answer
         return answer
     imsg = types.SimpleNamespace(message_text=lambda r: r["text"])
-    how = link_send.send(chat, TEXT, read=read, imsg=imsg, run=run, pause=lambda s: None, db=db)
+    held = []
+
+    def pause(_seconds):
+        world.pauses += 1
+        held.append(bool(front))   # Messages was given back before this wait
+        if world.pauses == over.get("gone_after"):
+            con.execute("UPDATE message SET is_sent = 1")
+            con.commit()
+    world.pauses = 0
+    how = link_send.send(chat, TEXT, read=read, imsg=imsg, run=run, pause=pause, db=db)
+    world.held = held
     con.close()
     return how, steps, front
 
@@ -63,6 +73,15 @@ def world(rows=(), said=None, chat=CHAT, **over):
 class LinkSend(unittest.TestCase):
     def test_words_and_link_as_messages_splits_them(self):
         self.assertEqual(world([("look",), (LINK,)]), ("sent", ["fill", "send"], ["Notes"]))
+
+    def test_it_is_sent_when_the_link_has_left_too(self):
+        late = [("look",), (LINK, 1, 1, 0)]
+        self.assertEqual(world(late, gone_after=5)[0], "sent")
+        self.assertEqual((world.pauses, world.held), (5, [True] * 5))
+        self.assertEqual(world(late)[0], "sent")             # a card that takes for ever is still a sent message
+        self.assertEqual(world.pauses, link_send.GONE_TRIES)
+        world([("look",), (LINK, 1, 1, 0, 22)])
+        self.assertEqual(world.pauses, 0)                     # it failed: nothing to wait for
 
     def test_one_row_is_the_message_too(self):
         self.assertEqual(world([(TEXT,)])[0], "sent")

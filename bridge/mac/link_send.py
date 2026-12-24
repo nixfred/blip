@@ -19,6 +19,7 @@ import time
 
 CHAT_DB = os.path.expanduser("~/Library/Messages/chat.db")
 CONFIRM_TRIES = 48
+GONE_TRIES = 60
 PARTS = 8
 
 # Setting the field's value is not pasting: the clipboard would carry the words to other
@@ -94,66 +95,96 @@ def bare(text):
 
 
 def landed(con, imsg, ids, baseline, text):
-    """Rows of yours since `baseline` that are this message: one, or the parts Messages made of it."""
+    """Whether rows of yours since `baseline` are this message, one or the parts Messages made of
+    it: "" (no), "here", or "gone" once every one of them has left, or has failed."""
     marks = ",".join("?" * len(ids))
     rows = con.execute(
-        f"""SELECT DISTINCT m.ROWID, m.text, m.attributedBody FROM message m
+        f"""SELECT DISTINCT m.ROWID, m.text, m.attributedBody, m.is_sent, m.error FROM message m
               JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id
              WHERE m.ROWID > ? AND m.is_from_me = 1 AND m.item_type = 0 AND m.associated_message_type = 0
                AND lower(c.chat_identifier) IN ({marks}) ORDER BY m.ROWID""", (baseline, *sorted(ids))).fetchall()
     said, want = [bare(imsg.message_text(r)) for r in rows], bare(text)
-    return any("".join(said[i:i + n]) == want for i in range(len(said)) for n in range(1, PARTS + 1))
+    for i in range(len(said)):
+        for n in range(1, PARTS + 1):
+            if "".join(said[i:i + n]) == want:
+                return "gone" if all(r["is_sent"] or r["error"] for r in rows[i:i + n]) else "here"
+    return ""
+
+
+def wait_until_gone(db, imsg, ids, baseline, text, pause):
+    """The link leaves only when its card is made, seconds after the words, and until then its row
+    has a time from before theirs. Saying "sent" now would show the two the wrong way round."""
+    try:
+        con = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=5)
+        con.row_factory = sqlite3.Row
+        try:
+            for _ in range(GONE_TRIES):
+                if landed(con, imsg, ids, baseline, text) == "gone":
+                    return
+                pause(0.25)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass   # it is in chat.db: sent, whatever this could not read
 
 
 def send(chat, text, read=None, imsg=None, run=jxa, pause=time.sleep, db=None):
     """`chat` is a chat identifier: a handle, or a group's own id."""
-    read = read or tool_module("imsg-read")
+    imsg = imsg or tool_module("imsg")
+    db = db or CHAT_DB
+    how, ids, baseline = type_and_send(chat, text, read or tool_module("imsg-read"), imsg, run, pause, db)
+    if how == "sent":   # Messages is free again: this only looks
+        wait_until_gone(db, imsg, ids, baseline, text, pause)
+    return how
+
+
+def type_and_send(chat, text, read, imsg, run, pause, db):
+    ids, baseline = set(), 0
     try:
         lock = read.messages_ui_lock()
         lock.__enter__()
     except (OSError, TimeoutError):   # a locked screen, or another Blip action
-        return "no"
+        return "no", ids, baseline
     pressed = False
     try:
         if read.ensure_messages() or read.accessibility():
-            return "no"
-        imsg = imsg or tool_module("imsg")
+            return "no", ids, baseline
         previous = read.frontmost()
         con = None
         try:
             if read.select_chat(chat):
-                return "no"
+                return "no", ids, baseline
             ids = read.selection_ids(chat)
-            con = sqlite3.connect("file:" + (db or CHAT_DB) + "?mode=ro", uri=True, timeout=5)
+            con = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=5)
             con.row_factory = sqlite3.Row
             baseline = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM message").fetchone()[0]
             pid = read.messages_pid()
             if not pid:
-                return "no"
+                return "no", ids, baseline
             filled = run({"step": "fill", "text": text, "wait": 0.8})
             if filled in ("no-field", "draft", "not-imessage", "refused"):
-                return "no"
+                return "no", ids, baseline
             if filled != "ok" or read.selection_is(ids) is not True:
                 run({"step": "clear", "text": text})
-                return "no"
+                return "no", ids, baseline
             pressed = True
             said = run({"step": "send", "text": text, "pid": pid})
             if said in ("no-field", "changed"):   # it looked, and pressed nothing
                 pressed = False
                 run({"step": "clear", "text": text})
-                return "no"
+                return "no", ids, baseline
             for _ in range(CONFIRM_TRIES):
                 if landed(con, imsg, ids, baseline, text):
-                    return "sent"
+                    return "sent", ids, baseline
                 pause(0.25)
             if said == "stayed":
                 run({"step": "clear", "text": text})   # or the next one finds a draft
-            return "uncertain"
+            return "uncertain", ids, baseline
         finally:
             if con is not None:
                 con.close()
             read.restore_front(previous)
     except Exception:
-        return "uncertain" if pressed else "no"
+        return ("uncertain" if pressed else "no"), ids, baseline
     finally:
         lock.__exit__(None, None, None)
