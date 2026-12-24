@@ -2229,11 +2229,22 @@ BarWidget {
   readonly property string automationOff: "blip: automation=off — set automation=on in ~/.config/blip/bridge.conf to allow ipc send/read"
   property bool smsLinks: false
   property bool smsLinkBodies: false
-  readonly property string smsDraftRuntime: Quickshell.env("XDG_RUNTIME_DIR")
-  readonly property string smsDraftDisplay: Quickshell.env("WAYLAND_DISPLAY")
+  // Only bind after the same private-directory check the launcher uses.
+  Loader {
+    id: smsDraftGuard
+    active: root.leader && root.smsLinks && root.smsLinkBodies
+    sourceComponent: Process {
+      property string endpoint: ""
+      command: ["bun", root.collectorPath.replace(/collector\.ts$/, "sms-draft-socket.ts")]
+      running: true
+      stdout: StdioCollector {
+        onStreamFinished: if (smsDraftGuard.item) smsDraftGuard.item.endpoint = text
+      }
+    }
+  }
   SocketServer {
-    active: root.leader && root.smsLinks && root.smsLinkBodies && root.smsDraftRuntime !== "" && root.smsDraftDisplay !== ""
-    path: root.smsDraftRuntime + "/blip-sms-draft-" + Qt.md5(root.smsDraftDisplay).slice(0, 16) + ".sock"
+    active: smsDraftGuard.active && path !== ""
+    path: smsDraftGuard.item ? smsDraftGuard.item.endpoint : ""
     handler: Socket {
       id: smsDraftConnection
       property bool received: false
@@ -2243,7 +2254,7 @@ BarWidget {
           if (smsDraftConnection.received) return
           smsDraftConnection.received = true
           var draft = SmsDraft.parseDraftFrame(String(data))
-          var answer = root.smsLinks && root.smsLinkBodies && draft ? root.openSmsDraft(draft) : "kept"
+          var answer = smsDraftGuard.active && draft ? root.openSmsDraft(draft) : "kept"
           smsDraftConnection.write(answer + "\n")
           smsDraftConnection.flush()
           smsDraftConnection.connected = false

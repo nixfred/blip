@@ -1,4 +1,57 @@
 // message-actions.ts
+var HTML_ESCAPES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;"
+};
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+}
+var BARE_TLD = "com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw";
+var URL_RE = new RegExp(`\\bhttps?:\\/\\/[^\\s<>"']+|\\bwww\\.[^\\s<>"']+\\.[^\\s<>"']+|\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${BARE_TLD})(?=$|[/?#.,;:!?\\s)\\]}'"])(?:\\/[^\\s<>"']*)?`, "gi");
+function findUrls(t) {
+  const found = [];
+  URL_RE.lastIndex = 0;
+  for (let m = URL_RE.exec(t);m !== null; m = URL_RE.exec(t)) {
+    if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]))
+      continue;
+    let url = m[0].replace(/[.,;:!?\]]+$/, "");
+    while (url.endsWith(")") && url.split("(").length < url.split(")").length)
+      url = url.slice(0, -1);
+    url = url.replace(/[.,;:!?\]]+$/, "");
+    const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
+    found.push({ start: m.index, end: m.index + url.length, url, href });
+  }
+  return found;
+}
+function distinctUrls(text) {
+  const links = [];
+  for (const { href } of findUrls(text))
+    if (!links.includes(href))
+      links.push(href);
+  return links;
+}
+function cardWords(text, toHtml) {
+  const urls = findUrls(text);
+  if (urls.length !== 1)
+    return null;
+  const { start, end, url, href } = urls[0];
+  const before = text.slice(0, start).replace(/\s+$/, ""), after = text.slice(end).replace(/^\s+/, "");
+  if (before === "" && after === "")
+    return null;
+  if (before === "" || after === "") {
+    const words = before || after;
+    return { text: words, html: toHtml ? toHtml(words) || escapeHtml(words).replace(/\n/g, "<br>") : "" };
+  }
+  const m = /^(?:https?:\/\/)?(?:www\.)?([^/?#]+)(\/[^/?#]+)?/i.exec(url);
+  const short = m[1] + (m[2] && m[2].length <= 24 ? m[2] : "");
+  return {
+    text: text.slice(0, start) + short + text.slice(end),
+    html: toHtml ? toHtml(text).replace(`<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>`, () => `<a href="${escapeHtml(href)}">${escapeHtml(short)}</a>`) : ""
+  };
+}
 function quoteText(message) {
   if (message.retracted)
     return "";
@@ -122,16 +175,20 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
-  saveableMime,
-  replyThread,
-  replyTarget,
-  quotedDraft,
-  quoteText,
-  openableMime,
-  canUnsend,
-  canReply,
-  canEdit,
-  bubbleIndexByGuid,
+  SAFE_ATTACHMENT_MIMES,
   attachmentActions,
-  SAFE_ATTACHMENT_MIMES
+  bubbleIndexByGuid,
+  canEdit,
+  canReply,
+  canUnsend,
+  cardWords,
+  distinctUrls,
+  escapeHtml,
+  findUrls,
+  openableMime,
+  quoteText,
+  quotedDraft,
+  replyTarget,
+  replyThread,
+  saveableMime
 };

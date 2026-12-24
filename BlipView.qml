@@ -483,22 +483,9 @@ FocusScope {
   }
   /** A message that is one link and nothing else. */
   function onlyUrl(t) { return /^\S+$/.test(String(t || "").trim()) && firstUrl(t) !== "" }
-  /** Every link in a message, in order, exactly as linkify() anchors them
-   *  (same pattern, same trailing-punctuation rule; www. and bare domains get https://). */
+  /** The share sheet lists each destination once. */
   function allUrls(t) {
-    var s = String(t || "")
-    var re = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw)(?=$|[/?#.,;:!?\s)\]}'"])(?:\/[^\s<>"']*)?/gi
-    var out = [], m
-    while ((m = re.exec(s)) !== null) {
-      if (m.index > 0 && /[@./\w-]/.test(s[m.index - 1])) continue
-      var u = m[0].replace(/[.,;:!?\]]+$/, "")
-      while (u.endsWith(")") && u.split("(").length < u.split(")").length) u = u.slice(0, -1)
-      u = u.replace(/[.,;:!?\]]+$/, "")
-      if (/^www\./i.test(u)) u = "https://" + u
-      else if (!/^https?:\/\//i.test(u)) u = "https://" + u
-      if (out.indexOf(u) < 0) out.push(u)
-    }
-    return out
+    return MessageActions.distinctUrls(String(t || ""))
   }
   /** IPC `share <url>` (host gates it behind automation=on), and the host's
    *  arriving-link path, which hands over every link of the message. */
@@ -3093,21 +3080,6 @@ FocusScope {
     return Qt.formatDate(new Date(ms), "yyyy-MM-dd")
   }
 
-  /** The words beside the card of a message not yet read back: cutLink() in thread.ts, as plain text.
-   *  Without it the address stood in the bubble until the first reload. */
-  function cutWords(text) {
-    var t = String(text || "").trim(), urls = root.allUrls(t)
-    if (urls.length !== 1) return null
-    var url = urls[0], at = t.indexOf(url)
-    if (at < 0) { url = url.replace(/^https:\/\//, ""); at = t.indexOf(url) }
-    if (at < 0) return null
-    var before = t.slice(0, at).trim(), after = t.slice(at + url.length).trim()
-    if (before === "" && after === "") return null
-    if (before === "" || after === "") return { text: before || after, html: "" }
-    var m = /^(?:https?:\/\/)?(?:www\.)?([^\/?#]+)(\/[^\/?#]+)?/i.exec(url)
-    return { text: t.slice(0, at) + m[1] + (m[2] && m[2].length <= 24 ? m[2] : "") + t.slice(at + url.length), html: "" }
-  }
-
   /** The instant echo: thread.ts's pendingBubble() in miniature — enough to
    *  draw the bubble in the right run with the right clock. Every reload
    *  replaces it with the TypeScript version until the real row lands. */
@@ -3122,7 +3094,7 @@ FocusScope {
                groupStart: start, groupEnd: true, time: Qt.formatTime(new Date(), root.timeFormat),
                receipt: "", tapbacks: [], attachments: [], replyText: reply ? reply.text : "", replyGuid: reply ? reply.guid : "",
                replyMine: reply ? reply.mine : false, replyAttachment: reply ? reply.attachment : null, edited: false,
-               link: null, retracted: false, effect: "", audio: false, html: "", cut: root.cutWords(text), failed: false, pending: true })
+               link: null, retracted: false, effect: "", audio: false, html: "", cut: MessageActions.cardWords(String(text).trim()), failed: false, pending: true })
     return out
   }
 
@@ -6526,8 +6498,8 @@ FocusScope {
                         || String(modelData.link.summary || "") !== ""
                         || String(modelData.link.image_id || "") !== "")
                   // Several links stay links, with no card, as in Messages.
-                  readonly property var urls: appleHasMeta ? [] : root.allUrls(modelData.link ? modelData.link.url : modelData.text)
-                  readonly property string bareUrl: urls.length === 1 ? urls[0] : ""
+                  readonly property var urls: appleHasMeta ? [] : MessageActions.findUrls(String((modelData.link ? modelData.link.url : modelData.text) || ""))
+                  readonly property string bareUrl: urls.length === 1 ? urls[0].href : ""
                   readonly property var fetched: bareUrl !== "" ? root.linkCards[bareUrl] : null
                   // URL-only messages hide textBubbleRow, so the link card carries the pill.
                   readonly property bool pillHere: !textBubbleRow.visible && bubbleRow.shownTapbacks.length > 0

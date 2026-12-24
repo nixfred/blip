@@ -25,6 +25,7 @@ Item {
   property int fontTitle: 14
   property bool splitView: false
   property bool repliesOn: false
+  property bool editsOn: false
   property int bubbleCursor: -1
   property string went: ""
   property real toastRoom: 256
@@ -51,10 +52,10 @@ Item {
         var at = t.mapToItem(sheet.contentItem, 0, 0)
         verify(at.x >= 0 && at.x + t.width <= sheet.width, t.text)
       })
-      verify(find("Open the app window")); verify(!find("Reply"))
-      root.splitView = true; root.repliesOn = true
-      verify(!find("Open the app window")); verify(find("Reply"))
-      root.splitView = false; root.repliesOn = false
+      verify(find("Open the app window")); verify(!find("Reply")); verify(!find("Edit your message"))
+      root.splitView = true; root.repliesOn = true; root.editsOn = true
+      verify(!find("Open the app window")); verify(find("Reply")); verify(find("Edit your message"))
+      root.splitView = false; root.repliesOn = false; root.editsOn = false
     }
     function test_the_keys_scroll_it() {
       var list = findChild(sheet.contentItem, "blipShortcutList")

@@ -30,6 +30,7 @@ def harness(source):
     return '''import QtQuick
 import QtTest
 import "SendState.mjs" as SendState
+import "MessageActions.mjs" as MessageActions
 import "NewConversation.mjs" as NewConversation
 import "SourceId.mjs" as SourceId
 Item {
@@ -330,7 +331,7 @@ Item {
 }
 '''.replace("@FUNCTIONS@", "\n".join(function(name) for name in (
         "noteThreadService", "sendServiceFor", "sendTargetFor", "isSendable", "send", "pumpSend",
-        "isLiveSendable", "wireStamp", "stampMs", "localDay", "allUrls", "cutWords", "appendPendingBubble", "retryFailedBubble",
+        "isLiveSendable", "wireStamp", "stampMs", "localDay", "appendPendingBubble", "retryFailedBubble",
         "removeAttachment", "clearAttachments", "applyFileReceipt", "pumpFileSend", "finishFileSend")))
 
 
@@ -346,7 +347,7 @@ def main():
         sys.exit("Qt 6 qmltestrunner not found; set QMLTESTRUNNER to its path")
     with tempfile.TemporaryDirectory(prefix="blip-send-service-ui-") as directory:
         dest = Path(directory)
-        for name in ("SendState.mjs", "NewConversation.mjs", "SourceId.mjs"):
+        for name in ("SendState.mjs", "NewConversation.mjs", "SourceId.mjs", "MessageActions.mjs"):
             shutil.copyfile(repo / name, dest / name)
         (dest / "tst_send_service.qml").write_text(harness(source.read_text()))
         result = subprocess.run(

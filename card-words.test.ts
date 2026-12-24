@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { cutLink, decorate } from "./thread";
+import { distinctUrls } from "./message-actions";
 
 const POST = "https://x.com/avabrooks/status/2134000000000000001";
 
@@ -23,6 +24,11 @@ describe("the words beside a link's card", () => {
   });
   test("a $ in an address is not a pattern", () => {
     expect(cutLink("see https://example.com/$&x ok")!.html).toContain(">example.com/$&amp;x</a>");
+  });
+  test("a repeated URL stays intact and a domain inside an email is never cut", () => {
+    expect(cutLink("See mail@example.com and example.com")?.text).toBe("See mail@example.com and");
+    expect(cutLink(POST + " and " + POST)).toBeNull();
+    expect(distinctUrls("www.example.com, mail@example.com and https://www.example.com")).toEqual(["https://www.example.com"]);
   });
   test("a bubble carries it only when there is something to cut", () => {
     const row = { chat: "c", from_me: true, ts: "2026-12-20T10:00:00Z", handle: "", name: "", guid: "g" };

@@ -10,7 +10,7 @@ import time
 
 repo = Path(__file__).resolve().parents[1]
 source = (repo / "BarWidget.qml").read_text()
-start = source.index("  SocketServer {", source.index("property bool smsLinkBodies"))
+start = source.index("  Loader {", source.index("property bool smsLinkBodies"))
 socket = source[start:source.index("  readonly property string smsLinksOff", start)]
 with tempfile.TemporaryDirectory(prefix="blip-sms-") as tmp:
     d = Path(tmp)
@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix="blip-sms-") as tmp:
     home = d / "home"
     home.mkdir()
     shutil.copy2(repo / "SmsDraft.mjs", d)
+    shutil.copy2(repo / "sms-draft-socket.ts", d)
     (d / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -30,8 +31,7 @@ Scope {
  property bool leader: true
  property bool smsLinks: true
  property bool smsLinkBodies: true
- property string smsDraftRuntime: Quickshell.env("XDG_RUNTIME_DIR")
- property string smsDraftDisplay: Quickshell.env("WAYLAND_DISPLAY")
+ readonly property string collectorPath: decodeURIComponent(Qt.resolvedUrl("collector.ts").toString().slice(7))
  property int calls: 0
  function openSmsDraft(draft) {
    if (draft.digits !== "15551234567" || draft.body !== "Hello ☀") return "kept"

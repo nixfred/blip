@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { extractSmsBody, parseDraftFrame, canPrefillDraft } from "./sms-draft";
-import { draftSocketPath, deliverSmsDraft } from "./sms-draft-socket";
+import { draftEndpoint, draftSocketPath, deliverSmsDraft } from "./sms-draft-socket";
 import { parseSmsLink } from "./sms-link";
 
 test("the supplied ?&body= shape, UTF-8, literal plus, QR and newline", () => {
@@ -57,6 +57,10 @@ test("real private socket delivers one JSON frame with no extra argv", async () 
   chmodSync(dir,0o700);
   const env={XDG_RUNTIME_DIR:dir,WAYLAND_DISPLAY:"synthetic"};
   const path=join(dir,"blip-sms-draft-"+createHash("md5").update("synthetic").digest("hex").slice(0,16)+".sock");
+  expect(draftEndpoint(env as any)).toBe(path);
+  expect(draftEndpoint({ ...env, WAYLAND_DISPLAY: "" } as any)).toBeNull();
+  expect(draftEndpoint({ ...env, XDG_RUNTIME_DIR: "." } as any)).toBeNull();
+  expect(draftSocketPath(env as any)).toBeNull();
   let seen="";
   const server=createServer(s=>{
     s.on("data",data=>{
@@ -71,6 +75,7 @@ test("real private socket delivers one JSON frame with no extra argv", async () 
     expect(await deliverSmsDraft(path,d)).toBe("shown");
     expect(seen).toBe(JSON.stringify(d)+"\n");
     chmodSync(dir,0o755);
+    expect(draftEndpoint(env as any)).toBeNull();
     expect(draftSocketPath(env as any)).toBeNull();
   } finally {
     server.close();

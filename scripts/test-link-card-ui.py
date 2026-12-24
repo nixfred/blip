@@ -42,7 +42,8 @@ rule = source[source.index('readonly property var lastFile:'):source.index('read
 # what thread.ts makes of the same words
 SENT = ['look https://example.org/a', 'https://example.org/a look', 'look\nhttps://example.org/a?b=1&c=$&', 'Is https://www.example.org/a/b/c?d=1 real?',
         'try example.com/x now', 'see www.example.com', 'see https://example.org/a.', 'https://example.org/a', 'no link',
-        'https://example.org/a https://example.org/b', 'Try https://example.org/a-very-long-first-part-of-a-path/x now']
+        'https://example.org/a https://example.org/b', 'Try https://example.org/a-very-long-first-part-of-a-path/x now',
+        'See mail@example.com and example.com', 'https://example.org/a https://example.org/a']
 CUTS = subprocess.run(['bun', '-e', 'import { cutLink } from "./thread.ts"; console.log(JSON.stringify(%s.map((t) => [t, cutLink(t)?.text ?? null])))' % json.dumps(SENT)],
                       cwd=repo, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 words = source.split('readonly property var words: ')[1].split('\n')[0]
@@ -50,6 +51,7 @@ qml = '''import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtTest
+import "MessageActions.mjs" as MessageActions
 Item {
   id: root
   width: 420; height: 1100
@@ -98,6 +100,7 @@ Item {
     { text: "theirs https://example.org/t", from_me: false },
     { text: post + " and " + bare, from_me: true },
     { text: "https://example.org/sent", from_me: true, link: { url: "https://example.org/sent/", title: "Sent", summary: "", image_id: "9" } },
+    { text: bare + " and " + bare, from_me: true },
     { text: "neat " + bare, from_me: true }
   ]
   ColumnLayout {
@@ -198,6 +201,8 @@ Item {
     }
     function test_several_links_have_no_card() {
       verify(!list.itemAt(13).card.visible); verify(list.itemAt(13).words.visible)
+      verify(!list.itemAt(15).card.visible); verify(list.itemAt(15).words.visible)
+      compare(root.allUrls(bare + " and " + bare), [bare])  // one choice in the share sheet
     }
     function test_the_picture_stays_until_apples_is_here() {
       tryVerify(function () { return wide(14).visible })
@@ -211,7 +216,7 @@ Item {
     function test_the_lowest_piece_has_the_tail() {
       var on = []
       for (var i = 0; i < list.count; i++) on.push(list.itemAt(i).tailOn)
-      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", "", "", "", "", "", ""])
+      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", "", "", "", "", "", "", ""])
       var tail = function (n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipCardTail" }) }
       verify(tail(0) === null, "in the middle of a run")
       verify(tail(9) !== null && !tail(9).mine)
@@ -223,7 +228,7 @@ Item {
   }
 }
 '''
-names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost', 'stampMs', 'localDay', 'cutWords', 'appendPendingBubble')
+names = ('firstUrl', 'onlyUrl', 'allUrls', 'linkHost', 'stampMs', 'localDay', 'appendPendingBubble')
 qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).replace('@ROW@', row)
           .replace('@SHOWN@', shown).replace('@RULE@', rule).replace('@WORDS@', words).replace('@CUTS@', CUTS).replace('@SHOT@', os.environ.get('BLIP_SHOT', '')))
 
@@ -248,6 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, spec in PNG.items():
         (Path(tmp) / name).write_bytes(png(*spec))
     shutil.copy2(repo / 'BubbleShape.qml', tmp)
+    shutil.copy2(repo / 'MessageActions.mjs', tmp)
     (Path(tmp) / 'tst_link_card.qml').write_text(qml)
     result = subprocess.run([runner, '-input', tmp], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
 raise SystemExit(result.returncode)

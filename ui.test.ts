@@ -1436,7 +1436,7 @@ test("a selected link opens the share sheet, and the sheet has keys", () => {
 test("the share sheet steps through a message's links", () => {
   expect(qmlFunction("openBubble")).toContain("var urls = allUrls(b.text)");
   expect(qmlFunction("openBubble")).toContain("openShare(urls, false)");
-  expect(qmlFunction("allUrls")).toContain('if (/^www\\./i.test(u)) u = "https://" + u');
+  expect(qmlFunction("allUrls")).toContain("MessageActions.distinctUrls(");
   expect(qmlFunction("shareKey")).toContain("if ((key === Qt.Key_Left || key === Qt.Key_Right) && shareUrls.length > 1) { shareStep(key === Qt.Key_Right ? 1 : -1); return true }");
   expect(panel).toContain('" of " + root.shareUrls.length');
   // The sheet's taps stop in the sheet: an exclusive grab on press, or the

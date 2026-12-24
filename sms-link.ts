@@ -43,6 +43,9 @@ function recipientPart(scheme: string, rest: string): string | null {
   const open = /^\/?open\?(.*)$/i.exec(rest);
   if (open) {
     const found: string[] = [];
+    // Only the legacy ;body= separator can safely end an address.
+    // Splitting arbitrary semicolons can silently discard a recipient or extension.
+    if (/;(?!body=)/i.test(open[1]!)) return null;
     for (const pair of open[1]!.split(/[&;]/)) {
       const eq = pair.indexOf("=");
       if (eq > 0 && pair.slice(0, eq).toLowerCase() === "addresses") found.push(pair.slice(eq + 1));
