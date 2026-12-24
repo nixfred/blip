@@ -229,6 +229,7 @@ Menu {
   }
   MessageRow {
     text: "Edit"
+    letter: "E"
     visible: menu.canEdit && menu.textRowsShown
     height: visible ? implicitHeight : 0
     enabled: visible && !menu.unsendBusy

@@ -480,19 +480,30 @@ what it is handed. Keep it that way.
   or extracted domain in the command. Pass `--` before the sender name.
   Following a link explicitly hands the chosen URL to the browser.
   Street addresses always travel to map-window.ts over stdin. Both launch modes pass only a one-use loopback URL.
-- **An `sms:` link opens one conversation and carries nothing in.** `sms_links=on` makes `blip-setup`
+- **The number-only `sms:` path carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
   and refuses everything else: several recipients are never narrowed to the first, and a `;ext=` is never
-  dropped, because either would open somebody else's conversation. The `body` is dropped, not forwarded.
-  xdg-open has already put it on the launcher's argv; `qs ipc` would be a second argv, and nothing in Blip
-  prefills a field from outside. The number crosses as bare digits (`qs ipc` takes a leading "+" for a flag):
+  dropped, because either would open somebody else's conversation. By default the `body` is dropped, not forwarded.
+  xdg-open has already put it on the launcher's argv; `qs ipc` would be a second argv, and the number-only path
+  never prefills a field from outside. The number crosses as bare digits (`qs ipc` takes a leading "+" for a flag):
   3 to 6 digits is a short code, anything longer gets its "+" back in `openSmsLink()`. That IPC, `smslink`,
   is the ONE call that shows an arbitrary conversation without `automation=on`, which is exactly what
   `notified` was built not to be (showing a conversation reads it), so it answers only with the key on and
   gives the same answer whether or not the conversation exists. Do not widen it: no text argument, no
   group ids, no emails, no send. A refusal toast is a fixed sentence, never the link (toast bodies are
   persisted by Omarchy's daemon).
+- **Optional SMS draft prefilling is separate from `smslink`.** Both
+  `sms_links=on` and `sms_link_bodies=on` enable a private per-display
+  runtime socket. Both sides check the runtime directory's owner and private
+  permissions before use. The number-only IPC is unchanged. The socket carries one
+  bounded JSON frame and no disk content/argv; accept only an empty composer,
+  never an attachment or reply, and never send. Reject command-like
+  `/attach` text and bidi override/isolate controls; no retry after possible delivery.
+  Prefer a matching visible window over the popout, commit a successful peek
+  through the ordinary read gate, and focus the composer. Validate before
+  opening/switching any thread: a refused draft must not change the surface
+  or mark a conversation read.
 - **Security codes remain ephemeral and expire after five minutes.** With
   `otp_autofill=on`, `noteCode()` hands each new code to `OtpAutofill.qml` and
   its private-pipe helper; the legacy toast/clipboard/typecode path receives
@@ -820,6 +831,14 @@ what it is handed. Keep it that way.
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
   for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
+- **A link's card is under the words, and the address is written once** (Jon, 2026-12-23). `cutLink` (thread.ts) makes
+  the words beside a card: a link at either end goes, one inside the sentence is shortened. `bubbleRow.words` is what
+  the bubble draws, and only while the card is on screen; every action still reads `modelData.text`.
+  A card is the title and the site, as Messages draws it, with no description. A link the reader sent is a card from the
+  first frame (`linkRow.loading`). Only its site shows until the page is read. Both the pending bubble and
+  `cutLink` use `cardWords` in message-actions.ts. The address is back in the words if there is
+  no card. Its picture stays when Apple's own card lands (`early`). A message with two links or more has no card, only
+  its links: Messages sends it whole (30 of 30 in one chat.db, and two tests on macOS 27.3).
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **The Mac opens a web page only for `mac_link_cards=on`, and only a public one** (Fred's review of #246, 2026-12-23).

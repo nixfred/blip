@@ -19,6 +19,8 @@ import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
 import { findTracking, trackHref } from "./track-links";
+import { cardWords, escapeHtml, findUrls } from "./message-actions";
+export { escapeHtml };
 import {
   chatKey,
   dedupeSelfEcho,
@@ -116,6 +118,9 @@ export interface Bubble {
   /** Escaped rich text with clickable anchors; "" when the text has no URL
    *  (QML keeps the cheap PlainText path then). */
   html: string;
+  /** What to show of the text while the link's card is on screen; absent when the text is no more than the link,
+   *  or has several. */
+  cut?: { text: string; html: string };
   /** A message of yours that Messages could not deliver (chat.db error≠0) —
    *  rendered as a red "Not Delivered" tag. */
   failed: boolean;
@@ -382,6 +387,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       effect: m.effect ?? "",
       audio: m.audio === true,
       html: linkify((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
+      ...cutOf((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
       failed,
       ...(m.scheduled === true
         ? { scheduled: true, scheduledFor: `${dayLabel(m.ts, today, formats)} ${clockLabel(m.ts, formats.time)}` }
@@ -392,19 +398,15 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
   return out;
 }
 
-const HTML_ESCAPES: Record<string, string> = {
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-};
-
-export function escapeHtml(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]!);
+/** The first paint and the loaded thread shorten exactly the same span. */
+export function cutLink(text: string, toHtml = linkify): { text: string; html: string } | null {
+  return cardWords(text, toHtml);
 }
 
-const BARE_TLD = "com|org|net|edu|gov|io|ai|co|dev|app|me|us|uk|ca|de|fr|jp|au|nz|gg|tv|fm|to|ly|xyz|cloud|tech|site|page|link|news|info|biz|pro|live|store|shop|club|social|video|music|studio|design|build|run|systems|network|digital|online|world|be|eu|kr|sg|hk|tw";
-const URL_RE = new RegExp(
-  `\\bhttps?:\\/\\/[^\\s<>"']+|\\bwww\\.[^\\s<>"']+\\.[^\\s<>"']+|\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${BARE_TLD})(?=$|[/?#.,;:!?\\s)\\]}'"])(?:\\/[^\\s<>"']*)?`,
-  "gi",
-);
+function cutOf(text: string, ts = ""): { cut?: { text: string; html: string } } {
+  const cut = cutLink(text, (t) => linkify(t, ts));
+  return cut ? { cut } : {};
+}
 
 /**
  * Message text → rich text with clickable anchors. The text is UNTRUSTED
@@ -419,18 +421,7 @@ const URL_RE = new RegExp(
 export function linkify(text: string, ts = ""): string {
   const t = String(text ?? "");
   const links: { start: number; end: number; html: string }[] = [];
-  URL_RE.lastIndex = 0;
-  for (let m = URL_RE.exec(t); m !== null; m = URL_RE.exec(t)) {
-    // Reject email domains (user@example.com) and mid-path/mid-word matches
-    if (m.index > 0 && /[@./\w-]/.test(t[m.index - 1]!)) continue;
-    // Trailing punctuation reads as prose, not URL: "see https://x.com."
-    let url = m[0].replace(/[.,;:!?\]]+$/, "");
-    // A ")" that closes a "(" inside the URL belongs to it (Wikipedia_(band)).
-    while (url.endsWith(")") && (url.split("(").length) < (url.split(")").length)) url = url.slice(0, -1);
-    url = url.replace(/[.,;:!?\]]+$/, "");
-    const href = /^https?:\/\//i.test(url) ? url : "https://" + url;
-    links.push({ start: m.index, end: m.index + url.length, html: `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>` });
-  }
+  for (const u of findUrls(t)) links.push({ start: u.start, end: u.end, html: `<a href="${escapeHtml(u.href)}">${escapeHtml(u.url)}</a>` });
   // A parcel's number goes to its carrier's page, before anything reads its digits as a date.
   for (const parcel of findTracking(t)) {
     if (links.some((link) => parcel.start < link.end && link.start < parcel.end)) continue;
@@ -508,6 +499,7 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
     effect: "",
     audio: false,
     html: linkify(send.text.trim(), send.ts),
+    ...cutOf(send.text.trim(), send.ts),
     failed: send.failed === true,
     pending: true,
     ...(send.localId ? { localId: send.localId } : {}),

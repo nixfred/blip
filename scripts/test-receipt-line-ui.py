@@ -48,6 +48,7 @@ qml = '''import QtQuick
 import QtQuick.Layouts
 import QtTest
 import "SendState.mjs" as SendState
+import "MessageActions.mjs" as MessageActions
 Item {
   id: root
   width: 560; height: 500
@@ -308,6 +309,7 @@ qml = qml.replace('@LINE@', block('                // timestamp under the last b
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-receipt-line-') as folder:
     shutil.copy2(repo / 'SendState.mjs', Path(folder) / 'SendState.mjs')
+    shutil.copy2(repo / 'MessageActions.mjs', folder)
     Path(folder, 'tst_receipt_line.qml').write_text(qml)
     result = subprocess.run([runner, '-input', folder, '-platform', 'offscreen'], env={**os.environ, 'QT_QPA_PLATFORM':'offscreen', 'QT_QPA_PLATFORMTHEME':'generic'})
     raise SystemExit(result.returncode)

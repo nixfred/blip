@@ -37,6 +37,8 @@ jobs:
         run: python3 scripts/test-title-line-ui.py
       - name: The Settings sheet shows bridge.conf and changes one key at a time (synthetic QtTest, real sheet)
         run: python3 scripts/test-settings-ui.py
+      - name: SMS draft composer guards (synthetic QtTest)
+        run: python3 scripts/test-sms-draft-ui.py
       - name: Send service wiring (synthetic QtTest, real BlipView functions)
         run: python3 scripts/test-send-service-ui.py
       - name: Where the cursor starts on open (synthetic QtTest, real BlipView functions)
