@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import "TapbackActions.mjs" as TapbackActions
 import "EmojiPicker.mjs" as EmojiPicker
 
@@ -40,7 +41,7 @@ Control {
     picker.chosen(kind)
     picker.emojiChosen(emoji)
   }
-  /** The +: a click, Enter on it, or 0. */
+  /** The smiley at the end: a click, Enter on it, or 0. */
   function toggleCatalogue() {
     expanded = !expanded
     if (expanded) search.forceActiveFocus()
@@ -126,26 +127,29 @@ Control {
             color: picker.palette.windowText
             opacity: picker.busy ? 0.4 : 1
           }
-          // The new-message button's circle and plus, in its proportions (28, 12 and 2). Drawn, not
-          // typed: a font's ⊕ is a hairline beside the emoji.
-          Rectangle {
+          // Every other emoji, as Messages draws it: the composer's own plain smiley, in one colour,
+          // so it reads as the way to more of them and not as one of them.
+          Loader {
             objectName: "reactionMore"
-            visible: classic.more
+            active: classic.more
             anchors.centerIn: parent
-            width: 28
-            height: 28
-            radius: 14
-            color: Qt.alpha(picker.palette.windowText, classic.hovered || picker.expanded ? 0.28 : 0.15)
-            opacity: picker.busy ? 0.4 : 1
-            Repeater {
-              model: 2
-              Rectangle {
-                required property int index
-                anchors.centerIn: parent
-                width: index === 0 ? 12 : 2
-                height: index === 0 ? 2 : 12
-                radius: 1
-                color: picker.palette.windowText
+            width: 22
+            height: 22
+            opacity: picker.busy ? 0.4 : classic.hovered || picker.expanded ? 1 : 0.8
+            sourceComponent: Item {
+              Image {
+                id: smiley
+                anchors.fill: parent
+                source: Qt.resolvedUrl("icons/smiley.svg")
+                sourceSize: Qt.size(88, 88)
+                mipmap: true
+                visible: false
+              }
+              MultiEffect {
+                anchors.fill: smiley
+                source: smiley
+                colorization: 1
+                colorizationColor: picker.palette.windowText
               }
             }
           }
