@@ -3108,6 +3108,7 @@ FocusScope {
     var binDir = hostWidget ? hostWidget.binDir : root.home + "/bin"
     sendProc.command = SourceId.bridgeArgv(job.chat, "imsg-send", binDir).concat(job.target)
       .concat(["--yes", "--text-stdin", "--text-stdin-bytes", String(SendState.messageBytes(job.text)), "--keep-dashes"])
+      .concat(SendState.linkCardArg(!!hostWidget && hostWidget.linkCardSend === true, job.text, job.target))
     sendProc.stdinEnabled = true
     sendProc.running = true
     sendProc.write(job.text)

@@ -11,7 +11,7 @@ import { previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
 import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSetting } from "./settings";
 import { dictionaries } from "./spellcheck";
-import { confOn, confValue, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
+import { confOn, confValue, linkCardSendOn, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
 import { typingOn } from "./typing-state";
 
 let dir: string;
@@ -32,6 +32,7 @@ describe("the sheet says what each key's own reader does", () => {
     tapbacks: (c) => onOff(tapbacksOn(c)),
     replies: (c) => onOff(repliesOn(c)),
     unsend: (c) => onOff(unsendOn(c)),
+    link_card_send: (c) => onOff(linkCardSendOn(c)),
     facetime: (c) => onOff(facetimeOn(c)),
     typing: (c) => onOff(typingOn(c)),
     shared_city: (c) => onOff(parseSharedCity(c)),

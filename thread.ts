@@ -18,6 +18,7 @@ import { dayComesFirst, findWhens } from "./date-find";
 import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
+import { linkAtEdge } from "./send-state";
 import { findTracking, trackHref } from "./track-links";
 import {
   chatKey,
@@ -517,6 +518,32 @@ export function pendingBubble(prev: Bubble | undefined, send: PendingSend, today
 }
 
 /**
+ * Messages splits words and a link typed together into rows of their own (`link_card_send=on`).
+ * The run of your bubbles after `after` that is this text, or the start of it: every row it
+ * covers, and the words that have not landed yet.
+ */
+function landedParts(bubbles: Bubble[], text: string, after: number, usable: (b: Bubble, i: number) => boolean): { rows: number[]; rest: string } | null {
+  if (!linkAtEdge(text)) return null;
+  const mine = bubbles.map((_, i) => i).filter((i) => i > after && usable(bubbles[i]!, i));
+  let begun: { rows: number[]; rest: string } | null = null;
+  for (let s = 0; s < mine.length; s++) {
+    let rest = text.trim();
+    const rows: number[] = [];
+    for (let k = s; k < mine.length && rest !== ""; k++) {
+      const part = bubbles[mine[k]!]!.text.trim();
+      const next = part === "" ? "" : rest.slice(part.length);
+      // whole words only: "see" is no part of "seen https://..."
+      if (part === "" || !rest.startsWith(part) || (next !== "" && !/^\s/.test(next))) break;
+      rest = next.trim();
+      rows.push(mine[k]!);
+    }
+    if (rest === "") return { rows, rest };
+    if (rows.length) begun = { rows, rest };
+  }
+  return begun;
+}
+
+/**
  * Fold sends in flight into a freshly loaded thread. A pending send is
  * RESOLVED by a real bubble of yours with the same text that is not older
  * than the send (minus clock skew) — each real bubble resolves one send, so
@@ -533,6 +560,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
   bubbles.forEach((b, i) => { if (b.guid && !b.pending) positions.set(b.guid, i); });
   const taken = new Set<number>();
   const open: PendingSend[] = [];
+  const missing = new Map<PendingSend, string>();
   for (const p of live) {
     // A repeat or retry may have the exact text and timestamp of an older
     // message. Only a row after the last one visible at Enter can match it.
@@ -546,7 +574,9 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
     if (p.failed === true) {
       const want = p.text.trim();
       const sent = bubbles.some((b, i) => i > after && b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
-        && b.text === want && stampMs(b.ts) > stampMs(p.ts));
+        && b.text === want && stampMs(b.ts) > stampMs(p.ts))
+        || landedParts(bubbles, want, after, (b) => b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
+          && stampMs(b.ts) > stampMs(p.ts))?.rest === "";
       if (!sent) open.push(p);
       continue;
     }
@@ -558,7 +588,14 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
       if (b.text !== want || stampMs(b.ts) < stampMs(p.ts) - PENDING_SKEW_MS) continue;
       hit = i; break;
     }
-    if (hit >= 0) taken.add(hit); else open.push(p);
+    if (hit >= 0) { taken.add(hit); continue; }
+    const parts = landedParts(bubbles, want, after, (b, i) => !taken.has(i) && b.from_me && !b.retracted && !b.pending
+      && !b.scheduled && stampMs(b.ts) >= stampMs(p.ts) - PENDING_SKEW_MS);
+    for (const i of parts?.rows ?? []) taken.add(i);
+    if (parts?.rest === "") continue;
+    open.push(p);
+    // the words are up and the link is not: draw only what is missing
+    if (parts) missing.set(p, parts.rest);
   }
   // Splice pending bubbles BEFORE any trailing future-scheduled Send Later bubbles
   // so a freshly sent message never appears below a queued future Send Later card.
@@ -567,7 +604,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
   const head = bubbles.slice(0, split);
   const tail = bubbles.slice(split);
   for (const p of open) {
-    const { bubble, prev } = pendingBubble(head[head.length - 1], p, today, formats);
+    const { bubble, prev } = pendingBubble(head[head.length - 1], missing.has(p) ? { ...p, text: missing.get(p)! } : p, today, formats);
     if (prev && head.length) head[head.length - 1] = prev;
     head.push(bubble);
   }

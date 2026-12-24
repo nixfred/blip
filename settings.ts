@@ -72,6 +72,7 @@ export const SECTIONS: Section[] = [
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
+    toggle("link_card_send", "Send links with a preview"),
     toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
   ] },
 ];

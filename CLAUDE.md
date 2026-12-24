@@ -820,6 +820,14 @@ what it is handed. Keep it that way.
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only
   for a picture the fetch said is larger. What Qt cannot draw goes to `xdg-open` as before.
+- **A link gets its card only when Messages itself sends it** (Jon, 2026-12-23; `link_card_send=on`, off by default).
+  AppleScript sends a link as bare text, with no card data in chat.db, and the reader is shown "Tap to Load Preview".
+  Typed in the composer (`link_send.py`, behind `imsg-send --link-card`), Messages splits the words from the link and gives
+  the link its card: 4 s, macOS 27.3. Blip never splits a message. AppleScript is the fallback for ONE answer, `"no"`: nothing
+  was pressed. After Return it is `"sent"` or `"uncertain"`, and an uncertain send is not repeated. The field must say
+  `iMessage` and be empty, in the one window, with the conversation confirmed before and after. Since one send comes back as
+  several rows, `landedParts` (thread.ts) settles the pending bubble by the run of your rows that spells it. A link inside a
+  sentence gets no card from Messages either, so it goes the ordinary way.
 - **Only media/pdf/text mimes reach `xdg-open`** (`openableMime`). Anything
   else is saved and named, never launched (audit #10).
 - **A group without a photo is drawn as Messages draws it, and the last writer is the largest** (Jon,

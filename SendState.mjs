@@ -24,6 +24,12 @@ function groupDestination(chat, guid, aliases) {
 }
 
 // send-state.ts
+function linkAtEdge(text) {
+  return /^https?:\/\/[^\s<>"']+(?=\s|$)|(?:^|\s)https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]$/i.test(text.trim());
+}
+function linkCardArg(on, text, target) {
+  return on && !target.includes("--service") && linkAtEdge(text) ? ["--link-card"] : [];
+}
 function messageBytes(text) {
   let bytes = 0, chars = 0;
   for (let i = 0;i < text.length; i++) {
@@ -169,23 +175,25 @@ function retryCandidate(row, chat, visible, pending) {
   return !!row.guid && visible.some((b) => b.guid === row.guid && b.text === row.text && canRetryFailedSend(b)) && !pending.some((p) => p.chat === chat && p.retryOf === row.guid);
 }
 export {
-  REPLY_NOT_STARTED,
-  UNCONFIRMED,
-  canRetryFailedSend,
-  fileSendReceipt,
-  finishSend,
-  friendlySendError,
-  isGroupChat,
-  lastMessageGuid,
-  markSendFailed,
-  messageBytes,
-  replyCanRestore,
-  replyExitCode,
-  replyFailure,
-  resolveSendTarget,
-  retryCandidate,
-  retryOrigin,
-  sendInFlight,
+  textSendFailure,
   sendServiceArg,
-  textSendFailure
+  sendInFlight,
+  retryOrigin,
+  retryCandidate,
+  resolveSendTarget,
+  replyFailure,
+  replyExitCode,
+  replyCanRestore,
+  messageBytes,
+  markSendFailed,
+  linkCardArg,
+  linkAtEdge,
+  lastMessageGuid,
+  isGroupChat,
+  friendlySendError,
+  finishSend,
+  fileSendReceipt,
+  canRetryFailedSend,
+  UNCONFIRMED,
+  REPLY_NOT_STARTED
 };

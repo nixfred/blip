@@ -788,6 +788,9 @@ def main() -> None:
                    help="Read the message body from stdin (keeps it out of argv)")
     p.add_argument("--text-stdin-bytes", type=int, metavar="N",
                    help="Exact UTF-8 length of the text, or of the caption before a file")
+    p.add_argument("--link-card", action="store_true",
+                   help="A message with a link: send it through Messages' own window, so the link gets "
+                        "its card. Falls back to AppleScript when nothing was sent that way.")
     args, extra = p.parse_known_args()
     if extra:
         # argparse's default error echoes positional arguments to stderr.
@@ -951,6 +954,14 @@ def main() -> None:
     # for the sender to retry together.
     if text and not parts_failed:
         consent_banner(recipient, text)
+        if args.link_card and not args.file_stdin and args.service == "iMessage":
+            import link_send
+            how = link_send.send(re.split(r";[+-];", args.chat_id)[-1] if args.chat_id else handle, text)
+            if how == "sent":
+                print("sent.")
+                return
+            if how != "no":
+                sys.exit("Text delivery unconfirmed. Check Messages before sending again.")
         rc, _, err = send_script(build("text", text), args.chat_id)
         if rc < 0:
             sys.exit("Text delivery unconfirmed. Check Messages before sending again.")

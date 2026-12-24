@@ -2,6 +2,16 @@
 // Rebuild the QML module: bun build send-state.ts --target browser --format esm --outfile SendState.mjs
 import { groupDestination, recipient } from "./new-conversation";
 
+/** A link that starts or ends the message is the one Messages makes a card for. */
+export function linkAtEdge(text: string): boolean {
+  return /^https?:\/\/[^\s<>"']+(?=\s|$)|(?:^|\s)https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]$/i.test(text.trim());
+}
+
+/** What to add to a text send: nothing unless `link_card_send=on`, never for SMS or RCS. */
+export function linkCardArg(on: boolean, text: string, target: readonly string[]): string[] {
+  return on && !target.includes("--service") && linkAtEdge(text) ? ["--link-card"] : [];
+}
+
 /** Exact number of UTF-8 bytes QProcess writes. Qt has no TextEncoder.
  *  Match Python's 4000 Unicode code points, rejecting malformed UTF-16 and
  *  NUL before a transport could silently replace or truncate them. */
