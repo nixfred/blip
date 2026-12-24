@@ -103,7 +103,8 @@ If you're already offline, Enter leaves your draft in place.
 File batches track each confirmed upload separately. The Mac checks that the
 attachment reached the intended conversation before sending its caption.
 Read marks survive reconnects without clearing newer arrivals. Desktop
-notifications show the sender and **New message**, keeping the preview in Blip.
+notifications show the sender and **New message**, keeping the preview in Blip
+unless you set `notify_preview=on`.
 
 [3.0.1 release notes](https://github.com/nixfred/blip/releases/tag/v3.0.1) ·
 [Original 3.0 release](https://github.com/nixfred/blip/releases/tag/v3.0.0) ·
@@ -468,6 +469,13 @@ Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
 person, a group or a business. It is kept under `deny` in the file below. A
 person you quiet is still heard in a group. Conversations with **Hide Alerts**
 on, blocked and muted ones, your own thread and reactions stay quiet.
+
+A notification says **New message**, under the sender's name or the group's.
+`notify_preview=on` shows what the message says instead. Such a notification
+is not kept, so it will not be in the notification center afterwards.
+`notify_preview=keep` leaves it there. Omarchy saves its notification center to
+a file, so the text of those messages is then on disk for up to a day. The avatar is kept
+for it as well, as an icon in `~/.local/share/icons/hicolor/192x192/apps/`.
 
 Without that key you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
@@ -867,6 +875,7 @@ ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```bash
 rm -rf ~/.config/blip       # bridge.conf, allowlist.json, mutelist.json, blocklist.json, emoji-recents.json
 rm -rf ~/.local/state/blip  # state.json, window.json, push-read.log, audit-cache.json
+rm -f ~/.local/share/icons/hicolor/192x192/apps/blip-*.png   # avatars kept for the notification center
 rm -rf ~/.cache/blip        # fetched attachments, avatars, link previews, facetime-browser
 rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/blip"   # draft images; cleared on reboot anyway
 ```

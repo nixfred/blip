@@ -1924,6 +1924,9 @@ BarWidget {
           if (!root.show(notifyProc.toastChat.replace(/^\+/, ""))) root.open()
       }
     }
+    property string said: ""         // the helper's stdin, never argv
+    property var unsaid: null        // the same toast with a fixed label, for a desktop the helper cannot reach
+    onStarted: if (said !== "") { write(said); said = ""; stdinEnabled = false }
     property string toastChat: ""
     property string toastCode: ""    // set for a code toast: click = copy, not open
     property double toastCodeAt: 0   // when that code was toasted — expiry applies here too (Astra A#9)
@@ -1968,7 +1971,8 @@ BarWidget {
     // Its argv is public and displayed notifications can be saved to disk.
     var body = notifyProc.toastCode !== "" ? "Click to copy"
              : Number.isSafeInteger(t.failureCode) ? "Messages error " + t.failureCode
-             : "New message"
+             : t.group ? "New message from " + String(t.name || t.chat || "iMessage") : "New message"
+    var title = String(t.group || t.name || t.chat || "iMessage")
     // Where this toast came from, in a form that outlives it.
     //
     // --action=default lives inside this notify-send process and dies with it
@@ -1991,9 +1995,18 @@ BarWidget {
       reopen = ["--hint=string:omarchy-exec-argv:" + JSON.stringify(
         ["qs", "-p", root.shellRoot, "ipc", "call",
          root.moduleName, "notified", chatArg])]
+    var again = notifyProc.toastCode === "" && reopen.length > 0 ? reopen[0].replace("--hint=string:omarchy-exec-argv:", "") : ""
     if (reopen.length > 0 && notifyProc.toastCode === "") root.rememberToasted(chatArg)
 
-    notifyProc.command = [
+    // notify_preview: what the message says, on stdin, to a helper. It asks for it not to be kept unless
+    // the file says keep; a kept one gets the way back too, as the fixed label has.
+    var said = notifyProc.toastCode === "" && t.failureCode === undefined ? String(t.preview || "") : ""
+    notifyProc.said = said === "" ? "" : JSON.stringify(
+      { title: title, body: (t.group ? String(t.name || t.chat || "") + ": " : "") + said, picture: picture,
+        keep: t.keep === true, open: t.keep === true ? again : "" })
+    notifyProc.unsaid = said === "" ? null : Object.assign({}, t, { preview: "" })
+    notifyProc.stdinEnabled = said !== ""
+    notifyProc.command = said !== "" ? ["/usr/bin/python3", "-I", root.collectorPath.replace(/collector\.ts$/, "notify-preview.py")] : [
       "notify-send",
       "--app-name=Blip",
       "--icon=mail-message-new",
@@ -2006,7 +2019,7 @@ BarWidget {
       notifyProc.toastCode !== "" ? "--action=default=Copy" : "--action=default=Open",
     ].concat(reopen).concat(picture === "" ? [] : ["--hint=string:image-path:" + picture]).concat([
       "--",                                   // a name starting with "-" is data
-      String(t.name || t.chat || "iMessage"),
+      title,
       body
     ])
     notifyProc.running = true
@@ -2049,7 +2062,13 @@ BarWidget {
   }
   Connections {
     target: notifyProc
-    function onExited(code, status) { toastWatchdog.stop(); Qt.callLater(root.drainToasts) }
+    function onExited(code, status) {
+      toastWatchdog.stop()
+      var again = code === 3 ? notifyProc.unsaid : null
+      notifyProc.unsaid = null
+      if (again) root.toastQueue = [again].concat(root.toastQueue)
+      Qt.callLater(root.drainToasts)
+    }
   }
 
   // Extension-free prompts use Blip's existing code event stream. When on,

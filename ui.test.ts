@@ -1174,7 +1174,7 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
 test("desktop notifications never pass previews, codes or extracted domains to notify-send", () => {
   // Run the actual queue drain with a stand-in process, including a result
   // from an older collector that still carries message previews in text.
-  const run = (toast: object, picture = "") => {
+  const run = (toast: object, picture = "", said = false) => {
     const cut = (name: string) => {
       const start = widget.indexOf(`function ${name}(`);
       return widget.slice(start, widget.indexOf("\n  }", start) + 4);
@@ -1185,12 +1185,13 @@ test("desktop notifications never pass previews, codes or extracted domains to n
     const faces:string[] = [];
     const toastAvatar = {job:null, draw(chat:string, _name:string, _threads:unknown, done:(p:string) => void) { faces.push(chat); done(picture); }};
     new Function("root", "notifyProc", "toastQueue", "toastWatchdog", "toastAvatar", handler + "\ndrainToasts()")(
-      {rememberToasted:(id:string) => remembered.push(id), shellRoot:"shell", moduleName:"test"},
+      {rememberToasted:(id:string) => remembered.push(id), shellRoot:"shell", moduleName:"test", collectorPath:"/blip/collector.ts"},
       proc, [toast], {restart(){}}, toastAvatar);
     expect(proc.running).toBe(true);
     expect(proc.command.join(" ")).not.toContain("private fixture");
     expect(proc.command.join(" ")).not.toContain("secret.invalid");
-    return {args:proc.command, remembered, faces};
+    expect(proc.stdinEnabled).toBe(said);
+    return {args:proc.command, remembered, faces, said:proc.said, unsaid:proc.unsaid};
   };
   const inbound = {name:"Example", chat:"+15551234567", text:"private fixture", domain:"secret.invalid"};
   const normal = run(inbound);
@@ -1201,6 +1202,21 @@ test("desktop notifications never pass previews, codes or extracted domains to n
   expect(normal.args.join(" ")).not.toContain("image-path");
   expect(run(inbound, "/cache/toast-0.png").args).toContain("--hint=string:image-path:/cache/toast-0.png");
   expect(run({...inbound, chat:"", face:"242733", code:"123456", at:Date.now()}).faces).toEqual(["242733"]);
+  // a group: its name is the title, and who wrote is in the label
+  expect(run({...inbound, group:"Trail Crew"}).args.slice(-3)).toEqual(["--", "Trail Crew", "New message from Example"]);
+  // notify_preview=on: the words go to the helper on stdin, and its fall-back is the fixed label
+  const says = run({...inbound, preview:"private fixture"}, "/cache/toast-0.png", true);
+  expect(says.args).toEqual(["/usr/bin/python3", "-I", "/blip/notify-preview.py"]);
+  expect(JSON.parse(says.said)).toEqual({title:"Example", body:"private fixture", picture:"/cache/toast-0.png", keep:false, open:""});
+  expect(says.unsaid.preview).toBe("");
+  expect(JSON.parse(run({...inbound, group:"Trail Crew", preview:"private fixture"}, "", true).said))
+    .toEqual({title:"Trail Crew", body:"Example: private fixture", picture:"", keep:false, open:""});
+  // notify_preview=keep: it may be kept, and then it knows the way back
+  const kept = JSON.parse(run({...inbound, preview:"private fixture", keep:true}, "", true).said);
+  expect([kept.keep, JSON.parse(kept.open).slice(-2)[0]]).toEqual([true, "notified"]);
+  // never for a code or a failure, whatever the collector sent
+  expect(run({...inbound, chat:"", code:"123456", at:Date.now(), preview:"private fixture"}).said).toBe("");
+  expect(run({...inbound, failureCode:25, preview:"private fixture"}).said).toBe("");
   const code = run({...inbound, chat:"", code:"123456", at:Date.now()});
   expect(code.args.at(-1)).toBe("Click to copy");
   expect(code.args.join(" ")).not.toContain("123456");

@@ -164,6 +164,12 @@ export interface Toast {
   name: string;
   /** A fixed notification label. Never use the conversation preview here. */
   text: string;
+  /** The group it was sent to, as the list names it; absent for a person. */
+  group?: string;
+  /** What it says, only with `notify_preview=on`. It goes to notify-preview.py on stdin, never on argv. */
+  preview?: string;
+  /** `notify_preview=keep`: the desktop may keep it in its notification center. */
+  keep?: true;
   failureCode?: number;
   ts: string;
   /** Opaque digest persisted for dedupe; never contains message text. */
@@ -945,6 +951,31 @@ export function loadDenylist(path = ALLOWLIST_PATH): string[] {
 }
 
 /** `notify=all` in bridge.conf (parsed, never sourced). Anything else is the allowlist alone. */
+/** Whether a notification says what the message says: `notify_preview=on` on screen only, `keep` in the
+ *  desktop's notification center (a file on disk) as well. Off by default. */
+export function notifyPreview(path = BRIDGE_CONF): "off" | "on" | "keep" {
+  let how: "off" | "on" | "keep" = "off";
+  try {
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const m = /^\s*notify_preview\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(raw.replace(/#.*$/, ""));
+      if (m) how = /^keep$/i.test(m[1]!) ? "keep" : /^(on|yes|true|1)$/i.test(m[1]!) ? "on" : "off";
+    }
+  } catch { /* no conf: the default */ }
+  return how;
+}
+
+/** Each toast with the group it was sent to and, when `rows` are given, what the message says. */
+export function labelToasts(toasts: Toast[], threads: Pick<Thread, "chat" | "name">[],
+                            aliases: Record<string, string>, rows: ImsgMessage[], keep = false): Toast[] {
+  return toasts.map((t) => {
+    const chat = aliases[t.chat] ?? t.chat;
+    const name = isGroupChat(prettyHandle(chat)) ? String(threads.find((x) => x.chat === chat)?.name ?? "").trim() : "";
+    const row = rows.find((m) => !m.from_me && toastKey(m) === t.key);
+    const preview = row ? messagePreview(row.text, row.attachments?.[0]).slice(0, 300) : "";
+    return { ...t, ...(name && name !== chat ? { group: name } : {}), ...(preview ? { preview } : {}), ...(preview && keep ? { keep: true as const } : {}) };
+  });
+}
+
 export function notifyAll(path = BRIDGE_CONF): boolean {
   let all = false;
   try {
@@ -3253,9 +3284,10 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   // conversation you are looking at.
   const readingNow = canonReadChat ? [canonReadChat, ...aliasesOf(chatAliases, canonReadChat)] : [];
   const quiet = new Set(wholeConversations(alertsOff, chatAliases));
-  const toast = selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
+  const previews = notifyPreview();
+  const toast = labelToasts(selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
     { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats })
-    .filter((t) => !quiet.has(t.chat));
+    .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep");
   const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats);
   const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats);
