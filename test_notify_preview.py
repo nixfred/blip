@@ -7,7 +7,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("notify_preview", HERE / "notify-preview.py")
@@ -70,10 +72,50 @@ class Request(unittest.TestCase):
             self.assertEqual(tool.request(json.dumps({"title": "A", "body": "b", "keep": keep, "open": way}))[2], {"transient": True})
 
 
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+class Icon(unittest.TestCase):
+    def setUp(self):
+        box = tempfile.TemporaryDirectory()
+        self.addCleanup(box.cleanup)
+        self.box, was = Path(box.name), os.environ.get("XDG_DATA_HOME")
+        self.addCleanup(lambda: os.environ.pop("XDG_DATA_HOME") if was is None else os.environ.update(XDG_DATA_HOME=was))
+        os.environ["XDG_DATA_HOME"] = str(self.box / "data")
+        self.icons = self.box / "data/icons/hicolor/192x192/apps"
+
+    def picture(self, content):
+        (self.box / "face.png").write_bytes(content)
+        return str(self.box / "face.png")
+
+    def test_a_new_avatar_is_a_new_name_and_the_same_one_is_not(self):
+        first = tool.icon(self.picture(PNG + b"one"))
+        self.assertRegex(first, r"^blip-[0-9a-f]{32}$")
+        self.assertEqual(tool.icon(self.picture(PNG + b"one")), first)
+        self.assertNotEqual(tool.icon(self.picture(PNG + b"two")), first)
+        self.assertEqual((self.icons / f"{first}.png").read_bytes(), PNG + b"one")
+        self.assertEqual((self.icons / f"{first}.png").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(len(list(self.icons.iterdir())), 2)
+
+    def test_old_ones_go_and_nobody_elses(self):
+        old = tool.icon(self.picture(PNG + b"old"))
+        os.utime(self.icons / f"{old}.png", (1, 1))
+        for name in ("blip-app.png", "other.png"):
+            (self.icons / name).write_bytes(PNG)
+            os.utime(self.icons / name, (1, 1))
+        new = tool.icon(self.picture(PNG + b"new"))
+        self.assertEqual({f.name for f in self.icons.iterdir()}, {f"{new}.png", "blip-app.png", "other.png"})
+
+    def test_what_is_no_picture_is_the_plain_icon(self):
+        for path in ("", str(self.box / "none.png"), str(self.box), self.picture(b"text"), self.picture(PNG + bytes(tool.MAX_PICTURE))):
+            self.assertEqual(tool.icon(path), "mail-message-new")
+        self.assertFalse(self.icons.exists())
+
+
 @unittest.skipUnless(desktop(), "no private bus or PyGObject here")
 class RoundTrip(unittest.TestCase):
-    def ask(self, how, title="Trail Crew", **more):
-        given = json.dumps({**more, "title": title, "body": "Ava Brooks: see you at noon", "picture": "/tmp/face.png"})
+    def ask(self, how, title="Trail Crew", picture="/tmp/face.png", **more):
+        given = json.dumps({**more, "title": title, "body": "Ava Brooks: see you at noon", "picture": picture})
         done = subprocess.run(["dbus-run-session", "--", "/usr/bin/python3", "-c", SERVICE, str(HERE / "notify-preview.py"), how],
                               input=given, capture_output=True, text=True, timeout=30, env=os.environ)
         return json.loads(done.stdout)
@@ -88,6 +130,14 @@ class RoundTrip(unittest.TestCase):
     def test_a_kept_one_is_not_transient_and_knows_the_way_back(self):
         hints = self.ask("close", keep=True, open='["qs"]')["args"][6]
         self.assertEqual(hints, {"image-path": "/tmp/face.png", "omarchy-exec-argv": '["qs"]'})
+
+    def test_only_a_kept_one_leaves_its_avatar_as_an_icon(self):
+        with tempfile.TemporaryDirectory() as box, unittest.mock.patch.dict(os.environ, XDG_DATA_HOME=box + "/data"):
+            Path(box, "a.png").write_bytes(PNG + b"face")
+            self.assertEqual(self.ask("close", picture=box + "/a.png")["args"][2], "mail-message-new")
+            self.assertFalse(Path(box, "data").exists())
+            name = self.ask("close", picture=box + "/a.png", keep=True)["args"][2]
+            self.assertTrue(Path(box, "data/icons/hicolor/192x192/apps", name + ".png").is_file())
 
     def test_closed_by_itself(self):
         seen = self.ask("close")

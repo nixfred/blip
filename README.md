@@ -473,7 +473,8 @@ A notification says **New message**, under the sender's name or the group's.
 `notify_preview=on` shows what the message says instead. Such a notification
 is not kept, so it will not be in the notification center afterwards.
 `notify_preview=keep` leaves it there. Omarchy saves its notification center to
-a file, so the text of those messages is then on disk for up to a day.
+a file, so the text of those messages is then on disk for up to a day. The avatar is kept
+for it as well, as an icon in `~/.local/share/icons/hicolor/192x192/apps/`.
 
 Without that key you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
@@ -872,6 +873,7 @@ ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```bash
 rm -rf ~/.config/blip       # bridge.conf, allowlist.json, mutelist.json, blocklist.json, emoji-recents.json
 rm -rf ~/.local/state/blip  # state.json, window.json, push-read.log, audit-cache.json
+rm -f ~/.local/share/icons/hicolor/192x192/apps/blip-*.png   # avatars kept for the notification center
 rm -rf ~/.cache/blip        # fetched attachments, avatars, link previews, facetime-browser
 rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/blip"   # draft images; cleared on reboot anyway
 ```

@@ -3,16 +3,23 @@
 
 notify-send takes its text as arguments, which any local program can read, so this takes JSON on stdin and calls the
 notification service itself. `transient` asks the service not to keep it: Omarchy then writes it to no file. With
-`keep` it is left out, and `open` is what a click on the kept notification runs. Waits
-until the notification closes and prints `default` when it was clicked, as `notify-send --wait` does.
+`keep` it is left out, and `open` is what a click on the kept notification runs. Omarchy keeps no picture, only the
+name of an icon, so a kept one gets its avatar as an icon too (`icon`). Waits until the notification closes and prints `default` when it was clicked, as `notify-send --wait` does.
 Exit 3: nothing was shown, and the caller sends its fixed label. Errors never quote the input.
 """
+import hashlib
 import json
+import os
+import re
 import signal
 import sys
+import time
 
 MAX_INPUT = 16384
 MAX_BODY = 300
+MAX_PICTURE = 1 << 20
+PLAIN_ICON = "mail-message-new"
+KEPT_ICONS = 25 * 3600       # seconds: Omarchy keeps a closed notification for 24 hours
 
 
 def clean(value, limit, lines=False):
@@ -47,6 +54,43 @@ def request(raw):
     return title, escape(body), hints
 
 
+def icon(picture, now=None):
+    """The avatar as an icon of the user's own icon theme → its name, for the notification center.
+
+    Named by its content: the shell remembers a name's picture, so a new avatar needs a new name.
+    """
+    now = time.time() if now is None else now
+    data = os.environ.get("XDG_DATA_HOME") or ""
+    folder = os.path.join(data if data.startswith("/") else os.path.expanduser("~/.local/share"), "icons/hicolor/192x192/apps")
+    try:
+        with open(picture, "rb") as file:
+            image = file.read(MAX_PICTURE + 1)
+        if len(image) > MAX_PICTURE or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            return PLAIN_ICON
+        name = "blip-" + hashlib.sha256(image).hexdigest()[:32]
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + ".png")
+        part = os.path.join(folder, f".{name}.{os.getpid()}")
+        try:
+            with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+                file.write(image)
+            os.replace(part, path)
+        except OSError:
+            if os.path.exists(part):
+                os.unlink(part)
+            raise
+    except (OSError, ValueError):
+        return PLAIN_ICON
+    for old in os.listdir(folder):
+        if re.fullmatch(r"blip-[0-9a-f]{32}\.png", old):
+            try:
+                if now - os.lstat(os.path.join(folder, old)).st_mtime > KEPT_ICONS:
+                    os.unlink(os.path.join(folder, old))
+            except OSError:
+                pass
+    return name
+
+
 def main():
     asked = request(sys.stdin.buffer.read(MAX_INPUT + 1).decode("utf-8", "replace"))
     if asked is None:
@@ -57,6 +101,7 @@ def main():
     except Exception:
         return 3
     title, body, wanted = asked
+    face = PLAIN_ICON if "transient" in wanted else icon(wanted.get("image-path", ""))
     loop, shown = GLib.MainLoop(), {"id": None, "clicked": False}
     name = "org.freedesktop.Notifications"
     path = "/org/freedesktop/Notifications"
@@ -76,7 +121,7 @@ def main():
     hints = {key: GLib.Variant("b" if value is True else "s", value) for key, value in wanted.items()}
     try:
         answer = bus.call_sync(name, path, name, "Notify",
-                               GLib.Variant("(susssasa{sv}i)", ("Blip", 0, "mail-message-new", title, body,
+                               GLib.Variant("(susssasa{sv}i)", ("Blip", 0, face, title, body,
                                                                 ["default", "Open"], hints, 8000)),
                                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
     except GLib.Error as error:
