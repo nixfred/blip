@@ -957,6 +957,38 @@ Item {
       compare(root.emojiFirst, ["🎉"])
       root.hostWidget = null
     }
+    function test_the_category_list_is_whole_words_inside_the_picker() {
+      root.openEmojiPicker()
+      tryCompare(emojiPopup, "visible", true)
+      var search = findChild(emojiPicker, "reactionEmojiSearch"), box = findChild(emojiPicker, "reactionEmojiCategory")
+      tryCompare(emojiPopup, "opened", true)
+      waitForRendering(root)
+      compare(box.height, search.height)
+      verify(box.height >= box.font.pixelSize * 2.4, "the fields have room above and under the words")
+      mouseClick(box)
+      tryCompare(box.popup, "opened", true)
+      var list = box.popup.contentItem, names = []
+      for (var i = 0; i < box.count; i++) {
+        var row = list.itemAtIndex(i)
+        verify(row, "every category is on show, row " + i)
+        names.push(row.contentItem.text)
+        compare(row.contentItem.textFormat, Text.PlainText)
+        verify(row.height >= row.contentItem.contentHeight, "row " + i)
+      }
+      verify(names.indexOf("Food & Drink") > 0)
+      var top = box.mapToItem(emojiPicker, 0, box.popup.y).y
+      verify(top >= 0 && top + box.popup.height <= emojiPicker.height + 0.5, "the list ends at " + (top + box.popup.height) + " of " + emojiPicker.height)
+      mouseClick(list.itemAtIndex(names.indexOf("Food & Drink")))
+      tryCompare(box.popup, "visible", false)
+      compare(box.displayText, "Food & Drink")
+      box.currentIndex = 0
+      box.forceActiveFocus()
+      emojiPopup.close()
+      tryCompare(emojiPopup, "visible", false)
+      root.openEmojiPicker()                 // opened again, a letter is searched for
+      tryVerify(function() { return search.activeFocus })
+      emojiPopup.close()
+    }
     function test_button_toggles_closed_without_losing_focus() {
       root.openEmojiPicker()
       tryCompare(emojiPopup, "visible", true)
@@ -978,7 +1010,7 @@ qml = qml.replace('@RECENTS@', '\n'.join(line(m) for m in [
 qml = qml.replace('@COMPOSER@', composer).replace('@POPUP@', popup)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-composer-emoji-') as folder:
-    for name in ['ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiPicker.mjs', 'EmojiText.mjs']:
+    for name in ['ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiSearchField.qml', 'EmojiCategory.qml', 'EmojiPicker.mjs', 'EmojiText.mjs']:
         shutil.copy2(repo / name, Path(folder) / name)
     editor = (repo / 'ComposerInput.qml').read_text().replace('import Quickshell.Io\n', '')
     start = editor.index('  Process {')

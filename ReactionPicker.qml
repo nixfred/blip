@@ -220,24 +220,12 @@ Control {
       visible: picker.expanded
       height: visible ? implicitHeight : 0
       spacing: 8
-      TextField {
+      EmojiSearchField {
         id: search
         objectName: "reactionEmojiSearch"
         width: parent.width
-        placeholderText: "Search or paste an emoji"
         font: picker.font
         palette: picker.palette
-        color: picker.palette.windowText
-        placeholderTextColor: Qt.alpha(picker.palette.windowText, 0.45)
-        background: Rectangle {
-          radius: 8
-          color: Qt.alpha(picker.palette.windowText, 0.06)
-          border.width: 1
-          border.color: search.activeFocus ? picker.palette.highlight : Qt.alpha(picker.palette.windowText, 0.12)
-        }
-        maximumLength: 160
-        selectByMouse: true
-        Accessible.name: "Search emoji"
         Keys.onDownPressed: if (grid.count > 0) { grid.currentIndex = 0; grid.forceActiveFocus() }
         // back up to the strip, onto the button that opened this
         Keys.onUpPressed: function(event) {
@@ -248,23 +236,14 @@ Control {
         onAccepted: if (grid.count > 0) picker.choose(grid.model[0].kind)
         onTextChanged: grid.currentIndex = -1
       }
-      ComboBox {
+      EmojiCategory {
         id: categories
+        objectName: "reactionEmojiCategory"
         width: parent.width
         model: TapbackActions.EMOJI_GROUPS
         font: picker.font
-        palette.buttonText: picker.palette.windowText
-        palette.button: picker.palette.window
-        palette.text: picker.palette.windowText
-        palette.base: picker.palette.window
-        palette.window: picker.palette.window
-        palette.highlight: picker.palette.highlight
-        background: Rectangle {
-          radius: 8
-          color: Qt.alpha(picker.palette.windowText, 0.06)
-          border.color: Qt.alpha(picker.palette.windowText, 0.12)
-        }
-        Accessible.name: "Emoji category"
+        palette: picker.palette
+        room: height + parent.spacing + grid.height
       }
       GridView {
         id: grid

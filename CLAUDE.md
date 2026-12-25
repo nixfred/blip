@@ -1377,6 +1377,11 @@ what it is handed. Keep it that way.
   in `emoji-text.test.ts` models those rules and is the thing to extend before changing any of them;
   `scripts/test-composer-emoji-ui.py` reads the sizes off the real field.
 
+- **Both emoji pickers have one search field and one category box** (`EmojiSearchField.qml`, `EmojiCategory.qml`; Jon,
+  2026-12-24). Their height follows the font. Every row of the category is Blip's own plain Text: the style's reads the `&`
+  of "Food & Drink" as a shortcut key's mark and draws an underlined space. The list opens over its box and `room` keeps it
+  inside the picker.
+
 - **A tapback pill hangs off the corner; it never lies on the words** (Jon, 2026-12-16: "The reaction is too far
   right. It should sit more in the upper left corner and only overlap a little. It's even blocking some text").
   The pill was placed from its own far corner, 6 px out and 12 px up, which suited a pill of small text. When its
