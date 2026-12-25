@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.4.1" src="https://img.shields.io/badge/version-3.4.1-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.5.0" src="https://img.shields.io/badge/version-3.5.0-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.4.1
+# Blip 3.5.0
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -676,7 +676,7 @@ With `delete=on`, **Delete…** in the message menu, or `d` on a selected messag
 message from all your own devices, after asking. Others keep their copy, and Messages on the
 Mac has yours under Recently Deleted for up to 30 days. It works on anybody's message in a
 direct chat or a group: text, a link, or one file. Two that look the same within a minute of
-each other are left alone, as is the conversation with yourself.
+each other are left alone.
 
 ```sh
 imsg-delete --guid <message GUID>          # dry run

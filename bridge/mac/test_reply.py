@@ -98,6 +98,7 @@ class Targets(unittest.TestCase):
         # two of one site in a minute cannot be told apart in the reply view
         db.msg("K2", "https://example.org/c", balloon_bundle_id="com.apple.messages.URLBalloonProvider", date=BASE + MINUTE + 1)
         self.refused(db, "K", "ambiguous")
+        self.refused(db, "K2", "ambiguous")
 
     def test_links_are_matched_by_the_tapback_tools_own_rule(self):
         def rule(script):
@@ -120,6 +121,7 @@ class Targets(unittest.TestCase):
         self.assertFalse(tool.resolve(db.con, imsg, "D", [])["group"])
         db.msg("T2", "hello", chat=2, me=0, date=BASE + 1)     # somebody else, the same words and minute
         self.refused(db, "T", "ambiguous")
+        self.refused(db, "T2", "ambiguous")
 
     def test_two_pictures_in_a_minute_are_refused_not_guessed(self):
         db = Db(self)

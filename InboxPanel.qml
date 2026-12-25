@@ -277,7 +277,7 @@ Popup {
           LabelText {
             text: modelData[1]
             // the accent is for what is pressed; a word that asks for something is in the warning colour
-            color: (index === 0 && text !== "Online") || (index === 9 && panel.host.bridgeHealth.stale) ? view.urgent : view.foreground
+            color: (index === 0 && text !== "Online") || (index === 9 && panel.host && panel.host.bridgeHealth && panel.host.bridgeHealth.stale) ? view.urgent : view.foreground
             font.bold: true
             Layout.maximumWidth: panel.availableWidth * 0.62
           }

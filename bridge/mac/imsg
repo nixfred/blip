@@ -2977,6 +2977,7 @@ def video_poster(path, max_dim) -> str:
     import subprocess
     import tempfile
 
+    max_dim = max(64, min(int(max_dim), 4096))
     work = tempfile.mkdtemp(prefix="blip-poster-")   # 0700
     done = ""
     try:
@@ -2993,7 +2994,7 @@ def video_poster(path, max_dim) -> str:
                             os.path.join(work, frames[0]), "--out", out],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         if r.returncode != 0:
-            sys.exit(f"error: sips conversion failed: {r.stderr.decode()[:200]}")
+            sys.exit(f"error: sips conversion failed: {r.stderr.decode(errors='replace')[:200]}")
         done = ""
         return out
     except subprocess.TimeoutExpired:
@@ -3001,7 +3002,10 @@ def video_poster(path, max_dim) -> str:
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if done:
-            os.unlink(done)
+            try:
+                os.unlink(done)
+            except OSError:
+                pass
 
 
 def cmd_attachment(con, args):
@@ -3180,9 +3184,9 @@ def gui_session_alive():
 
 # install.sh's inventory; bridge-tools.test.ts holds the two together.
 TOOLSET = ("imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-edit",
-           "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js", "contact-save", "contact-save.js",
-           "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch", "calling_codes.py",
-           "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py")
+           "imsg-delete", "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js", "contact-save",
+           "contact-save.js", "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch",
+           "calling_codes.py", "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py")
 
 
 def toolset_digest(folder: str) -> str:

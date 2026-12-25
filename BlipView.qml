@@ -409,6 +409,7 @@ FocusScope {
     messageMenu.close()
     trackMenu.close()
     renameCard.close()
+    deleteCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -2322,10 +2323,14 @@ FocusScope {
     root.pendingVideoChat = ""
     if (!belongsHere) return
     if (!ok) { root.note = "fetch failed — " + String(error || "could not load the video").replace(/^error:\s*/, ""); return }
+    var video = (root.attMetrics[id] || {}).video
+    if (!video || video.playable !== true) {
+      var u = String(root.attFiles[id] || "")
+      if (u !== "") root.openInViewer(u)
+      return
+    }
     root.playingVideo = id
     root.videoPlaying = true
-    var video = (root.attMetrics[id] || {}).video
-    if (!video || video.playable !== true) root.playVideoElsewhere()
   }
   /** What cannot be played here is still the desktop's player's to open. */
   function playVideoElsewhere() {
@@ -2609,6 +2614,7 @@ FocusScope {
     endPeek()
     exitSearch()
     threadFlick.contentY = 0   // the field sits above the rows
+    forwarding = null
     newMode = true
     newRecipients = []
     newResults = []

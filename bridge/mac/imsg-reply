@@ -437,6 +437,17 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
     # The reply transcript cannot verify which identical label was selected.
     if target["ordinal"] > 0:
         raise Stop("ambiguous", EX_TEMPFAIL, "another message has the same text and time label; nothing was sent")
+    if not target.get("picture"):
+        minute, text, link = target["hhmm"], target["text"], target.get("link")
+        for earlier in rx.bubbles(con, target["chats"],
+                                  "m.is_from_me = ? AND (m.date < ? OR (m.date = ? AND m.ROWID < ?))",
+                                  "m.date DESC, m.ROWID DESC LIMIT 200",
+                                  (int(target["from_me"]), row["date"], row["date"], row["ROWID"])):
+            if earlier["guid"] in target["guids"] or rx.hhmm(earlier["date"]) != minute:
+                continue
+            if (rx._same_link_bubble(earlier, imsg, text, link) if link
+                    else rx.norm(imsg.message_text(earlier)) == text):
+                raise Stop("ambiguous", EX_TEMPFAIL, "another message has the same text and time label; nothing was sent")
     target["group"] = row["style"] == 43
     return target
 

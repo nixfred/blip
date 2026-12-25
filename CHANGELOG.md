@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.5.0 - 2026-12-25 - Inline video, Messages-style link cards & replies, forward, delete, group edit/unsend, and live bridge-tool checks
+
+Update the plugin, Mac helpers (including new `imsg-delete` and updated `imsg`, `imsg-read`, `imsg-react`, `imsg-reply`, `imsg-edit`, `imsg-unsend`, `blip-dispatch`, `install.sh`), and Linux shims (`imsg-delete` + refreshed `blip-shim`) together, then restart the shell.
+
+- **Inline video playback & first-frame posters (`#262`)**: Shows a video's first frame via Mac Quick Look (`imsg attachment --poster`, clamped dimensions) and plays H.264/HEVC MP4/MOV clips right inside the bubble (`VideoSurface.qml`, `VideoControls.qml`, `video-playback.ts`) with full media cleanup on thread switch or close.
+- **Delete messages, group Edit & Undo Send, and optimistic ActionQueue (`#268`)**: Opt-in `delete=on` (`imsg-delete`, confirmation sheet `DeleteMessage.qml`, System Events consent & selection guards, self-thread echo cleanup), group support for Edit (`edit=on`) and Undo Send (`unsend=on`), and `ActionQueue.qml` / `MessageQueue.mjs` showing pending tapbacks, edits, unsends, and deletes immediately while serializing Mac actions cleanly.
+- **Replies to links & groups, message forwarding, and full menu hotkeys (`#266`)**: Messages-style inline reply threading (`ReplyFocus.qml`, thread connectors, reply counts, bidirectional same-minute ambiguity refusal), **Forward** staging text and attachments safely into the chosen conversation's compose box (never auto-sending), and a unique keyboard shortcut for every message menu row.
+- **Messages-style link cards (`#265`)**: Samples card artwork tints (`CardColor.mjs`, `CardTints.qml`) and renders Apple/Mac link cards with matching proportions and rounded author badges (`icon_id`).
+- **Mac bridge toolset digest & two-step updater (`#263`)**: Bridge health compares a SHA-256 digest of all installed Mac tools against the shipped set (`bridge-tools.ts`) and offers a two-step **Update** flow (click -> floating terminal Enter confirmation via `scripts/blip-setup --update`).
+- **RCS business senders & UI polish (`#261`, `#264`, `#267`)**: `imsg-read` opens `@rbm.goog` RCS business senders via `groupid=`, emoji pickers show full category names with roomy search/category fields (`EmojiCategory.qml`, `EmojiSearchField.qml`), and the composer sizes itself like Messages.
+
 ## 3.4.1 - 2026-12-24 - New group notifications carry group name and avatars on first arrival
 
 Update the plugin and restart the shell (no Mac helper or shim changes).

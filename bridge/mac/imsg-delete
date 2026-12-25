@@ -157,11 +157,12 @@ def prepare(con, imsg, guid: str, self_handles: list) -> dict:
     if sum(r["is_from_me"] for r in copies) > 1:
         raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
     ours = {r["guid"] for r in copies}
+    minutes = {rx.hhmm(c["date"]) for c in copies}
     for side in {int(r["is_from_me"]) for r in copies}:
         for r in rx.bubbles(con, chats, "m.is_from_me = ? AND m.date > ?", "m.date, m.ROWID", (side, row["date"] - NEAR_NS)):
             if r["guid"] in ours or not alike(imsg, row, r):
                 continue
-            if abs(r["date"] - row["date"]) < NEAR_NS or rx.hhmm(r["date"]) == target["hhmm"]:
+            if abs(r["date"] - row["date"]) < NEAR_NS or rx.hhmm(r["date"]) in minutes:
                 raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
     first = copies[0]["guid"]          # the sent one, when there is one
     return {"would": "delete", "guid": guid, "copies": [r["guid"] for r in copies], "chat": target["chat"],
@@ -198,7 +199,8 @@ def present(con, prepared: dict) -> set:
     chats = prepared["target"]["chats"]
     return {r[0] for r in con.execute(
         f"""SELECT m.guid FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
-             WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?""", (*chats, prepared["floor"]))}
+             WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?
+               AND {rx.BUBBLE} AND {rx.SHOWN}""", (*chats, prepared["floor"]))}
 
 
 def press_once(con, prepared: dict, target: dict, copies: set, press, ask, selected, sleep, monotonic) -> None:

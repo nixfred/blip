@@ -31,6 +31,7 @@ Item {
     var at = [], end = 0
     for (var i = 0; i < items.length; i++) {
       var row = items[i], before = items[i - 1]
+      if (!row) { at.push(end); continue }
       if (before) end += Math.max(0, Math.min(12 * unit, row.y - before.y - before.height))
       at.push(end)
       end += row.height - (row.focusTop || 0) - (row.focusGap || 0)
@@ -43,7 +44,7 @@ Item {
   readonly property bool tall: highest < lowest
   // in the middle; of a thread taller than the view, the message being answered is
   readonly property real natural: {
-    var i = tall ? items.indexOf(answered) : -1
+    var i = tall && answered ? items.indexOf(answered) : -1
     return (headRoom + height - (i < 0 ? stack.height : 2 * stack.at[i] + answered.height)) / 2
   }
   readonly property real start: Math.max(Math.min(highest, lowest), Math.min(Math.max(highest, lowest), natural + (tall ? moved : 0)))
