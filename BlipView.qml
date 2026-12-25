@@ -1746,6 +1746,25 @@ FocusScope {
     for (var i = 0; i < (list || []).length; i++) s += list[i].emoji
     return s
   }
+  /** "2 Replies", under a message that was answered and under the quotation of one. */
+  component ReplyCount: Text {
+    id: replyLabel
+    property var replies: null
+    signal pressed()
+    opacity: root.replyTarget ? 0 : 1   // the thread is on show
+    text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
+    textFormat: Text.PlainText
+    color: root.accent
+    font.family: root.fontFamily
+    font.pixelSize: root.fontCaption
+    font.bold: true
+    font.underline: countHover.hovered
+    Accessible.role: Accessible.Link
+    Accessible.name: text
+    HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
+    TapHandler { onTapped: replyLabel.pressed() }
+  }
+
   // The tapback pill, on the top corner opposite the tail. One
   // definition for the text bubble and for the attachments: a picture-only
   // message hides its text bubble, so the pill sits on the picture (or the
@@ -1764,24 +1783,6 @@ FocusScope {
   //
   // One tapback is a circle, and two dots go down from its outer end, as from a
   // thought: Messages' shape, its places and sizes measured on macOS 27.
-  /** "2 Replies", under a message that was answered and under the quotation of one. */
-  component ReplyCount: Text {
-    property var replies: null
-    signal pressed()
-    opacity: root.replyTarget ? 0 : 1   // the thread is on show
-    text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
-    textFormat: Text.PlainText
-    color: root.accent
-    font.family: root.fontFamily
-    font.pixelSize: root.fontCaption
-    font.bold: true
-    font.underline: countHover.hovered
-    Accessible.role: Accessible.Link
-    Accessible.name: text
-    HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: parent.pressed() }
-  }
-
   component TapbackPill: Rectangle {
     id: pill
     property bool mine: false
