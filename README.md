@@ -156,7 +156,7 @@ remembers the window size and whether it was open across shell restarts.
 | Since | What you can do |
 | --- | --- |
 | **2.4** | Navigate messages from the [keyboard](#keyboard), send a message and keep typing while it travels to the Mac. |
-| **2.5** | View photos inline, copy the image itself or save the original. Paste an image, drop a file or type `/attach <path>` and add a caption. |
+| **2.5** | View photos inline, copy the image itself or save the original. A video shows its first frame and plays where it is. Paste an image, drop a file or type `/attach <path>` and add a caption. |
 | **2.6** | [Save a sender](#save-a-new-contact) to Contacts, opt into [security-code autofill](#security-code-autofill) and tune wheel and touchpad scrolling separately. |
 | **2.7** | React with any emoji, reply inline, see [stickers](docs/STICKERS.md) and seek through [voice messages](docs/AUDIO.md) on a waveform. |
 | **2.8** | Match your [desktop type size](#fonts) or choose your own. Long-running SSH sessions now close when Blip stops. |

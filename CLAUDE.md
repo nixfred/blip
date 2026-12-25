@@ -46,6 +46,8 @@ QuickLook.qml                       a picture opened from a conversation, in Bli
 rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
 RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
+video-playback.ts                   a fetched video → the plain MP4 a bubble plays (`<id>-play-`): container checked, picture and sound copied, not
+                                    re-encoded. VideoSurface.qml draws it, VideoControls.qml is what lies over it.
 save-attachment.ts                  Save image… / Save…: a fetched ORIGINAL (`-orig-`/`-jpg-`, never `-prev-`)
                                     → zenity save picker → pinned-folder copy, 0600, link(2) so nothing is
                                     ever replaced ("name (2).ext"). Offered only for openableMime types.
@@ -835,6 +837,16 @@ what it is handed. Keep it that way.
   still picture inside `sourceSize` and scales an AnimatedImage to exactly it. Give it both sides in the picture's own
   proportions, and only when it is larger, or one side alone. And whether it plays is asked of its row: the picture
   itself is hidden behind the mask that rounds it, so `playing: visible` never played one. `scripts/test-gif-shape-ui.py` draws real GIFs.
+- **A video is its first frame, and plays in its bubble** (Jon, 2026-12-24). The frame is made on the Mac (`imsg attachment
+  --poster`, Quick Look), so a video crosses only when it is played. It lives in `attFiles` under `<id>-poster`, never under
+  the video's own id: `pictureOf` is what a bubble draws, and a poster that cannot be had (an older bridge refuses the flag)
+  leaves the file's name. Qt opens only the copy `video-playback.ts` makes; what that refuses goes to the desktop's player.
+  The surface is a visible item that cuts its own outline: as the hidden source of the picture's mask it was redrawn about
+  once a second, unless the controls' moving line happened to redraw the window (Jon, 2026-12-24).
+  An iPhone's HLG picture is labelled ordinary video in that copy: Qt 6.12 draws hardware-decoded HLG partly transparent.
+  The player is the view's and a bubble lends it a surface, because a reload builds every bubble again. `stopAudio` stops
+  it too. What lies on the controls takes its press with a MouseArea: a TapHandler only watches, and the bubble's own
+  would pause the video as well. `scripts/test-video-ui.py` plays a real clip under real clicks.
 - **A picture opens in Blip, everything else in the desktop's app** (Jon, 2026-12-21: it "should be dismissable by
   pressing the esc key or space bar"). `QuickLook` is a Popup, so the keyboard comes back to where it was. `dim` stays
   false: the popout's window is the whole screen. Qt ENLARGES a smaller picture to its `sourceSize`, so one is set only

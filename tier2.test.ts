@@ -1274,7 +1274,7 @@ describe("animated images have to keep moving", () => {
     // anything cached before fetch.ts began baking orientation in.
     expect(panelSrc).toContain("autoTransform: true");
     // Only the active renderer loads, or every photo decodes twice.
-    expect(panelSrc).toContain("chipRow.showImage && !attImage.animated ? chipRow.fileUrl : \"\"");
+    expect(panelSrc).toContain("chipRow.showImage && !attImage.animated ? chipRow.pictureUrl : \"\"");
     expect(panelSrc).toContain("chipRow.showImage && attImage.animated ? chipRow.fileUrl : \"\"");
   });
 });

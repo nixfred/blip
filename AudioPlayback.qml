@@ -6,6 +6,8 @@ Item {
   property bool playing: false
   property bool muted: false
   property int resetToken: 0
+  // where a video is drawn (VideoSurface.qml); a voice message has none
+  property var output: null
   readonly property real position: player.position
   readonly property real duration: player.duration
   readonly property bool seekable: player.seekable
@@ -26,6 +28,7 @@ Item {
   MediaPlayer {
     id: player
     source: root.source
+    videoOutput: root.output
     audioOutput: AudioOutput { muted: root.muted }
     onMediaStatusChanged: {
       if (mediaStatus === MediaPlayer.LoadedMedia && root.playing) play()

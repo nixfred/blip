@@ -3,7 +3,10 @@
  * Blip attachment fetcher — pulls one attachment's bytes from the Mac into
  * the local media cache and prints {ok, path, url} JSON for QML.
  *
- *   bun fetch.ts <attachment-id> <name> <mime>
+ *   bun fetch.ts <attachment-id> <name> <mime> [cap] [--sticker | --poster | --play]
+ *
+ * `--poster` is a video's first frame, made on the Mac, so the video itself does not cross for it;
+ * `--play` is the whole video, with a copy the bubble can play (video-playback.ts).
  *
  * The cache DELIBERATELY relaxes the "no message content on disk" invariant,
  * scoped to media (Fred's call, 2026-08-31): the disk is LUKS-encrypted at
@@ -18,6 +21,7 @@
 
 import { analyzeAudio, type AudioMetadata } from "./audio-metadata";
 import { shimPath } from "./shim-path";
+import { videoPlayback, type VideoPlayback } from "./video-playback";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
@@ -97,19 +101,19 @@ export const MIME_EXT: Record<string, string> = {
   "audio/x-caf": "ogg",
   "application/pdf": "pdf", "text/plain": "txt", "text/vcard": "vcf", "text/calendar": "ics",
 };
-export function cacheFileName(id: string, name: string, mime: string, preview = false, sticker = false): string {
+export function cacheFileName(id: string, name: string, mime: string, preview = false, sticker = false, poster = false): string {
   // Three transforms, never colliding: `orig` is the untouched file, `jpg` a
   // sips HEIC→JPEG at full size, `prev` a resampled inline preview. A preview
   // is ALWAYS JPEG whatever the source was, so its extension is too —
   // xdg-open dispatches on extension, and a JPEG inside a .png would be a lie
   // (war room #49).
   const png = sticker && wantsStickerPng(mime);
-  const transform = png ? "png" : preview ? "prev" : wantsJpeg(mime) ? "jpg" : "orig";
+  const transform = poster ? "poster" : png ? "png" : preview ? "prev" : wantsJpeg(mime) ? "jpg" : "orig";
   let base = sanitizeName(name);
   // The extension is ALWAYS ours. An unmapped type (image/svg+xml, anything
   // exotic) used to keep the sender's name — "evil.desktop" with an image MIME
   // passed the opening gate and reached xdg-open by extension (Astra B#1).
-  const ext = png ? "png" : preview ? "jpg" : (MIME_EXT[String(mime || "").toLowerCase()] ?? "bin");
+  const ext = png ? "png" : preview || poster ? "jpg" : (MIME_EXT[String(mime || "").toLowerCase()] ?? "bin");
   base = base.replace(/\.[^.]{1,8}$/, "") + "." + ext;
   return `${id}-${transform}-${base}`;
 }
@@ -535,6 +539,7 @@ export function bakeOrientation(bytes: Buffer, runner = spawnSync): Buffer {
 
 export interface FetchResult {
   audio?: AudioMetadata;
+  video?: VideoPlayback;
   ok: boolean;
   online: boolean;
   path: string;
@@ -586,6 +591,7 @@ export function fetchAttachment(
   runner = spawnSync,
   maxBytes = FETCH_MAX_BYTES,
   sticker = false,
+  poster = false,
 ): FetchResult {
   const fail = (error: string, online = true): FetchResult =>
     ({ ok: false, online, path: "", url: "", error, ...EMPTY_IMAGE_METRICS,
@@ -595,6 +601,7 @@ export function fetchAttachment(
   mime = String(mime || "").toLowerCase();
   if (sticker && !["image/png", "image/apng", "image/jpeg", "image/gif", "image/webp"].includes(mime)
       && !wantsStickerPng(mime) && !mime.startsWith("video/")) return fail("unsupported sticker media format");
+  if (poster && (sticker || !mime.startsWith("video/"))) return fail("only a video has a first frame");
   mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
 
   const auto = maxBytes < FETCH_MAX_BYTES;
@@ -603,7 +610,7 @@ export function fetchAttachment(
   const animatedPreview = sticker && auto && ["image/png", "image/apng"].includes(mime.toLowerCase());
   const sequencePreview = sticker && auto && (mime.toLowerCase().startsWith("video/")
     || (png && !["image/heic", "image/heif"].includes(mime.toLowerCase())));
-  const rawFile = join(CACHE_DIR, cacheFileName(id, name, mime, preview, sticker));
+  const rawFile = join(CACHE_DIR, cacheFileName(id, name, mime, preview, sticker, poster));
   const animationFile = join(CACHE_DIR, cacheFileName(id, name, "image/webp").replace(`${id}-orig-`, `${id}-anim-`));
   const stillFile = join(CACHE_DIR, cacheFileName(id, name, "image/png").replace(`${id}-orig-`, `${id}-still-`));
   const failedFile = stillFile + ".failed";
@@ -612,7 +619,7 @@ export function fetchAttachment(
   }
   let file = rawFile;
   let cachedRaw: Buffer | undefined;
-  let renderMime = png ? "image/png" : preview || wantsJpeg(mime) ? "image/jpeg" : mime;
+  let renderMime = png ? "image/png" : poster || preview || wantsJpeg(mime) ? "image/jpeg" : mime;
   const sequenceStill = png && !["image/heic", "image/heif"].includes(mime.toLowerCase());
   const candidates = sequencePreview ? [animationFile, stillFile].concat(png ? [rawFile] : [])
     : animatedPreview ? [animationFile, stillFile, rawFile] : [rawFile];
@@ -651,8 +658,8 @@ export function fetchAttachment(
   // still fetch the untouched original into `<id>-orig-…`.
   const args = [
     "attachment", id,
-    ...(png && !sequencePreview ? ["--png"] : !sequencePreview && (wantsJpeg(mime) || preview) ? ["--jpeg"] : []),
-    ...(png && !sequencePreview ? ["--max-dim", "2048"] : preview ? ["--max-dim", String(PREVIEW_MAX_DIM)] : []),
+    ...(poster ? ["--poster"] : png && !sequencePreview ? ["--png"] : !sequencePreview && (wantsJpeg(mime) || preview) ? ["--jpeg"] : []),
+    ...(png && !sequencePreview ? ["--max-dim", "2048"] : preview || poster ? ["--max-dim", String(PREVIEW_MAX_DIM)] : []),
   ];
   const res = cachedRaw ? { status: 0, stdout: cachedRaw, stderr: "" } : runner(shimPath("imsg"), args, {
     timeout: 120000,
@@ -666,6 +673,8 @@ export function fetchAttachment(
   const raw = res.stdout as Buffer;
   if (!raw || raw.length === 0) return fail("empty attachment stream");
   if (raw.length > Math.min(maxBytes, FETCH_MAX_BYTES)) return fail("attachment exceeds the fetch ceiling");
+  // A Mac tool that does not know the flag refuses it; nothing but a JPEG may take the picture's place.
+  if (poster && !(raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff)) return fail("the Mac sent no first frame");
   let bytes = String(mime || "").toLowerCase() === "audio/x-caf"
     ? rewrapCaf(raw, runner)
     : bakeOrientation(raw, runner);
@@ -750,7 +759,13 @@ if (import.meta.main) {
   const cap = Number(process.argv[5] ?? "");
   try {
     const stickerFlag = process.argv.slice(6).includes("--sticker") || process.argv[5] === "--sticker";
-    console.log(JSON.stringify(fetchAttachment(id, name, mime, undefined, cap > 0 ? cap : FETCH_MAX_BYTES, stickerFlag)));
+    const flags = process.argv.slice(5);
+    const got = fetchAttachment(id, name, mime, undefined, cap > 0 ? cap : FETCH_MAX_BYTES, stickerFlag, flags.includes("--poster"));
+    if (got.ok && flags.includes("--play")) {
+      got.video = videoPlayback(got.path);
+      evict(got.path.slice(got.path.lastIndexOf("/") + 1));
+    }
+    console.log(JSON.stringify(got));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, online: true, path: "", url: "", error: String(e) }));
   }
