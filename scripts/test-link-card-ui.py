@@ -52,6 +52,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import QtTest
 import "MessageActions.mjs" as MessageActions
+import "CardColor.mjs" as CardColor
 Item {
   id: root
   width: 420; height: 1100
@@ -66,12 +67,14 @@ Item {
   property int fontBodySmall: 11
   property int pillRise: 0
   property bool pinToBottom: false
+  property bool darkTheme: true
+  CardTints { id: cardTints }
   property var placeItem: null
   readonly property string bare: "https://x.com/avabrooks/status/2134000000000000002"
   // a post Messages made no card for, as linkpreview.ts reads it
   property var linkCards: { var m = {}; m[bare] = { url: bare, title: "Ava Brooks (@avabrooks)", summary: "Snow today.", image: "", post: true }
     m["https://example.org/sent"] = { url: "https://example.org/sent", title: "Sent", summary: "", image: String(Qt.resolvedUrl("page.png")) }; return m }
-  property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png") })
+  property var attFiles: ({ "1": Qt.resolvedUrl("face.png"), "2": Qt.resolvedUrl("page.png"), "3": Qt.resolvedUrl("tall.png") })
   property bool previewsOn: true
   property string timeFormat: "HH:mm"
   function requestPreview(u) {}
@@ -86,7 +89,7 @@ Item {
   readonly property var card: ({ url: post, title: "Ava Brooks (@avabrooks)\\n110 likes · 6 replies", summary: "What a view.", image_id: "1", icon: true, post: true })
   property var messages: [
     { text: post + "?s=42", from_me: true, link: card },
-    { text: post, from_me: false, link: { url: post, title: "Ava Brooks (@avabrooks)", summary: "With a picture.", image_id: "2", post: true } },
+    { text: post, from_me: false, link: { url: post, title: "Ava Brooks (@avabrooks)", summary: "With a picture.", image_id: "2", icon_id: "1", post: true } },
     { text: "https://example.com/a", from_me: false, link: { url: "https://example.com/a", title: "A page", summary: "About it.", image_id: "1", icon: true } },
     { text: "look " + post, from_me: true, link: card },
     { text: "no link here", from_me: true },
@@ -101,6 +104,8 @@ Item {
     { text: post + " and " + bare, from_me: true },
     { text: "https://example.org/sent", from_me: true, link: { url: "https://example.org/sent/", title: "Sent", summary: "", image_id: "9" } },
     { text: bare + " and " + bare, from_me: true },
+    { text: "https://example.com/tall", from_me: true, link: { url: "https://example.com/tall", title: "Tall", summary: "", image_id: "3" } },
+    { text: "https://example.com/wide", from_me: true, link: { url: "https://example.com/wide", title: "Wide", summary: "", image_id: "2" } },
     { text: "neat " + bare, from_me: true }
   ]
   ColumnLayout {
@@ -157,8 +162,35 @@ Item {
       verify(place(line(last, "Snow today")) < place(line(last, "Ava Brooks")))
       verify(list.itemAt(last).words.visible, "its message says more than the link")
     }
+    function strip(n) { return find(list.itemAt(n).card, function (i) { return i.fill !== undefined && i.ink !== undefined }) }
+    function test_the_strip_has_the_pictures_colour_and_a_post_x_s_own() {
+      tryVerify(function () { return strip(17).tint !== null && strip(16).tint !== null })
+      verify(Math.abs(strip(17).fill.g * 255 - 114) <= 3, String(strip(17).fill))   // 90,140,120 a step darker
+      verify(String(strip(17).fill) !== String(root.mineFill), "a sent card is not a blue bubble")
+      compare(String(strip(16).ink), "#050505")                                      // a light picture, dark words
+      compare(String(strip(1).fill), "#003450"); compare(String(strip(0).fill), "#003450")
+      compare(String(strip(list.count - 1).fill), "#003450")
+      root.darkTheme = false
+      compare(String(strip(1).fill), "#eff9ff"); compare(String(strip(1).ink), "#050505")
+      root.darkTheme = true
+      compare(String(strip(12).fill), String(root.theirsFill))
+    }
+    function test_a_tall_picture_fills_a_narrower_card() {
+      tryVerify(function () { return wide(16).visible && wide(17).visible })
+      wait(30)
+      var tall = wide(16), card = strip(16)
+      compare(tall.width, card.width)
+      verify(Math.abs(tall.height - tall.width * 1.75) <= 1, tall.width + "x" + tall.height)
+      verify(card.width < strip(17).width * 0.8)
+      compare(strip(1).width, strip(17).width)
+    }
+    function test_a_post_with_a_picture_says_its_words_beside_its_icon() {
+      verify(icon(1).visible); compare(icon(1).width, 36)
+      verify(place(wide(1)) < place(line(1, "With a picture")))
+      verify(place(line(1, "With a picture")) < place(line(1, "Ava Brooks")))
+      verify(!icon(17).visible, "an ordinary page's icon is not shown beside its picture")
+    }
     function test_a_picture_of_the_page_stays_wide() {
-      verify(!icon(1).visible)
       verify(wide(1).width > 200)
       verify(line(1, "Ava Brooks") !== null)
     }
@@ -216,7 +248,7 @@ Item {
     function test_the_lowest_piece_has_the_tail() {
       var on = []
       for (var i = 0; i < list.count; i++) on.push(list.itemAt(i).tailOn)
-      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", "", "", "", "", "", "", ""])
+      compare(on, ["", "", "", "", "", "file", "text", "", "", "card", "", "", "", "", "", "", "", "", ""])
       var tail = function (n) { return find(list.itemAt(n).card, function (i) { return i.objectName === "blipCardTail" }) }
       verify(tail(0) === null, "in the middle of a run")
       verify(tail(9) !== null && !tail(9).mine)
@@ -235,6 +267,7 @@ qml = (qml.replace('@FUNCTIONS@', '\n  '.join(function(n) for n in names)).repla
 PNG = {  # one flat square and one flat landscape picture
     'face.png': (120, 120, (200, 120, 90)),
     'page.png': (320, 160, (90, 140, 120)),
+    'tall.png': (160, 280, (240, 236, 228)),
 }
 
 
@@ -254,6 +287,8 @@ with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / name).write_bytes(png(*spec))
     shutil.copy2(repo / 'BubbleShape.qml', tmp)
     shutil.copy2(repo / 'MessageActions.mjs', tmp)
+    shutil.copy2(repo / 'CardTints.qml', tmp)
+    shutil.copy2(repo / 'CardColor.mjs', tmp)
     (Path(tmp) / 'tst_link_card.qml').write_text(qml)
     result = subprocess.run([runner, '-input', tmp], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
 raise SystemExit(result.returncode)

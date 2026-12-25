@@ -71,6 +71,7 @@ export interface Preview {
   image: string;   // file:// url, "" when the page has no usable image
   error: string;
   icon?: boolean;  // the image is the page's icon or a post's author: drawn small
+  badge?: string;  // file:// url of the icon beside a picture: a post's card has both
   post?: boolean;  // a post on X: the summary is what it says, the title who wrote it
 }
 
@@ -288,7 +289,7 @@ const MAC_MAX_BYTES = 8 * 1024 * 1024;
  *  Opt-in (`mac_link_cards=on`), and not for any address: link-card holds every host and redirect to the rules above, but
  *  what a page's own scripts do there cannot be watched, so fetchPreview asks only about links the reader sent, and posts on X. The address goes on stdin. */
 export function macCard(url: string, cmd = shimPath("link-card"), timeout = MAC_TIMEOUT_MS):
-  Promise<{ title: string; summary: string; bytes: Uint8Array | null; ext: string; icon: boolean } | null> {
+  Promise<{ title: string; summary: string; bytes: Uint8Array | null; ext: string; icon: boolean; badge: Uint8Array | null } | null> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -308,14 +309,15 @@ export function macCard(url: string, cmd = shimPath("link-card"), timeout = MAC_
         const d = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         const tidy = (v: unknown, most: number) => String(v ?? "").replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ")
           .replace(/ *\n */g, "\n").replace(/ {2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, most);
-        let bytes: Uint8Array | null = null, ext = "", icon = false;
+        let bytes: Uint8Array | null = null, ext = "", icon = false, badge: Uint8Array | null = null;
         for (const key of ["image", "icon"]) {
           const b = Buffer.from(String(d[key] ?? ""), "base64");
-          ext = b.length > IMAGE_MAX_BYTES ? "" : sniffImage(b);
-          if (ext) { bytes = b; icon = key === "icon"; break; }
+          const kind = b.length > IMAGE_MAX_BYTES ? "" : sniffImage(b);
+          if (kind && bytes) badge = b;
+          else if (kind) { bytes = b; ext = kind; icon = key === "icon"; }
         }
         const title = tidy(d.title, 300), summary = tidy(d.summary, 800);
-        resolve(d.ok === true && (title || summary) ? { title, summary, bytes, ext, icon } : null);
+        resolve(d.ok === true && (title || summary) ? { title, summary, bytes, ext, icon, badge } : null);
       } catch { resolve(null); }
     });
     child.stdin.end(url);
@@ -617,7 +619,13 @@ export async function fetchPreview(url: string, mine = false): Promise<Preview> 
       writeAtomic(`${base}.${made.ext}`, made.bytes);
       picture = pathToFileURL(`${base}.${made.ext}`).href;
     }
-    return keep(made, picture, { ...(postUrl(u) ? { post: true } : {}), ...(made.icon ? { icon: true } : {}) });
+    let badge = "";
+    if (made.badge && postUrl(u)) {
+      const file = `${base}-icon.${sniffImage(made.badge)}`;
+      writeAtomic(file, made.badge);
+      badge = pathToFileURL(file).href;
+    }
+    return keep(made, picture, { ...(badge ? { badge } : {}), ...(postUrl(u) ? { post: true } : {}), ...(made.icon ? { icon: true } : {}) });
   }
 
   const htmlOpts = {

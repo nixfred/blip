@@ -46,7 +46,7 @@ describe("a card made by the Mac", () => {
   test("the picture comes before the icon, and what is no picture is dropped", async () => {
     const m = mac(JSON.stringify({ ok: true, title: "T", summary: "", image: JPG, icon: PNG }));
     try {
-      expect(await macCard(POST, m.tool)).toMatchObject({ ext: "jpg", icon: false });
+      expect(await macCard(POST, m.tool)).toMatchObject({ ext: "jpg", icon: false, badge: Buffer.from(PNG, "base64") });
       writeFileSync(join(m.home, "reply"), JSON.stringify({ ok: true, title: "T\u202e", summary: "", image: "AAAA", icon: "" }));
       expect(await macCard(POST, m.tool)).toMatchObject({ title: "T", bytes: null, ext: "" });
     } finally { m.done(); }

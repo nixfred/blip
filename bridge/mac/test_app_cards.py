@@ -112,6 +112,7 @@ class AppCards(unittest.TestCase):
         parse = load_imsg()._parse_rich_link
         self.assertEqual([parse(card(icon=0))[k] for k in ("image_index", "icon")], [0, True])
         self.assertEqual([parse(card(icon=0, image=1))[k] for k in ("image_index", "icon")], [1, False])
+        self.assertEqual([parse(card(**c))["icon_index"] for c in ({"icon": 0, "image": 1}, {"icon": 0}, {"image": 0})], [0, None, None])
         self.assertEqual([parse(card())[k] for k in ("image_index", "icon")], [None, False])
 
 

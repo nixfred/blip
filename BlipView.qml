@@ -17,6 +17,7 @@ import "TapbackActions.mjs" as TapbackActions
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
+import "CardColor.mjs" as CardColor
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls as QQC
@@ -176,6 +177,8 @@ FocusScope {
 
   readonly property color mineFill: accent
   readonly property color mineText: appearance.accentText
+  /** Whether the theme is a dark one: a post's card has a colour for each. */
+  readonly property bool darkTheme: appearance.background.hslLightness < 0.5
   readonly property color theirsFill: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.14)
   // Omarchy's hover-cursor fill for rows and the bubble band alike: the theme's
   // colour and alpha (foreground at 0.08 by default), not a hard-coded copy of them.
@@ -1993,6 +1996,7 @@ FocusScope {
   property var linkCards: ({})       // url → {title,summary,image,host}, null = none
   readonly property bool previewsOn: !hostWidget || hostWidget.linkPreviews !== false
   property var previewQueue: []
+  CardTints { id: cardTints }
   property var previewMine: ({})     // url → true: a link the reader sent, whose card the Mac may make
   function requestPreview(url, mine) {
     url = String(url || "")
@@ -2059,7 +2063,7 @@ FocusScope {
       try {
         var d = JSON.parse(raw.trim())
         if (d.ok === true) card = { title: String(d.title || ""), summary: String(d.summary || ""),
-                                    image: String(d.image || ""), url: String(d.url || u), icon: d.icon === true, post: d.post === true }
+                                    image: String(d.image || ""), url: String(d.url || u), icon: d.icon === true, badge: String(d.badge || ""), post: d.post === true }
       } catch (e) {}
       var m = Object.assign({}, root.linkCards)
       m[u] = card
@@ -2353,6 +2357,7 @@ FocusScope {
       // link-card preview PNGs are small; the auto-fetch transfer cap bounds them
       var l = bubbles[i].link
       if (l && l.image_id) enqueueFetch({ id: String(l.image_id), name: "preview.png", mime: "image/png", bytes: 0 }, "", true)
+      if (l && l.icon_id && l.post) enqueueFetch({ id: String(l.icon_id), name: "icon.png", mime: "image/png", bytes: 0 }, "", true)
     }
   }
 
@@ -6536,7 +6541,8 @@ FocusScope {
                   // The card, with its tail behind it and the pill in front.
                   Item {
                     id: linkCardWrap
-                    Layout.preferredWidth: Math.min(Math.round(content.width * 0.62), Style.space(380))
+                    Layout.preferredWidth: CardColor.cardWidth(Math.min(Math.round(content.width * 0.62), Style.space(380)),
+                      linkImage.visible ? linkImage.implicitWidth : 0, linkImage.implicitHeight, linkCard.link.post === true)
                     Layout.preferredHeight: linkCol.implicitHeight
                     Loader {
                       anchors.fill: parent
@@ -6545,8 +6551,13 @@ FocusScope {
                     }
                     Rectangle {
                       id: linkCard
-                      readonly property color fill: bubbleRow.mine ? root.mineFill : root.theirsFill
+                      // Messages colours the card from its picture, whoever sent it; without one it is a quiet grey
+                      readonly property var tint: CardColor.cardColors(cardTints.colors[imgUrl], link.post === true, root.darkTheme)
+                      readonly property color fill: tint ? tint.fill : root.theirsFill
+                      readonly property color ink: tint ? tint.text : root.theirsText
                       anchors.fill: parent
+                      Component.onCompleted: cardTints.want(imgUrl)
+                      onImgUrlChanged: cardTints.want(imgUrl)
                       readonly property var link: linkRow.appleHasMeta ? modelData.link : (linkRow.fetched || modelData.link || ({ url: linkRow.bareUrl }))
                       // Apple's preview is an attachment id fetched over ssh;
                       // ours is already a file on disk.
@@ -6557,7 +6568,10 @@ FocusScope {
                       // Only an icon to show (a post's author): small beside the title, as in
                       // Messages, and what a post says comes first.
                       readonly property bool small: link.icon === true
-                      readonly property bool post: (small || !linkRow.appleHasMeta) && link.post === true && String(link.summary || "") !== ""
+                      readonly property bool post: link.post === true && String(link.summary || "") !== ""
+                      readonly property string iconUrl: small ? imgUrl : link.post !== true ? "" : linkRow.appleHasMeta
+                        ? String((link.icon_id && root.attFiles[String(link.icon_id)]) || (linkRow.early && linkRow.early.badge) || "")
+                        : String(link.badge || "")
                       radius: Style.space(16)
                       color: bubbleRow.tailOn === "card" ? "transparent" : fill
                       // the picture's top corners are the card's (`clip` cuts to a rectangle)
@@ -6580,7 +6594,8 @@ FocusScope {
                           // its natural aspect ratio instead of clipping every
                           // preview to the old shallow 220-unit banner.
                           Layout.preferredHeight: visible && implicitWidth > 0
-                            ? Math.min(Style.space(480), Math.ceil(linkCard.width * implicitHeight / implicitWidth))   // up: rounded down, a line of the card shows beside it
+                            // the whole picture from edge to edge, never bars beside it; only a very tall one is cut
+                            ? Math.ceil(linkCard.width * Math.min(2, implicitHeight / implicitWidth))   // up: rounded down, a line of the card shows beside it
                             : 0
                           source: linkCard.small ? "" : linkCard.imgUrl
                           // Never on `visible`: a new display scale reloads the picture, so `visible` falls while
@@ -6588,7 +6603,7 @@ FocusScope {
                           layer.enabled: true
                           layer.effect: MultiEffect { maskEnabled: true; maskSource: linkImageMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
                           asynchronous: true
-                          fillMode: Image.PreserveAspectFit
+                          fillMode: Image.PreserveAspectCrop
                           autoTransform: true
                           sourceSize.width: 960
                           sourceSize.height: 960
@@ -6603,7 +6618,7 @@ FocusScope {
                           wrapMode: Text.Wrap
                           maximumLineCount: 12
                           elide: Text.ElideRight
-                          color: bubbleRow.mine ? root.mineText : root.theirsText
+                          color: linkCard.ink
                           font.family: root.fontFamily
                           font.pixelSize: root.fontBody
                         }
@@ -6613,10 +6628,10 @@ FocusScope {
                           spacing: Style.space(10)
                           Image {
                             objectName: "blipLinkIcon"
-                            visible: linkCard.small && status === Image.Ready
+                            visible: linkCard.iconUrl !== "" && status === Image.Ready
                             Layout.preferredWidth: Style.space(36)
                             Layout.preferredHeight: Style.space(36)
-                            source: linkCard.small ? linkCard.imgUrl : ""
+                            source: linkCard.iconUrl
                             asynchronous: true
                             fillMode: Image.PreserveAspectFit
                             autoTransform: true
@@ -6635,7 +6650,7 @@ FocusScope {
                               wrapMode: Text.Wrap
                               maximumLineCount: linkCard.post ? 3 : 2   // a post's ends in a line of its likes
                               elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              color: linkCard.ink
                               font.family: root.fontFamily
                               font.pixelSize: root.fontBody
                               font.bold: true
@@ -6645,7 +6660,7 @@ FocusScope {
                               text: root.linkHost(String(linkCard.link.url || ""))
                               textFormat: Text.PlainText
                               elide: Text.ElideRight
-                              color: bubbleRow.mine ? root.mineText : root.theirsText
+                              color: linkCard.ink
                               opacity: 0.6
                               font.family: root.fontFamily
                               font.pixelSize: root.fontBodySmall

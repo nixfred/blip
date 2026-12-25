@@ -1121,7 +1121,7 @@ def _chunked_in(con, sql_tmpl: str, ids: list, chunk: int = 500):
 
 def _parse_rich_link(blob: bytes) -> dict | None:
     """Decode a URL balloon's payload_data (NSKeyedArchiver plist wrapping an
-    LPLinkMetadata) into {url, title, summary, image_index, icon}. image_index
+    LPLinkMetadata) into {url, title, summary, image_index, icon, icon_index}. image_index
     indexes the message's .pluginPayloadAttachment rows (ROWID order), which
     hold the preview PNGs; icon says that picture is the page's icon (a post's
     author), which Messages draws small. Best-effort: any oddity → None."""
@@ -1148,12 +1148,13 @@ def _parse_rich_link(blob: bytes) -> dict | None:
     url = deref(md.get("URL")) or deref(md.get("originalURL"))
     title = deref(md.get("title"))
     summary = deref(md.get("summary"))
-    idx, icon = None, False
+    at = {}
     for key in ("image", "icon"):
         im = deref(md.get(key))
-        if isinstance(im, dict) and isinstance(im.get("richLinkImageAttachmentSubstituteIndex"), int):
-            idx, icon = im["richLinkImageAttachmentSubstituteIndex"], key == "icon"
-            break
+        n = im.get("richLinkImageAttachmentSubstituteIndex") if isinstance(im, dict) else None
+        at[key] = n if isinstance(n, int) else None
+    icon = at["image"] is None and at["icon"] is not None
+    idx = at["icon"] if icon else at["image"]
     if not isinstance(url, str) or not url:
         return None
     return {
@@ -1162,6 +1163,7 @@ def _parse_rich_link(blob: bytes) -> dict | None:
         "summary": (summary if isinstance(summary, str) else "")[:500],
         "image_index": idx,
         "icon": icon,
+        "icon_index": None if icon else at["icon"],   # the icon beside a picture
     }
 
 
@@ -1384,7 +1386,9 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
             if not link:
                 continue
             ids = payload_ids.get(r["ROWID"], [])
-            idx = link.pop("image_index")
+            idx, small = link.pop("image_index"), link.pop("icon_index")
+            if isinstance(small, int) and 0 <= small < len(ids):
+                link["icon_id"] = str(ids[small])
             if not link["icon"]:
                 del link["icon"]
             link["image_id"] = str(ids[idx]) if isinstance(idx, int) and 0 <= idx < len(ids) else (str(ids[0]) if ids else "")
