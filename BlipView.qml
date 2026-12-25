@@ -1766,6 +1766,25 @@ FocusScope {
     for (var i = 0; i < (list || []).length; i++) s += list[i].emoji
     return s
   }
+  /** "2 Replies", under a message that was answered and under the quotation of one. */
+  component ReplyCount: Text {
+    id: replyLabel
+    property var replies: null
+    signal pressed()
+    opacity: root.replyTarget ? 0 : 1   // the thread is on show
+    text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
+    textFormat: Text.PlainText
+    color: root.accent
+    font.family: root.fontFamily
+    font.pixelSize: root.fontCaption
+    font.bold: true
+    font.underline: countHover.hovered
+    Accessible.role: Accessible.Link
+    Accessible.name: text
+    HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
+    TapHandler { onTapped: replyLabel.pressed() }
+  }
+
   // The tapback pill, on the top corner opposite the tail. One
   // definition for the text bubble and for the attachments: a picture-only
   // message hides its text bubble, so the pill sits on the picture (or the
@@ -6127,25 +6146,17 @@ FocusScope {
                 }
 
                 // how many replies the quoted message has, when this is not the only one
-                Text {
+                ReplyCount {
                   id: ghostCount
                   objectName: "blipGhostCount"
-                  readonly property var replies: root.replyCounts[String(modelData.replyGuid || "")] || null
+                  replies: root.replyCounts[String(modelData.replyGuid || "")] || null
                   visible: ghostRow.visible && !!replies && replies.n > 1
-                  opacity: root.replyTarget ? 0 : 1
-                  text: replies ? replies.n + " Replies" : ""
-                  textFormat: Text.PlainText
                   Layout.alignment: modelData.replyMine === true ? Qt.AlignRight : Qt.AlignLeft
                   Layout.leftMargin: Style.space(root.activeIsGroup ? 28 + 7 + 12 : 24)
                   Layout.rightMargin: Style.space(12)
                   Layout.topMargin: Style.space(3)
                   Layout.bottomMargin: Style.space(4)
-                  color: root.accent
-                  font.family: root.fontFamily
-                  font.pixelSize: root.fontCaption
-                  font.bold: true
-                  HoverHandler { cursorShape: Qt.PointingHandCursor }
-                  TapHandler { onTapped: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(modelData.replyGuid) }
+                  onPressed: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(modelData.replyGuid)
                 }
 
                 // The line to this message from the one above it in the thread, or from the quotation of the first.
@@ -6928,28 +6939,15 @@ FocusScope {
                 }
 
                 // answered further down: how often. A click opens the thread to read or answer, as in Messages.
-                Text {
+                ReplyCount {
                   id: replyCount
                   objectName: "blipReplyCount"
-                  readonly property var replies: root.replyCounts[String(modelData.guid || "")] || null
+                  replies: root.replyCounts[String(modelData.guid || "")] || null
                   visible: !!replies && !modelData.retracted
-                  opacity: root.replyTarget ? 0 : 1   // the thread is on show
-                  text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
-                  textFormat: Text.PlainText
                   Layout.alignment: bubbleRow.mine ? Qt.AlignRight : Qt.AlignLeft
                   Layout.leftMargin: bubbleRow.gutter + bubbleRow.metaIn
                   Layout.rightMargin: bubbleRow.metaIn
-                  color: root.accent
-                  font.family: root.fontFamily
-                  font.pixelSize: root.fontCaption
-                  font.bold: true
-                  font.underline: countHover.hovered
-                  Accessible.role: Accessible.Link
-                  Accessible.name: text
-                  HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
-                  TapHandler {
-                    onTapped: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(replyCount.replies.last)
-                  }
+                  onPressed: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(replies.last)
                 }
 
                 // What the Mac refused to do to this message: why, and another try.
