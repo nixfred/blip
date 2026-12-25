@@ -88,6 +88,7 @@ Item {
           required property int index
           readonly property bool mine: modelData.from_me === true
           readonly property real gutter: 0
+          readonly property bool goesOn: modelData.goesOn === true
           readonly property bool tailed: true
           readonly property bool tailInside: false
           @METAIN@
@@ -273,6 +274,8 @@ Item {
       show([them])
       fuzzyCompare(meta(0).mapToItem(content, 0, 0).x, 16, 1)   // past the tail
       verify(!receipt(0).visible)
+      show([Object.assign({}, them, { goesOn: true })])
+      fuzzyCompare(meta(0).mapToItem(content, 0, 0).x, 22, 1)   // clear of the line a thread goes on with
     }
 
     function test_the_line_never_asks_for_more_than_the_column() {

@@ -2038,7 +2038,7 @@ test("a group's messages say who wrote them once a run, in a lane the bubble nev
   const row = panel.slice(panel.indexOf("id: bubbleRow\n"), panel.indexOf("id: typingBubbleRow"));
   expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(9);
   expect(row).toContain("readonly property real maxInner: Math.round(bubbleRow.lane * 0.78)");
-  expect(row).toContain("visible: bubbleRow.gutter > 0 && (modelData.groupEnd === true || bubbleRow.answered)");
+  expect(row).toContain("visible: bubbleRow.faced");
   expect(row).toContain('before.sender !== modelData.sender');
   // one outline: a tail laid against a translucent bubble shows the join
   expect(row).toContain('color: bubbleRow.tailOn === "text" ? "transparent" : fill');
