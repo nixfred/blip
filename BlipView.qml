@@ -5945,6 +5945,7 @@ FocusScope {
                 readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin + spacing : 0
                 // the middle of the message itself, where a reply's bracket meets it
                 readonly property real middle: {
+                  if (typeof linkRow === "undefined" || typeof textBubbleRow === "undefined" || typeof chipRow === "undefined") return 0   // asked by the reply under it while the list is taken down
                   var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : chipRow
                   return piece.y + piece.height / 2
                 }
