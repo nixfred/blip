@@ -37,7 +37,7 @@ Item {
     var i = items.indexOf(answered)
     return i < 0 || !list ? lowest : answered.y + (answered.focusTop || 0) - list.contentY - stack.at[i]
   }
-  readonly property real top: tall ? Math.max(highest, Math.min(lowest, natural + moved))
+  readonly property real start: tall ? Math.max(highest, Math.min(lowest, natural + moved))
     : Math.max(lowest, Math.min(height - 12 * unit - stack.height, natural))
 
   property var items: []
@@ -99,7 +99,7 @@ Item {
     acceptedButtons: Qt.AllButtons
     onClicked: reply.cancelled()
     onWheel: function(wheel) {
-      if (reply.tall) reply.moved = Math.max(reply.highest, Math.min(reply.lowest, reply.top + reply.travel(wheel))) - reply.natural
+      if (reply.tall) reply.moved = Math.max(reply.highest, Math.min(reply.lowest, reply.start + reply.travel(wheel))) - reply.natural
       wheel.accepted = true
     }
     Accessible.role: Accessible.Button
@@ -118,7 +118,7 @@ Item {
       sourceItem: modelData
       hideSource: true   // or its own colour glows out of the blur around it
       x: modelData ? modelData.x - edge : 0
-      y: reply.top + (reply.stack.at[index] || 0) - over
+      y: reply.start + (reply.stack.at[index] || 0) - over
       width: modelData ? modelData.width + 2 * edge : 0
       height: modelData ? modelData.height - cut + over + edge : 0
       sourceRect: Qt.rect(-edge, cut - over, width, height)

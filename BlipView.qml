@@ -5942,7 +5942,7 @@ FocusScope {
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
                 readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
                 // where the reply view starts to draw it: under the message it repeats, which is there itself
-                readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + spacing : 0
+                readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin + spacing : 0
                 // the middle of the message itself, where a reply's bracket meets it
                 readonly property real middle: {
                   var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : chipRow
