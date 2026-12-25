@@ -841,6 +841,8 @@ what it is handed. Keep it that way.
   --poster`, Quick Look), so a video crosses only when it is played. It lives in `attFiles` under `<id>-poster`, never under
   the video's own id: `pictureOf` is what a bubble draws, and a poster that cannot be had (an older bridge refuses the flag)
   leaves the file's name. Qt opens only the copy `video-playback.ts` makes; what that refuses goes to the desktop's player.
+  The surface is a visible item that cuts its own outline: as the hidden source of the picture's mask it was redrawn about
+  once a second, unless the controls' moving line happened to redraw the window (Jon, 2026-12-24).
   The player is the view's and a bubble lends it a surface, because a reload builds every bubble again. `stopAudio` stops
   it too. What lies on the controls takes its press with a MouseArea: a TapHandler only watches, and the bubble's own
   would pause the video as well. `scripts/test-video-ui.py` plays a real clip under real clicks.

@@ -6269,13 +6269,6 @@ FocusScope {
                             && bubbleRow.y + chipRow.y <= flick.contentY + flick.height
                           onStatusChanged: if (status === Image.Error) attImage.forget(); else if (status === Image.Ready && attImage.view === attAnimated) attImage.remember()
                         }
-                        // The video itself, over its first frame and cut to the same outline.
-                        Loader {
-                          anchors.fill: parent
-                          active: chipRow.onAir && videoPlayer.status === Loader.Ready
-                          source: "VideoSurface.qml"
-                          onLoaded: videoPlayer.item.output = item
-                        }
                       }
                       Item {
                         id: attImageMask
@@ -6299,6 +6292,14 @@ FocusScope {
                         maskSource: attImageMask
                         maskThresholdMin: 0.5   // a smooth edge, as in GroupAvatar
                         maskSpreadAtMin: 1
+                      }
+                      // The video itself, over its first frame and cut to the same outline. Never inside
+                      // attImageMedia: that is hidden, and a hidden video is not redrawn (VideoSurface.qml).
+                      Loader {
+                        anchors.fill: parent
+                        active: chipRow.onAir && videoPlayer.status === Loader.Ready
+                        source: "VideoSurface.qml"
+                        onLoaded: { item.outline = attImageMask; videoPlayer.item.output = item }
                       }
 
                       Loader {

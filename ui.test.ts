@@ -823,6 +823,11 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("if (!event.isAutoRepeat) root.send()");
     const open = qmlFunction("openBubble");
     expect(open).toContain("activateAttachment(b.attachments[0])");
+    // a hidden video is not redrawn: its surface is beside the hidden picture, never inside it
+    const hiddenPicture = panel.slice(panel.indexOf("id: attImageMedia"), panel.indexOf("id: attImageMask"));
+    expect(hiddenPicture).toContain("visible: false");
+    expect(hiddenPicture).not.toContain("VideoSurface.qml");
+    expect(panel).toContain("item.outline = attImageMask; videoPlayer.item.output = item");
     // a click on what the bubble draws goes the same way: a video plays where it is
     expect(panel).toContain("TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }");
     expect(open).toContain("openShare(urls, false)");   // a link goes to the sheet, never straight to the browser
