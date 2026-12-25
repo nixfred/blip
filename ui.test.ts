@@ -1376,7 +1376,7 @@ test("a conversation's avatar is drawn, and sized, in one place", () => {
   expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
-  expect(uses).toHaveLength(5);   // a tile, a row, beside a message in a group, and the header
+  expect(uses).toHaveLength(5);   // a tile, a row, beside a message in a group, beside one quoted there, and the header
   expect(uses.filter((use) => use.includes('use: root.railed ? "row" : "pin"'))).toHaveLength(1);
   for (const use of uses) {
     expect(use).toContain("pinCap: root.avatarSize");
