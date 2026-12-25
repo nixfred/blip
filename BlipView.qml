@@ -2489,6 +2489,7 @@ FocusScope {
   readonly property int videoMaxSource: 100 * 1024 * 1024
   function autoFetchImages() {
     if (!inThread) return
+    var answered = bubbles.map(function(b) { return String(b.replyGuid || "") })
     for (var i = 0; i < bubbles.length; i++) {
       var atts = (bubbles[i].attachments || []).concat((bubbles[i].stickers || []).map(function(sticker) { return sticker.attachment }))
       var replied = bubbles[i].replyAttachment
@@ -2509,7 +2510,8 @@ FocusScope {
       // link-card preview PNGs are small; the auto-fetch transfer cap bounds them
       var l = bubbles[i].link
       if (l && l.image_id) enqueueFetch({ id: String(l.image_id), name: "preview.png", mime: "image/png", bytes: 0 }, "", true)
-      if (l && l.icon_id && l.post) enqueueFetch({ id: String(l.icon_id), name: "icon.png", mime: "image/png", bytes: 0 }, "", true)
+      // the site's icon: beside a post, and in the quotation a reply has of a page
+      if (l && l.icon_id && (l.post || (bubbles[i].guid && answered.indexOf(String(bubbles[i].guid)) !== -1))) enqueueFetch({ id: String(l.icon_id), name: "icon.png", mime: "image/png", bytes: 0 }, "", true)
     }
   }
 

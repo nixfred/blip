@@ -759,6 +759,20 @@ describe("QML safety invariants", () => {
     expect(panel).not.toContain("var onFirstLine");
   });
 
+  test("a page's icon is fetched for a post and for a page a reply quotes, and for no other page", () => {
+    const body = qmlFunction("autoFetchImages");
+    const fetched: string[] = [];
+    const link = (id: string, post = false) => ({ image_id: "", icon_id: id, post });
+    const bubbles = [
+      { guid: "POST", link: link("post", true) }, { guid: "PAGE", link: link("quoted") },
+      { guid: "ALONE", link: link("alone") }, { link: link("nameless") }, { guid: "R", replyGuid: "PAGE" },
+    ];
+    new Function("inThread", "bubbles", "root", "enqueueFetch", "enqueuePoster", "isImageMime",
+      body.slice(body.indexOf("{") + 1))(
+      true, bubbles, { autoFetchMaxSource: 1 }, (a: { id: string }) => fetched.push(a.id), () => {}, () => false);
+    expect(fetched).toEqual(["post", "quoted"]);
+  });
+
   test("right-clicking an attachment saves the original through the picker, never a preview", () => {
     // both the inline picture and the file chip open the attachment menu
     expect(panel.split("onTapped: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)").length - 1).toBe(2);
