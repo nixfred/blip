@@ -422,6 +422,27 @@ Rectangle {
             menu.close(); tryCompare(menu, "visible", false)
             menu.canReply = was; menu.linkUrl = ""; menu.canAddEvent = false
         }
+        function test_every_row_has_a_letter_of_its_own() {
+            picker.visible = false
+            var on = ["canReply", "canQuote", "canCopy", "canForward", "canSaveMessage", "canAddEvent", "canEdit", "canUnsend"], was = on.map(function(n) { return menu[n] })
+            on.forEach(function(n) { menu[n] = true })
+            menu.parcels = 1
+            var file = { open: true, copy: true, save: true, saveLabel: "Save image…" }
+            for (var c of [["", null], ["https://example.com/a", null], ["", file]]) {
+                menu.linkUrl = c[0]; menu.attachmentRows = c[1]; menu.keyHints = true
+                menu.popup(root, 20, 20); tryVerify(function() { return menu.opened })
+                var rows = shownRows(), taken = {}
+                for (var name in rows) {
+                    var letter = rows[name].letter
+                    verify(letter !== "" && taken[letter] === undefined, name + " shares " + letter + " with " + taken[letter])
+                    taken[letter] = name
+                }
+                verify(taken.f === "Forward…")
+                menu.close(); tryCompare(menu, "visible", false)
+            }
+            on.forEach(function(n, i) { menu[n] = was[i] })
+            menu.parcels = 0; menu.linkUrl = ""; menu.attachmentRows = null; menu.keyHints = false
+        }
         function test_letters_are_typed_in_the_catalogues_search() {
             picker.visible = false
             var was = menu.canSaveMessage; menu.canSaveMessage = true

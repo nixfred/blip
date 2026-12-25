@@ -934,6 +934,7 @@ FocusScope {
     searchResults = []
     searchNote = ""
     searchField.text = ""
+    forwarding = null
     newMode = false
     newRecipients = []
     newResults = []
@@ -1436,6 +1437,7 @@ FocusScope {
     else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
     else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
+    else if (key === Qt.Key_F) { if (b && !event.isAutoRepeat) forwardBubble(b) }
     else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
              || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
@@ -2414,7 +2416,7 @@ FocusScope {
       return
     }
     var parts = p.split("/")
-    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: parts[parts.length - 1] || "file" }])
+    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: MessageActions.sentFileName(parts[parts.length - 1]) || "file" }])
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
 
@@ -2477,7 +2479,49 @@ FocusScope {
     else exitSearch()
     cursor = 0
   }
+  // Forward: what is on its way, and the conversation it is from. New Message then offers the conversations
+  // there are, groups too, and picking one puts it in that draft. Nothing is sent until Enter there.
+  property var forwarding: null
+  property string forwardFilesTo: ""
+  function forwardBubble(b) {
+    var what = online ? MessageActions.forwardOf(b) : null
+    if (!what) return
+    for (var i = 0; i < what.files.length; i++)
+      if (fetchingId === String(what.files[i].id)) { note = "still loading — try Forward again in a moment"; return }
+    what.from = active
+    clearBubbleCursor()
+    if (!splitView) back()
+    startNew()
+    forwarding = what
+    newResults = forwardChoices("")
+  }
+  /** The conversations a forward can go to: the latest, or with words typed the groups of that name (people come from Contacts). */
+  function forwardChoices(q) {
+    var words = q.toLowerCase()
+    return threads.filter(function(t) {
+      return isSendable(t) && (words === "" || !isDmChat(t) && String(t.name || "").toLowerCase().indexOf(words) >= 0)
+    }).slice(0, 8).map(function(t) {
+      return { name: String(t.name || t.chat), handle: isDmChat(t) ? String(t.handle || t.chat) : "group", kind: "conversation", thread: t }
+    })
+  }
+  function forwardTo(hit) {
+    var what = forwarding
+    forwarding = null
+    exitNew()
+    if (hit.thread) openThread(hit.thread)
+    else openContact(hit)
+    replyTarget = null
+    if (what.text !== "") {
+      composeField.text = composeField.text.trim() === "" ? what.text : composeField.text + "\n\n" + what.text
+      composeField.cursorPosition = composeField.length
+    }
+    forwardFilesTo = String(active.chat)
+    what.files.forEach(function(f) { enqueueFetch(f, "forward") })
+  }
+
   function exitNew() {
+    var from = forwarding && !splitView ? forwarding.from : null   // the popout went to the list for this: go back
+    forwarding = null
     newMode = false
     newRecipients = []
     newResults = []
@@ -2487,6 +2531,7 @@ FocusScope {
     newField.text = ""
     newField.focus = false
     root.navigationFocusRequested()
+    if (from) { openThread(from); return }
     // the window's right pane shows the cursor row again, unless a
     // conversation opened on purpose is still there
     if (splitView && !inThread) peekTimer.restart()
@@ -2520,7 +2565,7 @@ FocusScope {
     if (newFieldQuery() === "") {
       newSearchTimer.stop()
       contactSeq++                      // an in-flight answer must not repopulate an emptied field (Astra A#5)
-      newResults = []
+      newResults = forwarding ? forwardChoices("") : []
       newNote = ""
       newQueryRan = ""
       newCursor = 0
@@ -2553,7 +2598,7 @@ FocusScope {
   }
   function acceptNewField() {
     var q = newFieldQuery()
-    if (q !== "" && q === newQueryRan && newResults.length > 0) {
+    if ((q !== "" || forwarding) && q === newQueryRan && newResults.length > 0) {
       var i = Math.max(0, Math.min(newCursor, newResults.length - 1))
       addNewRecipient(newResults[i])
       return
@@ -2571,6 +2616,7 @@ FocusScope {
   }
 
   function addNewRecipient(hit) {
+    if (forwarding) { forwardTo(hit); return }
     var result = NewConversation.addRecipient(newRecipients, hit)
     newRecipients = result.recipients
     if (result.error !== "") { newNote = result.error; return }
@@ -3504,7 +3550,7 @@ FocusScope {
           // A copy fetches the ORIGINAL for the clipboard; the bubble keeps
           // the preview it already draws. Swapping its source and metrics
           // re-decodes and re-lays out the picture under the reader's eyes.
-          var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]
+          var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]
           var m = Object.assign({}, root.attFiles)
           if (!keepInline) m[id] = d.ok === true ? String(d.url || "") : ""
           root.attFiles = m
@@ -3528,6 +3574,8 @@ FocusScope {
             Quickshell.execDetached(["sh", "-c", 'wl-copy --type "$1" < "$2"', "sh", mime, String(d.path || "")])
             root.note = "copied"
             noteTimer.restart()
+          } else if (d.ok === true && root.fetchJobAction === "forward") {
+            if (root.active && String(root.active.chat) === root.forwardFilesTo) root.addAttachment(String(d.path || ""))
           } else if (d.ok === true && root.fetchJobAction === "save") {
             // Path and name are arguments; the script only accepts a fetched
             // original inside the media cache and writes without replacing.
@@ -3693,7 +3741,7 @@ FocusScope {
         try {
           var d = JSON.parse(text.trim())
           if (d.ok === true) {
-            root.newResults = Array.isArray(d.results) ? d.results : []
+            root.newResults = (root.forwarding ? root.forwardChoices(root.newQueryRan) : []).concat(Array.isArray(d.results) ? d.results : [])
             root.newCursor = 0
             root.newNote = root.newResults.length === 0 ? "no matches — try a number or email" : ""
           } else {
@@ -4263,7 +4311,7 @@ FocusScope {
               visible: !unreadPill.visible
               anchors.verticalCenter: parent.verticalCenter
               width: Math.min(Math.ceil(implicitWidth) + 1, parent.width)
-              text: (!root.online ? "Mac unreachable — bridge offline" : root.newMode ? "new message" : "all caught up").toUpperCase()
+              text: (!root.online ? "Mac unreachable — bridge offline" : root.forwarding ? "forward to" : root.newMode ? "new message" : "all caught up").toUpperCase()
               textFormat: Text.PlainText
               color: !root.online ? root.urgent : root.dim
               font.family: root.fontFamily
@@ -4615,7 +4663,8 @@ FocusScope {
               Keys.onEscapePressed: root.exitNew()
               Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Down) {
-                  if (text === "" && root.newRecipients.length === 0) root.listFromTop()
+                  if (root.forwarding) root.moveNewCursor(1)
+                  else if (text === "" && root.newRecipients.length === 0) root.listFromTop()
                   else if (text !== "") root.moveNewCursor(1)
                   event.accepted = true
                 }
@@ -7404,6 +7453,9 @@ FocusScope {
     // its one page, as a right-click on it has; several are a choice, which o makes (the share sheet)
     var pages = allUrls(message.text), card = message.link ? String(message.link.url || "") : ""
     messageMenu.linkUrl = card !== "" && pages.length < 2 ? card : pages.length === 1 ? pages[0] : ""
+    // and its one picture or file, as a right-click on that has
+    var files = message.attachments || []
+    if (messageMenu.linkUrl === "" && files.length === 1 && String(files[0].id || "") !== "") attachmentContext = files[0]
     messageMenu.keyHints = true
     // placed under the bubble but parented to the view: a reload rebuilds the
     // bubble's row, and a menu parented to it would close with it
@@ -7620,6 +7672,8 @@ FocusScope {
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
+    canForward: root.online && MessageActions.forwardOf(root.messageContext) !== null
+    onForwardRequested: if (root.messageContext) Qt.callLater(root.forwardBubble, root.messageContext)
     onOpenRequested: function(url) { if (EventLinks.isEventLink(url)) root.openEvent(url, root.messageContext); else root.openLink(url) }
     // an address copies as the address, not as the link that opens it
     onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }

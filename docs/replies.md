@@ -34,7 +34,8 @@ are about to investigate replies, read this first: these paths have been walked.
 | One picture, no caption, in a 1:1 | Sent and confirmed |
 | A message that is already a reply | Sent; names the start of the thread |
 | Multi-line text with emoji | Sent intact |
-| A link or its card, in a 1:1 | Sent and confirmed (macOS 27.3): matched by title and site, as for a tapback |
+| The same in a group (macOS 27.3) | The reply view named the right message for text, pictures and links, in named and unnamed groups; one was sent by hand |
+| A link or its card | Sent and confirmed (macOS 27.3): matched by title and site, as for a tapback |
 
 A run takes 11 to 13 seconds and brings Messages to the front on the Mac, then
 restores whichever app was there.
@@ -148,11 +149,10 @@ picture of yours in that thread since Return confirms it; another file by its na
 ## Not built, and what it would take
 
 Keep `canReply` (`message-actions.ts`) and `imsg-reply` in sync. Use synthetic
-fixtures for groups. Use only your own self-thread for live tests.
+fixtures for groups. Send only to your own self-thread in live tests.
 
 | Feature | What to measure first |
 |---|---|
-| Groups | Bubble labels with several senders, and how to pick the side. The route should be the same. |
 | Several pictures without a caption | The label, whether each picture has its own `Reply…`, and how the part number maps |
 | Uncaptioned videos and files, voice messages | Each label |
 | App cards | The label is the app's own |

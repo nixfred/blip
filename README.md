@@ -581,7 +581,7 @@ permissions. Messages can briefly take focus on the Mac.
 | Setting | What it enables |
 | --- | --- |
 | `tapbacks=on` | [Reactions](#tapbacks) to delivered messages in direct and group conversations |
-| `replies=on` | [Native inline replies](#native-replies) in direct conversations |
+| `replies=on` | [Native inline replies](#native-replies), in direct conversations and groups |
 | `unsend=on` | [Undo Send](#undo-send) for your own plain text in a direct chat, within two minutes |
 | `edit=on` | [Edit](#edit) your own plain text in a direct iMessage chat, within fifteen minutes |
 | `link_card_send=on` | Send a link through Messages' own window, so the other person gets its preview. Needs Accessibility; brings Messages forward for a few seconds |
@@ -1014,7 +1014,9 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
 | messages | `Ctrl+Shift+Q` | [reply inline](#native-replies) when enabled and available, otherwise quote it |
 | messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
+| messages | `f` | forward it: pick a conversation, or type a name or number, and it is in that draft. Nothing is sent until you press `Enter` there |
 | message menu | `c` · `q` · `s` · `r` · `R` · `Q` · `E` | the same without `Ctrl`. Each row shows its letter. Lowercase `e` adds an event. |
+| message menu | `f` · `u` · `o` · `l` · `L` · `S` | forward · Undo Send · open its link, picture or file · copy the link · share it · save the picture or file |
 | messages | `r` or `t` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |

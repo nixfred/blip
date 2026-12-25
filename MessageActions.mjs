@@ -74,8 +74,8 @@ function quotedDraft(message, draft) {
 ` + draft;
 }
 var LINK = /:\/\/|\bwww\./i;
-function canReply(message, group) {
-  if (!message || group || !String(message.guid || ""))
+function canReply(message, _group = false) {
+  if (!message || !String(message.guid || ""))
     return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled)
     return false;
@@ -164,6 +164,18 @@ function attachmentActions(att) {
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
+function forwardOf(message) {
+  if (!message || !String(message.guid || "") || message.retracted || message.pending || message.failed || message.scheduled)
+    return null;
+  const files = message.attachments ?? [];
+  if (files.length > 5 || files.some((f) => !String(f.id ?? "") || !!f.sticker || !saveableMime(f.mime)))
+    return null;
+  const text = String(message.text || message.link && message.link.url || "").replace(/\uFFFC/g, "").trim();
+  return text !== "" || files.length > 0 ? { text, files: files.slice() } : null;
+}
+function sentFileName(name) {
+  return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
+}
 function replyThread(bubbles, guid) {
   const target = guid ? bubbles.find((b) => b.guid === guid) : undefined;
   if (!target)
@@ -177,12 +189,14 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
+  sentFileName,
   saveableMime,
   replyThread,
   replyTarget,
   quotedDraft,
   quoteText,
   openableMime,
+  forwardOf,
   findUrls,
   escapeHtml,
   distinctUrls,

@@ -76,7 +76,6 @@ class Targets(unittest.TestCase):
 
     def test_what_is_unproven_is_refused(self):
         db = Db(self)
-        db.msg("G", "hi", chat=2)
         db.msg("C", "caption", files=[PNG])
         db.msg("M", "", files=[PNG, ("image/jpeg", "b.jpg", 0)], date=BASE + MINUTE)
         db.msg("V", "", files=[("video/mp4", "a.mp4", 0)], date=BASE + 2 * MINUTE)
@@ -85,7 +84,7 @@ class Targets(unittest.TestCase):
         db.msg("A", "card", balloon_bundle_id="x.SomeApp", date=BASE + 5 * MINUTE)
         cap = tool.resolve(db.con, imsg, "C", [])
         self.assertEqual((cap["text"], cap["picture"]), ("caption", True))
-        for guid in "GMVSLA":
+        for guid in "MVSLA":
             self.refused(db, guid, "unsupported")
         self.refused(db, "nope", "no-such-message")
 
@@ -111,9 +110,16 @@ class Targets(unittest.TestCase):
             db=Db(self); db.msg("P",files=[PNG]); db.msg("OTHER",files=files,date=BASE+1)
             self.assertEqual(tool.resolve(db.con,imsg,"P",[])["ordinal"],0)
 
-    def test_group_picture_is_refused(self):
-        db=Db(self); db.msg("P",files=[PNG],chat=2)
-        self.refused(db,"P","unsupported")
+    def test_a_group_is_a_target_and_two_people_alike_are_not(self):
+        db = Db(self)
+        db.msg("T", "hello", chat=2, me=0)
+        db.msg("P", files=[PNG], chat=2, date=BASE + MINUTE)
+        for guid in "TP":
+            self.assertTrue(tool.resolve(db.con, imsg, guid, [])["group"])
+        db.msg("D", "hi", chat=1)
+        self.assertFalse(tool.resolve(db.con, imsg, "D", [])["group"])
+        db.msg("T2", "hello", chat=2, me=0, date=BASE + 1)     # somebody else, the same words and minute
+        self.refused(db, "T", "ambiguous")
 
     def test_two_pictures_in_a_minute_are_refused_not_guessed(self):
         db = Db(self)
@@ -156,8 +162,8 @@ class Targets(unittest.TestCase):
 
 
 class Ui:
-    def __init__(self, select=""):
-        self.select = select
+    def __init__(self, select="", selected=True):
+        self.select, self.selected = select, selected
         self.restored = []
 
     def ensure_messages(self): return ""
@@ -166,6 +172,8 @@ class Ui:
     def accessibility(self): return ""
     def frontmost(self): return "Terminal"
     def select_chat(self, chat): return self.select
+    def selection_ids(self, chat): return {chat}
+    def selection_is(self, ids): return self.selected
     def restore_front(self, prev): self.restored.append(prev)
 
 
@@ -228,6 +236,19 @@ class Run(unittest.TestCase):
         self.assertEqual(s.sent["body"], "the reply")
         self.assertEqual(s.calls[-1], "close")
         self.assertEqual(ui.restored, ["Terminal"])
+
+    def test_a_group_is_held_to_its_windows_title_once_messages_says_it_is_selected(self):
+        title = {"ok": True, "length": 0, "inReply": False, "title": "Ava & Dev"}
+        db = Db(self); db.msg("T", "hello", chat=2, me=0)
+        s = Script(composer=[dict(title)], land=self.land(db, "T", chat=2))
+        self.assertEqual(self.go(db, s)["result"], "sent")
+        self.assertEqual(s.sent["chatNames"], ["Ava & Dev"])
+        for selected, composer in ((False, title), (None, title), (True, {**title, "title": ""})):
+            s = Script(composer=[dict(composer)])
+            with self.assertRaises(rx.Stop) as ctx:
+                self.go(db, s, Ui(selected=selected))
+            self.assertEqual(ctx.exception.result["code"], "wrong-conversation")
+            self.assertEqual((s.presses, "send" in s.calls), (0, False))
 
     def test_a_long_thread_is_known_by_its_other_replies(self):
         db = Db(self); db.msg("T", "hello")

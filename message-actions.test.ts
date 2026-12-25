@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -84,12 +84,12 @@ test("replies are offered only where imsg-react's sibling tool has been proven",
   const picture = { guid: "G", text: "", attachments: [{ id: "1", mime: "image/heic" }] };
   expect(canReply(text, false)).toBe(true);
   expect(canReply(picture, false)).toBe(true);
-  expect(canReply(text, true)).toBe(false);
+  expect(canReply(text, true)).toBe(true);
   expect(canReply(null, false)).toBe(false);
   expect(canReply({ text: "no guid" }, false)).toBe(false);
   expect(canReply({ guid: "G", text: "see https://example.com" }, false)).toBe(true);
   expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, false)).toBe(true);
-  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, true)).toBe(false);
+  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, true)).toBe(true);
   expect(canReply({ ...picture, text: "see https://example.com" }, false)).toBe(false);   // the Mac refuses it
   for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
     expect(canReply({ ...text, [flag]: true }, false)).toBe(false);
@@ -105,6 +105,16 @@ test("a reply target carries what the banner and the pending bubble show", () =>
   const file = { id: "7", mime: "image/png" };
   expect(replyTarget({ guid: "G", text: "", name: "Ann", attachments: [file] }))
     .toEqual({ guid: "G", text: "Photo", mine: false, name: "Ann", attachment: file });
+});
+
+test("a forward takes the words, or a card's address, and every file, or is not offered", () => {
+  const png = { id: "7", mime: "image/png", name: "a.png" };
+  expect(forwardOf({ guid: "G", text: " see \uFFFC this ", attachments: [png] })).toEqual({ text: "see  this", files: [png] });
+  expect(forwardOf({ guid: "G", text: "", link: { url: "https://example.com/a" } })).toEqual({ text: "https://example.com/a", files: [] });
+  for (const no of [null, {}, { guid: "G" }, { guid: "G", text: "x", retracted: true }, { guid: "G", text: "x", pending: true },
+    { guid: "G", text: "x", attachments: [{ id: "7", mime: "image/svg+xml" }] }, { guid: "G", text: "x", attachments: [{ ...png, sticker: {} }] },
+    { guid: "G", attachments: [{ mime: "image/png" }] }]) expect(forwardOf(no as any)).toBeNull();
+  expect(["123-orig-a.png", "9-jpg-b.jpg", "2024-orig.png", "notes.txt"].map(sentFileName)).toEqual(["a.png", "b.jpg", "2024-orig.png", "notes.txt"]);
 });
 
 test("the QML runtime's reply rules are the same build", async () => {

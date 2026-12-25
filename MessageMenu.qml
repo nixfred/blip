@@ -82,6 +82,8 @@ Menu {
   signal replyRequested()
   signal quoteRequested()
   signal copyRequested()
+  property bool canForward: false
+  signal forwardRequested()
   signal eventRequested()
   signal trackRequested()
   signal unsendRequested()
@@ -180,6 +182,7 @@ Menu {
 
   MessageRow {
     text: "Open"
+    letter: "o"
     visible: menu.attachmentShown
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -187,7 +190,7 @@ Menu {
   }
   MessageRow {
     text: "Copy image"
-    letter: menu.canCopy ? "" : "c"
+    letter: menu.canCopy ? "C" : "c"
     visible: menu.attachmentShown && menu.attachmentRows.copy === true
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -195,6 +198,7 @@ Menu {
   }
   MessageRow {
     text: menu.attachmentShown ? String(menu.attachmentRows.saveLabel || "Save…") : "Save…"
+    letter: "S"
     visible: menu.attachmentShown && menu.attachmentRows.save === true
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -228,6 +232,14 @@ Menu {
     onTriggered: menu.copyRequested()
   }
   MessageRow {
+    text: "Forward…"
+    letter: "f"
+    visible: menu.canForward
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.forwardRequested()
+  }
+  MessageRow {
     text: "Edit"
     letter: "E"
     visible: menu.canEdit && menu.textRowsShown
@@ -254,6 +266,7 @@ Menu {
   }
   MessageRow {
     text: "Undo Send"
+    letter: "u"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
     enabled: visible && !menu.unsendBusy
@@ -278,6 +291,7 @@ Menu {
   }
   MessageRow {
     text: "Share link…"
+    letter: "L"
     // the share sheet is for a page: a QR code and LocalSend take an http(s) link
     visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink && !menu.trackLink
     enabled: visible

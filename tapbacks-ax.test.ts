@@ -226,6 +226,18 @@ describe("imsg-react: presses land on the target while the transcript moves", ()
     });
   }
 
+  test("a screen with no live bubble still pages, by its rows", () => {
+    const ui = new Messages(transcript(), 0), names = ui.names.bind(ui);
+    ui.names = (kind, idx) => names(kind === "bubble" ? "row" : kind, idx);   // own cards, or only pictures
+    const top = ui.top;
+    expect(pass(ui, { actions: ACTIONS, mode: "page", direction: "down" })).toEqual({ ok: true, atBottom: true });
+    expect(pass(ui, { actions: ACTIONS, mode: "page", direction: "up" })).toEqual({ ok: true });
+    pass(ui, { actions: ACTIONS, mode: "page", direction: "up" });
+    expect(ui.top).toBeLessThan(top);
+    ui.names = () => ["AXPress"];
+    expect(pass(ui, { actions: ACTIONS, mode: "page", direction: "up" }).error).toBe("no-bubbles");
+  });
+
   test("a target that needs a scroll is pressed, once the scroll has settled", () => {
     const msgs = transcript(), ui = new Messages(msgs, 2);
     const r = tapback(ui, 18);

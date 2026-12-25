@@ -71,6 +71,7 @@ Item {
   function startPaste() { act("paste") }
   function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
+  function forwardBubble(b) { act("forward", b) }
   function hasEvent(b) { return !!b && b.dated === true }
   function openEvent(u, b) { act("event" + u, b) }
   function trackBubble(b) { act("track", b); return true }
@@ -192,6 +193,13 @@ Item {
         messageMenu.close()
       }
       messageMenu.linkUrl = ""
+      var one = { id: "7", mime: "image/png" }
+      root.openMessageMenuAt({ text: "", attachments: [one] }, null); compare(root.attachmentContext, one); messageMenu.close()
+      root.openMessageMenuAt({ text: "", attachments: [one, one] }, null); compare(root.attachmentContext, null); messageMenu.close()
+    }
+    function test_f_forwards_the_message() {
+      keyClick(Qt.Key_PageUp); root.did = []; keyClick("f")
+      compare(root.did.length, 1); compare(root.did[0].indexOf("forward:"), 0)
     }
     function test_the_menu_data() {
       return [{ tag: "r", key: Qt.Key_R, mod: Qt.NoModifier }, { tag: "t", key: Qt.Key_T, mod: Qt.NoModifier }, { tag: "ctrl+e", key: Qt.Key_E, mod: Qt.ControlModifier }]

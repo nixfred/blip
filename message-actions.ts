@@ -108,9 +108,9 @@ export interface ReplyableMessage extends QuotableMessage {
 const LINK = /:\/\/|\bwww\./i;
 
 /** True when the Mac's imsg-reply would act on the bubble: text, a link or its card,
- *  attachment with caption, or one picture with no caption, in a 1:1. */
-export function canReply(message: ReplyableMessage | null | undefined, group: boolean): boolean {
-  if (!message || group || !String(message.guid || "")) return false;
+ *  attachment with caption, or one picture with no caption, in a 1:1 or a group. */
+export function canReply(message: ReplyableMessage | null | undefined, _group = false): boolean {
+  if (!message || !String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled) return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
@@ -218,6 +218,21 @@ export function attachmentActions(att: MenuAttachment | null | undefined): Attac
   const safe = saveableMime(att?.mime);
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
+}
+
+/** What Forward puts in another conversation's draft: the words, or a card's address, and the files. Null when
+ *  something in the message cannot go along (a sticker, a file Blip does not fetch whole), so nothing is dropped. */
+export function forwardOf(message: ReplyableMessage | null | undefined): { text: string; files: ReplyAttachment[] } | null {
+  if (!message || !String(message.guid || "") || message.retracted || message.pending || message.failed || message.scheduled) return null;
+  const files = message.attachments ?? [];
+  if (files.length > 5 || files.some((f) => !String(f.id ?? "") || !!f.sticker || !saveableMime(f.mime))) return null;
+  const text = String(message.text || (message.link && message.link.url) || "").replace(/\uFFFC/g, "").trim();
+  return text !== "" || files.length > 0 ? { text, files: files.slice() } : null;
+}
+
+/** A cached original's name without the cache's own prefix: what the person it is forwarded to sees. */
+export function sentFileName(name: string): string {
+  return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
 }
 
 /** The rows a reply keeps in focus, by index: the message being answered and the rest of its thread, which

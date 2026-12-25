@@ -832,7 +832,7 @@ describe("QML safety invariants", () => {
     // HEIC arrives as JPEG (fetch.ts wantsJpeg): the clipboard type must say so
     expect(panel).toContain('root.fetchJobMime === "image/heic" || root.fetchJobMime === "image/heif" ? "image/jpeg"');
     // the inline preview stays put while the original is fetched for the clipboard (or a save)
-    expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]');
+    expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
     // The status floats over the conversation and takes no room in it; only failures are red.
