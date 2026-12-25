@@ -1580,6 +1580,24 @@ FocusScope {
     bubblesJson = JSON.stringify(next)   // the next load brings the same, and builds nothing again
     holdPlace(place)
   }
+  // The reason is on the message. The status line has it as well only when that message is not in sight.
+  function refusalInSight(guid) {
+    var it = bubbleRepeater.itemAt(MessageActions.bubbleIndexByGuid(bubbles, guid))
+    if (!it) return false
+    var end = it.mapToItem(flick.contentItem, 0, 0).y + it.height
+    return end > flick.contentY + (flick.headRoom || 0) && end <= flick.contentY + flick.height + 1
+  }
+  Timer {
+    id: unseenRefusal
+    interval: 1200     // the message is back by then
+    property var act: null
+    onTriggered: {
+      var a = act
+      act = null
+      if (a && root.inThread && root.active && String(root.active.chat) === a.chat && !root.refusalInSight(a.guid))
+        root.note = MessageQueue.refusal(a) + ": " + a.reason
+    }
+  }
   readonly property var typingState: hostWidget ? hostWidget.typingState : ({})
   function isChatTyping(t, stateObj) {
     if (!t) return false
@@ -1605,7 +1623,10 @@ FocusScope {
   /** A message in one line: its words, its page or what kind of file it is. */
   function quotedLine(b) { return MessageActions.replyTarget(b).text }
   function sendDelete(guid) {
-    if (hostWidget && root.active) hostWidget.act({ kind: "delete", chat: String(root.active.chat), guid: guid })
+    if (!hostWidget || !root.active) return
+    var i = MessageActions.bubbleIndexByGuid(root.bubbles, guid), b = i < 0 ? null : root.bubbles[i]
+    hostWidget.act({ kind: "delete", chat: String(root.active.chat), guid: guid,
+      like: b ? { text: b.text, link: !!b.link, ts: b.ts, from_me: b.from_me === true } : undefined })
   }
   // ---- editing: edit=on, the Mac's imsg-edit. The bubble itself becomes the field
   // (EditBubble.qml). Saved, the new words stand at once; refused, they are kept for Try again and
@@ -3513,7 +3534,8 @@ FocusScope {
     function onActLanded(act) { if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === act.chat) root.requestThreadLoad(act.chat) }
     function onActRefused(act) {
       if (!root.surfaceOpen || !root.inThread || !root.active || String(root.active.chat) !== act.chat) return
-      root.note = MessageQueue.refusal(act) + ": " + act.reason
+      unseenRefusal.act = act
+      unseenRefusal.restart()
       root.requestThreadLoad(act.chat)     // as it was before
     }
     function onFacetimeUpdated(chat, phase, ok) {
@@ -6905,6 +6927,7 @@ FocusScope {
                   LinkText {
                     id: refusedAgain
                     objectName: "blipRefusedAgain"
+                    visible: !!refusedRow.refused && refusedRow.refused.final !== true
                     text: "Try again"
                     onPressed: hostWidget.retryAct(refusedRow.refused.id)
                   }

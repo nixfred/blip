@@ -1205,12 +1205,13 @@ what it is handed. Keep it that way.
   Send and Delete; BarWidget's `ActionQueue` runs one at a time, because Messages does one thing at a time, and no gesture
   is refused for being busy. Five things to keep. `overlay` is laid over EVERY load until one that began after the tool's exit shows
   the result, or a poll brings the old state back. A refusal takes it back and stays on the message with its reason and
-  Try again, on the status line, and in a notification (fixed words) when that conversation is not being read. An edit's
+  Try again (not after exit 65, which can never be done), on the status line only when that message is out of sight, and in a notification (fixed words) when that conversation is not being read. An edit's
   refused words are kept. A newer gesture on the same message replaces what has not started. And it is memory only, like drafts.
 - **Delete is one message, never a conversation** (2026-12-24, macOS 27.3; `delete=on`, `imsg-delete`). The bubble's action is
   `Delete…`, answered in a sheet; the first time only, a second sheet says where deleted messages go, and nothing is deleted
   until its OK. The tool finds the bubble by words and minute, so a lookalike within a minute stops it, and it cancels unless
-  Messages' own record says this conversation is the selected one. `still_selected` holds Edit and Undo Send in a GROUP to the same.
+  Messages' own record says this conversation is the selected one. With yourself, a message is its sent copy and
+  its echoes: the tool deletes each in turn (30 s for three, measured), and `like` hides the echoes meanwhile. `still_selected` holds Edit and Undo Send in a GROUP to the same.
 - **An edit is made in the bubble, on both machines** (Jon, 2026-12-23; `edit=on`, `imsg-edit`). On macOS 27.3 an own
   message offers the AX action `Edit`; the bubble becomes a field with the keyboard, holding its words, with no
   identifier (the draft's is `messageBodyField`). Its value is set, and Return, posted to Messages' own process, saves

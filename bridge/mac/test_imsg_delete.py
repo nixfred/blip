@@ -41,9 +41,7 @@ class Decide(unittest.TestCase):
         db = Db(self)
         db.msg("GONE")
         db.withdraw("GONE")
-        db.msg("SELF", chat=3, age=30)
         self.refused(db, "GONE", "unsupported")
-        self.refused(db, "SELF", "unsupported", ["+15550001111"])
         self.refused(db, "NONE", "no-such-message")
 
     def test_two_that_look_alike_are_left_alone(self):
@@ -52,6 +50,14 @@ class Decide(unittest.TestCase):
         db.msg("TWO", age=60)
         self.refused(db, "ONE", "ambiguous")
         self.refused(db, "TWO", "ambiguous")
+
+    def test_with_yourself_the_echo_is_the_same_message(self):
+        db = Db(self)
+        db.msg("SELF", chat=3, age=30)
+        db.msg("ECHO", chat=3, age=30, me=0)
+        for guid in ("SELF", "ECHO"):
+            said = tool.prepare(db.con, imsg, guid, ["+15550001111"])
+            self.assertEqual(sorted(said["copies"]), ["ECHO", "SELF"])
 
     def test_the_same_words_elsewhere_are_no_matter(self):
         db = Db(self)
@@ -63,16 +69,17 @@ class Decide(unittest.TestCase):
 
 
 class Act(unittest.TestCase):
-    def go(self, db, says=None, lands="press", takes="MINE", ui=None, press=None):
+    def go(self, db, says=None, lands="press", takes="MINE", ui=None, press=None, handles=()):
         """`lands`: which step the row goes at; `says`: another answer to a mode."""
-        prepared = tool.prepare(db.con, imsg, "MINE", [])
+        prepared = tool.prepare(db.con, imsg, "MINE", list(handles))
         clock, asked = {"t": 0.0}, []
         ui = ui or base.UI()
 
         def ask(request):
             asked.append(request["mode"])
             if request["mode"] == lands or (lands == "press" and request["mode"] == "delete"):
-                db.con.execute("DELETE FROM chat_message_join WHERE message_id = (SELECT ROWID FROM message WHERE guid = ?)", (takes,))
+                db.con.execute("DELETE FROM chat_message_join WHERE message_id = (SELECT ROWID FROM message WHERE guid = ?)",
+                               (takes.pop(0) if isinstance(takes, list) else takes,))
             return (says or {}).get(request["mode"], {"ok": True})
 
         def perform(target, action, deadline=None):
@@ -99,6 +106,16 @@ class Act(unittest.TestCase):
 
     def test_the_first_time_messages_says_where_it_went_and_waits_for_ok(self):
         self.assertEqual(self.go(self.db(), lands="notice"), ("deleted", ["look", "Delete…", "delete", "notice"]))
+
+    def test_with_yourself_every_copy_goes(self):
+        def twice():
+            db = Db(self)
+            db.msg("MINE", chat=3)
+            db.msg("ECHO", chat=3, me=0)
+            return db
+        self.assertEqual(self.go(twice(), takes=["MINE", "ECHO"], handles=["+15550001111"]),
+                         ("deleted", ["look"] + ["Delete…", "delete"] * 2))
+        self.assertEqual(self.go(twice(), takes=["MINE", "NONE"], handles=["+15550001111"])[0], "no-row")
 
     def test_a_question_already_open_presses_nothing(self):
         self.assertEqual(self.go(self.db(), says={"look": {"ok": False, "error": "sheet-open"}}), ("busy", ["look"]))

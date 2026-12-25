@@ -8,10 +8,12 @@ it does it. This performs the action, answers that one question and then reads c
 writes chat.db. Messages keeps what it deletes for up to 30 days, in Recently Deleted. Nobody else's
 copy is touched: that is Undo Send.
 
-Refused before Messages is touched: a message that is not in a conversation any more, the
-conversation with yourself (it holds two copies), several files or a file with words, and any message
-with another just like it beside it within a minute, because Messages names a bubble only by its words
-and its minute.
+Refused before Messages is touched: a message that is not in a conversation any more, several files or
+a file with words, and any message with another just like it beside it within a minute, because Messages
+names a bubble only by its words and its minute.
+
+The conversation with yourself holds a message two or three times, as it was sent and as it came back.
+Each is deleted in turn, and it is done when none is left.
 
 The first deletion on a Mac ends in a notice about Recently Deleted, whose one button is OK, and nothing
 is deleted until it is pressed. That notice, and no other, is answered as well.
@@ -138,18 +140,20 @@ def prepare(con, imsg, guid: str, self_handles: list) -> dict:
     if un.retracted(imsg, row):
         raise Stop("unsupported", rx.EX_UNSUPPORTED, "that message was unsent; nothing was done")
     target = rx.resolve(con, imsg, guid, self_handles)
-    if target["self_thread"]:
-        raise Stop("unsupported", rx.EX_UNSUPPORTED, "the conversation with yourself keeps two copies; delete it in Messages")
     files = target.get("attachment")
     if files and (files["count"] != 1 or target["text"]):
         raise Stop("unsupported", rx.EX_UNSUPPORTED, "a message of several parts is not supported yet")
+    # The conversation with yourself keeps a sent copy and an echo of it: one message here, so both go.
+    copies = [guid] + [g for g in target["guids"] if g != guid] if target["self_thread"] else [guid]
     want = kind(imsg, row)
-    near = [r for r in rx.bubbles(con, target["chats"], "m.is_from_me = ? AND ABS(m.date - ?) < ? AND m.guid != ?",
-                                  "m.date, m.ROWID", (int(target["from_me"]), row["date"], NEAR_NS, guid))
-            if kind(imsg, r) == want]
+    sides = (0, 1) if target["self_thread"] else (int(target["from_me"]),)
+    near = [r for side in sides
+            for r in rx.bubbles(con, target["chats"], "m.is_from_me = ? AND ABS(m.date - ?) < ?",
+                                "m.date, m.ROWID", (side, row["date"], NEAR_NS))
+            if r["guid"] not in copies and kind(imsg, r) == want]
     if near or target["ordinal"]:
-        raise Stop("ambiguous", rx.EX_TEMPFAIL, "another message looks just like that one; nothing was done")
-    return {"would": "delete", "guid": guid, "target": target, "floor": row["date"] - un.NEIGHBOUR_NS}
+        raise Stop("ambiguous", rx.EX_UNSUPPORTED, "another message looks just like that one; nothing was done")
+    return {"would": "delete", "guid": guid, "copies": copies, "target": target, "floor": row["date"] - un.NEIGHBOUR_NS}
 
 
 def present(con, prepared: dict) -> set:
@@ -159,6 +163,35 @@ def present(con, prepared: dict) -> set:
     return {r[0] for r in con.execute(
         f"""SELECT m.guid FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
              WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?""", (*chats, prepared["floor"]))}
+
+
+def press_once(con, prepared: dict, target: dict, copies: set, press, ask, selected, sleep, monotonic) -> None:
+    """Delete the one bubble `target` points at; returns when a copy of the message has left its conversation."""
+    before = present(con, prepared)
+    opened = press(target, ACTION, deadline=monotonic() + rx.RUN_LIMIT)
+    if not opened.get("ok") and opened.get("error") not in rx.MAYBE_PERFORMED:
+        raise rx.failure(opened, ACTION)
+    said = ask({"mode": "delete" if selected() else "cancel"})
+    error = said.get("error")
+    if not said.get("ok") and error in WHY:
+        raise Stop(error, rx.EX_TEMPFAIL, WHY[error])
+    # the notice is asked for apart from the answer: a slow look for it must not cost the record of the press
+    end, noticed = monotonic() + CONFIRM_S, False
+    while True:
+        gone = before - present(con, prepared)
+        if gone - copies:
+            raise Stop("stray", rx.EX_TEMPFAIL, "a different message was deleted; it is in Recently Deleted in Messages")
+        if gone:
+            if len(before & copies) > len(gone):
+                sleep(1.5)                                     # its echo may be on the way out as well
+            return
+        if monotonic() >= end:
+            raise Stop("no-row", rx.EX_TEMPFAIL, "the deletion is unconfirmed; check Messages before trying again")
+        if not noticed:
+            noticed = True
+            ask({"mode": "notice"})
+            continue
+        sleep(un.POLL_S)
 
 
 def commit(con, imsg, prepared: dict, ui, perform=None, ask=jxa, consent=None,
@@ -185,32 +218,16 @@ def commit(con, imsg, prepared: dict, ui, perform=None, ask=jxa, consent=None,
         free = ask({"mode": "look"})
         if not free.get("ok"):
             raise Stop("busy", rx.EX_TEMPFAIL, WHY.get(free.get("error"), "Messages could not be read; nothing was done"))
-        before = present(con, prepared)
-        if prepared["guid"] not in before:
+        copies = set(prepared["copies"])
+        if not copies & present(con, prepared):
             return {"ok": True, "result": "unchanged"}
-        opened = press(target, ACTION, deadline=monotonic() + rx.RUN_LIMIT)
-        if not opened.get("ok") and opened.get("error") not in rx.MAYBE_PERFORMED:
-            raise rx.failure(opened, ACTION)
-        said = ask({"mode": "delete" if selected() else "cancel"})
-        error = said.get("error")
-        if not said.get("ok") and error in WHY:
-            raise Stop(error, rx.EX_TEMPFAIL, WHY[error])
-        # asked apart from the answer: a slow look for it must not cost the record of the press
-        end, noticed = monotonic() + CONFIRM_S, False
-        while True:
-            gone = before - present(con, prepared)
-            if gone == {prepared["guid"]}:
+        for _ in prepared["copies"]:
+            press_once(con, prepared, target, copies, press, ask, selected, sleep, monotonic)
+            left = copies & present(con, prepared)
+            if not left:
                 return {"ok": True, "result": "deleted", "seconds": round(monotonic() - started, 1)}
-            if gone:
-                raise Stop("stray", rx.EX_TEMPFAIL, "a different message was deleted; it is in Recently Deleted in Messages")
-            if monotonic() >= end:
-                break
-            if not noticed:
-                noticed = True
-                ask({"mode": "notice"})
-                continue
-            sleep(un.POLL_S)
-        raise Stop("no-row", rx.EX_TEMPFAIL, "the deletion is unconfirmed; check Messages before trying again")
+            target = rx.resolve(con, imsg, left.pop(), [])     # the echo, now a bubble of its own
+        raise Stop("no-row", rx.EX_TEMPFAIL, "one copy of the message is still there; check Messages")
     finally:
         ui.restore_front(prev)
 

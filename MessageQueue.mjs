@@ -29,7 +29,7 @@ function nextAct(acts) {
 function started(acts, id) {
   return acts.map((a) => a.id === id ? set(a, { state: "running" }) : a);
 }
-function finished(acts, id, reason) {
+function finished(acts, id, reason, final = false) {
   const act = acts.find((a) => a.id === id);
   if (!act)
     return acts;
@@ -37,14 +37,14 @@ function finished(acts, id, reason) {
     return acts.map((a) => a === act ? set(a, { state: "done" }) : a);
   const newer = acts.find((a) => a !== act && same(a, act) && a.state === "waiting" && (a.kind === act.kind || ends(a)));
   if (!newer)
-    return acts.map((a) => a === act ? set(a, { state: "failed", reason }) : a);
+    return acts.map((a) => a === act ? set(a, { state: "failed", reason, final }) : a);
   const out = acts.filter((a) => a !== act);
   if (newer.kind !== "tapback")
     return out;
   return out.filter((a) => a !== newer || a.want !== act.base).map((a) => a === newer ? set(a, { base: act.base }) : a);
 }
 function retried(acts, id) {
-  const act = acts.find((a) => a.id === id && a.state === "failed");
+  const act = acts.find((a) => a.id === id && a.state === "failed" && !a.final);
   return act ? acts.filter((a) => a !== act).concat([set(act, { state: "waiting", reason: "", tries: 0 })]) : acts;
 }
 function dismissed(acts, id) {
@@ -56,11 +56,21 @@ function forgetDone(acts, chat) {
 function doneIds(acts) {
   return acts.filter((a) => a.state === "done").map((a) => a.id);
 }
+function echoes(b, like) {
+  if (b.from_me === like.from_me || !like.text && !like.link)
+    return false;
+  return (b.text || "") === (like.text || "") && !b.link === !like.link && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 3000;
+}
 function overlay(bubbles, acts, chat) {
   let out = bubbles;
   for (const a of acts) {
     if (a.chat !== chat || a.state === "failed" || a.kind === "tapback")
       continue;
+    if (a.kind === "delete" && a.like) {
+      for (let k = out.length - 1;k >= 0; k--)
+        if (echoes(out[k], a.like))
+          out = without(out, k);
+    }
     const i = out.findIndex((b2) => String(b2.guid || "") === a.guid);
     if (i < 0)
       continue;

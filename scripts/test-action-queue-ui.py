@@ -75,6 +75,15 @@ Item {
       exit(0, "")
       compare(root.said[2], "did unsendA")
     }
+    function test_what_can_never_be_done_is_not_tried_again() {
+      queue.add(job("delete", "A"))
+      exit(65, "imsg-delete: a message of several parts is not supported yet; nothing was done\n")
+      compare(queue.acts[0].reason, "a message of several parts is not supported yet")
+      compare(queue.acts[0].final, true)
+      queue.retry(queue.acts[0].id)
+      verify(!proc.running)
+      queue.dismiss(queue.acts[0].id); compare(queue.acts, [])
+    }
     function test_a_reason_that_comes_after_the_exit() {
       queue.add(job("delete", "A"))
       proc.running = false; proc.exited(75, 0)

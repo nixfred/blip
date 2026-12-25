@@ -11,10 +11,14 @@ export interface Job {
   text?: string;
   /** a tapback: the one wanted ("" for none), and the one the message had before */
   want?: string; base?: string;
+  /** a delete: the message as it stood, by which its echo in the conversation with yourself is known */
+  like?: Shown;
 }
-export interface Act extends Job { id: number; state: "waiting" | "running" | "done" | "failed"; reason: string; tries: number }
+export interface Act extends Job { id: number; state: "waiting" | "running" | "done" | "failed"; reason: string; tries: number;
+  /** refused for good: trying again would be told the same */
+  final?: boolean }
 export interface Shown {
-  guid?: string | null; text?: string | null; html?: string; edited?: boolean; retracted?: boolean; from_me?: boolean;
+  ts?: string; link?: unknown; guid?: string | null; text?: string | null; html?: string; edited?: boolean; retracted?: boolean; from_me?: boolean;
   name?: string; day?: string; groupStart?: boolean; groupEnd?: boolean; time?: string; receipt?: string;
 }
 
@@ -56,18 +60,18 @@ export function started(acts: Act[], id: number): Act[] {
 
 /** The Mac's answer to the one that ran; no reason means it was done. A failure that something newer on the
  *  same message has overtaken is not said: that one has its own answer coming. */
-export function finished(acts: Act[], id: number, reason: string): Act[] {
+export function finished(acts: Act[], id: number, reason: string, final = false): Act[] {
   const act = acts.find((a) => a.id === id);
   if (!act) return acts;
   if (reason === "") return acts.map((a) => (a === act ? set(a, { state: "done" }) : a));
   const newer = acts.find((a) => a !== act && same(a, act) && a.state === "waiting" && (a.kind === act.kind || ends(a)));
-  if (!newer) return acts.map((a) => (a === act ? set(a, { state: "failed", reason }) : a));
+  if (!newer) return acts.map((a) => (a === act ? set(a, { state: "failed", reason, final }) : a));
   const out = acts.filter((a) => a !== act);
   if (newer.kind !== "tapback") return out;
   return out.filter((a) => a !== newer || a.want !== act.base).map((a) => (a === newer ? set(a, { base: act.base }) : a));
 }
 export function retried(acts: Act[], id: number): Act[] {
-  const act = acts.find((a) => a.id === id && a.state === "failed");
+  const act = acts.find((a) => a.id === id && a.state === "failed" && !a.final);
   return act ? acts.filter((a) => a !== act).concat([set(act, { state: "waiting", reason: "", tries: 0 })]) : acts;
 }
 export function dismissed(acts: Act[], id: number): Act[] {
@@ -81,11 +85,21 @@ export function doneIds(acts: Act[]): number[] {
   return acts.filter((a) => a.state === "done").map((a) => a.id);
 }
 
+/** Messages keeps an echo of what you send yourself, seconds apart and on the other side. They are deleted one
+ *  after another, and the one still there is not to turn up in the meantime. */
+function echoes(b: Shown, like: Shown): boolean {
+  if (b.from_me === like.from_me || (!like.text && !like.link)) return false;
+  return (b.text || "") === (like.text || "") && !b.link === !like.link
+    && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 3000;
+}
+
 /** The conversation as it will be. The very same list when nothing in it changes. */
 export function overlay<B extends Shown>(bubbles: B[], acts: Act[], chat: string): B[] {
   let out = bubbles;
   for (const a of acts) {
     if (a.chat !== chat || a.state === "failed" || a.kind === "tapback") continue;
+    if (a.kind === "delete" && a.like)
+      for (let k = out.length - 1; k >= 0; k--) if (echoes(out[k]!, a.like)) out = without(out, k);
     const i = out.findIndex((b) => String(b.guid || "") === a.guid);
     if (i < 0) continue;
     const b = out[i]!;

@@ -51,13 +51,13 @@ Item {
     var said = kind === "tapback" ? (code < 0 ? TapbackActions.TAPBACK_NOT_STARTED : TapbackActions.tapbackFailure(code, proc.lastErr))
       : kind === "unsend" ? TapbackActions.unsendFailure(code, proc.lastErr)
       : kind === "edit" ? TapbackActions.editFailure(code, proc.lastErr) : TapbackActions.deleteFailure(code, proc.lastErr)
-    return said.replace(/^[a-z]+: /, "")
+    return said.replace(/^[a-z]+: /, "").replace(/; nothing was (done|changed)$/, "")   // "Not edited" says that
   }
   function finish(code) {
     var a = job
     if (!a) return
     job = null
-    acts = MessageQueue.finished(acts, a.id, code === 0 ? "" : why(a.kind, code))
+    acts = MessageQueue.finished(acts, a.id, code === 0 ? "" : why(a.kind, code), code === 65)   // 65: not a message it can be done to
     var now = acts.find(function(x) { return x.id === a.id })
     if (code === 0) landed(a)
     else if (now) refused(now)
