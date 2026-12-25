@@ -472,6 +472,10 @@ what it is handed. Keep it that way.
 - **Forward ends in a draft, never in a send** (Jon, 2026-12-24). `f` opens New Message with the latest conversations, groups
   too; the one picked gets the words after whatever was typed there, and the files. `forwardOf` offers nothing rather than
   drop a part. Every row of the message menu has a letter of its own, and `test-reaction-ui.py` holds it to that.
+- **What a reply answers is drawn as Messages draws it** (Jon, 2026-12-24, from two of his screenshots, macOS 27.3). Right under
+  it (`replyJoined`) nothing is repeated, only a line down the reply's free side joins them. Further down it is there again in
+  outline, on ITS OWN side, with its writer small beside it and a line to the reply, and the original says "1 Reply" (`replyCounts`,
+  only what is loaded). Measured: own under own, and own under a received card further up. The received side is that, mirrored.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —

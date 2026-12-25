@@ -5964,45 +5964,6 @@ FocusScope {
                   bottomPadding: Style.space(4)
                 }
 
-                // in a group, iMessage names the sender above each run of theirs
-                Text {
-                  id: senderName
-                  Layout.alignment: Qt.AlignLeft
-                  Layout.leftMargin: bubbleRow.gutter + Style.space(11)
-                  Layout.topMargin: Style.space(6)
-                  visible: bubbleRow.named
-                  text: String(modelData.name || "")
-                  textFormat: Text.PlainText
-                  // A name is untrusted width: unconstrained, a long one is the
-                  // "delegate wider than the panel" bug (CLAUDE.md) — Astra A#10.
-                  Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
-                  elide: Text.ElideRight
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: root.fontBodySmall
-                }
-
-                // "You unsent a message" tombstone replaces a retracted bubble
-                RowLayout {
-                  Layout.fillWidth: true
-                  Layout.leftMargin: bubbleRow.gutter
-                  visible: modelData.retracted === true
-                  spacing: 0
-                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  Text {
-                    text: (bubbleRow.mine ? "You" : String(modelData.name || "They")) + " unsent a message"
-                    textFormat: Text.PlainText
-                    Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
-                    elide: Text.ElideRight
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: root.fontBodySmall
-                    font.italic: true
-                    padding: Style.space(4)
-                  }
-                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
-                }
-
                 // What a reply answers, as Messages shows it (macOS 27.3). Right under it nothing is repeated.
                 // Further down it is there again, small and in outline, on its own side with its writer beside it.
                 RowLayout {
@@ -6161,6 +6122,45 @@ FocusScope {
                       border.color: Qt.alpha(root.foreground, 0.2)
                     }
                   }
+                }
+
+                // in a group, iMessage names the sender above each run of theirs
+                Text {
+                  id: senderName
+                  Layout.alignment: Qt.AlignLeft
+                  Layout.leftMargin: bubbleRow.gutter + Style.space(11)
+                  Layout.topMargin: Style.space(6)
+                  visible: bubbleRow.named
+                  text: String(modelData.name || "")
+                  textFormat: Text.PlainText
+                  // A name is untrusted width: unconstrained, a long one is the
+                  // "delegate wider than the panel" bug (CLAUDE.md) — Astra A#10.
+                  Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
+                  elide: Text.ElideRight
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontBodySmall
+                }
+
+                // "You unsent a message" tombstone replaces a retracted bubble
+                RowLayout {
+                  Layout.fillWidth: true
+                  Layout.leftMargin: bubbleRow.gutter
+                  visible: modelData.retracted === true
+                  spacing: 0
+                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
+                  Text {
+                    text: (bubbleRow.mine ? "You" : String(modelData.name || "They")) + " unsent a message"
+                    textFormat: Text.PlainText
+                    Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))
+                    elide: Text.ElideRight
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                    font.italic: true
+                    padding: Style.space(4)
+                  }
+                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
                 // attachment chips — metadata only, the file itself is on the
