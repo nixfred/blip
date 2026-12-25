@@ -26,6 +26,7 @@ Item {
   property bool splitView: false
   property bool repliesOn: false
   property bool editsOn: false
+  property bool deletesOn: false
   property int bubbleCursor: -1
   property string went: ""
   property real toastRoom: 256

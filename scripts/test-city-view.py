@@ -63,11 +63,8 @@ ShellRoot {
     property bool blocklistBusy: false
     property string blocklistError: ""
     property int readActions: 0
-    signal tapbackExited(string chat, bool ok)
     signal replyExited(var job, int code, string reason)
     signal facetimeUpdated(string chat, string phase, bool ok)
-    signal unsendExited(string chat, int code, string reason)
-    signal editExited(string chat, int code, string reason)
     signal conversationBlocked(string chat)
     function refresh() {}
     function markAllRead() { readActions++ }
@@ -77,7 +74,6 @@ ShellRoot {
     function blockConversation() { return true }
     function unblockConversation() { return true }
     function showApp() {}
-    function takeTapbackFailure() { return "" }
     function takeFaceTimeFailure() { return "" }
     function reconcileReplies() {}
     function reloadToastAllowlist() {}

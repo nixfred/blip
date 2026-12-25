@@ -72,7 +72,6 @@ Menu {
   property bool canAddEvent: false
   /** How many parcel numbers the message holds. */
   property int parcels: 0
-  property bool unsendBusy: false
   /** Edit: the same messages, for fifteen minutes, and edit=on. */
   property bool canEdit: false
   property bool canSaveMessage: false
@@ -88,6 +87,9 @@ Menu {
   signal trackRequested()
   signal unsendRequested()
   signal editRequested()
+  /** Delete: one message from the reader's own devices, and delete=on. */
+  property bool canDelete: false
+  signal deleteRequested()
   signal openRequested(string url)
   signal copyLinkRequested(string url)
   signal shareRequested(string url)
@@ -95,9 +97,8 @@ Menu {
   signal copyImageRequested()
   signal saveAttachmentRequested()
   // Tapbacks: shown only for a bubble imsg-react acts on; the one you have is
-  // highlighted, and choosing it again takes it back. One at a time.
+  // highlighted, and choosing it again takes it back.
   property bool tapbacksShown: false
-  property bool tapbacksBusy: false
   property string myTapback: ""
   /** Opened from the keyboard (Ctrl+E): each tapback shows its number key. */
   property bool keyHints: false
@@ -105,9 +106,8 @@ Menu {
    *  lead the grid behind the strip's last button. */
   property var reactionFirst: []
   signal tapbackRequested(string kind)
-  // a click and a key go the same way, through the same busy gate
+  // a click and a key go the same way
   function pickTapback(kind) {
-    if (menu.tapbacksBusy) return
     menu.tapbackRequested(kind)
     menu.close()
   }
@@ -169,7 +169,6 @@ Menu {
     height: visible ? implicitHeight + 4 : 0
     font: menu.font
     palette: menu.palette
-    busy: menu.tapbacksBusy
     currentKind: menu.myTapback
     keyHints: menu.keyHints
     first: menu.reactionFirst
@@ -206,7 +205,7 @@ Menu {
   }
   MessageRow {
     text: "Reply"
-    letter: "Q"
+    letter: "t"
     visible: menu.canReply
     height: visible ? implicitHeight : 0
     enabled: visible
@@ -244,8 +243,7 @@ Menu {
     letter: "E"
     visible: menu.canEdit && menu.textRowsShown
     height: visible ? implicitHeight : 0
-    enabled: visible && !menu.unsendBusy
-    opacity: enabled ? 1 : 0.4
+    enabled: visible
     onTriggered: menu.editRequested()
   }
   MessageRow {
@@ -269,8 +267,7 @@ Menu {
     letter: "u"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
-    enabled: visible && !menu.unsendBusy
-    opacity: enabled ? 1 : 0.4
+    enabled: visible
     onTriggered: menu.unsendRequested()
   }
   MessageRow {
@@ -321,5 +318,13 @@ Menu {
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.saveMessage("day")
+  }
+  MessageRow {
+    text: "Delete…"
+    letter: "d"
+    visible: menu.canDelete
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.deleteRequested()
   }
 }

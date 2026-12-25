@@ -39,6 +39,8 @@ track-links.ts                      parcel numbers in a message, each held to it
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
+message-queue.ts                    what was done to a message and is not in chat.db yet (tapback, edit, Undo Send, Delete): laid over the
+                                    conversation at once, one at a time on the Mac → MessageQueue.mjs. ActionQueue.qml runs it.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
@@ -1198,13 +1200,24 @@ what it is handed. Keep it that way.
   why `live()` counts the requested action, not just the six. Two self-thread
   round trips (conversation open, and opened cold) withdrew the row in 6.5-6.9 s.
   An unknown name is `not-offered` and nothing is pressed.
+- **What is done to a message shows at once and fails loudly** (Jon, 2026-12-24: it must never "feel slow or like we're
+  waiting", but "if something does fail, we need to make it fail loudly"). `message-queue.ts` holds every tapback, edit, Undo
+  Send and Delete; BarWidget's `ActionQueue` runs one at a time, because Messages does one thing at a time, and no gesture
+  is refused for being busy. Five things to keep. `overlay` is laid over EVERY load until one that began after the tool's exit shows
+  the result, or a poll brings the old state back. A refusal takes it back and stays on the message with its reason and
+  Try again, on the status line, and in a notification (fixed words) when that conversation is not being read. An edit's
+  refused words are kept. A newer gesture on the same message replaces what has not started. And it is memory only, like drafts.
+- **Delete is one message, never a conversation** (2026-12-24, macOS 27.3; `delete=on`, `imsg-delete`). The bubble's action is
+  `Delete…`, answered in a sheet; the first time only, a second sheet says where deleted messages go, and nothing is deleted
+  until its OK. The tool finds the bubble by words and minute, so a lookalike within a minute stops it, and it cancels unless
+  Messages' own record says this conversation is the selected one. `still_selected` holds Edit and Undo Send in a GROUP to the same.
 - **An edit is made in the bubble, on both machines** (Jon, 2026-12-23; `edit=on`, `imsg-edit`). On macOS 27.3 an own
   message offers the AX action `Edit`; the bubble becomes a field with the keyboard, holding its words, with no
   identifier (the draft's is `messageBodyField`). Its value is set, and Return, posted to Messages' own process, saves
   it: 5.7 s, `date_edited` stamped, one more version in `ec`. The tool types only into a field that is not the draft and
   that held the message's own words. In Blip `EditBubble.qml` stands in the bubble, which a reload builds again, so the
-  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editHasKeys`) and stay until
-  chat.db has the edit. It shares `unsendProc`: Messages does one thing at a time.
+  words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editHasKeys`) until it is saved.
+  Saved, it is a job in the action queue (above).
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
 - **Announcements are not messages.** Joins, leaves, renames and location-sharing
@@ -1549,7 +1562,7 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # installed by scripts/blip-setup, so a plugin-only copy leaves them at whatever was last set up. On 2026-11-12
 # gus's were from 12 Oct and vic's from 4 Oct (no IdentityAgent=none, and on vic no argument quoting). After a
 # change under bridge/linux/, on EVERY host: install -m 0755 bridge/linux/blip-shim ~/bin/{imsg,imsg-send,imsg-read,
-# imsg-react,imsg-unsend,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
+# imsg-react,imsg-reply,imsg-unsend,imsg-edit,imsg-delete,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
 # restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices on the next request
 # it accepts — and within 30 s of losing its parent when idle — and exits with its Mac channels, but the fast way is still
 # to find it with
@@ -1710,7 +1723,7 @@ or failure is discarded and retried, so it cannot erase the new state. Failed
 local bubbles remain provisional and never advance read marks.
 The composer keeps arrow/Home/End keys for native text editing. PageUp, from any caret, and Up at position 0
 take the keyboard to the messages (Jon, 2026-12-22): `historyKeys` has the focus then, not the draft, so
-plain letters act (`j` `k` walk, `r` `t` open the menu with the tapbacks) and the draft keeps its caret for the
+plain letters act (`j` `k` walk, `r` opens the menu with the tapbacks, `t` replies, as in Slack) and the draft keeps its caret for the
 Enter or Esc that comes back. Its keys are `historyKey()` and nowhere else;
 the menu's letters (`letter` on a `MessageRow`) are the same ones without Ctrl, and never act on a held key. Four things to keep. A selected
 bubble and a focused draft never coexist (the draft taking the keyboard clears the selection), and a bubble

@@ -141,12 +141,16 @@ the Accessibility and Automation → System Events grants read push already
 needs and refuses (exit 77) unless that grant already exists. It does not
 raise a new consent prompt and it never writes `chat.db`. Success is the sent
 row gaining the withdrawn-parts marker. A row that does not move is a failure
-and is not retried. Groups, attachments, pictures, links and cards are refused
+and is not retried. Attachments, pictures, links and cards are refused
 before Messages is touched. The log holds outcome codes only.
 
 `imsg-edit` is the same kind of tool under `edit=on`: with `--yes`, one message you sent,
 inside fifteen minutes. It types only into the field Messages opened for that message,
 after reading that message's own words there, and never into the draft.
+
+`imsg-delete`, under `delete=on`, deletes one message, anybody's, from the owner's own devices, with
+`--yes`. It refuses a message with a lookalike beside it, answers only Messages' own question about
+that message, cancels it if another conversation is selected by then, and never deletes a conversation.
 
 ## Optional link cards made by the Mac
 

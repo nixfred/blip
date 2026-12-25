@@ -139,6 +139,7 @@ Item {
     }
   }
   QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
+  QtObject { id: deleteCard; property bool visible: false; function close() { visible = false } }
   MessageMenu {
     id: messageMenu
     tapbacksShown: true

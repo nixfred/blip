@@ -8,7 +8,6 @@ Rectangle {
   property string words: ""       // what it starts with; the caret goes to `caret`, or to the end
   property int caret: -1
   property bool takeKeys: true
-  property bool busy: false       // on its way to the Mac: shown, and not to be changed
   property bool ready: input.text.trim() !== ""
   property color foreground: "white"
   property color accent: "#0a84ff"
@@ -20,8 +19,7 @@ Rectangle {
   signal keysChanged(bool has)
   signal saveRequested(string text)
   signal cancelRequested()
-  onBusyChanged: if (!busy && takeKeys) input.forceActiveFocus()
-  function save() { if (!busy && ready) saveRequested(input.text.trim()) }
+  function save() { if (ready) saveRequested(input.text.trim()) }
 
   implicitHeight: Math.ceil(input.contentHeight) + 14 * unit
   radius: 16 * unit
@@ -54,7 +52,6 @@ Rectangle {
     anchors { right: parent.left; rightMargin: 8 * edit.unit; bottom: parent.bottom; bottomMargin: 4 * edit.unit }
     glyph: "✕"; label: "Cancel edit"; ink: edit.foreground
     color: Qt.rgba(edit.foreground.r, edit.foreground.g, edit.foreground.b, 0.18)
-    enabled: !edit.busy
     onClicked: edit.cancelRequested()
   }
   RoundKey {
@@ -62,7 +59,7 @@ Rectangle {
     objectName: "editSave"
     anchors { right: parent.right; rightMargin: 5 * edit.unit; bottom: parent.bottom; bottomMargin: 4 * edit.unit }
     glyph: "✓"; label: "Save edit"; color: edit.accent
-    enabled: edit.ready && !edit.busy
+    enabled: edit.ready
     onClicked: edit.save()
   }
   TextEdit {
@@ -71,8 +68,6 @@ Rectangle {
     width: Math.max(1, tick.x - x - 6 * edit.unit)
     textFormat: TextEdit.PlainText
     wrapMode: TextEdit.Wrap
-    readOnly: edit.busy
-    opacity: edit.busy ? 0.6 : 1
     selectByMouse: true
     color: edit.foreground
     selectionColor: edit.accent
@@ -87,7 +82,7 @@ Rectangle {
       text = edit.words
       cursorPosition = edit.caret < 0 ? length : Math.min(edit.caret, length)
       started = true
-      if (edit.takeKeys && !edit.busy) forceActiveFocus()
+      if (edit.takeKeys) forceActiveFocus()
     }
     onTextChanged: if (started) edit.changed(text, cursorPosition)
     onCursorPositionChanged: if (started) edit.changed(text, cursorPosition)

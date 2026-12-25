@@ -45,17 +45,18 @@ export const SECTIONS: Section[] = [
       hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
       choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }] },
   ] },
-  { title: "Messages", note: "Tapbacks, replies, Undo Send, FaceTime and typing also need Accessibility for Blip on the Mac.", rows: [
+  { title: "Messages", note: "Most of these also need Accessibility for Blip on the Mac.", rows: [
     { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all",
       hint: "“Each chat” opens each one in Messages on the Mac.",
       choices: [{ value: "thread", label: "Each chat" }, { value: "all", label: "Mark all" }, { value: "off", label: "Never" }] },
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
-    toggle("unsend", "Undo Send", "Within two minutes of sending."),
-    toggle("edit", "Edit messages", "Your own, within fifteen minutes of sending."),
+    toggle("unsend", "Undo Send, for two minutes"),
+    toggle("edit", "Edit messages, for fifteen minutes"),
+    toggle("delete", "Delete messages"),
     toggle("facetime", "FaceTime links"),
     toggle("typing", "Show when someone is typing"),
-    toggle("prefer_imessage", "Prefer iMessage", "For anyone an iMessage has reached before."),
+    toggle("prefer_imessage", "Prefer iMessage where it has worked"),
   ] },
   { title: "Look & scrolling", rows: [
     { key: "ui_font", label: "Font", kind: "choice", fallback: "auto",

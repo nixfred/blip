@@ -85,6 +85,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     }
     expect(run("imsg-edit", "edit=on\n").log).toContain("imsg-edit '--guid' 'ABC'");
   });
+  test("deleting has its own gate", () => {
+    for (const conf of ["", "delete=off\n", "edit=on\nunsend=on\n"]) {
+      const r = run("imsg-delete", conf);
+      expect([r.code, r.log]).toEqual([78, ""]);
+      expect(r.err).toContain("delete=on");
+    }
+    expect(run("imsg-delete", "delete=on\n").log).toContain("imsg-delete '--guid' 'ABC'");
+  });
   test("the Mac opens a page only when it is told it may, and never with previews off", () => {
     for (const conf of ["", "mac_link_cards=off\n", "link_previews=on\n", "mac_link_cards=on\nlink_previews=off\n", "link_previews=NO\nmac_link_cards=1\n"]) {
       const r = run("link-card", conf);
@@ -104,11 +112,13 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-react"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-edit"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-delete"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"link-card"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-edit\b/);
+    expect(install).toMatch(/for t in [^;]*\bimsg-delete\b/);
     expect(install).toMatch(/for t in [^;]*\blink-card link-card\.js\b/);
     const health = readFileSync(new URL("./bridge/mac/imsg", import.meta.url), "utf8");
     expect(health).toMatch(/for tool in \([^)]*"imsg-edit"[^)]*"link-card"\)/);
@@ -208,42 +218,24 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("root.unsend = TapbackActions.unsendOn(t)");
     expect(widget).toContain("root.unsend = false;");
     expect(view).toContain("readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false");
-    expect(view).toContain('SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir)');
-    expect(view).toContain('concat(["--guid", String(message.guid || ""), "--yes"])');
-    expect(view).toContain('root.note = "Undoing send…"');
+    expect(view).toContain('hostWidget.act({ kind: "unsend", chat: String(root.active.chat), guid: String(message.guid) })');
     expect(menu).toContain('text: "Undo Send"');
     expect(menu).toContain("visible: menu.canUnsend && menu.textRowsShown");
-    expect(menu).toContain("enabled: visible && !menu.unsendBusy");
     expect(menu.indexOf('text: "Copy message"')).toBeLessThan(menu.indexOf('text: "Undo Send"'));
   });
 
-  test("offered only for a bubble the tool acts on, and one at a time until chat.db has answered", () => {
+  test("offered only for a bubble the tool acts on, and never made to wait", () => {
     expect(view).toContain("tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)");
-    expect(view).toContain("readonly property bool tapbacksBusy: (hostWidget ? hostWidget.tapbackRunning === true : false) || pendingTapback !== null");
-    expect(view).toContain("tapbacksBusy: root.tapbacksBusy");
-    expect(view).toContain("if (root.tapbacksBusy || !root.tapbacksOn || !hostWidget || !TapbackActions.canTapback(message, root.activeIsGroup)) return");
-    expect(widget).toContain("if (reactProc.running) return false");
+    expect(view).toContain("if (!root.tapbacksOn || !hostWidget || !TapbackActions.canTapback(message, root.activeIsGroup)) return");
     expect(menu).toContain("visible: menu.tapbacksShown");
-    expect(menu).toContain("busy: menu.tapbacksBusy");
-    expect(picker).toContain("enabled: !picker.busy");
+    for (const file of [view, menu, picker]) expect(file).not.toMatch(/tapbacksBusy|unsendBusy|picker\.busy/);
   });
 
-  test("spawned through the conversation's source, add or remove decided by tapback-actions.ts", () => {
-    expect(view).toContain('SourceId.bridgeArgv(chat, "imsg-react", hostWidget.binDir)');
-    // the pending pill and the tool are told the same thing
-    expect(view).toContain("TapbackActions.pendingTapback(chat, String(message.guid), kind, current)");
-    expect(view).toContain("TapbackActions.tapbackRequest(String(message.guid), kind, current)");
-    expect(view).toContain('if (!request) { root.note = "That reaction is not supported"; return }');
-    expect(view).toContain("hostWidget.runTapback(chat, argv, request.stdin)");
-    expect(widget).toContain("if (body) reactProc.write(body)");
-    expect(widget).toContain("reactProc.stdinEnabled = false");
-  });
-
-  test("keyboard: r, t or Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
+  test("keyboard: r or Ctrl+E on the selected bubble opens the menu, 1–6 in it pick a tapback", () => {
     // the bubbles have the keyboard then, not the draft: scripts/test-message-keys-ui.py presses them
     const keys = view.slice(view.indexOf("function historyKey(event)"), view.indexOf("function moveBubbleCursor("));
     expect(keys).toContain("if (key === Qt.Key_E) { if (shift) { if (once) startEdit(b) } else if (b) openMessageMenuAt(b, bubbleCursorItem); return true }");
-    expect(keys).toContain("key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }");
+    expect(keys).toContain("key === Qt.Key_R) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }");
     expect(view).toContain("messageMenu.keyHints = true");
     expect(view).toContain("historyKeys.forceActiveFocus()\n        Qt.callLater(root.settleHistoryKeys)");
     // the row has the keys on open, and Menu's Up/Down reach it: Qt skips an
@@ -256,13 +248,11 @@ describe("message menu: tapbacks", () => {
     expect(picker).toContain("var kind = !marked ? TapbackActions.tapbackForKey(event.text)");
     expect(picker).toContain(": cursor >= TapbackActions.TAPBACK_STRIP ? TapbackActions.emojiKind(quick[cursor - TapbackActions.TAPBACK_STRIP] || \"\")");
     expect(picker).toContain(": TapbackActions.TAPBACKS[cursor].kind");
-    // the number keys go through the same signal and busy gate as a click
+    // the number keys go through the same signal as a click
     const strip = picker.slice(picker.indexOf("Keys.onPressed"), picker.indexOf("contentItem: Column"));
     expect(strip).toContain("choose(kind)");
     expect(menu).toContain("onChosen: function(kind) { menu.pickTapback(kind) }");
     expect(picker).toContain("else picker.choose(entry.kind)");
-    const pick = menu.slice(menu.indexOf("function pickTapback"), menu.indexOf("onOpened:"));
-    expect(pick.indexOf("if (menu.tapbacksBusy) return")).toBeLessThan(pick.indexOf("menu.tapbackRequested(kind)"));
     // Left/Right mark one along the row, Enter/Space pick it; unmarked, Enter stays the menu's
     expect(strip).toContain("cursor = TapbackActions.moveTapbackCursorRows(cursor, event.key === Qt.Key_Right ? 1 : -1, quickShown)");
     // Down/Up move between the strip and the row under it; a key that is not the picker's is not accepted, so the menu has it
@@ -294,49 +284,24 @@ describe("message menu: tapbacks", () => {
     expect(view).not.toContain("onBubblesChanged: clearBubbleCursor()");
   });
 
-  test("drawn at once as pending; chat.db settles it, a failure takes it away", () => {
-    // The run belongs to BarWidget: the popout and the window are destroyed on
-    // close, and a run owned by the view died with it, failure unsaid.
-    expect(view).not.toContain("id: reactProc");
-    const proc = widget.slice(widget.indexOf("id: reactProc"), widget.indexOf("// ------------------------------------------------------------ toasts"));
-    expect(proc).toContain("if (code === 0) root.tapbackExited(root.tapbackChat, true)");
-    expect(proc).toContain("root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))");
-    expect(proc).toContain("reactProc.sawStderr = true");
-    // a tool that never started emits no exited: caught the way the collector is
-    expect(proc).toContain("reactProc.sawExit = true");
-    expect(proc).toContain("if (!reactProc.sawExit && !reactProc.running) root.tapbackFailed(root.tapbackChat, TapbackActions.TAPBACK_NOT_STARTED)");
-    // a failure waits per conversation until a view showing it takes it
-    expect(widget).toContain("f[chat] = text");
-    expect(widget).toContain("function takeTapbackFailure(chat)");
-    const exited = view.slice(view.indexOf("function onTapbackExited"), view.indexOf("// Attachment fetcher"));
-    expect(exited).toContain("Object.assign({}, root.pendingTapback, { done: true })");
-    expect(exited).toContain("if (!root.inThread || String(root.active.chat) !== chat) root.pendingTapback = null");
-    // the tool saw the row: the load starts at once, and after done, so it may settle the pill
-    expect(exited.indexOf("{ done: true })")).toBeLessThan(exited.indexOf("root.requestThreadLoad(chat)"));
-    const failed = exited.slice(exited.indexOf("} else {"));
-    expect(failed).toContain("root.pendingTapback = null");
-    // A hidden surface (closed popout) must never steal takeTapbackFailure from the visible window.
-    expect(failed).toContain("if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat)");
-    expect(failed).toContain("root.hostWidget.takeTapbackFailure(chat)");
-    // opening the conversation later, in either surface, says it there
-    const show = view.slice(view.indexOf("function showThread"), view.indexOf("clearAttachments()", view.indexOf("function showThread")));
-    expect(show.indexOf('note = ""')).toBeLessThan(show.indexOf("hostWidget.takeTapbackFailure(String(t.chat))"));
-    // a new tapback drops an older failure for the same conversation
-    expect(view).toContain("hostWidget.takeTapbackFailure(chat)\n    root.pendingTapback = TapbackActions.pendingTapback(");
-    // the dimmed pill is the only "on its way"; the status line speaks only for a failure
-    expect(view).not.toContain('"tapback…"');
-    expect(view).toContain('if (root.note.indexOf("tapback: ") === 0) root.note = ""');
-    // every load settles against what it read, knowing whether it started after the tool's exit
-    expect(view).toContain("root.threadTapbackDone = !!(root.pendingTapback && root.pendingTapback.done)");
-    expect(view).toContain("root.pendingTapback = TapbackActions.pendingAfterLoad(root.pendingTapback, root.threadRunningChat, list, root.threadTapbackDone)");
-    // a failed load settles too (as not showing the bubble), or the menu stays busy
+  test("shown at once; the run belongs to BarWidget, and every load settles against what it read", () => {
+    // the popout and the window are destroyed on close: scripts/test-action-queue-ui.py runs the queue itself
+    expect(widget).toContain("ActionQueue {");
+    expect(view).not.toMatch(/bridgeArgv\([^)]*"imsg-(react|edit|unsend|delete)"/);
+    expect(view).toContain("root.threadActsDone = MessageQueue.doneIds(root.acts)");
     const loader = view.slice(view.indexOf("id: threadProc"), view.indexOf("id: sendProc"));
-    expect(loader.split("TapbackActions.pendingAfterLoad(root.pendingTapback, root.threadRunningChat, [], root.threadTapbackDone)").length).toBe(3);
-    expect(view).toContain("if (root.threadTapbackDone && root.pendingTapback && root.pendingTapback.chat === root.threadRunningChat) {");
-    // the text bubble's pill and the room left for it both draw through shownTapbacks
-    expect(view).toContain("readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)");
+    expect(loader).toContain("hostWidget.setActs(left.acts)");
+    const settled = loader.indexOf("MessageQueue.afterLoad(root.acts, root.threadRunningChat, list, root.threadActsDone, TapbackActions.myTapback)");
+    expect(settled).toBeGreaterThan(0);
+    expect(settled).toBeLessThan(loader.indexOf("list = MessageQueue.overlay(list, left.acts, root.threadRunningChat)"));
+    expect(loader.indexOf("list = MessageQueue.overlay(")).toBeLessThan(loader.indexOf("var j = JSON.stringify(list)"));
     expect(view).toContain("TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }");
     expect(view).toContain("+ (bubbleRow.shownTapbacks.length === 0 ? 0");
-    expect(view).toContain("opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1");
+  });
+  test("a refusal is loud: on the message, on the status line, and as a notification elsewhere", () => {
+    expect(view).toContain('objectName: "blipRefused"');
+    expect(view).toContain('root.note = MessageQueue.refusal(act) + ": " + act.reason');
+    // fixed words only: a notification can be kept on disk
+    expect(widget).toContain('root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true }])');
   });
 });

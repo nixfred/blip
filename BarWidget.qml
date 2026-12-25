@@ -16,6 +16,7 @@ import "BinDir.mjs" as BinDir
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "ScreenLeader.mjs" as ScreenLeader
 import "TapbackActions.mjs" as TapbackActions
+import "MessageQueue.mjs" as MessageQueue
 import "TypingState.mjs" as TypingState
 import "SmsDraft.mjs" as SmsDraft
 
@@ -173,6 +174,8 @@ BarWidget {
   property bool unsend: false
   /** `edit=on`: Edit in the message menu, through imsg-edit. OFF by default, gated the same way. */
   property bool edit: false
+  /** `delete=on`: Delete in the message menu, through imsg-delete. OFF by default, gated the same way. */
+  property bool deletes: false
   /** `link_card_send=on`: links go out through Messages' own window, with their card. OFF by default. */
   property bool linkCardSend: false
   /** `typing=on` in bridge.conf: streams incoming typing indicators ("...")
@@ -227,42 +230,26 @@ BarWidget {
     if (nextTyping !== root.typingState) root.typingState = nextTyping
   }
 
-  // The imsg-react run lives HERE, not in the view that asked for it: the
-  // popout's surface and the app window are destroyed on close, and a run
-  // takes 15-75 s on a macOS 27 gateway, so a run owned by the view died
-  // with it and its failure was never said. A failure waits in
-  // tapbackFailures[chat] until a view showing that conversation takes it.
-  property string tapbackChat: ""          // the conversation of the run in flight
-  readonly property bool tapbackRunning: reactProc.running
-  property var tapbackFailures: ({})
-  /** Every exit: (chat, ok). A view on that chat settles its pending pill. */
-  signal tapbackExited(string chat, bool ok)
-  function runTapback(chat, argv, body) {
-    if (reactProc.running) return false
-    if (reactProc.pendingFail) return false
-    root.tapbackChat = String(chat)
-    reactProc.lastErr = ""
-    reactProc.command = argv
-    reactProc.stdinEnabled = true
-    reactProc.running = true
-    if (body) reactProc.write(body)
-    reactProc.stdinEnabled = false
-    return true
-  }
-  function tapbackFailed(chat, text) {
-    var f = Object.assign({}, root.tapbackFailures)
-    f[chat] = text
-    root.tapbackFailures = f
-    root.tapbackExited(chat, false)
-  }
-  /** The failure waiting for `chat`, removed as it is handed over; "" if none. */
-  function takeTapbackFailure(chat) {
-    var text = root.tapbackFailures[chat]
-    if (text === undefined) return ""
-    var f = Object.assign({}, root.tapbackFailures)
-    delete f[chat]
-    root.tapbackFailures = f
-    return text
+  // Tapbacks, edits, Undo Send and Delete: shown at once by the views, carried out here one at a time
+  // (message-queue.ts). What failed waits on its message; with that conversation out of sight a
+  // notification says so too, in fixed words.
+  readonly property alias acts: actionQueue.acts
+  signal actLanded(var act)
+  signal actRefused(var act)
+  function act(job) { actionQueue.add(job) }
+  function retryAct(id) { actionQueue.retry(id) }
+  function dismissAct(id) { actionQueue.dismiss(id) }
+  function setActs(list) { if (list !== actionQueue.acts) actionQueue.acts = list }
+  ActionQueue {
+    id: actionQueue
+    binDir: root.binDir
+    onLanded: a => root.actLanded(a)
+    onRefused: a => {
+      root.actRefused(a)
+      var s = root.readingSurface()
+      if (!s || String(s.active.chat) !== a.chat)
+        root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true }])
+    }
   }
   property var fileSendFailures: ({})
   function recordFileSendFailure(chat, text) {
@@ -280,46 +267,6 @@ BarWidget {
     delete f[chat]
     root.fileSendFailures = f
     return text
-  }
-  Process {
-    id: reactProc
-    property string lastErr: ""
-    // A Process that fails to start emits no exited (see the collector):
-    // without this the pill would stay dimmed and the menu busy for good.
-    property bool sawExit: false
-    property bool sawStderr: false
-    property bool pendingFail: false
-    property int exitCode: 0
-    onRunningChanged: {
-      if (running) { sawExit = false; sawStderr = false; pendingFail = false; exitCode = 0; return }
-      Qt.callLater(function() {
-        if (!reactProc.sawExit && !reactProc.running) root.tapbackFailed(root.tapbackChat, TapbackActions.TAPBACK_NOT_STARTED)
-      })
-    }
-    stderr: StdioCollector {
-      onStreamFinished: {
-        reactProc.lastErr = text
-        reactProc.sawStderr = true
-        if (reactProc.pendingFail) {
-          reactProc.pendingFail = false
-          root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(reactProc.exitCode, reactProc.lastErr))
-        }
-      }
-    }
-    onExited: function(code, status) {
-      reactProc.sawExit = true
-      if (code === 0) root.tapbackExited(root.tapbackChat, true)
-      else if (reactProc.sawStderr) root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))
-      else {
-        reactProc.exitCode = code
-        reactProc.pendingFail = true
-        Qt.callLater(function() {
-          if (!reactProc.pendingFail) return
-          reactProc.pendingFail = false
-          root.tapbackFailed(root.tapbackChat, TapbackActions.tapbackFailure(code, reactProc.lastErr))
-        })
-      }
-    }
   }
 
   property var replyQueue: []
@@ -490,78 +437,6 @@ BarWidget {
       if (!facetimeProc.pendingFail) return
       facetimeProc.pendingFail = false
       root.facetimeFailed(root.facetimeChat, FaceTimeActions.facetimeFailure(facetimeProc.exitCode, facetimeProc.lastErr))
-    }
-  }
-
-  // imsg-unsend lives here so closing the view cannot drop the run. One at a
-  // time. No message text: the argv is the guid and --yes. An edit takes the same turn,
-  // because Messages does one thing at a time; its new words go in on stdin.
-  property bool unsendEdits: false
-  property string unsendChat: ""
-  readonly property bool unsendRunning: unsendProc.running
-  signal unsendExited(string chat, int code, string reason)
-  signal editExited(string chat, int code, string reason)
-  function runEdit(chat, argv, words) { return runUnsend(chat, argv, words) }
-  function runUnsend(chat, argv, words) {
-    if (unsendProc.running || unsendProc.pendingFail || root.unsendChat !== "") return false
-    root.unsendChat = String(chat)
-    unsendProc.lastErr = ""
-    unsendProc.command = argv
-    root.unsendEdits = words !== undefined
-    unsendProc.stdinEnabled = root.unsendEdits
-    unsendProc.running = true
-    if (root.unsendEdits) {
-      unsendProc.write(words)
-      unsendProc.stdinEnabled = false
-    }
-    return true
-  }
-  function finishUnsend(code) {
-    var chat = root.unsendChat
-    if (chat === "") return
-    root.unsendChat = ""
-    if (root.unsendEdits) {
-      root.editExited(chat, code, code === 0 ? "" : TapbackActions.editFailure(code, unsendProc.lastErr))
-      return
-    }
-    var reason = code === 0 ? "" : TapbackActions.unsendFailure(code, unsendProc.lastErr)
-    root.unsendExited(chat, code, reason)
-  }
-  Process {
-    id: unsendProc
-    property string lastErr: ""
-    property bool sawExit: false
-    property bool sawStderr: false
-    property bool pendingFail: false
-    property int exitCode: 0
-    onRunningChanged: {
-      if (running) { sawExit = false; sawStderr = false; pendingFail = false; exitCode = 0; return }
-      Qt.callLater(function() {
-        if (!unsendProc.sawExit && !unsendProc.running) root.finishUnsend(-1)
-      })
-    }
-    stderr: StdioCollector {
-      onStreamFinished: {
-        unsendProc.lastErr = text
-        unsendProc.sawStderr = true
-        if (unsendProc.pendingFail) {
-          unsendProc.pendingFail = false
-          root.finishUnsend(unsendProc.exitCode)
-        }
-      }
-    }
-    onExited: function(code, status) {
-      unsendProc.sawExit = true
-      if (code === 0 || unsendProc.sawStderr) root.finishUnsend(code)
-      else {
-        unsendProc.exitCode = code
-        unsendProc.pendingFail = true
-        Qt.callLater(function() {
-          if (!unsendProc.pendingFail) return
-          unsendProc.pendingFail = false
-          root.finishUnsend(code)
-        })
-      }
     }
   }
 
@@ -1971,6 +1846,7 @@ BarWidget {
     // Its argv is public and displayed notifications can be saved to disk.
     var body = notifyProc.toastCode !== "" ? "Click to copy"
              : Number.isSafeInteger(t.failureCode) ? "Messages error " + t.failureCode
+             : t.refused === true ? "Open the conversation to see why"
              : t.group ? "New message from " + String(t.name || t.chat || "iMessage") : "New message"
     var title = String(t.group || t.name || t.chat || "iMessage")
     // Where this toast came from, in a form that outlives it.
@@ -2316,13 +2192,14 @@ BarWidget {
       root.facetime = FaceTimeActions.facetimeOn(t)
       root.unsend = TapbackActions.unsendOn(t)
       root.edit = TapbackActions.editOn(t)
+      root.deletes = TapbackActions.deleteOn(t)
       root.linkCardSend = TapbackActions.linkCardSendOn(t)
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2349,6 +2226,7 @@ BarWidget {
         + (root.facetime ? " facetime=on" : "")
         + (root.unsend ? " unsend=on" : "")
         + (root.edit ? " edit=on" : "")
+        + (root.deletes ? " delete=on" : "")
         + (root.linkCardSend ? " link_card_send=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")

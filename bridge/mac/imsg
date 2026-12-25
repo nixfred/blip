@@ -3137,7 +3137,7 @@ def cmd_session(con, args):
     # helpers with that interpreter without importing or invoking automation.
     tools = True
     for tool in ("imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend",
-                 "imsg-edit", "imsg-facetime", "imsg-typing", "contacts", "contact-save", "link-card"):
+                 "imsg-edit", "imsg-delete", "imsg-facetime", "imsg-typing", "contacts", "contact-save", "link-card"):
         path = os.path.join(folder, tool)
         try:
             if not os.access(path, os.X_OK):

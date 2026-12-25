@@ -35,17 +35,16 @@ Popup {
     { title: "On a message", rows: [
       ["Move up or down", "↑ ↓", "k j"],
       ["A screen at a time", "PgUp PgDn"],
-      ["React, and everything else", "r", "t"],
+      ["React, and everything else", "r"],
       ["Open its link or picture", "Space", "o"],
       ["Add its day or time to a calendar", "e"],
       ["Track its package", "p"],
       ["Forward", "f"],
       ["Copy", "Ctrl C"],
       ["Quote and reply", "Ctrl Q"]
-    ].concat(view.repliesOn ? [["Reply", "Ctrl Shift Q"]] : [], view.editsOn ? [["Edit your message", "Ctrl Shift E"]] : [], [
+    ].concat(view.repliesOn ? [["Reply", "t"]] : [], view.deletesOn ? [["Delete", "d", "Del"]] : [], view.editsOn ? [["Edit your message", "Ctrl Shift E"]] : [], [
       ["Save", "Ctrl S"],
-      ["Remind me in 1 hour", "Ctrl R"],
-      ["Remind me in 24 hours", "Ctrl Shift R"],
+      ["Remind me in 1 hour, or 24", "Ctrl R", "Ctrl Shift R"],
       ["Back to writing", "Enter", "Esc"]
     ]) },
     { title: "In a message’s menu", rows: [
@@ -53,7 +52,7 @@ Popup {
       ["Every emoji", "0"],
       ["Copy, quote, forward, save", "c q f s"],
       ["Remind, calendar, track", "r R e p"],
-      ["Reply, edit, Undo Send", "Q E u"],
+      ["Reply, edit, Undo Send, delete", "t E u d"],
       ["Open, copy or share its link", "o l L"],
       ["Open, copy or save its picture", "o c S"],
       ["One of several packages", "1 – 9"]

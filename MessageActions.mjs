@@ -88,14 +88,24 @@ function canReply(message, _group = false) {
   const only = files[0];
   return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
-function canUnsend(message, group, now) {
-  return ownWithin(message, group, now, 120000);
+function canUnsend(message, now) {
+  return ownWithin(message, now, 120000);
 }
-function canEdit(message, group, now) {
-  return ownWithin(message, group, now, 900000);
+function canEdit(message, now) {
+  return ownWithin(message, now, 900000);
 }
-function ownWithin(message, group, now, limit) {
-  if (!message || group || message.from_me !== true || !String(message.guid || ""))
+function canDelete(message) {
+  if (!message || !String(message.guid || ""))
+    return false;
+  if (message.retracted || message.pending || message.failed || message.scheduled)
+    return false;
+  if (message.link)
+    return true;
+  const words = String(message.text || "").replace(/\uFFFC/g, "").trim() !== "", files = message.attachments ?? [];
+  return words ? files.length === 0 : files.length === 1 && !files[0].sticker;
+}
+function ownWithin(message, now, limit) {
+  if (!message || message.from_me !== true || !String(message.guid || ""))
     return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link)
     return false;
@@ -242,6 +252,7 @@ export {
   canUnsend,
   canReply,
   canEdit,
+  canDelete,
   bubbleIndexByGuid,
   attachmentActions,
   SAFE_ATTACHMENT_MIMES

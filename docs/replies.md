@@ -1,10 +1,10 @@
 # Native replies
 
-Reply in the message menu, or `Ctrl+Shift+Q` on a selected bubble, sends a real inline
+Reply in the message menu, or `t` on a selected message, sends a real inline
 reply: the same thing Messages sends, recorded in `chat.db` with
 `thread_originator_guid`. It needs `replies=on` in `bridge.conf` and the Mac's
 existing Accessibility and Automation grants. `Quote and reply` is still there, and
-`Ctrl+Shift+Q` falls back to it on anything a native reply refuses.
+`t` falls back to it on anything a native reply refuses.
 
 **A reply can carry one file**, with a caption or without. Attach it as for any
 message while the reply is open; `imsg-reply --file-stdin` sends both with one Return.

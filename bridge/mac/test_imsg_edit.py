@@ -35,7 +35,8 @@ class Decide(unittest.TestCase):
         db = Db(self)
         db.msg("YOUNG", age=899)
         db.msg("FOUR", text="four", age=20, message_summary_info=versions(5))
-        for guid in ("YOUNG", "FOUR"):
+        db.msg("GROUP", chat=2)
+        for guid in ("YOUNG", "FOUR", "GROUP"):
             self.assertEqual(tool.prepare(db.con, imsg, guid, "new words", [], NOW)["would"], "edit")
         self.assertEqual(tool.prepare(db.con, imsg, "YOUNG", "hello", [], NOW)["would"], "unchanged")
 
@@ -44,11 +45,10 @@ class Decide(unittest.TestCase):
         db.msg("OLD", age=900)
         db.msg("FIVE", message_summary_info=versions(6))
         db.msg("THEIRS", me=0)
-        db.msg("GROUP", chat=2)
         db.msg("LINK", text="https://example.com")
         db.msg("GONE")
         db.withdraw("GONE")
-        for guid, code in (("OLD", "too-old"), ("FIVE", "too-many"), ("THEIRS", "not-mine"), ("GROUP", "unsupported"),
+        for guid, code in (("OLD", "too-old"), ("FIVE", "too-many"), ("THEIRS", "not-mine"),
                            ("LINK", "unsupported"), ("GONE", "unsent"), ("NONE", "no-such-message")):
             with self.subTest(guid):
                 self.refused(db, guid, code)
@@ -66,9 +66,10 @@ class Decide(unittest.TestCase):
 
 
 class Act(unittest.TestCase):
-    def go(self, db, wrote, opened=None, land=lambda: None):
+    def go(self, db, wrote, opened=None, land=lambda: None, on=True):
         prepared = tool.prepare(db.con, imsg, "MINE", "new words", [], NOW)
         clock, ui, asked = {"t": 0.0}, UI(), []
+        ui.on = on
 
         def write(request):
             asked.append(request)
@@ -115,6 +116,11 @@ class Act(unittest.TestCase):
         db = Db(self)
         db.msg("MINE")
         self.assertEqual(self.go(db, {"ok": True}, opened={"ok": False, "error": "not-offered"}), ("not-offered", []))
+
+    def test_another_conversation_by_then_types_nothing(self):
+        db = Db(self)
+        db.msg("MINE")
+        self.assertEqual(self.go(db, {"ok": True}, on=False), ("not-selected", []))
 
 
 if __name__ == "__main__":

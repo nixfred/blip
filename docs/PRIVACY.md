@@ -198,6 +198,9 @@ Edit is opt-in (`edit=on`, default off). The new words go to the Mac on stdin an
 Messages' own field; they are in no command line, log or file. `~/.blip/edit.log` holds
 outcome codes only.
 
+Delete is opt-in (`delete=on`, default off). Only the message's id goes to the Mac;
+`~/.blip/delete.log` holds outcome codes only.
+
 Tapbacks are the opt-in exception (`tapbacks=on`): they are Messages' own
 actions, performed through Accessibility, not a private API.
 

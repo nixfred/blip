@@ -15,7 +15,6 @@ Control {
   padding: 0
   property bool expanded: false
   property bool showClassics: true
-  property bool busy: false
   property string currentKind: ""
   property bool keyHints: false
   property int cursor: -1
@@ -35,7 +34,6 @@ Control {
   signal chosen(string kind)
   signal emojiChosen(string emoji)
   function choose(kind) {
-    if (picker.busy) return
     var emoji = TapbackActions.reactionEmoji(kind)
     if (!emoji) return
     picker.chosen(kind)
@@ -79,7 +77,7 @@ Control {
     }
     var marked = cursor >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
     if (showClassics && (event.text === "0" || marked && cursor === TapbackActions.TAPBACK_STRIP - 1)) {
-      if (!busy) toggleCatalogue()
+      toggleCatalogue()
       event.accepted = true
       return
     }
@@ -106,7 +104,6 @@ Control {
           readonly property bool selected: !more && picker.currentKind === entry.kind
           width: (column.width - 12) / 7
           height: 40
-          enabled: !picker.busy
           hoverEnabled: true
           Accessible.name: more ? "More emoji" : (selected ? "Remove " : "React with ") + entry.kind
           ToolTip.visible: hovered
@@ -125,7 +122,6 @@ Control {
             verticalAlignment: Text.AlignVCenter
             font.pixelSize: 25
             color: picker.palette.windowText
-            opacity: picker.busy ? 0.4 : 1
           }
           // Every other emoji, as Messages draws it: the composer's own plain smiley, in one colour,
           // so it reads as the way to more of them and not as one of them.
@@ -135,7 +131,7 @@ Control {
             anchors.centerIn: parent
             width: 22
             height: 22
-            opacity: picker.busy ? 0.4 : classic.hovered || picker.expanded ? 1 : 0.8
+            opacity: classic.hovered || picker.expanded ? 1 : 0.8
             sourceComponent: Item {
               Image {
                 id: smiley
@@ -190,9 +186,8 @@ Control {
           objectName: "reactionRecent"
           width: (column.width - 12) / 7
           height: 40
-          enabled: !picker.busy
           hoverEnabled: true
-          ToolTip.visible: hovered && !picker.busy
+          ToolTip.visible: hovered
           ToolTip.text: (selected ? "Remove " : "React with ") + modelData
           Accessible.name: (selected ? "Remove " : "React with ") + modelData
           background: Rectangle {
@@ -209,7 +204,6 @@ Control {
             verticalAlignment: Text.AlignVCenter
             font.pixelSize: 22
             color: picker.palette.windowText
-            opacity: picker.busy ? 0.4 : 1
           }
           onClicked: picker.choose(kind)
         }
@@ -303,7 +297,6 @@ Control {
           required property int index
           width: grid.cellWidth
           height: grid.cellHeight
-          enabled: !picker.busy
           hoverEnabled: true
           Accessible.name: modelData.name
           ToolTip.visible: hovered
