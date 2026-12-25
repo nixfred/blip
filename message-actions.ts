@@ -228,18 +228,31 @@ export function quoteLabel(text: string, original?: QuotableMessage | null): str
   return title || only[0]!.href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
 }
 
-/** True when a reply stands right under the message it answers, or under other replies that do, all on one side.
- *  Messages then joins them with a bracket and quotes nothing. */
+/** True when a reply stands right under the message it answers, or under other replies that do.
+ *  Messages then joins them with a line and repeats nothing. */
 export function replyJoined(bubbles: readonly { guid?: string; replyGuid?: string; from_me?: boolean; day?: string }[], index: number): boolean {
   const reply = bubbles[index], to = reply && reply.replyGuid;
   if (!to) return false;
   for (let i = index; i > 0 && !bubbles[i]!.day; i--) {
     const above = bubbles[i - 1]!;
-    if (above.from_me !== reply.from_me) return false;
     if (above.guid === to) return true;
     if (above.replyGuid !== to) return false;
   }
   return false;
+}
+
+/** "2 Replies" under a message answered further down: how many, and the last of them. One whose replies all
+ *  stand right under it says nothing, as in Messages. */
+export function replyCounts(bubbles: readonly { guid?: string; replyGuid?: string; from_me?: boolean; day?: string }[]): Record<string, { n: number; last: string }> {
+  const all: Record<string, { n: number; last: string; apart: boolean }> = {};
+  bubbles.forEach((b, i) => {
+    if (!b.replyGuid) return;
+    const was = all[b.replyGuid];
+    all[b.replyGuid] = { n: (was ? was.n : 0) + 1, last: String(b.guid || ""), apart: (!!was && was.apart) || !replyJoined(bubbles, i) };
+  });
+  const out: Record<string, { n: number; last: string }> = {};
+  for (const guid of Object.keys(all)) if (all[guid]!.apart) out[guid] = { n: all[guid]!.n, last: all[guid]!.last };
+  return out;
 }
 
 /** What Forward puts in another conversation's draft: the words, or a card's address, and the files. Null when

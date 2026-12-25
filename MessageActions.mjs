@@ -178,14 +178,26 @@ function replyJoined(bubbles, index) {
     return false;
   for (let i = index;i > 0 && !bubbles[i].day; i--) {
     const above = bubbles[i - 1];
-    if (above.from_me !== reply.from_me)
-      return false;
     if (above.guid === to)
       return true;
     if (above.replyGuid !== to)
       return false;
   }
   return false;
+}
+function replyCounts(bubbles) {
+  const all = {};
+  bubbles.forEach((b, i) => {
+    if (!b.replyGuid)
+      return;
+    const was = all[b.replyGuid];
+    all[b.replyGuid] = { n: (was ? was.n : 0) + 1, last: String(b.guid || ""), apart: !!was && was.apart || !replyJoined(bubbles, i) };
+  });
+  const out = {};
+  for (const guid of Object.keys(all))
+    if (all[guid].apart)
+      out[guid] = { n: all[guid].n, last: all[guid].last };
+  return out;
 }
 function forwardOf(message) {
   if (!message || !String(message.guid || "") || message.retracted || message.pending || message.failed || message.scheduled)
@@ -217,6 +229,7 @@ export {
   replyThread,
   replyTarget,
   replyJoined,
+  replyCounts,
   quotedDraft,
   quoteText,
   quoteLabel,

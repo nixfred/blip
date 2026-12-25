@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyJoined, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyCounts, replyJoined, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -120,7 +120,9 @@ test("a reply is joined to what it answers only when nothing else is between the
   const a = { guid: "A", from_me: true }, r = { guid: "R", replyGuid: "A", from_me: true }, r2 = { ...r, guid: "S" };
   expect([replyJoined([a, r, r2], 0), replyJoined([a, r, r2], 1), replyJoined([a, r, r2], 2)]).toEqual([false, true, true]);
   expect(replyJoined([a, { guid: "X", from_me: true }, r], 2)).toBe(false);
-  expect(replyJoined([{ ...a, from_me: false }, r], 1)).toBe(false);
+  expect(replyJoined([{ ...a, from_me: false }, r], 1)).toBe(true);
+  expect(replyCounts([a, r, r2])).toEqual({});
+  expect(replyCounts([a, r, { guid: "X" }, r2])).toEqual({ A: { n: 2, last: "S" } });
   expect(replyJoined([a, { ...r, day: "Today" }], 1)).toBe(false);
   expect(replyJoined([r], 0)).toBe(false);
 });

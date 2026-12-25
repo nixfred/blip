@@ -3009,6 +3009,16 @@ FocusScope {
   }
 
   /** Scroll the open transcript to the bubble matching `guid` and flash it briefly. */
+  readonly property var replyCounts: MessageActions.replyCounts(bubbles)
+  /** The card a quoted link had: its title, site and small picture. Null for a message that says more than the link. */
+  function quotedCard(b) {
+    var text = String(b.text || (b.link && b.link.url) || ""), host = MessageActions.quoteLabel(text)
+    if (host === text) return null
+    var link = b.link && b.link.title ? b.link : linkCards[firstUrl(text)]
+    if (!link || !link.title) return null
+    var id = link.icon_id || link.image_id
+    return { title: String(link.title).split("\n")[0], host: host, image: id ? String(attFiles[String(id)] || "") : String(link.badge || link.image || "") }
+  }
   function jumpToBubbleGuid(guid) {
     var target = String(guid || "")
     if (target === "" || !root.inThread) return
@@ -5993,88 +6003,164 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
-                // a reply right under what it answers: Messages' bracket down the free side, and no quotation
+                // What a reply answers, as Messages shows it (macOS 27.3). Right under it nothing is repeated.
+                // Further down it is there again, small and in outline, on its own side with its writer beside it.
+                RowLayout {
+                  id: ghostRow
+                  Layout.fillWidth: true
+                  visible: !modelData.retracted && String(modelData.replyText || "") !== "" && !bubbleRow.joined
+                  Layout.topMargin: Style.space(8)
+                  Layout.bottomMargin: Style.space(6)   // clear of its tail
+                  spacing: 0
+                  Item { Layout.fillWidth: true; visible: modelData.replyMine === true }
+                  Item {
+                    id: ghostSender
+                    visible: root.activeIsGroup && !modelData.replyMine
+                    implicitWidth: Style.space(28 + 7)
+                    implicitHeight: 1
+                    Layout.alignment: Qt.AlignBottom
+                    Loader {
+                      active: ghostSender.visible && ghostRow.visible && !!replyChip.original
+                      sourceComponent: ThreadAvatar {
+                        use: "sender"
+                        pinCap: root.avatarSize
+                        // drawn at a sender's size and made small: its sizes are its own
+                        scale: Style.space(18) / Math.max(1, width)
+                        transformOrigin: Item.BottomLeft
+                        x: (Style.space(28) - Style.space(18)) / 2
+                        y: Style.space(5) - height
+                        thread: ({ handle: replyChip.original.sender, name: replyChip.original.name })
+                        avatarFiles: root.avatarFiles
+                        foreground: root.foreground
+                        fontFamily: root.fontFamily
+                        onRequestAvatar: handle => root.requestAvatar(handle)
+                        onPhotoFailed: handle => root.setAvatar(handle, "")
+                      }
+                    }
+                  }
+                  Item {
+                    id: replyChip
+                    readonly property var original: root.bubbles[MessageActions.bubbleIndexByGuid(root.bubbles, String(modelData.replyGuid || ""))] || null
+                    readonly property var card: original ? root.quotedCard(original) : null
+                    readonly property var att: modelData.replyAttachment || null
+                    readonly property string thumb: card ? card.image : att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
+                    readonly property real inset: thumb !== "" ? Style.space(6 + 26 + 6) : Style.space(11)
+                    readonly property bool leads: String(modelData.replyGuid || "") !== ""
+                    readonly property bool lit: leads && replyChipHover.hovered
+                    Layout.preferredWidth: Math.min(Math.ceil(Math.max(replySnippet.implicitWidth, replySite.visible ? replySite.implicitWidth : 0)) + inset + Style.space(11),
+                      Math.round(bubbleRow.width * 0.7))
+                    Layout.preferredHeight: Math.max(Math.ceil(ghostWords.implicitHeight) + Style.space(12), thumb !== "" ? Style.space(26 + 14) : 0)
+                    opacity: lit ? 1 : 0.8
+                    HoverHandler { id: replyChipHover; enabled: replyChip.leads }
+                    Loader {
+                      anchors.fill: parent
+                      active: ghostRow.visible
+                      sourceComponent: BubbleShape {
+                        objectName: "blipReplyGhost"
+                        mine: modelData.replyMine === true
+                        color: "transparent"
+                        line: replyChip.lit ? root.accent : Qt.alpha(root.foreground, 0.3)
+                        lineWidth: Math.max(1, Style.space(1))
+                        unit: Style.space(100) / 100
+                      }
+                    }
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: replyChip.leads
+                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                      onClicked: root.jumpToBubbleGuid(modelData.replyGuid)
+                    }
+                    Image {
+                      id: ghostThumb
+                      visible: false
+                      width: Style.space(26); height: width
+                      source: replyChip.thumb
+                      fillMode: Image.PreserveAspectCrop
+                      asynchronous: true
+                      autoTransform: true
+                      sourceSize.width: width * 2; sourceSize.height: height * 2
+                    }
+                    Rectangle {
+                      id: ghostThumbMask
+                      visible: false
+                      layer.enabled: true
+                      width: ghostThumb.width; height: width
+                      radius: Style.space(5)
+                    }
+                    MultiEffect {
+                      visible: replyChip.thumb !== ""
+                      x: Style.space(6)
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: ghostThumb.width; height: width
+                      source: ghostThumb
+                      maskEnabled: true
+                      maskSource: ghostThumbMask
+                    }
+                    Column {
+                      id: ghostWords
+                      x: replyChip.inset
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width - x - Style.space(11)
+                      Text {
+                        id: replySnippet
+                        width: parent.width
+                        text: replyChip.card ? replyChip.card.title : MessageActions.quoteLabel(String(modelData.replyText || ""), replyChip.original)
+                        textFormat: Text.PlainText
+                        wrapMode: replyChip.card ? Text.NoWrap : Text.Wrap
+                        elide: Text.ElideRight
+                        maximumLineCount: replyChip.card ? 1 : 2
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: root.fontBodySmall
+                        font.bold: !!replyChip.card
+                      }
+                      Text {
+                        id: replySite
+                        visible: !!replyChip.card
+                        width: parent.width
+                        text: replyChip.card ? replyChip.card.host : ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: root.dim
+                        opacity: 0.8
+                        font.family: root.fontFamily
+                        font.pixelSize: root.fontBodySmall
+                      }
+                    }
+                  }
+                  Item { Layout.fillWidth: true; visible: modelData.replyMine !== true }
+                }
+
+                // The line from it to the reply, down the reply's free side: a bracket from the middle of a
+                // message on the other side, and from under one that is on this side the last of its curve.
                 Item {
                   id: replyBracket
                   objectName: "blipReplyBracket"
                   property Item above: null
                   Component.onCompleted: if (bubbleRow.index > 0) above = bubbleRepeater.itemAt(bubbleRow.index - 1)
-                  visible: bubbleRow.joined && !root.replyTarget
+                  readonly property bool whole: bubbleRow.joined ? !!above && above.mine === bubbleRow.mine : (modelData.replyMine === true) === bubbleRow.mine
+                  readonly property real from: !whole ? (bubbleRow.joined ? 0 : ghostRow.y + ghostRow.height + Style.space(7))
+                    : bubbleRow.joined ? above.y + above.middle - bubbleRow.y : ghostRow.y + ghostRow.height / 2
+                  visible: (bubbleRow.joined || ghostRow.visible) && !root.replyTarget
                   Layout.fillWidth: true
                   Layout.preferredHeight: 0
                   Item {
-                    visible: replyBracket.above !== null
                     clip: true
                     x: bubbleRow.mine ? Style.space(14) : parent.width - width - Style.space(14)
                     width: Style.space(28)
-                    y: replyBracket.above ? replyBracket.above.y + replyBracket.above.middle - bubbleRow.y - replyBracket.y : 0
-                    height: Math.max(0, bubbleRow.middle - replyBracket.y - y)
+                    y: replyBracket.from - replyBracket.y
+                    height: Math.max(0, bubbleRow.middle - replyBracket.from)
                     Rectangle {
                       x: bubbleRow.mine ? 0 : -parent.width
+                      y: replyBracket.whole ? 0 : -Style.space(40)
                       width: parent.width * 2
-                      height: parent.height
+                      height: parent.height - y
                       radius: Style.space(16)
                       color: "transparent"
                       border.width: Style.space(2)
                       border.color: Qt.alpha(root.foreground, 0.2)
                     }
                   }
-                }
-
-                // inline-reply context: the quoted snippet, dimmed, above the bubble
-                RowLayout {
-                  Layout.fillWidth: true
-                  Layout.leftMargin: bubbleRow.gutter
-                  visible: !modelData.retracted && String(modelData.replyText || "") !== "" && !bubbleRow.joined
-                  Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
-                  spacing: 0
-                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  Rectangle {
-                    id: replyChip
-                    readonly property var att: modelData.replyAttachment || null
-                    readonly property string thumb: att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
-                    readonly property int thumbSpace: thumb !== "" ? Style.space(28) + Style.space(6) : 0
-                    Layout.preferredWidth: Math.min(Math.ceil(replySnippet.implicitWidth) + Style.space(18) + thumbSpace, Math.round(content.width * 0.7))
-                    Layout.preferredHeight: Math.max(Math.ceil(replySnippet.implicitHeight), thumb !== "" ? Style.space(28) : 0) + Style.space(10)
-                    radius: Style.space(12)
-                    color: String(modelData.replyGuid || "") !== ""
-                      ? Qt.alpha(root.foreground, replyChipHover.hovered ? 0.12 : 0.05)
-                      : "transparent"
-                    border.color: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? root.accent : root.dim
-                    border.width: 1
-                    opacity: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? 0.95 : 0.78
-                    HoverHandler { id: replyChipHover; enabled: String(modelData.replyGuid || "") !== "" }
-                    MouseArea {
-                      anchors.fill: parent
-                      enabled: String(modelData.replyGuid || "") !== ""
-                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                      onClicked: root.jumpToBubbleGuid(modelData.replyGuid)
-                    }
-                    Image {
-                      visible: replyChip.thumb !== ""
-                      x: Style.space(9); y: Style.space(5)
-                      width: Style.space(28); height: width
-                      source: replyChip.thumb
-                      fillMode: Image.PreserveAspectCrop
-                      asynchronous: true
-                      sourceSize.width: width * 2; sourceSize.height: height * 2
-                    }
-                    Text {
-                      id: replySnippet
-                      x: Style.space(9) + replyChip.thumbSpace
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: parent.width - x - Style.space(9)
-                      text: "↩ " + (modelData.replyMine ? "You: " : "") + MessageActions.quoteLabel(String(modelData.replyText || ""),
-                        root.bubbles[MessageActions.bubbleIndexByGuid(root.bubbles, String(modelData.replyGuid || ""))])
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      maximumLineCount: 1
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: root.fontBodySmall
-                    }
-                  }
-                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
                 // attachment chips — metadata only, the file itself is on the
@@ -6768,6 +6854,28 @@ FocusScope {
                       onPhotoFailed: handle => root.setAvatar(handle, "")
                     }
                   }
+                }
+
+                // answered further down: how often, and the way there
+                Text {
+                  id: replyCount
+                  objectName: "blipReplyCount"
+                  readonly property var replies: root.replyCounts[String(modelData.guid || "")] || null
+                  visible: !!replies && !modelData.retracted
+                  text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
+                  textFormat: Text.PlainText
+                  Layout.alignment: bubbleRow.mine ? Qt.AlignRight : Qt.AlignLeft
+                  Layout.leftMargin: bubbleRow.gutter + bubbleRow.metaIn
+                  Layout.rightMargin: bubbleRow.metaIn
+                  color: root.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontCaption
+                  font.bold: true
+                  font.underline: countHover.hovered
+                  Accessible.role: Accessible.Link
+                  Accessible.name: text
+                  HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
+                  TapHandler { onTapped: root.jumpToBubbleGuid(replyCount.replies.last) }
                 }
 
                 // timestamp under the last bubble of a run, same spacer trick;

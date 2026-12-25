@@ -10,6 +10,8 @@ Shape {
   id: shape
   property bool mine: true
   property color color: "white"
+  property color line: "transparent"   // an outline, for a message that is only quoted
+  property real lineWidth: -1
   property real unit: 1            // one of Messages' points, at the desktop's text size
   property real corner: 16 * unit
   readonly property real r: Math.min(corner, width / 2, height / 2)
@@ -23,7 +25,8 @@ Shape {
   preferredRendererType: Shape.CurveRenderer
   transform: Scale { origin.x: shape.width / 2; xScale: shape.mine ? 1 : -1 }
   ShapePath {
-    strokeWidth: -1
+    strokeWidth: shape.lineWidth
+    strokeColor: shape.line
     fillColor: shape.color
     startX: shape.r; startY: 0
     PathLine { x: shape.width - shape.r; y: 0 }
