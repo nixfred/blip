@@ -18,10 +18,12 @@ import "MessageQueue.mjs" as MessageQueue
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
+import "AvatarSize.mjs" as AvatarSize
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import QtQuick.Effects
@@ -3048,7 +3050,7 @@ FocusScope {
     var link = b.link && b.link.title ? b.link : linkCards[firstUrl(text)]
     if (!link || !link.title) return null
     var id = link.icon_id || link.image_id
-    return { title: String(link.title).split("\n")[0], host: host, image: id ? String(attFiles[String(id)] || "") : String(link.badge || link.image || "") }
+    return { title: String(link.title).split("\n")[0], host: host, image: id ? String(attFiles[String(id)] || attFiles[String(link.image_id)] || "") : String(link.badge || link.image || "") }
   }
   function jumpToBubbleGuid(guid) {
     var target = String(guid || "")
@@ -5938,9 +5940,10 @@ FocusScope {
                 // Beside its card a link is not written out again (thread.ts cutLink).
                 readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
-                readonly property bool answered: index + 1 < root.bubbles.length && !!modelData.guid
-                  && root.bubbles[index + 1].replyGuid === modelData.guid && MessageActions.replyJoined(root.bubbles, index + 1)
-                readonly property string tailOn: (modelData.groupEnd !== true && !answered) || modelData.retracted ? ""
+                // So has one where a thread begins or ends under it.
+                readonly property bool parted: MessageActions.threadBreak(root.bubbles, index)
+                readonly property bool parting: index > 0 && MessageActions.threadBreak(root.bubbles, index - 1)
+                readonly property string tailOn: (modelData.groupEnd !== true && !parted) || modelData.retracted ? ""
                   : linkRow.visible ? "card"
                   : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : lastFile && !lastFile.sticker ? "file" : ""
@@ -5948,16 +5951,27 @@ FocusScope {
                 // A picture's tail is cut out of the picture; any other hangs below its row.
                 readonly property bool tailInside: tailOn === "file" && root.isImageMime(lastFile.mime) && !!root.attFiles[String(lastFile.id || "")]
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
-                readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
+                readonly property real metaIn: Style.space(!mine && gutter === 0 && goesOn ? 22 : tailed ? 16 : mine ? 6 : 11)   // (22: clear of a thread's line)
                 // the name, once for as long as they are the one writing, and again on a new day
                 readonly property var before: index > 0 ? root.bubbles[index - 1] : null
-                readonly property bool named: gutter > 0 && modelData.groupStart === true
-                  && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
+                readonly property bool named: gutter > 0 && (modelData.groupStart === true || parting)
+                  && (!before || parting || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
                 readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
                 // where the reply view starts to draw it: under the message it repeats, which is there itself
                 readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin + spacing : 0
-                // the middle of the message itself, where a reply's bracket meets it
+                // ---- the line down a thread, always at the left (measured in Messages, macOS 27.3): beside the reader's
+                // own messages and through the column of faces in a group, clear of a face or a received bubble.
+                readonly property bool goesOn: MessageActions.replyJoined(root.bubbles, index + 1)   // to the row under this one
+                readonly property bool faced: gutter > 0 && (modelData.groupEnd === true || parted)
+                readonly property bool passed: mine || (gutter > 0 && !faced)
+                readonly property string lineStart: !mine || !goesOn ? "" : modelData.replyGuid ? (index + 1 < root.bubbles.length && root.bubbles[index + 1].from_me !== true ? "loop" : "") : "bend"
+                readonly property real pieceTop: Math.min(linkRow.visible ? linkRow.y : height, textBubbleRow.visible ? textBubbleRow.y : height, files.count > 0 && files.itemAt(0) ? files.itemAt(0).y : height)
+                readonly property real pieceEnd: Math.max(linkRow.visible ? linkRow.y + linkRow.height : 0, textBubbleRow.visible ? textBubbleRow.y + textBubbleRow.height : 0,
+                  files.count > 0 && files.itemAt(files.count - 1) ? files.itemAt(files.count - 1).y + files.itemAt(files.count - 1).height : 0)
+                readonly property real lineIn: passed ? middle : (faced ? senderFace.y + senderFace.start : pieceTop) - Style.space(7)
+                readonly property real lineOut: passed ? middle : (faced ? senderFace.y + senderFace.finish : pieceEnd) + Style.space(7)
+                // the middle of the message itself, where the line meets it
                 readonly property real middle: {
                   var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : files.itemAt(files.count - 1)
                   return piece ? piece.y + piece.height / 2 : height / 2
@@ -5987,8 +6001,9 @@ FocusScope {
                   id: ghostRow
                   Layout.fillWidth: true
                   visible: !modelData.retracted && String(modelData.replyText || "") !== "" && !bubbleRow.joined
-                  Layout.topMargin: Style.space(8)
-                  Layout.bottomMargin: Style.space(6)   // clear of its tail
+                  // 33 points under what is above it; a time line there is most of that
+                  Layout.topMargin: Style.space(bubbleRow.parting && bubbleRow.before.groupEnd !== true ? 29 : 8)
+                  Layout.bottomMargin: Style.space(ghostCount.visible ? 2 : 6)   // clear of its tail
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: modelData.replyMine === true }
                   Item {
@@ -6023,6 +6038,8 @@ FocusScope {
                     readonly property var att: modelData.replyAttachment || null
                     readonly property string thumb: card ? card.image : att && root.isImageMime(att.mime) ? String(root.attFiles[String(att.id || "")] || "") : ""
                     readonly property real inset: thumb !== "" ? Style.space(6 + 26 + 6) : Style.space(11)
+                    // the reader's own words are in their bubble's blue; a card is grey, whoever sent it
+                    readonly property bool blue: modelData.replyMine === true && !card
                     readonly property bool leads: String(modelData.replyGuid || "") !== ""
                     readonly property bool lit: leads && replyChipHover.hovered
                     Layout.preferredWidth: Math.min(Math.ceil(Math.max(replySnippet.implicitWidth, replySite.visible ? replySite.implicitWidth : 0)) + inset + Style.space(11),
@@ -6037,7 +6054,7 @@ FocusScope {
                         objectName: "blipReplyGhost"
                         mine: modelData.replyMine === true
                         color: "transparent"
-                        line: replyChip.lit ? root.accent : Qt.alpha(root.foreground, 0.3)
+                        line: replyChip.lit ? root.accent : replyChip.blue ? Qt.alpha(root.accent, 0.55) : Qt.alpha(root.foreground, 0.3)
                         lineWidth: Math.max(1, Style.space(1))
                         unit: Style.space(100) / 100
                       }
@@ -6086,10 +6103,10 @@ FocusScope {
                         textFormat: Text.PlainText
                         wrapMode: replyChip.card ? Text.NoWrap : Text.Wrap
                         elide: Text.ElideRight
-                        maximumLineCount: replyChip.card ? 1 : 2
-                        color: root.dim
+                        maximumLineCount: replyChip.card ? 1 : 3
+                        color: replyChip.blue ? Qt.alpha(root.accent, 0.85) : root.dim
                         font.family: root.fontFamily
-                        font.pixelSize: root.fontBodySmall
+                        font.pixelSize: replyChip.card ? root.fontBodySmall : root.fontCaption
                         font.bold: !!replyChip.card
                       }
                       Text {
@@ -6109,38 +6126,65 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: modelData.replyMine !== true }
                 }
 
-                // The line from it to the reply, down the reply's free side: a bracket from the middle of a
-                // message on the other side, and from under one that is on this side the last of its curve.
+                // how many replies the quoted message has, when this is not the only one
+                Text {
+                  id: ghostCount
+                  objectName: "blipGhostCount"
+                  readonly property var replies: root.replyCounts[String(modelData.replyGuid || "")] || null
+                  visible: ghostRow.visible && !!replies && replies.n > 1
+                  opacity: root.replyTarget ? 0 : 1
+                  text: replies ? replies.n + " Replies" : ""
+                  textFormat: Text.PlainText
+                  Layout.alignment: modelData.replyMine === true ? Qt.AlignRight : Qt.AlignLeft
+                  Layout.leftMargin: Style.space(root.activeIsGroup ? 28 + 7 + 12 : 24)
+                  Layout.rightMargin: Style.space(12)
+                  Layout.topMargin: Style.space(3)
+                  Layout.bottomMargin: Style.space(4)
+                  color: root.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: root.fontCaption
+                  font.bold: true
+                  HoverHandler { cursorShape: Qt.PointingHandCursor }
+                  TapHandler { onTapped: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(modelData.replyGuid) }
+                }
+
+                // The line to this message from the one above it in the thread, or from the quotation of the first.
                 Item {
-                  id: replyBracket
-                  objectName: "blipReplyBracket"
+                  id: threadLine
+                  objectName: "blipThreadLine"
                   property Item above: null
                   Component.onCompleted: if (bubbleRow.index > 0) above = bubbleRepeater.itemAt(bubbleRow.index - 1)
-                  readonly property bool whole: bubbleRow.joined ? !!above && above.mine === bubbleRow.mine : (modelData.replyMine === true) === bubbleRow.mine
-                  readonly property real from: !whole ? (bubbleRow.joined ? 0 : ghostRow.y + ghostRow.height + Style.space(7))
-                    : bubbleRow.joined ? above.y + above.middle - bubbleRow.y : ghostRow.y + ghostRow.height / 2
-                  visible: bubbleRow.joined || ghostRow.visible
+                  readonly property bool joins: bubbleRow.joined && !!above
+                  readonly property real from: joins ? above.y + above.lineOut - bubbleRow.y
+                    : modelData.replyMine === true ? ghostRow.y + ghostRow.height / 2 : ghostRow.y + ghostRow.height + Style.space(root.activeIsGroup ? 12 : 10)
+                  visible: joins || ghostRow.visible || bubbleRow.parting
                   opacity: root.replyTarget ? 0 : 1   // its room stays, or the reply view would move the list
-                  // Messages leaves 24 points between a bubble and its reply, and 9 under a card
-                  Layout.topMargin: bubbleRow.joined && above && above.answered && above.modelData.groupEnd !== true
-                    ? Style.space(above.tailOn === "card" ? 5 : 20) : 0
+                  // Messages leaves 24 points between a bubble and its reply, 9 under a card, and 33 after a thread
+                  Layout.topMargin: ghostRow.visible || !bubbleRow.parting || !above || above.modelData.groupEnd === true ? 0
+                    : Style.space(!joins ? 29 : above.tailOn === "card" ? 5 : 20)
                   Layout.fillWidth: true
                   Layout.preferredHeight: 0
-                  Item {
-                    clip: true
-                    x: bubbleRow.mine ? Style.space(14) : parent.width - width - Style.space(14)
-                    width: Style.space(30)
-                    y: replyBracket.from - replyBracket.y
-                    height: Math.max(0, bubbleRow.middle - replyBracket.from)
-                    Rectangle {
-                      x: bubbleRow.mine ? 0 : -parent.width
-                      y: replyBracket.whole ? 0 : -Style.space(40)
-                      width: parent.width * 2
-                      height: parent.height - y
-                      radius: Style.space(20)
-                      color: "transparent"
-                      border.width: Style.space(3)
-                      border.color: Qt.alpha(root.foreground, 0.16)
+                  Shape {
+                    id: threadStroke
+                    objectName: "blipThreadStroke"
+                    readonly property string start: threadLine.joins ? threadLine.above.lineStart : modelData.replyMine === true ? "bend" : ""
+                    readonly property string end: !bubbleRow.mine ? "" : bubbleRow.goesOn ? bubbleRow.lineStart : "bend"
+                    visible: (threadLine.joins || ghostRow.visible) && height >= Style.space(3)
+                    y: threadLine.from - threadLine.y
+                    width: Style.space(44)
+                    height: bubbleRow.lineIn - threadLine.from
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                      strokeWidth: Style.space(3)
+                      // not see-through: two stretches meet beside a message, and would be darker there
+                      strokeColor: Qt.tint(appearance.background, Qt.alpha(root.foreground, 0.18))
+                      fillColor: "transparent"
+                      capStyle: ShapePath.RoundCap
+                      joinStyle: ShapePath.RoundJoin
+                      PathSvg {
+                        path: MessageActions.threadLine(Math.max(1, threadStroke.height), root.activeIsGroup ? senderFace.across : Style.space(14),
+                          threadStroke.start, threadStroke.end, Style.space(100) / 100)
+                      }
                     }
                   }
                 }
@@ -6856,7 +6900,13 @@ FocusScope {
                 // Whoever wrote it, beside the end of their run, level with the tail's tip. It hangs up
                 // from a line of no height: the last thing above may be text, a picture or a card.
                 Item {
-                  visible: bubbleRow.gutter > 0 && (modelData.groupEnd === true || bubbleRow.answered)
+                  id: senderFace
+                  // the face from its own top to its end, counted from this line, and its middle across
+                  readonly property real size: Style.space(AvatarSize.avatarSizes(root.avatarSize).sender)
+                  readonly property real finish: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(5) : 0
+                  readonly property real start: finish - size
+                  readonly property real across: size / 2
+                  visible: bubbleRow.faced
                   Layout.topMargin: -bubbleRow.spacing
                   implicitWidth: 1
                   implicitHeight: 0

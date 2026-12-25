@@ -237,21 +237,41 @@ export function quoteLabel(text: string, original?: QuotableMessage | null): str
   return title || only[0]!.href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
 }
 
-/** True when a reply stands right under the message it answers, or under other replies that do.
- *  Messages then joins them with a line and repeats nothing. */
-export function replyJoined(bubbles: readonly { guid?: string; replyGuid?: string; from_me?: boolean; day?: string }[], index: number): boolean {
-  const reply = bubbles[index], to = reply && reply.replyGuid;
-  if (!to) return false;
-  for (let i = index; i > 0 && !bubbles[i]!.day; i--) {
-    const above = bubbles[i - 1]!;
-    if (above.guid === to) return true;
-    if (above.replyGuid !== to) return false;
-  }
-  return false;
+/** True when a reply stands right under the message it answers, or under another reply to it. Messages then
+ *  goes on with the thread's line and quotes nothing again. */
+export function replyJoined(bubbles: readonly { guid?: string; replyGuid?: string; retracted?: boolean; day?: string }[], index: number): boolean {
+  const reply = bubbles[index], above = bubbles[index - 1], to = reply && reply.replyGuid;
+  return !!to && !!above && !reply.day && !above.retracted && (above.guid === to || above.replyGuid === to);
 }
 
-/** "2 Replies" under a message answered further down: how many, and the last of them. One whose replies all
- *  stand right under it says nothing, as in Messages. */
+/** Where a thread begins or ends under a row: Messages then gives the row its tail and leaves room, whoever goes on. */
+export function threadBreak(bubbles: readonly { guid?: string; replyGuid?: string; day?: string }[], index: number): boolean {
+  const row = bubbles[index], next = bubbles[index + 1];
+  if (!row || !next) return false;
+  return (row.replyGuid || "") !== (next.replyGuid || "") || (!!next.replyGuid && !replyJoined(bubbles, index + 1));
+}
+
+/** One stretch of the line down a thread, as an SVG path `height` long from its own top. `at` is where the line
+ *  runs across. "bend" is the curve out to a message of the reader's own that starts or ends the thread, "loop"
+ *  the ring where it goes on from theirs to somebody else's. In Messages' points (macOS 27.3), times `unit`. */
+export function threadLine(height: number, at: number, start: "" | "bend" | "loop", end: "" | "bend" | "loop", unit: number): string {
+  const n = (v: number) => Math.round(v * 100) / 100;
+  const share = height / Math.max(1, (start ? 1 : 0) + (end ? 1 : 0));
+  const r = Math.min(24 * unit, share), k = Math.min(12 * unit, share);
+  const out = at + 27 * unit, flat = at + 21 * unit, side = at + 2.75 * unit;
+  let path = start === "bend" ? `M ${n(out)} 0 L ${n(flat)} 0 C ${n(at + 6 * unit)} 0 ${n(at)} ${n(r / 3)} ${n(at)} ${n(r)}`
+    : start === "loop" ? `M ${n(side)} 0 C ${n(side)} ${n(k / 3)} ${n(at)} ${n(k / 2)} ${n(at)} ${n(k)}` : `M ${n(at)} 0`;
+  if (end === "bend") path += ` L ${n(at)} ${n(height - r)} C ${n(at)} ${n(height - r / 3)} ${n(at + 6 * unit)} ${n(height)} ${n(flat)} ${n(height)} L ${n(out)} ${n(height)}`;
+  else if (end === "loop") {
+    const d = n(11 * unit), a = n(5.5 * unit);
+    path += ` L ${n(at)} ${n(height - k)} C ${n(at)} ${n(height - k / 2)} ${n(side)} ${n(height - k / 3)} ${n(side)} ${n(height)}`
+      + ` a ${a} ${a} 0 1 0 ${d} 0 a ${a} ${a} 0 1 0 ${-d} 0`;
+  } else path += ` L ${n(at)} ${n(height)}`;
+  return path;
+}
+
+/** "2 Replies" under a message answered further down: how many, and the last of them. One with a single
+ *  reply, right under it, says nothing, as in Messages. */
 export function replyCounts(bubbles: readonly { guid?: string; replyGuid?: string; from_me?: boolean; day?: string }[]): Record<string, { n: number; last: string }> {
   const all: Record<string, { n: number; last: string; apart: boolean }> = {};
   bubbles.forEach((b, i) => {
@@ -260,7 +280,7 @@ export function replyCounts(bubbles: readonly { guid?: string; replyGuid?: strin
     all[b.replyGuid] = { n: (was ? was.n : 0) + 1, last: String(b.guid || ""), apart: (!!was && was.apart) || !replyJoined(bubbles, i) };
   });
   const out: Record<string, { n: number; last: string }> = {};
-  for (const guid of Object.keys(all)) if (all[guid]!.apart) out[guid] = { n: all[guid]!.n, last: all[guid]!.last };
+  for (const guid of Object.keys(all)) if (all[guid]!.apart || all[guid]!.n > 1) out[guid] = { n: all[guid]!.n, last: all[guid]!.last };
   return out;
 }
 
