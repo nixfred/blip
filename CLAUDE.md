@@ -475,7 +475,7 @@ what it is handed. Keep it that way.
 - **What a reply answers is drawn as Messages draws it** (Jon, 2026-12-24, from two of his screenshots, macOS 27.3). Right under
   it (`replyJoined`) nothing is repeated, only a line down the reply's free side joins them. Further down it is there again in
   outline, on ITS OWN side, with its writer small beside it and a line to the reply, and the original says "1 Reply" (`replyCounts`,
-  only what is loaded). Measured: own under own, and own under a received card further up. The received side is that, mirrored.
+  only what is loaded). A click on that opens the reply view, which gathers all of the thread and scrolls when it is taller. Measured: own under own, and own under a received card further up. The received side is that, mirrored.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —

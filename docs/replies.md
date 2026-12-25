@@ -10,8 +10,8 @@ existing Accessibility and Automation grants. `Quote and reply` is still there, 
 message while the reply is open; `imsg-reply --file-stdin` sends both with one Return.
 
 **It looks as it does in Messages.** The conversation goes out of focus, the message
-being answered and the rest of its thread stay sharp where they are, and the draft says
-`Reply`. Esc, or a click on the conversation, gives the reply up. When that message is not
+being answered stays sharp with its whole thread gathered around it, and the draft says
+`Reply`. "2 Replies" under a message opens the same view. Esc, or a click on the conversation, gives the reply up. When that message is not
 among those loaded, a line over the draft names it instead.
 
 Update the Mac bridge alongside the plugin. The reply process now sends

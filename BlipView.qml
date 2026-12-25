@@ -5843,6 +5843,7 @@ FocusScope {
               target: MessageActions.bubbleIndexByGuid(root.bubbles, root.replyTarget ? root.replyTarget.guid : "")
               headRoom: flick.headRoom
               unit: Style.space(100) / 100
+              travel: function(wheel) { return root.wheelTravel(wheel, "conversation") }
               surface: Commons.Color.background
               onCancelled: { root.replyTarget = null; composeField.forceActiveFocus() }
             }
@@ -5940,6 +5941,8 @@ FocusScope {
                   && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
                 readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
+                // where the reply view starts to draw it: under the message it repeats, which is there itself
+                readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + spacing : 0
                 // the middle of the message itself, where a reply's bracket meets it
                 readonly property real middle: {
                   var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : chipRow
@@ -6856,12 +6859,13 @@ FocusScope {
                   }
                 }
 
-                // answered further down: how often, and the way there
+                // answered further down: how often. A click opens the thread to read or answer, as in Messages.
                 Text {
                   id: replyCount
                   objectName: "blipReplyCount"
                   readonly property var replies: root.replyCounts[String(modelData.guid || "")] || null
                   visible: !!replies && !modelData.retracted
+                  opacity: root.replyTarget ? 0 : 1   // the thread is on show
                   text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
                   textFormat: Text.PlainText
                   Layout.alignment: bubbleRow.mine ? Qt.AlignRight : Qt.AlignLeft
@@ -6875,7 +6879,9 @@ FocusScope {
                   Accessible.role: Accessible.Link
                   Accessible.name: text
                   HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
-                  TapHandler { onTapped: root.jumpToBubbleGuid(replyCount.replies.last) }
+                  TapHandler {
+                    onTapped: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(replyCount.replies.last)
+                  }
                 }
 
                 // timestamp under the last bubble of a run, same spacer trick;

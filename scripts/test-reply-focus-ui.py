@@ -61,6 +61,26 @@ Item {
       compare(s.y + 10, row.y - flick.contentY)
       compare(s.width, row.width + 20); compare(s.height, row.height + 20)
     }
+    function test_a_thread_far_apart_is_brought_together() {
+      answer([1, 9, 17], 1)
+      var s = sharp(), row = repeater.itemAt(1)
+      compare(s[0].y + 10, row.y - flick.contentY)      // the one answered has not moved
+      compare(s[1].y, s[0].y + row.height + 12)
+      compare(s[2].y, s[1].y + row.height + 12)
+      answer([1, 9, 17], 17)                             // and from the far end all of it is in view
+      s = sharp()
+      verify(s[0].y + 10 >= 20); verify(s[2].y + 10 + row.height <= flick.height)
+    }
+    function test_a_thread_taller_than_the_view_scrolls() {
+      answer([0, 2, 4, 6, 8, 10, 12, 14, 16, 18], 0)
+      var y = flick.contentY, s = sharp(), last = s[9], row = repeater.itemAt(18)
+      verify(last.y > flick.height)
+      for (var i = 0; i < 12; i++) mouseWheel(root, 200, 200, 0, -120)
+      fuzzyCompare(last.y + 10 + row.height, flick.height - 12, 0.01)
+      for (i = 0; i < 12; i++) mouseWheel(root, 200, 200, 0, 120)
+      fuzzyCompare(s[0].y + 10, 32, 0.01)
+      compare(flick.contentY, y)
+    }
     function test_a_reload_builds_the_rows_again_and_keeps_them() {
       answer([2], 2)
       root.list = root.many(20); wait(50)

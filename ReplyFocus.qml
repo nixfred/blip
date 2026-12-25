@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Effects
 
 // A native reply, as Messages shows one: the conversation goes out of focus and the message being
-// answered stays sharp where it is, with what was already said in its thread. BlipView lays this over
-// `flick`. It reads the rows and draws them again; none of them is changed or moved.
+// answered stays sharp where it is, with its whole thread brought together around it, however far apart
+// the rows are. BlipView lays this over `flick`. It reads the rows and draws them again; none of them is changed or moved.
 Item {
   id: reply
   property Flickable list
@@ -13,7 +13,32 @@ Item {
   property real headRoom: 0     // what the header covers
   property real unit: 1
   property color surface: "black"
+  property var travel: function(wheel) { return wheel.angleDelta.y }   // how far a wheel event moves a list
   signal cancelled()
+
+  // The thread as one stack: `at` is each row's place in it, from the top. A row that repeats what it
+  // answers leaves that out here (`focusTop`), because the message itself is right above.
+  readonly property var stack: {
+    var at = [], end = 0
+    for (var i = 0; i < items.length; i++) {
+      var row = items[i], before = items[i - 1]
+      if (before) end += Math.max(0, Math.min(12 * unit, row.y - before.y - before.height))
+      at.push(end)
+      end += row.height - (row.focusTop || 0)
+    }
+    return { at: at, height: end }
+  }
+  property real moved: 0        // by the wheel, when the thread is taller than the view
+  readonly property real highest: Math.min(lowest, height - 12 * unit - stack.height)
+  readonly property real lowest: headRoom + 12 * unit
+  readonly property bool tall: height - 12 * unit - stack.height < lowest
+  // the message being answered stays put, as far as the rest of its thread leaves it room
+  readonly property real natural: {
+    var i = items.indexOf(answered)
+    return i < 0 || !list ? lowest : answered.y + (answered.focusTop || 0) - list.contentY - stack.at[i]
+  }
+  readonly property real top: tall ? Math.max(highest, Math.min(lowest, natural + moved))
+    : Math.max(lowest, Math.min(height - 12 * unit - stack.height, natural))
 
   property var items: []
   property Item answered: null
@@ -73,7 +98,10 @@ Item {
     hoverEnabled: true
     acceptedButtons: Qt.AllButtons
     onClicked: reply.cancelled()
-    onWheel: function(wheel) { wheel.accepted = true }
+    onWheel: function(wheel) {
+      if (reply.tall) reply.moved = Math.max(reply.highest, Math.min(reply.lowest, reply.top + reply.travel(wheel))) - reply.natural
+      wheel.accepted = true
+    }
     Accessible.role: Accessible.Button
     Accessible.name: "Cancel reply"
     Accessible.onPressAction: reply.cancelled()
@@ -82,15 +110,18 @@ Item {
     model: reply.items
     ShaderEffectSource {
       required property var modelData
+      required property int index
+      readonly property real cut: modelData ? modelData.focusTop || 0 : 0
+      readonly property real over: cut > 0 ? 0 : edge
       readonly property real edge: 10 * reply.unit   // a tail and a tapback stand out of their row
       objectName: "blipReplySharp"
       sourceItem: modelData
       hideSource: true   // or its own colour glows out of the blur around it
       x: modelData ? modelData.x - edge : 0
-      y: modelData && reply.list ? modelData.y - reply.list.contentY - edge : 0
+      y: reply.top + (reply.stack.at[index] || 0) - over
       width: modelData ? modelData.width + 2 * edge : 0
-      height: modelData ? modelData.height + 2 * edge : 0
-      sourceRect: Qt.rect(-edge, -edge, width, height)
+      height: modelData ? modelData.height - cut + over + edge : 0
+      sourceRect: Qt.rect(-edge, cut - over, width, height)
     }
   }
 }
