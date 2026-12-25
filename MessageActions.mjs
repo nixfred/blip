@@ -73,19 +73,21 @@ function quotedDraft(message, draft) {
 
 ` + draft;
 }
+var LINK = /:\/\/|\bwww\./i;
 function canReply(message, group) {
   if (!message || group || !String(message.guid || ""))
     return false;
-  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link)
+  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled)
     return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
+  if (message.link)
+    return true;
   if (text !== "")
-    return !/:\/\/|\bwww\./i.test(text);
+    return files.length === 0 || !LINK.test(text);
   const only = files[0];
   return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
-var LINK = /:\/\/|\bwww\./i;
 function canUnsend(message, group, now) {
   return ownWithin(message, group, now, 120000);
 }
@@ -175,20 +177,20 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
-  SAFE_ATTACHMENT_MIMES,
-  attachmentActions,
-  bubbleIndexByGuid,
-  canEdit,
-  canReply,
-  canUnsend,
-  cardWords,
-  distinctUrls,
-  escapeHtml,
-  findUrls,
-  openableMime,
-  quoteText,
-  quotedDraft,
-  replyTarget,
+  saveableMime,
   replyThread,
-  saveableMime
+  replyTarget,
+  quotedDraft,
+  quoteText,
+  openableMime,
+  findUrls,
+  escapeHtml,
+  distinctUrls,
+  cardWords,
+  canUnsend,
+  canReply,
+  canEdit,
+  bubbleIndexByGuid,
+  attachmentActions,
+  SAFE_ATTACHMENT_MIMES
 };

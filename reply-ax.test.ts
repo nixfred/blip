@@ -77,3 +77,13 @@ test("another message of the same thread proves the reply view, a stranger's doe
   for (const label of ["You, later words, 14:10","You, other words, 14:09"])
     expect(scene({label}).api.send({...request,thread}).error).toBe("reply-elsewhere");
 });
+
+test("a link is known by its page's title and site, at its own minute",()=>{
+  const link={title:"The Lake Trail",hosts:["example.org"]}, ask={...request,text:"https://example.org/lake",link};
+  for (const label of ["You, The Lake Trail, example.org, 14:05","You, Reply…, The Lake Trail, example.org, 2 images, 14:05","You, https://example.org/lake, 14:05",
+    "You, The Lake Trail, example.org, Ava Brooks: first light, 14:05"])
+    expect(scene({label}).api.send(ask)).toEqual({ok:true});
+  for (const label of ["You, The Lake Trail, example.org, 14:06","You, Another Page, example.com, 14:05","You, hello, 14:05"]) {
+    const s=scene({label}); expect(s.api.send(ask).error).toBe("reply-elsewhere"); expect(s.writes()).toBe(0);
+  }
+});

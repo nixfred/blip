@@ -51,6 +51,7 @@ Popup {
       ["React", "1 – 6"],
       ["Every emoji", "0"],
       ["Copy, quote, save, remind, calendar, track", "c q s r R e p"],
+      ["Open its link, copy it", "o l"],
       ["One of several packages", "1 – 9"]
     ] },
     { title: "In a new event", rows: [

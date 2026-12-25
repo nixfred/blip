@@ -81,13 +81,30 @@ class Targets(unittest.TestCase):
         db.msg("M", "", files=[PNG, ("image/jpeg", "b.jpg", 0)], date=BASE + MINUTE)
         db.msg("V", "", files=[("video/mp4", "a.mp4", 0)], date=BASE + 2 * MINUTE)
         db.msg("S", "", files=[("image/png", "s.png", 1)], date=BASE + 3 * MINUTE)
-        db.msg("L", "see https://example.com", date=BASE + 4 * MINUTE)
-        db.msg("A", "card", balloon_bundle_id="x.URLBalloonProvider", date=BASE + 5 * MINUTE)
+        db.msg("L", "see https://example.com", files=[PNG], date=BASE + 4 * MINUTE)
+        db.msg("A", "card", balloon_bundle_id="x.SomeApp", date=BASE + 5 * MINUTE)
         cap = tool.resolve(db.con, imsg, "C", [])
         self.assertEqual((cap["text"], cap["picture"]), ("caption", True))
         for guid in "GMVSLA":
             self.refused(db, guid, "unsupported")
         self.refused(db, "nope", "no-such-message")
+
+    def test_a_link_and_its_card_are_targets(self):
+        db = Db(self)
+        db.msg("L", "see https://www.example.com/a")
+        db.msg("K", "https://example.org/b", balloon_bundle_id="com.apple.messages.URLBalloonProvider", files=[PNG], date=BASE + MINUTE)
+        self.assertEqual(tool.resolve(db.con, imsg, "L", [])["link"]["hosts"], ["example.com"])
+        card = tool.resolve(db.con, imsg, "K", [])
+        self.assertEqual((card["link"]["hosts"], card.get("picture")), (["example.org"], None))
+        # two of one site in a minute cannot be told apart in the reply view
+        db.msg("K2", "https://example.org/c", balloon_bundle_id="com.apple.messages.URLBalloonProvider", date=BASE + MINUTE + 1)
+        self.refused(db, "K", "ambiguous")
+
+    def test_links_are_matched_by_the_tapback_tools_own_rule(self):
+        def rule(script):
+            begin = script.index("function linkBodyIs(")
+            return script[begin:script.index("\n}", begin)]
+        self.assertEqual(rule(tool.JXA), rule(Path(__file__).with_name("imsg-react").read_text()))
 
     def test_other_attachment_types_never_shift_picture_ordinal(self):
         for files in ([('video/mp4','v.mp4',0)], [('image/png','s.png',1)], [PNG,PNG]):

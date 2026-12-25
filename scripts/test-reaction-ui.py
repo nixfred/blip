@@ -402,6 +402,26 @@ Rectangle {
             tryCompare(menu, "visible", false)
             menu.canReply = was[0]; menu.canQuote = was[1]; menu.canCopy = was[2]; menu.canSaveMessage = was[3]
         }
+        function test_a_link_has_its_rows_and_a_reply() {
+            picker.visible = false
+            var was = menu.canReply
+            menu.canReply = true; menu.linkUrl = "https://example.com/a"; menu.canAddEvent = true
+            function open(keys) { menu.keyHints = keys; menu.popup(root, 20, 20); tryVerify(function() { return menu.opened }); return shownRows() }
+            var rows = open(true)
+            for (var name of ["Reply", "Open in browser", "Copy link", "Share link…", "Add to calendar…"]) verify(rows[name] !== undefined, name)
+            var copied = []
+            var take = function(url) { copied.push(url) }
+            menu.copyLinkRequested.connect(take)
+            keyClick(Qt.Key_L)
+            menu.copyLinkRequested.disconnect(take)
+            compare(copied, ["https://example.com/a"])
+            tryCompare(menu, "visible", false)
+            rows = open(false)
+            verify(rows["Reply"] !== undefined, "the link itself was right-clicked")
+            verify(rows["Add to calendar…"] === undefined)
+            menu.close(); tryCompare(menu, "visible", false)
+            menu.canReply = was; menu.linkUrl = ""; menu.canAddEvent = false
+        }
         function test_letters_are_typed_in_the_catalogues_search() {
             picker.visible = false
             var was = menu.canSaveMessage; menu.canSaveMessage = true

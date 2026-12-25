@@ -203,7 +203,7 @@ Menu {
   MessageRow {
     text: "Reply"
     letter: "Q"
-    visible: menu.canReply && menu.linkUrl === ""
+    visible: menu.canReply
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.replyRequested()
@@ -239,7 +239,7 @@ Menu {
   MessageRow {
     text: "Add to calendar…"
     letter: "e"
-    visible: menu.canAddEvent && menu.linkUrl === ""
+    visible: menu.canAddEvent && (menu.linkUrl === "" || menu.keyHints)
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.eventRequested()
@@ -247,7 +247,7 @@ Menu {
   MessageRow {
     text: menu.parcels > 1 ? "Track a package…" : "Track package"
     letter: "p"
-    visible: menu.parcels > 0 && menu.linkUrl === ""
+    visible: menu.parcels > 0 && (menu.linkUrl === "" || menu.keyHints)
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.trackRequested()
@@ -261,7 +261,7 @@ Menu {
     onTriggered: menu.unsendRequested()
   }
   MessageRow {
-    letter: menu.eventLink ? "e" : menu.trackLink ? "p" : ""
+    letter: menu.eventLink ? "e" : menu.trackLink ? "p" : "o"
     text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible
@@ -269,6 +269,7 @@ Menu {
     onTriggered: menu.openRequested(menu.linkUrl)
   }
   MessageRow {
+    letter: "l"
     text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"
     visible: menu.linkUrl !== "" && !menu.eventLink
     enabled: visible

@@ -7401,7 +7401,9 @@ FocusScope {
   function openMessageMenuAt(message, item) {
     messageContext = message
     attachmentContext = null
-    messageMenu.linkUrl = ""
+    // its one page, as a right-click on it has; several are a choice, which o makes (the share sheet)
+    var pages = allUrls(message.text), card = message.link ? String(message.link.url || "") : ""
+    messageMenu.linkUrl = card !== "" && pages.length < 2 ? card : pages.length === 1 ? pages[0] : ""
     messageMenu.keyHints = true
     // placed under the bubble but parented to the view: a reload rebuilds the
     // bubble's row, and a menu parented to it would close with it

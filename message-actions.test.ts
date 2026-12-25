@@ -87,8 +87,10 @@ test("replies are offered only where imsg-react's sibling tool has been proven",
   expect(canReply(text, true)).toBe(false);
   expect(canReply(null, false)).toBe(false);
   expect(canReply({ text: "no guid" }, false)).toBe(false);
-  expect(canReply({ guid: "G", text: "see https://example.com" }, false)).toBe(false);
-  expect(canReply({ ...text, link: { url: "https://example.com" } }, false)).toBe(false);
+  expect(canReply({ guid: "G", text: "see https://example.com" }, false)).toBe(true);
+  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, false)).toBe(true);
+  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, true)).toBe(false);
+  expect(canReply({ ...picture, text: "see https://example.com" }, false)).toBe(false);   // the Mac refuses it
   for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
     expect(canReply({ ...text, [flag]: true }, false)).toBe(false);
   expect(canReply({ ...picture, text: "caption" }, false)).toBe(true);

@@ -463,6 +463,9 @@ what it is handed. Keep it that way.
   macOS 27.3 VM a System Events `keyCode` reached nothing and raised nothing: a reply stayed in its field. `press` in
   `imsg-reply` makes a CGEvent with its flags set and posts it to the pid. Pasting is the only way to attach a file to a
   reply, and the clipboard then holds the file's address for that Mac alone, never any words, until it gets back what it held.
+- **A reply can answer a link** (Jon, 2026-12-24; sent live on macOS 27.3). Its bubble is labelled by the page's title and site, so
+  `linkBodyIs` in `imsg-reply` is `imsg-react`'s, word for word (`test_reply.py` holds them equal). Two links to one site in
+  one minute are refused. The menu opened by key has the rows of the message's one link, as a right-click on it does.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —

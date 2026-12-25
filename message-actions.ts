@@ -105,19 +105,20 @@ export interface ReplyableMessage extends QuotableMessage {
   ts?: string;
 }
 
-/** True when the Mac's imsg-reply would act on the bubble: plain text,
+const LINK = /:\/\/|\bwww\./i;
+
+/** True when the Mac's imsg-reply would act on the bubble: text, a link or its card,
  *  attachment with caption, or one picture with no caption, in a 1:1. */
 export function canReply(message: ReplyableMessage | null | undefined, group: boolean): boolean {
   if (!message || group || !String(message.guid || "")) return false;
-  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link) return false;
+  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled) return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
-  if (text !== "") return !/:\/\/|\bwww\./i.test(text);
+  if (message.link) return true;
+  if (text !== "") return files.length === 0 || !LINK.test(text);
   const only = files[0];
   return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
-
-const LINK = /:\/\/|\bwww\./i;
 
 /** True when the menu may offer Undo Send. The Mac tool remains the hard gate.
  *  Own plain text, inside two minutes of the bubble's UTC stamp, in a 1:1.

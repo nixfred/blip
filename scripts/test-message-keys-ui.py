@@ -182,6 +182,17 @@ Item {
       keyClick("j"); keyClick("j")                         // never into the draft, as a letter
       compare(root.bubbleCursor, 19); compare(composeField.text, "hello there")
     }
+    function test_the_menu_knows_the_messages_one_page() {
+      var page = "https://example.com/a"
+      var cases = [[{ text: "see " + page }, page], [{ text: page + " " + page }, page], [{ text: page + " https://example.org/b" }, ""],
+                   [{ text: page + "?s=42", link: { url: page } }, page], [{ text: "", link: { url: page } }, page], [{ text: "hello" }, ""]]
+      for (var i = 0; i < cases.length; i++) {
+        root.openMessageMenuAt(cases[i][0], null)
+        compare(messageMenu.linkUrl, cases[i][1], JSON.stringify(cases[i][0]))
+        messageMenu.close()
+      }
+      messageMenu.linkUrl = ""
+    }
     function test_the_menu_data() {
       return [{ tag: "r", key: Qt.Key_R, mod: Qt.NoModifier }, { tag: "t", key: Qt.Key_T, mod: Qt.NoModifier }, { tag: "ctrl+e", key: Qt.Key_E, mod: Qt.ControlModifier }]
     }
@@ -283,7 +294,7 @@ def main():
         "@FUNCTIONS@": "\n  ".join(function(n) for n in (
             "enterBubbles", "takeHistoryKeys", "settleHistoryKeys", "historyKey", "moveBubbleCursor", "pageBubbles",
             "revealBubbleCursor", "clearBubbleCursor", "restoreBubbleCursor", "leaveBubbles", "selectedBubble",
-            "edgeVisible", "repeaterItems", "openMessageMenuAt", "canSaveBubble", "savedRow", "saveBubble")),
+            "edgeVisible", "repeaterItems", "openMessageMenuAt", "allUrls", "canSaveBubble", "savedRow", "saveBubble")),
         "@SAVED@": "property var askedSave: null\n  " + handler("onSavedMessagesChanged: {", "property var askedSave"),
         "@KEYS@": "Item " + braces(VIEW, VIEW.index("{", keys)),
         "@CLOSED@": handler("onClosed: {", "id: messageMenu"),
