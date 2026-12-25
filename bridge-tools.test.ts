@@ -62,7 +62,7 @@ test("blip-setup --update names the saved Mac and changes nothing until Enter", 
 test("Bridge health colours what asks for something, and nothing else", () => {
   const panel = readFileSync(join(import.meta.dir, "InboxPanel.qml"), "utf8");
   expect(panel).toContain("panel.host.bridgeHealth.stale) ? view.urgent : view.foreground");
-  expect(panel).toMatch(/text: "Update Mac tools"; visible: !!\(panel\.host && panel\.host\.canUpdateMac\)/);
+  expect(panel).toMatch(/text: "Update"; visible: !!\(panel\.host && panel\.host\.canUpdateMac\)/);
   const bar = readFileSync(join(import.meta.dir, "BarWidget.qml"), "utf8");
   expect(bar).toContain('execDetached(["omarchy-launch-floating-terminal-with-presentation", quoted + " --update"])');
 });

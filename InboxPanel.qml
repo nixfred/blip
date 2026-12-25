@@ -286,7 +286,7 @@ Popup {
       Flow {
         Layout.fillWidth: true
         spacing: 5
-        Chip { objectName: "blipUpdateMac"; text: "Update Mac tools"; visible: !!(panel.host && panel.host.canUpdateMac); checked: true
+        Chip { objectName: "blipUpdateMac"; text: "Update"; visible: !!(panel.host && panel.host.canUpdateMac); checked: true
           onClicked: { panel.host.updateMac(); panel.close() } }
         Chip { text: "Reconnect"; onClicked: panel.host.reconnectBridge() }
         Chip { text: panel.host && panel.host.checking ? "Checking…" : "Check"; enabled: !(panel.host && panel.host.checking)

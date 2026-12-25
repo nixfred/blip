@@ -227,7 +227,7 @@ describe("service interruptions", () => {
     expect(bridgeInfo(raw).compatibility).toBe("Compatible");
     // the app's own version number says nothing about the Mac: only the tools themselves are compared
     expect(bridgeInfo(raw,"0123456789abcdef")).toMatchObject({compatibility:"Up to date",stale:false});
-    expect(bridgeInfo(raw,"fedcba9876543210")).toMatchObject({compatibility:"Don't match this app",stale:true});
+    expect(bridgeInfo(raw,"fedcba9876543210")).toMatchObject({compatibility:"Don't match app",stale:true});
     expect(bridgeInfo({...raw,digest:undefined},"0123456789abcdef").stale).toBe(true);   // tools from before the digest
     expect(bridgeInfo(raw).stale).toBe(false);
     expect(bridgeInfo(null,"0123456789abcdef").stale).toBe(false);   // a Mac that did not answer is not an old one

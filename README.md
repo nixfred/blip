@@ -47,7 +47,7 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
   Blip checks due reminders every 30 seconds while running and catches up
   on startup. A generic notification keeps the message off the lock screen.
 - **Bridge health** in the `⋯` menu shows the last good sync, poll duration, recovery time,
-  live updates, read issues and whether the Mac tools match this app. **Update Mac tools**
+  live updates, read issues and whether the Mac tools match this app. **Update**
   shows when they do not and runs `blip-setup` in a terminal. **Check** makes
   a read-only connection check. **Reconnect** refreshes the watch and list.
   **Copy report** puts only those status fields on your clipboard.

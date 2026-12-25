@@ -97,12 +97,12 @@ function bridgeInfo(raw, shipped = "") {
   const gui = raw && raw.version === 1 ? raw.gui : null;
   const digest = (v) => typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : "";
   const ours = digest(shipped);
-  const compatibility = raw && raw.legacy ? "Update needed" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update needed" : raw.tools !== true ? "Reinstall needed" : !ours ? "Compatible" : digest(raw.digest) === ours ? "Up to date" : "Don't match this app";
+  const compatibility = raw && raw.legacy ? "Update needed" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update needed" : raw.tools !== true ? "Reinstall needed" : !ours ? "Compatible" : digest(raw.digest) === ours ? "Up to date" : "Don't match app";
   return {
     session: gui === true ? "Signed in" : gui === false ? "Signed out" : "Unavailable",
     mac: version(raw && raw.mac),
     compatibility,
-    stale: ["Update needed", "Reinstall needed", "Don't match this app"].indexOf(compatibility) !== -1
+    stale: ["Update needed", "Reinstall needed", "Don't match app"].indexOf(compatibility) !== -1
   };
 }
 function healthRows(app, info, online, healthy, live, sample, read, now, uncertain) {
