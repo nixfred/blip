@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyJoined, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -105,6 +105,24 @@ test("a reply target carries what the banner and the pending bubble show", () =>
   const file = { id: "7", mime: "image/png" };
   expect(replyTarget({ guid: "G", text: "", name: "Ann", attachments: [file] }))
     .toEqual({ guid: "G", text: "Photo", mine: false, name: "Ann", attachment: file });
+});
+
+test("a quotation of nothing but a link names the page", () => {
+  const url = "https://www.example.com/a/b?c=1";
+  expect(quoteLabel(url, { link: { url, title: "The Lake Trail\n12 likes" } })).toBe("The Lake Trail");
+  expect(quoteLabel(url)).toBe("example.com");
+  expect(quoteLabel("see " + url, { link: { url, title: "The Lake Trail" } })).toBe("see " + url);
+  expect(quoteLabel("hello")).toBe("hello");
+  expect(replyTarget({ guid: "G", text: url, link: { url, title: "The Lake Trail" } }).text).toBe("The Lake Trail");
+});
+
+test("a reply is joined to what it answers only when nothing else is between them", () => {
+  const a = { guid: "A", from_me: true }, r = { guid: "R", replyGuid: "A", from_me: true }, r2 = { ...r, guid: "S" };
+  expect([replyJoined([a, r, r2], 0), replyJoined([a, r, r2], 1), replyJoined([a, r, r2], 2)]).toEqual([false, true, true]);
+  expect(replyJoined([a, { guid: "X", from_me: true }, r], 2)).toBe(false);
+  expect(replyJoined([{ ...a, from_me: false }, r], 1)).toBe(false);
+  expect(replyJoined([a, { ...r, day: "Today" }], 1)).toBe(false);
+  expect(replyJoined([r], 0)).toBe(false);
 });
 
 test("a forward takes the words, or a card's address, and every file, or is not offered", () => {

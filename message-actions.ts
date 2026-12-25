@@ -62,7 +62,7 @@ export function cardWords(text: string, toHtml?: (words: string) => string): { t
 
 export interface QuotableMessage {
   text?: string;
-  link?: { url?: string } | null;
+  link?: { url?: string; title?: string } | null;
   retracted?: boolean;
 }
 
@@ -158,7 +158,7 @@ export function replyTarget(message: ReplyableMessage): ReplyTarget {
   const attachment = (message.attachments ?? [])[0] ?? null;
   return {
     guid: String(message.guid || ""),
-    text: quoteText(message) || (attachment ? "Photo" : ""),
+    text: quoteLabel(quoteText(message), message) || (attachment ? "Photo" : ""),
     mine: message.from_me === true,
     name: String(message.name || ""),
     attachment,
@@ -218,6 +218,28 @@ export function attachmentActions(att: MenuAttachment | null | undefined): Attac
   const safe = saveableMime(att?.mime);
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
+}
+
+/** The words of a quotation when all it would say is a link: the title on the page's card, or the site. */
+export function quoteLabel(text: string, original?: QuotableMessage | null): string {
+  const only = findUrls(text);
+  if (only.length !== 1 || only[0]!.url !== text.trim()) return text;
+  const title = String(original?.link?.title || "").split("\n")[0]!.trim();
+  return title || only[0]!.href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
+}
+
+/** True when a reply stands right under the message it answers, or under other replies that do, all on one side.
+ *  Messages then joins them with a bracket and quotes nothing. */
+export function replyJoined(bubbles: readonly { guid?: string; replyGuid?: string; from_me?: boolean; day?: string }[], index: number): boolean {
+  const reply = bubbles[index], to = reply && reply.replyGuid;
+  if (!to) return false;
+  for (let i = index; i > 0 && !bubbles[i]!.day; i--) {
+    const above = bubbles[i - 1]!;
+    if (above.from_me !== reply.from_me) return false;
+    if (above.guid === to) return true;
+    if (above.replyGuid !== to) return false;
+  }
+  return false;
 }
 
 /** What Forward puts in another conversation's draft: the words, or a card's address, and the files. Null when

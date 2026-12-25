@@ -114,7 +114,7 @@ function replyTarget(message) {
   const attachment = (message.attachments ?? [])[0] ?? null;
   return {
     guid: String(message.guid || ""),
-    text: quoteText(message) || (attachment ? "Photo" : ""),
+    text: quoteLabel(quoteText(message), message) || (attachment ? "Photo" : ""),
     mine: message.from_me === true,
     name: String(message.name || ""),
     attachment
@@ -164,6 +164,29 @@ function attachmentActions(att) {
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
+function quoteLabel(text, original) {
+  const only = findUrls(text);
+  if (only.length !== 1 || only[0].url !== text.trim())
+    return text;
+  const title = String(original?.link?.title || "").split(`
+`)[0].trim();
+  return title || only[0].href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
+}
+function replyJoined(bubbles, index) {
+  const reply = bubbles[index], to = reply && reply.replyGuid;
+  if (!to)
+    return false;
+  for (let i = index;i > 0 && !bubbles[i].day; i--) {
+    const above = bubbles[i - 1];
+    if (above.from_me !== reply.from_me)
+      return false;
+    if (above.guid === to)
+      return true;
+    if (above.replyGuid !== to)
+      return false;
+  }
+  return false;
+}
 function forwardOf(message) {
   if (!message || !String(message.guid || "") || message.retracted || message.pending || message.failed || message.scheduled)
     return null;
@@ -193,8 +216,10 @@ export {
   saveableMime,
   replyThread,
   replyTarget,
+  replyJoined,
   quotedDraft,
   quoteText,
+  quoteLabel,
   openableMime,
   forwardOf,
   findUrls,

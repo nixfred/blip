@@ -5929,6 +5929,12 @@ FocusScope {
                 readonly property bool named: gutter > 0 && modelData.groupStart === true
                   && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
+                readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
+                // the middle of the message itself, where a reply's bracket meets it
+                readonly property real middle: {
+                  var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : chipRow
+                  return piece.y + piece.height / 2
+                }
 
                 Layout.fillWidth: true
                 spacing: Style.space(2)
@@ -5987,11 +5993,39 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
+                // a reply right under what it answers: Messages' bracket down the free side, and no quotation
+                Item {
+                  id: replyBracket
+                  objectName: "blipReplyBracket"
+                  property Item above: null
+                  Component.onCompleted: if (bubbleRow.index > 0) above = bubbleRepeater.itemAt(bubbleRow.index - 1)
+                  visible: bubbleRow.joined && !root.replyTarget
+                  Layout.fillWidth: true
+                  Layout.preferredHeight: 0
+                  Item {
+                    visible: replyBracket.above !== null
+                    clip: true
+                    x: bubbleRow.mine ? Style.space(14) : parent.width - width - Style.space(14)
+                    width: Style.space(28)
+                    y: replyBracket.above ? replyBracket.above.y + replyBracket.above.middle - bubbleRow.y - replyBracket.y : 0
+                    height: Math.max(0, bubbleRow.middle - replyBracket.y - y)
+                    Rectangle {
+                      x: bubbleRow.mine ? 0 : -parent.width
+                      width: parent.width * 2
+                      height: parent.height
+                      radius: Style.space(16)
+                      color: "transparent"
+                      border.width: Style.space(2)
+                      border.color: Qt.alpha(root.foreground, 0.2)
+                    }
+                  }
+                }
+
                 // inline-reply context: the quoted snippet, dimmed, above the bubble
                 RowLayout {
                   Layout.fillWidth: true
                   Layout.leftMargin: bubbleRow.gutter
-                  visible: !modelData.retracted && String(modelData.replyText || "") !== ""
+                  visible: !modelData.retracted && String(modelData.replyText || "") !== "" && !bubbleRow.joined
                   Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
@@ -6030,7 +6064,8 @@ FocusScope {
                       x: Style.space(9) + replyChip.thumbSpace
                       anchors.verticalCenter: parent.verticalCenter
                       width: parent.width - x - Style.space(9)
-                      text: "↩ " + (modelData.replyMine ? "You: " : "") + String(modelData.replyText || "")
+                      text: "↩ " + (modelData.replyMine ? "You: " : "") + MessageActions.quoteLabel(String(modelData.replyText || ""),
+                        root.bubbles[MessageActions.bubbleIndexByGuid(root.bubbles, String(modelData.replyGuid || ""))])
                       textFormat: Text.PlainText
                       elide: Text.ElideRight
                       maximumLineCount: 1
@@ -6373,7 +6408,7 @@ FocusScope {
                   Layout.leftMargin: bubbleRow.gutter
                   // The name's own line is that room, when the name ends short of the pill.
                   readonly property bool besideName: senderName.visible
-                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && (modelData.attachments || []).length === 0 && (String(modelData.replyText || "") === "" || bubbleRow.joined)
                     && bubbleRow.shownTapbacks.length <= 1
                     && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
                   Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
