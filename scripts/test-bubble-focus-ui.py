@@ -299,7 +299,7 @@ qml = qml.replace('@CLOSED@', block('    onClosed:', '  MessageMenu {\n    id: m
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-bubble-focus-') as folder:
     # the menu and its picker, with every module beside them: which ones they import is theirs to change
-    for source in [repo / 'MessageMenu.qml', repo / 'ReactionPicker.qml', *sorted(repo.glob('*.mjs'))]:
+    for source in [repo / 'MessageMenu.qml', repo / 'ReactionPicker.qml', repo / 'EmojiSearchField.qml', repo / 'EmojiCategory.qml', *sorted(repo.glob('*.mjs'))]:
         shutil.copy2(source, Path(folder) / source.name)
     Path(folder, 'tst_bubble_focus.qml').write_text(qml)
     env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'QT_QUICK_CONTROLS_STYLE': 'Basic', 'QT_QPA_PLATFORMTHEME': ''}

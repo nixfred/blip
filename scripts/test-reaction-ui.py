@@ -779,7 +779,7 @@ def main():
         screenshot = "menu.contentItem.grabToImage(function(result) { result.saveToFile(" + json.dumps(str(path)) + ") }); wait(120)"
     with tempfile.TemporaryDirectory(prefix="blip-reaction-ui-") as directory:
         dest = Path(directory)
-        for name in ("ReactionPicker.qml", "MessageMenu.qml", "TapbackActions.mjs", "EmojiPicker.mjs", "SourceId.mjs"):
+        for name in ("ReactionPicker.qml", "EmojiSearchField.qml", "EmojiCategory.qml", "MessageMenu.qml", "TapbackActions.mjs", "EmojiPicker.mjs", "SourceId.mjs"):
             shutil.copyfile(repo / name, dest / name)
         (dest / "icons").mkdir()
         shutil.copyfile(repo / "icons/smiley.svg", dest / "icons/smiley.svg")

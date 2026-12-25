@@ -7538,6 +7538,8 @@ FocusScope {
     // The full picker takes the keyboard for its search field; suggestions
     // must not, or the name being typed would stop mid-word.
     focus: !root.emojiSuggesting
+    // a popup gives the keyboard back to whatever had it last, which may be the category or the grid
+    onOpened: if (!root.emojiSuggesting) emojiPicker.focusSearch()
     onClosed: {
       var picker = !root.emojiSuggesting
       // matches closed by a click elsewhere: the same as Esc, the name is
