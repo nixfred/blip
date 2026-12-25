@@ -484,6 +484,9 @@ what it is handed. Keep it that way.
   its original says nothing. A click on it opens the reply view.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
+  The thread slides to the middle of what the header and the draft leave, each message from its own place, and back when it is
+  given up (Jon, 2026-12-25). The list under it never scrolls. While it is up, `flick` has no clip and its contents are not drawn:
+  the blur is, and it runs to the card's sides. `focusTop` and `focusGap` are the parts of a row left out there.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
 - **A desktop notification carries its conversation's own avatar** (Jon, 2026-12-22), the one the list draws: a

@@ -5750,7 +5750,7 @@ FocusScope {
           Layout.fillHeight: true
           contentWidth: width
           contentHeight: content.implicitHeight
-          clip: true
+          clip: !replyFocus.active   // that draws the messages itself, and its blur runs past them
           boundsBehavior: Flickable.StopAtBounds
           // NOT interactive: wheel scrolling is MouseArea.onWheel (see CLAUDE.md),
           // and an interactive Flickable grabs every drag — which is exactly what
@@ -5865,10 +5865,16 @@ FocusScope {
           }
 
           Loader {
+            id: replyFocus
+            readonly property bool open: root.replyRows.length > 0
+            property bool showing: false
+            onOpenChanged: if (open) showing = true; else if (!item) showing = false
+            onActiveChanged: if (!active && !open) showing = false
             parent: flick
             anchors.fill: parent
             z: 4
-            active: root.replyRows.length > 0 && root.surfaceOpen
+            // until the thread has slid back, unless what it slides over is gone
+            active: root.surfaceOpen && root.inThread && showing
             sourceComponent: ReplyFocus {
               list: flick
               rows: bubbleRepeater
@@ -5877,7 +5883,9 @@ FocusScope {
               headRoom: flick.headRoom
               unit: Style.space(100) / 100
               travel: function(wheel) { return root.wheelTravel(wheel, "conversation") }
-              surface: Commons.Color.background
+              open: replyFocus.open
+              onClosed: replyFocus.showing = false
+              bleed: root.splitView ? conversationColumn.anchors.leftMargin : root.cardInset
               onCancelled: { root.replyTarget = null; composeField.forceActiveFocus() }
             }
           }
@@ -5978,7 +5986,10 @@ FocusScope {
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
                 readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
                 // where the reply view starts to draw it: under the message it repeats, which is there itself
-                readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin + spacing : 0
+                readonly property real focusTop: ghostRow.visible && replyChip.original ? (ghostCount.visible
+                  ? ghostCount.y + ghostCount.height + ghostCount.Layout.bottomMargin : ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin) + spacing : 0
+                // the room of "2 Replies", which is not shown there: what is under it moves up (`focusGap`)
+                readonly property real focusGap: replyCount.visible ? replyCount.height + spacing : 0
                 // ---- the line down a thread, always at the left (measured in Messages, macOS 27.3): beside the reader's
                 // own messages and through the column of faces in a group, clear of a face or a received bubble.
                 readonly property bool goesOn: MessageActions.replyJoined(root.bubbles, index + 1)   // to the row under this one
@@ -6995,6 +7006,7 @@ FocusScope {
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
+                  transform: Translate { y: root.replyTarget ? -bubbleRow.focusGap : 0 }
                   Layout.topMargin: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
