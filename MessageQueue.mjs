@@ -59,7 +59,7 @@ function doneIds(acts) {
 function echoes(b, like) {
   if (b.from_me === like.from_me || !like.text && !like.link)
     return false;
-  return (b.text || "") === (like.text || "") && !b.link === !like.link && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 3000;
+  return (b.text || "") === (like.text || "") && !b.link === !like.link && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 1e4;
 }
 function overlay(bubbles, acts, chat) {
   let out = bubbles;

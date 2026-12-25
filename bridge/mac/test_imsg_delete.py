@@ -59,6 +59,20 @@ class Decide(unittest.TestCase):
             said = tool.prepare(db.con, imsg, guid, ["+15550001111"])
             self.assertEqual(sorted(said["copies"]), ["ECHO", "SELF"])
 
+    def test_two_links_to_one_site_are_two_messages(self):
+        db, me = Db(self), ["+15550001111"]
+        db.msg("ONE", chat=3, age=30, text="look https://example.com/one")
+        db.msg("ECHO", chat=3, age=34, me=0, text="look https://example.com/one")
+        db.msg("TWO", chat=3, age=29, text="and https://example.com/two")
+        for guid in ("ONE", "ECHO"):
+            said = tool.prepare(db.con, imsg, guid, me)
+            self.assertEqual((said["copies"], said["target"]["link"]), (["ONE", "ECHO"], None))
+        self.assertEqual(tool.prepare(db.con, imsg, "TWO", me)["copies"], ["TWO"])
+        # an address alone may be drawn as a card, which names the site and not the page
+        db.msg("BARE", chat=1, age=30, text="https://example.com/one")
+        db.msg("BARE2", chat=1, age=29, text="https://example.com/two")
+        self.refused(db, "BARE", "ambiguous")
+
     def test_the_same_words_elsewhere_are_no_matter(self):
         db = Db(self)
         db.msg("ONE", age=400)

@@ -97,9 +97,9 @@ test("what is waiting, running or refused outlives a load; a refusal that landed
 });
 
 test("with yourself the echo goes with the message, and nothing else does", () => {
-  const at = (s: number) => `2026-12-24T19:21:0${s}Z`;
+  const at = (s: number) => `2026-12-24T19:21:${String(s).padStart(2, "0")}Z`;
   const list = [row("A", { ts: at(1) }), row("E", { text: "a", from_me: false, ts: at(3) }),
-    row("L", { text: "a", from_me: false, ts: at(8) }), row("O", { text: "o", from_me: false, ts: at(1) })];
+    row("L", { text: "a", from_me: false, ts: at(18) }), row("O", { text: "o", from_me: false, ts: at(1) })];
   const like = { text: "a", link: false, ts: at(1), from_me: true };
   expect(overlay(list, queue(job("delete", "A", { like })), C).map((b) => b.guid)).toEqual(["L", "O"]);
   // the first copy is gone from chat.db and the echo is not yet

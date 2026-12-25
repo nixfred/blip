@@ -57,6 +57,8 @@ un.LOG = os.path.expanduser("~/.blip/delete.log")
 
 ACTION = "Delete…"
 NEAR_NS = 60 * 10**9
+ECHO_NS = 10 * 10**9      # a card's echo was written 3.3 s before its sent copy
+ALIKE = "another message looks just like that one; nothing was done"
 CONFIRM_S = 15
 JXA_TIMEOUT = 20
 
@@ -143,17 +145,51 @@ def prepare(con, imsg, guid: str, self_handles: list) -> dict:
     files = target.get("attachment")
     if files and (files["count"] != 1 or target["text"]):
         raise Stop("unsupported", rx.EX_UNSUPPORTED, "a message of several parts is not supported yet")
-    # The conversation with yourself keeps a sent copy and an echo of it: one message here, so both go.
-    copies = [guid] + [g for g in target["guids"] if g != guid] if target["self_thread"] else [guid]
-    want = kind(imsg, row)
-    sides = (0, 1) if target["self_thread"] else (int(target["from_me"]),)
-    near = [r for side in sides
-            for r in rx.bubbles(con, target["chats"], "m.is_from_me = ? AND ABS(m.date - ?) < ?",
-                                "m.date, m.ROWID", (side, row["date"], NEAR_NS))
-            if r["guid"] not in copies and kind(imsg, r) == want]
-    if near or target["ordinal"]:
-        raise Stop("ambiguous", rx.EX_UNSUPPORTED, "another message looks just like that one; nothing was done")
-    return {"would": "delete", "guid": guid, "copies": copies, "target": target, "floor": row["date"] - un.NEIGHBOUR_NS}
+    want, chats = kind(imsg, row), target["chats"]
+    # The conversation with yourself keeps a sent copy and echoes of it: one message here, so all of them go.
+    # They are told by the very same words or address, never by a link's site as imsg-react may.
+    copies = [row]
+    if target["self_thread"]:
+        near = [r for side in (1, 0) for r in rx.bubbles(con, chats, "m.is_from_me = ? AND ABS(m.date - ?) < ?",
+                                                         "m.date, m.ROWID", (side, row["date"], ECHO_NS))
+                if kind(imsg, r) == want]
+        copies = near or copies
+    if sum(r["is_from_me"] for r in copies) > 1:
+        raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
+    ours = {r["guid"] for r in copies}
+    for side in {int(r["is_from_me"]) for r in copies}:
+        for r in rx.bubbles(con, chats, "m.is_from_me = ? AND m.date > ?", "m.date, m.ROWID", (side, row["date"] - NEAR_NS)):
+            if r["guid"] in ours or not alike(imsg, row, r):
+                continue
+            if abs(r["date"] - row["date"]) < NEAR_NS or rx.hhmm(r["date"]) == target["hhmm"]:
+                raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
+    first = copies[0]["guid"]          # the sent one, when there is one
+    return {"would": "delete", "guid": guid, "copies": [r["guid"] for r in copies], "chat": target["chat"],
+            "target": aim(con, imsg, first), "floor": min(r["date"] for r in copies) - un.NEIGHBOUR_NS}
+
+
+def card(row, imsg) -> bool:
+    """Whether Messages labels it by its page's title and site: a link card, or an address and nothing else."""
+    text = rx.norm(imsg.message_text(row))
+    return bool(rx._is_url_balloon(row) or (rx.URL_RE.match(text) and " " not in text))
+
+
+def alike(imsg, row, other) -> bool:
+    """Whether the label of `other` could be taken for this message's."""
+    if not card(row, imsg):
+        return kind(imsg, other) == kind(imsg, row)
+    text = rx.norm(imsg.message_text(row))
+    link = rx._link_info(row, imsg, text)
+    return card(other, imsg) and (not link or rx._same_link_bubble(other, imsg, text, link))
+
+
+def aim(con, imsg, guid: str) -> dict:
+    """Where one copy is. Nothing else looks like it (prepare), so the newest that fits is the one, and
+    words with a link in them are found by the words alone."""
+    target = dict(rx.resolve(con, imsg, guid, []), ordinal=0)
+    if not card(un.fetch(con, guid), imsg):
+        target["link"] = None
+    return target
 
 
 def present(con, prepared: dict) -> set:
@@ -226,7 +262,7 @@ def commit(con, imsg, prepared: dict, ui, perform=None, ask=jxa, consent=None,
             left = copies & present(con, prepared)
             if not left:
                 return {"ok": True, "result": "deleted", "seconds": round(monotonic() - started, 1)}
-            target = rx.resolve(con, imsg, left.pop(), [])     # the echo, now a bubble of its own
+            target = aim(con, imsg, left.pop())     # the echo, now a bubble of its own
         raise Stop("no-row", rx.EX_TEMPFAIL, "one copy of the message is still there; check Messages")
     finally:
         ui.restore_front(prev)

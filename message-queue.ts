@@ -90,7 +90,7 @@ export function doneIds(acts: Act[]): number[] {
 function echoes(b: Shown, like: Shown): boolean {
   if (b.from_me === like.from_me || (!like.text && !like.link)) return false;
   return (b.text || "") === (like.text || "") && !b.link === !like.link
-    && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 3000;
+    && Math.abs(Date.parse(String(b.ts)) - Date.parse(String(like.ts))) <= 10_000;
 }
 
 /** The conversation as it will be. The very same list when nothing in it changes. */
