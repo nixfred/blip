@@ -116,9 +116,9 @@ describe("QML safety invariants", () => {
   });
 
   test("a long draft scrolls to the caret instead of growing past the panel", () => {
-    // The slot caps at five lines and clips. A TextArea scrolls to its caret
+    // The slot has a tallest and clips. A TextArea scrolls to its caret
     // ONLY inside a Flickable — anchored to fill the clipped slot it did not,
-    // so past the fifth line the text was laid out below the visible area and
+    // so past its last line the text was laid out below the visible area and
     // you typed blind (Fred, 2026-09-07).
     expect(panel).toContain("id: composeFlick");
     expect(panel).toContain("onCursorRectangleChanged: composeFlick.showCaret()");
@@ -1259,6 +1259,8 @@ test("a security code never rides the environment", () => {
 // with the wheel; a draft that fits hands the wheel on.
 test("a long draft scrolls with the wheel, a short one passes it on", () => {
   const slot = panel.slice(panel.indexOf("id: composeSlot"), panel.indexOf("id: composeFlick"));
+  expect(slot).toContain("Math.min(Style.space(300), root.height * 0.43)");
+  expect(panel.match(/Layout\.preferredHeight: composeSlot\.oneLine\b/g)).toHaveLength(2);   // both buttons, as tall as one line
   expect(slot).toContain("onWheel: function(wheel)");
   expect(slot).toContain("cursorShape: Qt.IBeamCursor");   // or the draft shows an arrow
   expect(slot).toContain("acceptedButtons: Qt.NoButton");
