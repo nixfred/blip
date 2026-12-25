@@ -729,7 +729,7 @@ Rectangle {
             }
             menu.canQuote = true
             menu.canCopy = true
-           
+
             for (k = 0; k < off.length; k++) {
                 compare(rows[off[k]].enabled, true)
                 compare(rows[off[k]].opacity, 1)
