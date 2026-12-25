@@ -1036,6 +1036,12 @@ what it is handed. Keep it that way.
   ramp moved up a step would have made `ui_font_size=14` mean 15px bubbles for
   everyone who had set it (found merging #170). `ui.test.ts` ("type ramp") keeps
   caption from dominating again and pins the anchor.
+- **Whether the Mac's tools match is a digest of the files, never a version number** (Jon, 2026-12-24). `imsg session
+  --health` typed "3.2.0" by hand, so every later release said "Update both sides" on a Mac that was up to date, and
+  running `blip-setup` could not clear it. `toolset_digest` (imsg) and `toolsDigest` (bridge-tools.ts) are one rule over
+  install.sh's list; `bridge-tools.test.ts` runs both. A new Mac tool goes in install.sh AND in `TOOLSET`. A digest only
+  says "different", so the words are "Don't match this app", not "out of date". The button runs `blip-setup --update` in
+  a terminal, which names the Mac and waits for Enter. The accent colour in that sheet is for what can be pressed.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,

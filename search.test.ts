@@ -219,12 +219,18 @@ describe("service interruptions", () => {
   });
 
   test("unsupported, upgraded and missing tools and denied permissions are safe to report", () => {
-    const raw = {version:1,gui:true,mac:"27.3",protocol:2,bridge:"3.2.0",tools:true};
+    const raw = {version:1,gui:true,mac:"27.3",protocol:2,tools:true,digest:"0123456789abcdef"};
     expect(bridgeInfo(null).session).toBe("Unavailable");
-    expect(bridgeInfo({version:1,gui:true}).compatibility).toBe("Update Mac tools");
-    expect(bridgeInfo({...raw,tools:false}).compatibility).toBe("Reinstall Mac tools");
+    expect(bridgeInfo({version:1,gui:true}).compatibility).toBe("Update needed");
+    expect(bridgeInfo({...raw,tools:false}).compatibility).toBe("Reinstall needed");
     expect(bridgeInfo({...raw,gui:false}).session).toBe("Signed out");
     expect(bridgeInfo(raw).compatibility).toBe("Compatible");
+    // the app's own version number says nothing about the Mac: only the tools themselves are compared
+    expect(bridgeInfo(raw,"0123456789abcdef")).toMatchObject({compatibility:"Up to date",stale:false});
+    expect(bridgeInfo(raw,"fedcba9876543210")).toMatchObject({compatibility:"Don't match this app",stale:true});
+    expect(bridgeInfo({...raw,digest:undefined},"0123456789abcdef").stale).toBe(true);   // tools from before the digest
+    expect(bridgeInfo(raw).stale).toBe(false);
+    expect(bridgeInfo(null,"0123456789abcdef").stale).toBe(false);   // a Mac that did not answer is not an old one
     const report = JSON.stringify(healthRows("3.2.0",bridgeInfo({...raw,mac:"private",extra:"private"}),
       true,true,false,{last:10,elapsed:5,interrupted:0,recovery:0},readStatus(null,"Accessibility denied: private"),30,1));
     expect(report).not.toContain("private");

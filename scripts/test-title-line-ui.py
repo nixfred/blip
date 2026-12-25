@@ -439,7 +439,7 @@ Rectangle {
       compare(versionLabel.text, "v9.8.7")
       compare(root.healthAsks, false)
       compare(healthNote.text, "9.8.7")
-      root.hostWidget = {bridgeHealth: {compatibility: "Update Mac tools"}, savedRows: []}
+      root.hostWidget = {bridgeHealth: {stale: true}, savedRows: []}
       compare(root.healthAsks, true)
       openMenu()
       compare(healthNote.text, "update Mac tools")

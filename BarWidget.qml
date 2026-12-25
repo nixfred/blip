@@ -996,7 +996,28 @@ BarWidget {
     }
   }
 
-  property var bridgeHealth: Inbox.bridgeInfo(null)
+  property var bridgeReport: null
+  // the Mac tools this copy came with, and its wizard: read once, a deploy restarts the shell
+  property var shippedTools: ({digest:"", setup:""})
+  readonly property var bridgeHealth: Inbox.bridgeInfo(bridgeReport, shippedTools.digest)
+  readonly property bool canUpdateMac: bridgeHealth.stale && shippedTools.setup !== ""
+  /** The wizard asks questions, so it gets a terminal. It names the Mac and waits before it changes anything. */
+  function updateMac() {
+    if (!canUpdateMac) return
+    var quoted = "'" + shippedTools.setup.replace(/'/g, "'\\''") + "'"
+    Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", quoted + " --update"])
+    root.close()   // the popout lies over every window, the terminal too
+  }
+  Process {
+    running: root.leader
+    command: ["bun", decodeURIComponent(Qt.resolvedUrl("bridge-tools.ts").toString().replace(/^file:\/\//, ""))]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try { root.shippedTools = JSON.parse(text) }
+        catch (e) { console.warn("blip: bridge-tools gave no answer") }
+      }
+    }
+  }
   property var syncSample: ({last:0, elapsed:0, interrupted:0, recovery:0})
   property bool checking: healthProc.running
   function checkBridge() {
@@ -1020,12 +1041,12 @@ BarWidget {
     command: ["timeout", "10", root.binDir + "/imsg", "--json", "session", "--health"]
     stdout: StdioCollector {
       onStreamFinished: {
-        try { root.bridgeHealth = Inbox.bridgeInfo(JSON.parse(text)) }
-        catch (e) { root.bridgeHealth = Inbox.bridgeInfo(null) }
+        try { root.bridgeReport = JSON.parse(text) }
+        catch (e) { root.bridgeReport = null }
       }
     }
     onExited: function(code) {
-      if (code !== 0) root.bridgeHealth = Inbox.bridgeInfo(code === 2 ? { legacy:true } : null)
+      if (code !== 0) root.bridgeReport = code === 2 ? { legacy:true } : null
     }
   }
   property string lastRun: ""
@@ -2333,7 +2354,7 @@ BarWidget {
         + " window=" + (w && w.visible ? (w.focused ? "focused" : "unfocused") : "hidden")
         + " threads=" + root.threads.length + " healthy=" + root.healthy
         + " watch=" + root.watchAlive
-        + " app=" + root.version + " bridge=" + root.bridgeHealth.helper
+        + " app=" + root.version + " mac_tools=" + (root.bridgeHealth.stale ? "stale" : root.bridgeHealth.compatibility === "Up to date" ? "match" : "unknown")
         + " poll_ms=" + root.syncSample.elapsed + " recovery_ms=" + root.syncSample.recovery
         + " read_push=" + (root.readPush !== "" ? root.readPush : "?")
         + (root.macSession === "signed-out" ? " mac_session=signed-out" : "")

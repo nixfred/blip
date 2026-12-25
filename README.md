@@ -47,7 +47,8 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
   Blip checks due reminders every 30 seconds while running and catches up
   on startup. A generic notification keeps the message off the lock screen.
 - **Bridge health** in the `⋯` menu shows the last good sync, poll duration, recovery time,
-  live updates, read issues and Mac tool compatibility. **Check** makes
+  live updates, read issues and whether the Mac tools match this app. **Update Mac tools**
+  shows when they do not and runs `blip-setup` in a terminal. **Check** makes
   a read-only connection check. **Reconnect** refreshes the watch and list.
   **Copy report** puts only those status fields on your clipboard.
 - A lost connection after sending can leave delivery uncertain. Blip
@@ -113,7 +114,7 @@ unless you set `notify_preview=on`.
 ## Update Blip
 
 **Update both sides together.** Search filters, message context and bridge
-diagnostics need the 3.2.0 Mac tools. Health flags older installations.
+diagnostics need Mac tools from the same version. Bridge health says when they do not match and offers to update them.
 For an existing Omarchy plugin installation, run these on Linux in order.
 
 ```sh

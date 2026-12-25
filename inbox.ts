@@ -86,14 +86,19 @@ export function recoveries(old: any[], submitted: any[], remaining: any[], uncon
   return next;
 }
 
-export function bridgeInfo(raw: any) {
+/** `shipped` is the digest of the Mac tools this Blip came with (bridge-tools.ts), "" when it is not known. */
+export function bridgeInfo(raw: any, shipped = "") {
   // Never include arbitrary text or exception details in a support report.
   const version = (v: unknown) => typeof v === "string" && /^\d{1,3}(\.\d{1,3}){1,2}$/.test(v) ? v : "unknown";
   const gui = raw && raw.version === 1 ? raw.gui : null;
+  const digest = (v: unknown) => typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : "";
+  const ours = digest(shipped);
+  const compatibility = raw && raw.legacy ? "Update needed" : typeof gui !== "boolean" ? "Check connection"
+    : raw.protocol !== 2 ? "Update needed" : raw.tools !== true ? "Reinstall needed"
+    : !ours ? "Compatible" : digest(raw.digest) === ours ? "Up to date" : "Don't match this app";
   return { session: gui === true ? "Signed in" : gui === false ? "Signed out" : "Unavailable",
-    mac: version(raw && raw.mac), helper: version(raw && raw.bridge),
-    compatibility: raw && raw.legacy ? "Update Mac tools" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update Mac tools"
-      : raw.tools !== true ? "Reinstall Mac tools" : "Compatible" };
+    mac: version(raw && raw.mac), compatibility,
+    stale: ["Update needed", "Reinstall needed", "Don't match this app"].indexOf(compatibility) !== -1 };
 }
 
 export function healthRows(app: string, info: ReturnType<typeof bridgeInfo>, online: boolean, healthy: boolean,
@@ -112,8 +117,7 @@ export function healthRows(app: string, info: ReturnType<typeof bridgeInfo>, onl
       : read && read.reason === "unsupported" ? "Unsupported on Mac"
       : count + " pending" + (!count ? "" : read.reason === "locked" ? " · unlock Mac" : " · retrying")],
     ["Unconfirmed sends", String(Math.max(0, Math.floor(uncertain) || 0))],
-    ["App / bridge", appVersion + " / " + info.helper],
-    ["macOS " + info.mac, info.compatibility === "Compatible" &&
-      appVersion !== "unknown" && appVersion.replace(/^v/, "") !== info.helper ? "Update both sides" : info.compatibility],
+    ["App / macOS", appVersion + " / " + info.mac],
+    ["Mac tools", info.compatibility],
   ];
 }

@@ -276,13 +276,18 @@ Popup {
           LabelText { text: modelData[0]; color: view.dim; Layout.fillWidth: true }
           LabelText {
             text: modelData[1]
-            color: index === 0 || index === 9 ? view.accent : view.foreground
+            // the accent is for what is pressed; a word that asks for something is in the warning colour
+            color: (index === 0 && text !== "Online") || (index === 9 && panel.host.bridgeHealth.stale) ? view.urgent : view.foreground
             font.bold: true
             Layout.maximumWidth: panel.availableWidth * 0.62
           }
         }
       }
-      RowLayout {
+      Flow {
+        Layout.fillWidth: true
+        spacing: 5
+        Chip { objectName: "blipUpdateMac"; text: "Update Mac tools"; visible: !!(panel.host && panel.host.canUpdateMac); checked: true
+          onClicked: { panel.host.updateMac(); panel.close() } }
         Chip { text: "Reconnect"; onClicked: panel.host.reconnectBridge() }
         Chip { text: panel.host && panel.host.checking ? "Checking…" : "Check"; enabled: !(panel.host && panel.host.checking)
           onClicked: panel.host.checkBridge() }

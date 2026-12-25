@@ -222,7 +222,7 @@ class GuiSessionTests(unittest.TestCase):
                 imsg.cmd_session(None, args)
             external.assert_not_called()
             report = json.loads(out.getvalue())
-            self.assertEqual(set(report), {"gui", "version", "bridge", "mac", "protocol", "tools"})
+            self.assertEqual(set(report), {"gui", "version", "mac", "protocol", "tools", "digest"})
             self.assertEqual(report["tools"], not missing)
             self.assertEqual(report["mac"], "27.3")
             self.assertEqual(report["protocol"], 2)
