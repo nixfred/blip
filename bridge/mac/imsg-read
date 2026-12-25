@@ -1183,12 +1183,17 @@ def put_window_back(done: str) -> None:
 def chat_url(handle: str) -> str:
     """Address a group by its opaque identifier, never its name or speaker.
 
+    An RCS business sender (`name_agent@rbm.goog`) goes by `groupid` too: on
+    27.3 (2026-12-24) `address=` with one opened the New Message pane every
+    time, so its read push failed for good, while `groupid=` with the same
+    identifier selected the conversation at the first open.
+
     Messages uses the same deep links as its own conversation shortcuts.
     Keep URL delimiters inside the value: an email must not inject a body.
     """
     if not isinstance(handle, str) or len(handle) > 254:
         raise ValueError("invalid conversation identifier")
-    if re.fullmatch(r"chat[0-9]{1,40}|[a-fA-F0-9]{32}", handle):
+    if re.fullmatch(r"chat[0-9]{1,40}|[a-fA-F0-9]{32}|[^@\s\x00-\x1f\x7f]+@(?i:rbm\.goog)", handle):
         key = "groupid"
     elif re.fullmatch(r"\+?[0-9]{3,15}|[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+", handle):
         key = "address"
