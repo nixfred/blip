@@ -22,7 +22,7 @@ import QtTest
 import "."
 import "TapbackActions.mjs" as TapbackActions
 import "EmojiPicker.mjs" as EmojiPicker
-import "SourceId.mjs" as SourceId
+import "MessageQueue.mjs" as MessageQueue
 Rectangle {
     id: root
     width: 380; height: 680
@@ -43,12 +43,9 @@ Rectangle {
     QtObject {
         id: fakeHost
         property bool tapbacks: true
-        property bool tapbackRunning: false
-        property string binDir: "/nonexistent/bin"
-        property bool starts: true
         property var ran: []
-        function takeTapbackFailure(chat) { return "" }
-        function runTapback(chat, argv, stdin) { if (starts) ran = ran.concat([{ chat: chat, argv: argv, stdin: stdin }]); return starts }
+        property var acts: []
+        function act(job) { ran = ran.concat([job]); acts = MessageQueue.enqueue(acts, job, ran.length) }
     }
     ReactionPicker {
         id: picker
@@ -78,10 +75,9 @@ Rectangle {
         function init() {
             menu.close()
             // (as declared above: a case that stops half way must not leave its rows off for the next)
-            menu.canQuote = true; menu.canCopy = true; menu.canUnsend = false; menu.unsendBusy = false
+            menu.canQuote = true; menu.canCopy = true; menu.canUnsend = false;
             picker.visible = true
             picker.showClassics = true
-            picker.busy = false
             picker.currentKind = ""
             picker.first = []
             menu.reactionFirst = []
@@ -89,9 +85,8 @@ Rectangle {
             picker.forceActiveFocus()
             choice.clear(); glyph.clear()
             root.emojiRecentsLocal = []
-            root.pendingTapback = null
+            fakeHost.acts = []
             root.note = ""
-            fakeHost.starts = true
             fakeHost.ran = []
             menu.linkUrl = ""
             linkCopied.clear(); linkOpened.clear()
@@ -157,10 +152,6 @@ Rectangle {
             picker.currentKind = "emoji:🦀"
             compare(cells[2].selected, true)
             compare(cells[1].selected, false)
-            // one at a time
-            picker.busy = true
-            mouseClick(cells[0])
-            compare(choice.count, 1)
         }
         function test_the_grid_leads_with_them_and_the_row_makes_way() {
             picker.first = ["👍", "🚀", "🎉"]
@@ -365,7 +356,7 @@ Rectangle {
         function test_the_menus_letters_data() {
             return [{ tag: "c", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy" },
                     { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
-                    { tag: "Q", key: Qt.Key_Q, mod: Qt.ShiftModifier, row: "Reply", did: "reply" },
+                    { tag: "t", key: Qt.Key_T, mod: 0, row: "Reply", did: "reply" },
                     { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
                     { tag: "e", key: Qt.Key_E, mod: 0, row: "Add to calendar…", did: "event" },
                     { tag: "E", key: Qt.Key_E, mod: Qt.ShiftModifier, row: "Edit", did: "edit" },
@@ -424,7 +415,7 @@ Rectangle {
         }
         function test_every_row_has_a_letter_of_its_own() {
             picker.visible = false
-            var on = ["canReply", "canQuote", "canCopy", "canForward", "canSaveMessage", "canAddEvent", "canEdit", "canUnsend"], was = on.map(function(n) { return menu[n] })
+            var on = ["canReply", "canQuote", "canCopy", "canForward", "canSaveMessage", "canAddEvent", "canEdit", "canUnsend", "canDelete"], was = on.map(function(n) { return menu[n] })
             on.forEach(function(n) { menu[n] = true })
             menu.parcels = 1
             var file = { open: true, copy: true, save: true, saveLabel: "Save image…" }
@@ -580,13 +571,13 @@ Rectangle {
             root.sendTapback(bubble(""), "like")
             compare(fakeHost.ran.length, 1)
             compare(root.emojiRecents, [{ emoji: "👍", count: 1 }])
-            root.pendingTapback = null
+            fakeHost.acts = []
             root.sendTapback(bubble(""), "emoji:🎉")
             compare(root.emojiRecents, [{ emoji: "🎉", count: 1 }, { emoji: "👍", count: 1 }])
-            root.pendingTapback = null
+            fakeHost.acts = []
             // a heart is the same heart however the bridge spells it
             root.sendTapback(bubble(""), "love")
-            root.pendingTapback = null
+            fakeHost.acts = []
             root.noteEmojiUse("\u2764")
             compare(root.emojiRecents[0], { emoji: "\u2764\uFE0F", count: 2 })
             // taking 👍 back off a message is not a use
@@ -594,7 +585,7 @@ Rectangle {
             compare(fakeHost.ran.length, 4)
             compare(root.emojiRecents.length, 3)
             compare(root.emojiRecents[0].emoji, "\u2764\uFE0F")
-            root.pendingTapback = null
+            fakeHost.acts = []
             // changing it to another one is
             root.sendTapback(bubble("👍"), "laugh")
             compare(root.emojiRecents[0], { emoji: "😂", count: 1 })
@@ -603,16 +594,16 @@ Rectangle {
             compare(root.emojiFirst, ["\u2764\uFE0F", "😂", "🎉", "👍"])
             compare(picker.lead, ["🎉"])
         }
-        function test_a_tapback_that_did_not_go_counts_nothing() {
-            fakeHost.starts = false
+        function test_a_second_tapback_does_not_wait_for_the_first() {
             root.sendTapback(bubble(""), "like")
-            compare(root.pendingTapback, null)
-            compare(root.emojiRecents, [])
-            fakeHost.starts = true
-            // busy, switched off, or a bubble that takes none: nothing runs, nothing counts
-            root.pendingTapback = { chat: "x" }
-            root.sendTapback(bubble(""), "like")
-            root.pendingTapback = null
+            compare(root.myTapbackOn(bubble("")), "like")
+            root.sendTapback(bubble(""), "laugh")            // before the Mac has seen either
+            compare(fakeHost.acts.length, 1)
+            compare(fakeHost.acts[0].want, "laugh")
+            root.sendTapback(bubble(""), "laugh")            // the same one again takes it back: nothing to do
+            compare(fakeHost.acts, [])
+        }
+        function test_what_takes_no_tapback_counts_nothing() {
             fakeHost.tapbacks = false
             root.sendTapback(bubble(""), "like")
             fakeHost.tapbacks = true
@@ -621,15 +612,12 @@ Rectangle {
             compare(fakeHost.ran.length, 0)
             compare(root.emojiRecents, [])
         }
-        function test_classic_number_keys_and_busy_gate() {
+        function test_classic_number_keys() {
             var kinds = ["love", "like", "dislike", "laugh", "emphasize", "question"]
             for (var n = 0; n < 6; n++) {
                 picker.forceActiveFocus(); keyClick(Qt.Key_1 + n)
                 compare(choice.signalArguments[n][0], kinds[n])
             }
-            compare(choice.count, 6)
-            picker.busy = true
-            picker.forceActiveFocus(); keyClick(Qt.Key_1)
             compare(choice.count, 6)
         }
         function test_more_focus_search_and_exact_choice() {
@@ -653,10 +641,6 @@ Rectangle {
             keyClick(Qt.Key_0); compare(search.text, "0")   // there it is a letter like any other
             picker.forceActiveFocus(); keyClick(Qt.Key_0); verify(!picker.expanded)
             compare(choice.count, 0)
-            picker.busy = true
-            picker.cursor = 6
-            keyClick(Qt.Key_0); keyClick(Qt.Key_Return)
-            verify(!picker.expanded); compare(choice.count, 0)
         }
         function test_grid_navigation_and_choice() {
             picker.expanded = true
@@ -730,7 +714,6 @@ Rectangle {
             menu.canQuote = false
             menu.canCopy = false
             menu.canUnsend = true
-            menu.unsendBusy = true
             menu.popup(root, 20, 120)
             tryVerify(function() { return menu.opened })
             var rows = {}
@@ -738,7 +721,7 @@ Rectangle {
                 var it = menu.itemAt(i)
                 if (it && it.text !== undefined && it.visible) rows[it.text] = it
             }
-            var off = ["Quote and reply", "Copy message", "Undo Send"]
+            var off = ["Quote and reply", "Copy message"]
             for (var k = 0; k < off.length; k++) {
                 verify(rows[off[k]] !== undefined, off[k] + " is shown")
                 compare(rows[off[k]].enabled, false)
@@ -746,7 +729,7 @@ Rectangle {
             }
             menu.canQuote = true
             menu.canCopy = true
-            menu.unsendBusy = false
+
             for (k = 0; k < off.length; k++) {
                 compare(rows[off[k]].enabled, true)
                 compare(rows[off[k]].opacity, 1)
@@ -797,10 +780,10 @@ def view_parts(repo):
         return source[source.rindex("\n", 0, at) + 1:source.index("\n", at)]
 
     view = "\n".join(line(m) for m in [
-        "  readonly property bool tapbacksOn:", "  property var pendingTapback:", "  readonly property bool tapbacksBusy:",
+        "  readonly property bool tapbacksOn:", "  readonly property var acts:",
         "  property var emojiRecentsLocal:", "  readonly property bool emojiRecentsShared:",
         "  readonly property var emojiRecents:", "  readonly property var emojiFirst:"])
-    return view, block("  function sendTapback("), block("  function noteEmojiUse(")
+    return view + "\n  function myTapbackOn(message) {" + block("  function myTapbackOn(") + "}", block("  function sendTapback("), block("  function noteEmojiUse(")
 
 
 def main():
@@ -820,7 +803,7 @@ def main():
         screenshot = "menu.contentItem.grabToImage(function(result) { result.saveToFile(" + json.dumps(str(path)) + ") }); wait(120)"
     with tempfile.TemporaryDirectory(prefix="blip-reaction-ui-") as directory:
         dest = Path(directory)
-        for name in ("ReactionPicker.qml", "EmojiSearchField.qml", "EmojiCategory.qml", "MessageMenu.qml", "TapbackActions.mjs", "EmojiPicker.mjs", "SourceId.mjs"):
+        for name in ("ReactionPicker.qml", "EmojiSearchField.qml", "EmojiCategory.qml", "MessageMenu.qml", "TapbackActions.mjs", "EmojiPicker.mjs", "MessageQueue.mjs", "SourceId.mjs"):
             shutil.copyfile(repo / name, dest / name)
         (dest / "icons").mkdir()
         shutil.copyfile(repo / "icons/smiley.svg", dest / "icons/smiley.svg")

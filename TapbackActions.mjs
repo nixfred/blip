@@ -4038,6 +4038,9 @@ function linkCardSendOn(conf) {
 function editOn(conf) {
   return confOn(conf, "edit");
 }
+function deleteOn(conf) {
+  return confOn(conf, "delete");
+}
 function confValue(conf, key) {
   let v = "";
   const want = String(key || "").toLowerCase();
@@ -4196,34 +4199,13 @@ function tapbackRequest(guid, kind, current) {
     stdin: JSON.stringify({ emoji: kind.slice(6), name: EMOJI_NAMES.get(kind.slice(6)) || "" })
   };
 }
-var SETTLE_TRIES = 20;
-function pendingTapback(chat, guid, kind, current) {
-  return { chat, guid, kind, remove: current === kind, done: false, tries: 0 };
-}
-function tapbackSettled(message, p) {
-  return !!p && myTapback(message) === (p.remove ? "" : p.kind);
-}
-function shownTapbacks(message, p) {
+function shownTapbacks(message, act) {
   const list = message?.tapbacks ?? [];
-  if (!message || !p || String(message.guid || "") !== p.guid || tapbackSettled(message, p))
+  if (!message || !act || myTapback(message) === act.want)
     return list;
-  const emoji = reactionEmoji(p.kind);
-  if (!emoji)
-    return list;
+  const emoji = reactionEmoji(act.want || "");
   const others = list.filter((t) => !t.from_me || t.kind === "sticker");
-  return [...others, { emoji, from_me: true, pending: true }];
-}
-function pendingAfterLoad(p, chat, bubbles, startedAfterDone) {
-  if (!p || p.chat !== chat)
-    return p;
-  const target = bubbles.find((b) => String(b.guid || "") === p.guid) ?? null;
-  if (target && tapbackSettled(target, p))
-    return null;
-  if (!startedAfterDone)
-    return p;
-  if (!target || p.tries + 1 >= SETTLE_TRIES)
-    return null;
-  return Object.assign({}, p, { tries: p.tries + 1 });
+  return emoji ? [...others, Object.assign({ emoji, from_me: true }, act.want.startsWith("emoji:") ? { kind: "emoji" } : {})] : others;
 }
 var TAPBACK_NOT_STARTED = "tapback: imsg-react did not start; re-run blip-setup";
 var SHIM_UNREACHABLE = "unreachable — the iMessage bridge is offline";
@@ -4243,6 +4225,9 @@ function unsendFailure(code, stderr) {
 function editFailure(code, stderr) {
   return actionFailure("edit", code, stderr);
 }
+function deleteFailure(code, stderr) {
+  return actionFailure("delete", code, stderr);
+}
 function actionFailure(what, code, stderr) {
   const tool = "imsg-" + what;
   if (code < 0)
@@ -4261,7 +4246,6 @@ export {
   unsendOn,
   unsendFailure,
   tapbacksOn,
-  tapbackSettled,
   tapbackRequest,
   tapbackKind,
   tapbackForKey,
@@ -4272,8 +4256,6 @@ export {
   searchReactionEmoji,
   repliesOn,
   reactionEmoji,
-  pendingTapback,
-  pendingAfterLoad,
   myTapback,
   moveTapbackCursorRows,
   moveTapbackCursor,
@@ -4282,6 +4264,8 @@ export {
   emojiKind,
   editOn,
   editFailure,
+  deleteOn,
+  deleteFailure,
   confValue,
   confOn,
   clampTapbackCursor,
@@ -4290,6 +4274,5 @@ export {
   TAPBACK_STRIP,
   TAPBACK_NOT_STARTED,
   TAPBACKS,
-  SETTLE_TRIES,
   EMOJI_GROUPS
 };

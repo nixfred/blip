@@ -522,7 +522,7 @@ class React(unittest.TestCase):
         self.assertEqual((stop.exit_code, stop.result["code"]), (react.EX_TEMPFAIL, "perform-failed"))
 
     def test_an_answer_that_pressed_nothing_does_not_wait(self):
-        for error in ["moved", "ambiguous", "not-offered"]:
+        for error in ["ambiguous", "not-offered"]:
             with patch.object(react, "answer") as waited:
                 stop, _ = self.run_react([{"ok": False, "error": error}])
             self.assertEqual(stop.result["code"], error)
@@ -535,6 +535,11 @@ class React(unittest.TestCase):
         self.assertEqual((stop.exit_code, stop.result["code"]), (react.EX_TEMPFAIL, "unsettled"))
         self.assertEqual(len(messages.performs), react.MAX_SETTLES + 1)
         waited.assert_not_called()
+
+    def test_one_that_moved_just_before_the_press_is_looked_for_again(self):
+        moved = {"ok": False, "error": "moved"}
+        result, messages = self.run_react([dict(moved), {**OK, "lands": 2000}])
+        self.assertEqual((result["result"], len(messages.performs)), ("added", 2))
 
     def test_no_consent_touches_nothing(self):
         messages = FakeMessages(self.con, 1, "M", [])

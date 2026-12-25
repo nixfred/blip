@@ -32,6 +32,13 @@ ShellRoot {
     property string readPush: "off"
     property int macUnread: 0
     property string binDir: Quickshell.env("HOME") + "/bin"
+    readonly property alias acts: actionQueue.acts
+    signal actLanded(var act)
+    signal actRefused(var act)
+    function act(job) { actionQueue.add(job) }
+    function retryAct(id) { actionQueue.retry(id) }
+    function dismissAct(id) { actionQueue.dismiss(id) }
+    function setActs(list) { if (list !== actionQueue.acts) actionQueue.acts = list }
     property var replyPending: []
     property var uncertainSends: []
     property var savedRows: []
@@ -50,11 +57,8 @@ ShellRoot {
     property string blocklistError: ""
     property var draftCache: ({})
     property var avatarCache: ({})
-    signal tapbackExited(string chat, bool ok)
     signal replyExited(var job, int code, string reason)
     signal facetimeUpdated(string chat, string phase, bool ok)
-    signal unsendExited(string chat, int code, string reason)
-    signal editExited(string chat, int code, string reason)
     signal conversationBlocked(string chat)
     // The version, from the same manifest.json the shipped widget reads.
     property string version: ""
@@ -71,7 +75,6 @@ ShellRoot {
     function blockConversation(chat, handle, aliases) { return true }
     function unblockConversation(chat) { return true }
     function showApp() { }
-    function takeTapbackFailure(chat) { return "" }
     function takeFaceTimeFailure(chat) { return "" }
     function reconcileReplies(chat, pending) { }
     function reloadToastAllowlist() { }
@@ -102,6 +105,7 @@ ShellRoot {
       }
     }
   }
+  ActionQueue { id: actionQueue; binDir: host.binDir; onLanded: a => host.actLanded(a); onRefused: a => host.actRefused(a) }
 
   // A layer-shell panel, not a FloatingWindow: Hyprland TILES a floating
   // window to whatever the layout wants (1253x1375 here), and every shot came

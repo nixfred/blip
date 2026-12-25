@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""imsg-delete: delete one message from your own devices, through Messages. Dry run unless --yes.
+
+    imsg-delete --guid GUID [--yes]
+
+Delete… is Messages' own action on the bubble (measured on macOS 27.3), and Messages asks before
+it does it. This performs the action, answers that one question and then reads chat.db. It never
+writes chat.db. Messages keeps what it deletes for up to 30 days, in Recently Deleted. Nobody else's
+copy is touched: that is Undo Send.
+
+Refused before Messages is touched: a message that is not in a conversation any more, several files or
+a file with words, and any message with another just like it beside it within a minute, because Messages
+names a bubble only by its words and its minute.
+
+The conversation with yourself holds a message two or three times, as it was sent and as it came back.
+Each is deleted in turn, and it is done when none is left.
+
+The first deletion on a Mac ends in a notice about Recently Deleted, whose one button is OK, and nothing
+is deleted until it is pressed. That notice, and no other, is answered as well.
+
+Delete is pressed only on a sheet with exactly two buttons, Delete and Cancel, that says nothing of a
+conversation, that was not there before, and while the conversation asked for is still the one
+selected. Anything else is cancelled. chat.db is the referee: success is that message, and only that
+one, gone from its conversation. A press chat.db does not record fails and is not repeated.
+
+Enabled from Linux by delete=on in bridge.conf. The grants are the ones imsg-unsend uses, and no
+prompt is raised.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def _load(name: str):
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(HERE, name))
+    spec = spec_from_loader(loader.name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+un = _load("imsg-unsend")
+rx = un.rx
+Stop = rx.Stop
+un.LOG = os.path.expanduser("~/.blip/delete.log")
+
+ACTION = "Delete…"
+NEAR_NS = 60 * 10**9
+ECHO_NS = 10 * 10**9      # a card's echo was written 3.3 s before its sent copy
+ALIKE = "another message looks just like that one; nothing was done"
+CONFIRM_S = 15
+JXA_TIMEOUT = 20
+
+# Its answers hold no message text.
+JXA = r"""
+ObjC.import("Foundation");
+const proc = Application("System Events").processes.byName("Messages");
+function safe(f, d) { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } }
+function sheets() {
+  const out = [];
+  for (const w of safe(() => proc.windows(), []) || []) for (const s of safe(() => w.sheets(), []) || []) out.push(s);
+  return out;
+}
+function names(sheet) { return (safe(() => sheet.buttons.name(), []) || []).map(String); }
+function answer(sheet, name) { return safe(() => { sheet.buttons.byName(name).actions.byName("AXPress").perform(); return true; }, false); }
+function asksToDelete(sheet) {
+  const words = (safe(() => sheet.staticTexts.value(), []) || []).map(String).join(" ");
+  return names(sheet).sort().join() === "Cancel,Delete" && /delete/i.test(words) && !/conversation/i.test(words);
+}
+// The first time only, Messages goes on to say where deleted messages are, and deletes after its OK.
+function notice() {
+  for (let n = 0; n < 10; n++) {
+    delay(0.2);
+    for (const s of sheets()) {
+      const words = (safe(() => s.staticTexts.value(), []) || []).map(String).join(" ");
+      if (names(s).join() === "OK" && /recently deleted/i.test(words)) return answer(s, "OK");
+    }
+  }
+  return false;
+}
+function run() {
+  const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  const q = JSON.parse(String(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding))));
+  let open = sheets();
+  if (q.mode === "look") return JSON.stringify(open.length ? { ok: false, error: "sheet-open" } : { ok: true });
+  if (q.mode === "notice") return JSON.stringify({ ok: true, notice: notice() });
+  for (let n = 0; n < 20 && !open.length; n++) { delay(0.2); open = sheets(); }
+  if (!open.length) return JSON.stringify({ ok: false, error: "no-question" });
+  const known = open.length === 1 && asksToDelete(open[0]);
+  if (q.mode === "cancel" || !known) {
+    if (known) answer(open[0], "Cancel");
+    return JSON.stringify({ ok: false, error: known ? "cancelled" : "other-question" });
+  }
+  if (!answer(open[0], "Delete")) return JSON.stringify({ ok: false, error: "press-failed" });
+  return JSON.stringify({ ok: true });
+}
+"""
+
+WHY = {
+    "sheet-open": "Messages is showing a question on the Mac; answer it there first",
+    "no-question": "Messages did not ask whether to delete the message",
+    "other-question": "Messages asked something else; nothing was confirmed, and it is still open on the Mac",
+    "cancelled": "the conversation changed on the Mac; nothing was deleted",
+    "press-failed": "Messages did not take the answer; look at the Mac",
+}
+
+
+def jxa(request: dict) -> dict:
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", JXA],
+                           input=json.dumps(request).encode(), capture_output=True, timeout=JXA_TIMEOUT)
+        answer = json.loads(r.stdout) if r.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "timeout"}
+    except ValueError:
+        answer = None
+    return answer if isinstance(answer, dict) else {"ok": False, "error": "osascript"}
+
+
+def kind(imsg, row) -> tuple:
+    """What Messages' label tells two bubbles of one side and one minute apart by."""
+    text = rx.norm(imsg.message_text(row))
+    return (text,) if text else ("", bool(row["cache_has_attachments"]), bool(row["balloon_bundle_id"]))
+
+
+def prepare(con, imsg, guid: str, self_handles: list) -> dict:
+    """The decision from chat.db alone. No Messages."""
+    row = un.fetch(con, guid)
+    if row is None:
+        raise Stop("no-such-message", rx.EX_UNSUPPORTED, "that message is not in a conversation; nothing was done")
+    if un.retracted(imsg, row):
+        raise Stop("unsupported", rx.EX_UNSUPPORTED, "that message was unsent; nothing was done")
+    target = rx.resolve(con, imsg, guid, self_handles)
+    files = target.get("attachment")
+    if files and (files["count"] != 1 or target["text"]):
+        raise Stop("unsupported", rx.EX_UNSUPPORTED, "a message of several parts is not supported yet")
+    want, chats = kind(imsg, row), target["chats"]
+    # The conversation with yourself keeps a sent copy and echoes of it: one message here, so all of them go.
+    # They are told by the very same words or address, never by a link's site as imsg-react may.
+    copies = [row]
+    if target["self_thread"]:
+        near = [r for side in (1, 0) for r in rx.bubbles(con, chats, "m.is_from_me = ? AND ABS(m.date - ?) < ?",
+                                                         "m.date, m.ROWID", (side, row["date"], ECHO_NS))
+                if kind(imsg, r) == want]
+        copies = near or copies
+    if sum(r["is_from_me"] for r in copies) > 1:
+        raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
+    ours = {r["guid"] for r in copies}
+    for side in {int(r["is_from_me"]) for r in copies}:
+        for r in rx.bubbles(con, chats, "m.is_from_me = ? AND m.date > ?", "m.date, m.ROWID", (side, row["date"] - NEAR_NS)):
+            if r["guid"] in ours or not alike(imsg, row, r):
+                continue
+            if abs(r["date"] - row["date"]) < NEAR_NS or rx.hhmm(r["date"]) == target["hhmm"]:
+                raise Stop("ambiguous", rx.EX_UNSUPPORTED, ALIKE)
+    first = copies[0]["guid"]          # the sent one, when there is one
+    return {"would": "delete", "guid": guid, "copies": [r["guid"] for r in copies], "chat": target["chat"],
+            "target": aim(con, imsg, first), "floor": min(r["date"] for r in copies) - un.NEIGHBOUR_NS}
+
+
+def card(row, imsg) -> bool:
+    """Whether Messages labels it by its page's title and site: a link card, or an address and nothing else."""
+    text = rx.norm(imsg.message_text(row))
+    return bool(rx._is_url_balloon(row) or (rx.URL_RE.match(text) and " " not in text))
+
+
+def alike(imsg, row, other) -> bool:
+    """Whether the label of `other` could be taken for this message's."""
+    if not card(row, imsg):
+        return kind(imsg, other) == kind(imsg, row)
+    text = rx.norm(imsg.message_text(row))
+    link = rx._link_info(row, imsg, text)
+    return card(other, imsg) and (not link or rx._same_link_bubble(other, imsg, text, link))
+
+
+def aim(con, imsg, guid: str) -> dict:
+    """Where one copy is. Nothing else looks like it (prepare), so the newest that fits is the one, and
+    words with a link in them are found by the words alone."""
+    target = dict(rx.resolve(con, imsg, guid, []), ordinal=0)
+    if not card(un.fetch(con, guid), imsg):
+        target["link"] = None
+    return target
+
+
+def present(con, prepared: dict) -> set:
+    """The guids still in this conversation, from a little before the target on."""
+    con.commit()
+    chats = prepared["target"]["chats"]
+    return {r[0] for r in con.execute(
+        f"""SELECT m.guid FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
+             WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?""", (*chats, prepared["floor"]))}
+
+
+def press_once(con, prepared: dict, target: dict, copies: set, press, ask, selected, sleep, monotonic) -> None:
+    """Delete the one bubble `target` points at; returns when a copy of the message has left its conversation."""
+    before = present(con, prepared)
+    opened = press(target, ACTION, deadline=monotonic() + rx.RUN_LIMIT)
+    if not opened.get("ok") and opened.get("error") not in rx.MAYBE_PERFORMED:
+        raise rx.failure(opened, ACTION)
+    said = ask({"mode": "delete" if selected() else "cancel"})
+    error = said.get("error")
+    if not said.get("ok") and error in WHY:
+        raise Stop(error, rx.EX_TEMPFAIL, WHY[error])
+    # the notice is asked for apart from the answer: a slow look for it must not cost the record of the press
+    end, noticed = monotonic() + CONFIRM_S, False
+    while True:
+        gone = before - present(con, prepared)
+        if gone - copies:
+            raise Stop("stray", rx.EX_TEMPFAIL, "a different message was deleted; it is in Recently Deleted in Messages")
+        if gone:
+            if len(before & copies) > len(gone):
+                sleep(1.5)                                     # its echo may be on the way out as well
+            return
+        if monotonic() >= end:
+            raise Stop("no-row", rx.EX_TEMPFAIL, "the deletion is unconfirmed; check Messages before trying again")
+        if not noticed:
+            noticed = True
+            ask({"mode": "notice"})
+            continue
+        sleep(un.POLL_S)
+
+
+def commit(con, imsg, prepared: dict, ui, perform=None, ask=jxa, consent=None,
+           sleep=time.sleep, monotonic=time.monotonic) -> dict:
+    """Ask Messages to delete it, answer its question once, then wait for chat.db."""
+    why = (consent or rx.system_events_consent)()
+    if why:
+        raise Stop("consent", rx.EX_NOPERM, why)
+    why = ui.ensure_messages()
+    if why:
+        raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+    why = ui.accessibility()
+    if why:
+        raise Stop("accessibility", rx.EX_NOPERM, why)
+    press = perform or (lambda target, action, deadline=None: rx.perform(target, action, deadline=deadline))
+    target = prepared["target"]
+    selected = lambda: ui.selection_is(ui.selection_ids(target["chat"])) is True
+    prev = ui.frontmost()
+    started = monotonic()
+    try:
+        why = ui.select_chat(target["chat"])
+        if why:
+            raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
+        free = ask({"mode": "look"})
+        if not free.get("ok"):
+            raise Stop("busy", rx.EX_TEMPFAIL, WHY.get(free.get("error"), "Messages could not be read; nothing was done"))
+        copies = set(prepared["copies"])
+        if not copies & present(con, prepared):
+            return {"ok": True, "result": "unchanged"}
+        for _ in prepared["copies"]:
+            press_once(con, prepared, target, copies, press, ask, selected, sleep, monotonic)
+            left = copies & present(con, prepared)
+            if not left:
+                return {"ok": True, "result": "deleted", "seconds": round(monotonic() - started, 1)}
+            target = aim(con, imsg, left.pop())     # the echo, now a bubble of its own
+        raise Stop("no-row", rx.EX_TEMPFAIL, "one copy of the message is still there; check Messages")
+    finally:
+        ui.restore_front(prev)
+
+
+def emit(result) -> int:
+    if isinstance(result, Stop):
+        un.log_outcome(str(result.result.get("code", "?")), result.exit_code)
+        if result.why:
+            sys.stderr.write(f"imsg-delete: {result.why}\n")
+        print(json.dumps(result.result, ensure_ascii=False))
+        return result.exit_code
+    un.log_outcome(str(result.get("result", "ok")), 0, result.get("seconds"))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="imsg-delete", allow_abbrev=False,
+                                     description="Delete one message from your own devices. Dry run unless --yes.")
+    parser.add_argument("--guid", required=True, help="the message's GUID (message.guid)")
+    parser.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return rx.EX_USAGE if exc.code else 0
+    try:
+        if not un.GUID.fullmatch(args.guid):
+            raise Stop("usage", rx.EX_USAGE, "that is not a message GUID")
+        imsg = rx.sibling("imsg")
+        try:
+            self_handles = rx.sibling("imsg-send").detect_self_handles()
+        except Exception:
+            self_handles = []
+        with closing(sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)) as con:
+            con.row_factory = sqlite3.Row
+            if not args.yes:
+                return emit({"ok": True, "result": "dry-run", "would": prepare(con, imsg, args.guid, self_handles)["would"]})
+            ui = rx.sibling("imsg-read")
+            with ui.messages_ui_lock():
+                return emit(commit(con, imsg, prepare(con, imsg, args.guid, self_handles), ui))
+    except Stop as stop:
+        return emit(stop)
+    except TimeoutError as exc:
+        return emit(Stop("busy", rx.EX_TEMPFAIL, str(exc)))
+    except (sqlite3.Error, OSError) as exc:
+        return emit(Stop("unavailable", rx.EX_UNAVAILABLE, str(exc)))
+    except Exception as exc:
+        return emit(Stop("error", rx.EX_SOFTWARE, type(exc).__name__))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

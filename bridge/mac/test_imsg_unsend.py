@@ -85,6 +85,13 @@ class UI:
         self.fail = fail
         self.restored = False
         self.selected = None
+        self.on = True
+
+    def selection_ids(self, chat):
+        return [chat]
+
+    def selection_is(self, ids):
+        return self.on and ids == [self.selected]
 
     def ensure_messages(self):
         return self.fail
@@ -143,10 +150,10 @@ class Decide(unittest.TestCase):
         self.assertEqual(got["would"], "unchanged")
         self.assertNotIn("target", got)
 
-    def test_a_group_is_refused_even_when_the_message_is_yours(self):
+    def test_a_group_is_as_good_as_a_direct_message(self):
         db = Db(self)
         db.msg("GROUP", chat=2)
-        self.refused(db, "GROUP", "unsupported")
+        self.assertEqual(tool.prepare(db.con, imsg, "GROUP", [], NOW)["would"], "unsend")
 
     def test_a_link_is_refused(self):
         db = Db(self)
@@ -164,9 +171,10 @@ class Decide(unittest.TestCase):
 
 
 class Act(unittest.TestCase):
-    def run_unsend(self, db, guid, press, handles=()):
+    def run_unsend(self, db, guid, press, handles=(), on=True):
         prepared = tool.prepare(db.con, imsg, guid, list(handles), NOW)
         ui = UI()
+        ui.on = on
         calls = []
 
         def perform(target, action, deadline=None):
@@ -198,6 +206,13 @@ class Act(unittest.TestCase):
         self.assertEqual(calls[0][0], tool.ACTION)
         self.assertTrue(ui.restored)
         self.assertEqual(ui.selected, "+15551234567")
+
+    def test_another_conversation_by_then_presses_nothing(self):
+        db = Db(self)
+        db.msg("GROUP", chat=2)
+        with self.assertRaises(rx.Stop) as caught:
+            self.run_unsend(db, "GROUP", lambda db, target: self.fail("pressed"), on=False)
+        self.assertEqual(caught.exception.result["code"], "not-selected")
 
     def test_a_press_that_chat_db_does_not_record_fails_and_is_not_retried(self):
         db = Db(self)

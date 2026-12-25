@@ -7,7 +7,7 @@ Edit is Messages' own action on the bubble (measured on macOS 27.3): the bubble 
 field holding its words, and Return saves it. This asks for that action, puts the new words in
 that field, presses Return and then reads chat.db. It never writes chat.db.
 
-Refused before Messages is touched: what imsg-unsend refuses (not yours, withdrawn, a group,
+Refused before Messages is touched: what imsg-unsend refuses (not yours, withdrawn,
 an attachment, a link, a card), a message fifteen minutes old or older, and one edited five
 times already. Those two limits are Apple's.
 
@@ -161,8 +161,6 @@ def prepare(con, imsg, guid: str, text: str, self_handles: list, now: float) -> 
     sent = un.sent_of(con, imsg, row, self_handles)
     if un.retracted(imsg, sent):
         raise Stop("unsent", rx.EX_UNSUPPORTED, "that message was unsent; nothing was changed")
-    if row["style"] == 43:
-        raise Stop("unsupported", rx.EX_UNSUPPORTED, "groups are not supported yet")
     remaining = WINDOW_S - un.age_s(sent["date"], now)
     if remaining <= 0:
         raise Stop("too-old", rx.EX_UNSUPPORTED, "that message is past the fifteen-minute window; nothing was changed")
@@ -208,6 +206,7 @@ def commit(con, imsg, prepared: dict, ui, perform=None, write=jxa, consent=None,
         if why:
             raise Stop("unavailable", rx.EX_UNAVAILABLE, why)
         before = stamps(con, prepared)
+        un.still_selected(ui, prepared["target"])
         opened = press(prepared["target"], ACTION, deadline=monotonic() + min(rx.RUN_LIMIT, prepared["remaining"]))
         if not opened.get("ok") and opened.get("error") not in rx.MAYBE_PERFORMED:
             raise rx.failure(opened, ACTION)

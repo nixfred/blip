@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Walking a conversation's messages by key: Page Up from anywhere in the draft, or Up from its very start,
-takes the keyboard to the messages; there j/k and the arrows walk them, r and t open the tapback menu, and
+takes the keyboard to the messages; there j/k and the arrows walk them, r opens the tapback menu, t replies, and
 Enter or Esc give the keyboard back to the draft with its caret where it was. The view's own functions and
 the draft's own key handler run here, on real keys; the bubbles, the menu and the actions are stand-ins."""
 import os
@@ -60,6 +60,7 @@ Item {
   @BUBBLES_CHANGED@
   property var did: []
   QtObject { id: eventCard; property bool visible: false }
+  QtObject { id: deleteCard; property bool visible: false }
   function act(what, b) { did = did.concat([what + (b ? ":" + b.guid : "")]) }
   signal navigationFocusRequested()
   function back() { act("back") }
@@ -71,6 +72,7 @@ Item {
   function startPaste() { act("paste") }
   function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
+  function askDelete(b) { act("delete", b) }
   function forwardBubble(b) { act("forward", b) }
   function hasEvent(b) { return !!b && b.dated === true }
   function openEvent(u, b) { act("event" + u, b) }
@@ -202,7 +204,7 @@ Item {
       compare(root.did.length, 1); compare(root.did[0].indexOf("forward:"), 0)
     }
     function test_the_menu_data() {
-      return [{ tag: "r", key: Qt.Key_R, mod: Qt.NoModifier }, { tag: "t", key: Qt.Key_T, mod: Qt.NoModifier }, { tag: "ctrl+e", key: Qt.Key_E, mod: Qt.ControlModifier }]
+      return [{ tag: "r", key: Qt.Key_R, mod: Qt.NoModifier }, { tag: "ctrl+e", key: Qt.Key_E, mod: Qt.ControlModifier }]
     }
     function test_the_menu(row) {
       keyClick(Qt.Key_PageUp); keyClick("j")
@@ -212,6 +214,11 @@ Item {
       keyClick(Qt.Key_Escape); tryCompare(messageMenu, "visible", false)
       tryCompare(historyKeys, "activeFocus", true); compare(root.bubbleCursor, 15)   // still on it
       keyClick("j"); compare(root.bubbleCursor, 16)
+    }
+    function test_t_replies_and_d_asks_to_delete() {
+      keyClick(Qt.Key_PageUp); keyClick("t"); compare(root.did, ["reply:m14"])
+      keyClick(Qt.Key_PageUp); root.did = []; keyClick("d"); keyClick(Qt.Key_Delete)
+      compare(root.did, ["delete:m14", "delete:m14"])
     }
     function test_edit_shortcut_is_distinct_from_the_menu() {
       keyClick(Qt.Key_PageUp)

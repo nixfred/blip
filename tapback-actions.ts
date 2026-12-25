@@ -119,6 +119,11 @@ export function editOn(conf: string): boolean {
   return confOn(conf, "edit");
 }
 
+/** `delete=`, the menu's half of the shim's gate on imsg-delete. */
+export function deleteOn(conf: string): boolean {
+  return confOn(conf, "delete");
+}
+
 /** Last-line-wins value for one `key=value` entry in bridge.conf: `#` comments
  *  and whitespace dropped, one pair of quotes stripped — matching blip-shim's
  *  parser verbatim so later overrides (e.g. `automation=off` after
@@ -250,61 +255,15 @@ export function tapbackRequest(guid: string, kind: string, current: string): { a
     stdin: JSON.stringify({ emoji: kind.slice(6), name: EMOJI_NAMES.get(kind.slice(6)) || "" }) };
 }
 
-/** A tapback on its way: drawn at once, dimmed, until chat.db has the
- *  answer. `remove` takes back the one you have; `done` is set when
- *  imsg-react exits 0, and `tries` counts the loads since then that did not
- *  show the answer yet. */
-export interface PendingTapback { chat: string; guid: string; kind: string; remove: boolean; done: boolean; tries: number }
-
-/** Loads after imsg-react exited 0 before chat.db has the last word anyway.
- *  In a self-thread Messages writes a second copy of each tapback, an echo
- *  from your own address, a moment after the first; until it lands the old
- *  state still shows. At the view's 250 ms reload, 20 tries = 5 seconds. */
-export const SETTLE_TRIES = 20;
-
-export function pendingTapback(chat: string, guid: string, kind: string, current: string): PendingTapback {
-  return { chat, guid, kind, remove: current === kind, done: false, tries: 0 };
-}
-
-/** chat.db already shows what was asked for. */
-export function tapbackSettled(message: TapbackTarget | null, p: PendingTapback | null): boolean {
-  return !!p && myTapback(message) === (p.remove ? "" : p.kind);
-}
-
-/** The bubble's tapbacks as the pill should draw them. While one is on its
- *  way, yours is replaced by it, marked `pending` (a removal keeps the old one,
- *  pending, until it is gone). Everyone else's stay as chat.db has them. */
+/** The tapbacks to draw on a message while one is on its way (message-queue.ts): yours is the one wanted. */
 export function shownTapbacks(
-  message: TapbackTarget | null,
-  p: PendingTapback | null,
-): { emoji: string; from_me: boolean; pending?: boolean }[] {
+  message: TapbackTarget | null, act: { want?: string } | null,
+): { emoji: string; from_me: boolean; kind?: string }[] {
   const list = message?.tapbacks ?? [];
-  if (!message || !p || String(message.guid || "") !== p.guid || tapbackSettled(message, p)) return list;
-  const emoji = reactionEmoji(p.kind);
-  if (!emoji) return list;
+  if (!message || !act || myTapback(message) === act.want) return list;
+  const emoji = reactionEmoji(act.want || "");
   const others = list.filter((t) => !t.from_me || t.kind === "sticker");
-  return [...others, { emoji, from_me: true, pending: true }];
-}
-
-/** What is left of a pending tapback once a thread load lands: nothing when
- *  that chat's bubble already shows the answer. A load started after
- *  imsg-react exited 0 that does not show it yet counts a try, and the view
- *  loads again; after SETTLE_TRIES, or when the bubble is not in the load at
- *  all, chat.db has the last word, whatever it says. */
-export function pendingAfterLoad(
-  p: PendingTapback | null,
-  chat: string,
-  bubbles: TapbackTarget[],
-  startedAfterDone: boolean,
-): PendingTapback | null {
-  if (!p || p.chat !== chat) return p;
-  const target = bubbles.find((b) => String(b.guid || "") === p.guid) ?? null;
-  if (target && tapbackSettled(target, p)) return null;
-  if (!startedAfterDone) return p;
-  if (!target || p.tries + 1 >= SETTLE_TRIES) return null;
-  // Object.assign, not object spread: bun leaves `{ ...p }` in the bundle and
-  // QML's JS engine cannot parse it, which takes the whole plugin down.
-  return Object.assign({}, p, { tries: p.tries + 1 });
+  return emoji ? [...others, Object.assign({ emoji, from_me: true }, act.want!.startsWith("emoji:") ? { kind: "emoji" } : {})] : others;
 }
 
 /** The status line when imsg-react could not be started at all: the shim is
@@ -352,6 +311,11 @@ export function unsendFailure(code: number, stderr: string): string {
 /** The same line for an edit the Mac did not make. */
 export function editFailure(code: number, stderr: string): string {
   return actionFailure("edit", code, stderr);
+}
+
+/** And for a message the Mac did not delete. */
+export function deleteFailure(code: number, stderr: string): string {
+  return actionFailure("delete", code, stderr);
 }
 
 function actionFailure(what: string, code: number, stderr: string): string {

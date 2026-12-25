@@ -173,6 +173,7 @@ def harness(source, window):
         QtObject { id: emojiPopup; property bool visible: false }
         QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
         QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
+        QtObject { id: deleteCard; property bool visible: false; function close() { visible = false } }
         QtObject { id: historyKeys; property bool activeFocus: false }
         QtObject { id: messageMenu; property bool visible: false; function close() {} }
         QtObject { id: contactMenu; property bool visible: false; function close() {} }

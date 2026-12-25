@@ -12,7 +12,7 @@ Refused before Messages is touched:
   - already retracted (nothing is pressed)
   - sent two minutes ago or longer — a hard refusal, not an attempt that
     silently does nothing
-  - a shape imsg-react cannot point at exactly: groups, attachments, links,
+  - a shape imsg-react cannot point at exactly: attachments, links,
     cards, empty text. Those are unproven, so the action is not guessed.
 
 The action name is the English bubble action "Undo Send". If Messages does
@@ -135,8 +135,6 @@ def prepare(con, imsg, guid: str, self_handles: list, now: float) -> dict:
     remaining = WINDOW_S - age_s(sent["date"], now)
     if remaining <= 0:
         raise Stop("too-old", rx.EX_UNSUPPORTED, "that message is past the two-minute window; nothing was done")
-    if row["style"] == 43:
-        raise Stop("unsupported", rx.EX_UNSUPPORTED, "groups are not supported yet")
     target = rx.resolve(con, imsg, guid, self_handles, allow_links=False, allow_attachments=False)
     return {"would": "unsend", "sent_guid": sent["guid"], "target": target,
             "floor": sent["date"] - NEIGHBOUR_NS, "remaining": remaining}
@@ -152,6 +150,12 @@ def retracted_guids(con, imsg, chats: list, floor: int) -> set:
               FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
              WHERE j.chat_id IN ({','.join('?' * len(chats))}) AND m.date >= ?""", (*chats, floor))
     return {r["guid"] for r in rows if retracted(imsg, r)}
+
+
+def still_selected(ui, target: dict) -> None:
+    """The action goes to a bubble found by its words and minute, so this conversation must be the open one."""
+    if ui.selection_is(ui.selection_ids(target["chat"])) is not True:
+        raise Stop("not-selected", rx.EX_TEMPFAIL, "Messages is not on that conversation; nothing was done")
 
 
 def commit(con, imsg, prepared: dict, ui, perform=None, consent=None,
@@ -178,6 +182,7 @@ def commit(con, imsg, prepared: dict, ui, perform=None, consent=None,
         before = retracted_guids(con, imsg, prepared["target"]["chats"], prepared["floor"])
         if prepared["sent_guid"] in before:
             return {"ok": True, "result": "unchanged"}
+        still_selected(ui, prepared["target"])
         deadline = monotonic() + min(rx.RUN_LIMIT, prepared["remaining"])
         result = press(prepared["target"], ACTION, deadline=deadline)
         if not result.get("ok") and result.get("error") not in rx.MAYBE_PERFORMED:

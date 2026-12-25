@@ -6,7 +6,7 @@ import os, re, shutil, subprocess, tempfile
 repo = Path(__file__).resolve().parents[1]
 view = (repo / "BlipView.qml").read_text()
 start = view.index("  property var editing: null")
-functions = view[start:view.index("\n  }\n", view.index("  function editDone(", start)) + 5]
+functions = view[start:view.index("\n  }\n", view.index("  function saveEdit(", start)) + 5]
 loader = re.search(r"sourceComponent: (EditBubble \{.*?\n {22}\})", view, re.S).group(1)
 
 QML = r'''import QtQuick
@@ -18,29 +18,24 @@ Item {
   property var active: ({ chat: "+15550100001" })
   property bool inThread: true
   property bool online: true
-  property bool unsendBusy: false
+  property var refusals: ({})
   property bool activeIsGroup: false
   property bool peeking: false
   property string service: ""
   property string note: ""
   property var bubbles: []
-  property var loads: []
   property color foreground: "white"
   property color accent: "#0a84ff"
   property string fontFamily: "sans-serif"
   property int fontBody: 12
   function sendServiceFor(chat) { return service }
-  function requestThreadLoad(chat) { loads = loads.concat([chat]) }
   function keysHome() { composeField.forceActiveFocus() }
   QtObject { id: style; function space(n) { return n } }
-  QtObject { id: sourceId; function bridgeArgv(chat, tool, dir) { return [tool, chat] } }
   QtObject {
     id: hostWidget
     property bool edit: true
-    property string binDir: ""
-    property bool free: true
     property var runs: []
-    function runEdit(chat, argv, words) { if (!free) return false; runs = runs.concat([{ argv: argv, words: words }]); return true }
+    function act(job) { runs = runs.concat([job]) }
   }
 @FUNCTIONS@
   Repeater {
@@ -63,8 +58,8 @@ Item {
     name: "BlipEdit"; when: windowShown
     function editor() { return rows.itemAt(0).item }
     function init() {
-      root.editing = null; root.note = ""; root.loads = []; root.service = ""; root.activeIsGroup = false
-      hostWidget.runs = []; hostWidget.free = true; hostWidget.edit = true
+      root.editing = null; root.note = ""; root.refusals = {}; root.service = ""; root.activeIsGroup = false
+      hostWidget.runs = []; hostWidget.edit = true
       root.bubbles = [{ guid: "AB-1", from_me: true, text: "Meet at noon", ts: new Date().toISOString(), attachments: [], link: null }]
       composeField.text = "a draft"
       root.startEdit(root.bubbles[0])
@@ -77,28 +72,16 @@ Item {
       compare(root.editWords, "Meet at noo!")
       keyClick(Qt.Key_Return)
       compare(hostWidget.runs.length, 1)
-      compare(hostWidget.runs[0].words, "Meet at noo!")
-      compare(hostWidget.runs[0].argv, ["imsg-edit", "+15550100001", "--guid", "AB-1", "--yes", "--text-stdin", "--text-stdin-bytes", "12"])
-      verify(editor().busy)
+      compare(hostWidget.runs[0], { kind: "edit", chat: "+15550100001", guid: "AB-1", text: "Meet at noo!" })
+      compare(root.editing, null)                  // nothing to wait for: the queue shows the new words
       tryCompare(composeField, "activeFocus", true)
-      root.editDone("+15550100001", 0, "")
-      compare(root.editing, null)
-      compare(root.bubbles[0].text, "Meet at noo!")
-      compare(root.bubbles[0].edited, true)
-      compare(root.loads, ["+15550100001"])
       compare(composeField.text, "a draft")
     }
-    function test_a_refusal_keeps_the_words() {
-      keyClick("!"); keyClick(Qt.Key_Return)
-      composeField.text = ""
-      root.editDone("+15550100001", 65, "edit: too old")
-      compare(root.note, "edit: too old")
-      compare(editor().field.text, "Meet at noon!")
-      tryCompare(editor().field, "activeFocus", true)
-      hostWidget.free = false
-      keyClick(Qt.Key_Return)
-      compare(hostWidget.runs.length, 1)
-      verify(!root.editing.busy)
+    function test_a_refused_edit_opens_with_the_words_that_were_refused() {
+      root.endEdit()
+      root.refusals = { "AB-1": { kind: "edit", text: "Meet at one" } }
+      root.startEdit(root.bubbles[0])
+      compare(editor().field.text, "Meet at one")
     }
     function test_a_reload_keeps_the_words_the_caret_and_the_keyboard() {
       keyClick("!"); keyClick(Qt.Key_Left); keyClick(Qt.Key_Left)
@@ -127,14 +110,14 @@ Item {
       var high = editor().implicitHeight
       verify(high > 30)
       mouseClick(findChild(editor(), "editSave"))
-      compare(hostWidget.runs[0].words, "x\ny")
+      compare(hostWidget.runs[0].text, "x\ny")
     }
     function test_what_is_not_offered() {
       root.endEdit()
       var b = root.bubbles[0]
       verify(root.canEditTo(b))
       root.service = "RCS"; verify(!root.canEditTo(b)); root.service = "SMS"; verify(!root.canEditTo(b)); root.service = ""
-      root.activeIsGroup = true; verify(!root.canEditTo(b)); root.activeIsGroup = false
+      root.activeIsGroup = true; verify(root.canEditTo(b)); root.activeIsGroup = false
       hostWidget.edit = false; verify(!root.canEditTo(b)); hostWidget.edit = true
       verify(!root.canEditTo(Object.assign({}, b, { ts: new Date(Date.now() - 900000).toISOString() })))
     }
@@ -142,7 +125,7 @@ Item {
 }
 '''
 qml = (QML.replace("@FUNCTIONS@", functions).replace("@LOADER@", loader)
-       .replace("Style.", "style.").replace("SourceId.", "sourceId."))
+       .replace("Style.", "style."))
 runner = shutil.which("qmltestrunner") or "/usr/lib/qt6/bin/qmltestrunner"
 with tempfile.TemporaryDirectory(prefix="blip-edit-ui-") as folder:
     for name in ("EditBubble.qml", "SendState.mjs", "MessageActions.mjs"):

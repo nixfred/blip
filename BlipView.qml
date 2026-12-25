@@ -14,6 +14,7 @@ import "SidebarWidth.mjs" as SidebarWidth
 import "SourceId.mjs" as SourceId
 import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
+import "MessageQueue.mjs" as MessageQueue
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
@@ -156,7 +157,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || deleteCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -733,7 +734,7 @@ FocusScope {
     // Esc was dead from then on. A tapback picked with the mouse did it every
     // time (the right-click left the keyboard on that bubble, and the tapback
     // landing is a reload), and so does a message arriving mid-selection.
-    if (editOpen && !editing.busy && bubbles.length > 0 && MessageActions.bubbleIndexByGuid(bubbles, editing.guid) < 0) endEdit()
+    if (editOpen && bubbles.length > 0 && MessageActions.bubbleIndexByGuid(bubbles, editing.guid) < 0) endEdit()
     if (bubbleFocused) {
       bubbleFocused = false
       Qt.callLater(function() { if (!root.editorActive) root.keysHome() })
@@ -755,7 +756,7 @@ FocusScope {
   property int nextSendId: 0
   property int pendingRevision: 0
   property int threadPendingRevision: 0
-  property bool threadTapbackDone: false // this load started after imsg-react exited 0
+  property var threadActsDone: []  // what the Mac had already done when this load started
   property string sendStamp: ""         // local "YYYY-MM-DD HH:mm:ss" the current send was typed at
   // Text sends queue instead of refusing while one is on the wire; each gets
   // its bubble the instant Enter is pressed (see pendingSends).
@@ -905,7 +906,7 @@ FocusScope {
    *  load still in flight is ignored when it lands, and a share sheet over it
    *  goes too (it belonged to the link you were looking at). */
   function clearThread() {
-    if (editing && !editing.busy) { editing = null; editWords = ""; editHasKeys = false }
+    if (editing) { editing = null; editWords = ""; editHasKeys = false }
     messageMenu.close()
     closeShare()
     peekTimer.stop()
@@ -1141,6 +1142,7 @@ FocusScope {
     // is no longer on screen. Found by driving the live panel, 2026-09-07.
     closeShare()
     renameCard.close()   // and a name typed for that group is not for this one
+    deleteCard.close()
     blockConfirmTarget = null
     blockedDrawerOpen = false
     contactMenu.close()
@@ -1184,8 +1186,8 @@ FocusScope {
   }
   function showThread(t) {
     messageMenu.close()
-    // a tapback the tool already confirmed is settled by chat.db, not carried along
-    if (root.pendingTapback && root.pendingTapback.done) root.pendingTapback = null
+    // what the Mac has already done here is in chat.db, not carried along
+    if (hostWidget && hostWidget.setActs) hostWidget.setActs(MessageQueue.forgetDone(root.acts, String(t.chat)))
     active = t
     activeLastTs = String(t.last_ts || "")
     activeActivityTs = String(t.activity_ts || t.last_ts || "")
@@ -1198,9 +1200,6 @@ FocusScope {
     threadLimit = 80
     earlierAnchorH = -1
     note = ""
-    // a tapback that failed while you were elsewhere, or with Blip closed, is said where it was sent
-    var failed = hostWidget ? hostWidget.takeTapbackFailure(String(t.chat)) : ""
-    if (failed !== "") note = failed
     var ftFailed = hostWidget && typeof hostWidget.takeFaceTimeFailure === "function" ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
     if (ftFailed !== "" && note === "") note = ftFailed
     var fileFailed = hostWidget && typeof hostWidget.takeFileSendFailure === "function" ? hostWidget.takeFileSendFailure(String(t.chat)) : ""
@@ -1227,7 +1226,7 @@ FocusScope {
     threadRunningChat = pendingThreadChat
     pendingThreadChat = ""
     root.threadPendingRevision = root.pendingRevision
-    root.threadTapbackDone = !!(root.pendingTapback && root.pendingTapback.done)
+    root.threadActsDone = MessageQueue.doneIds(root.acts)
     var pending = root.pendingSends.concat(hostWidget ? hostWidget.replyPending : []).filter(function(p) { return p.chat === threadRunningChat })
     root.checkingSends = (hostWidget && hostWidget.uncertainSends || []).filter(function(p) { return p.chat === threadRunningChat })
     pending = pending.concat(root.checkingSends.filter(function(p) {
@@ -1408,6 +1407,7 @@ FocusScope {
   }
   function takeHistoryKeys() { if (bubbleCursor >= 0) historyKeys.forceActiveFocus() }
   /** The selected message went with a reload: the keyboard must not stay on nothing. */
+  function keysToMessages() { historyKeys.forceActiveFocus(); Qt.callLater(root.settleHistoryKeys) }
   function settleHistoryKeys() {
     if (historyKeys.activeFocus && bubbleCursor < 0) composeField.forceActiveFocus()
   }
@@ -1439,7 +1439,10 @@ FocusScope {
       else pageBubbles(dir)
     }
     else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
-    else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
+    // as in Slack: r reacts, t answers in the thread
+    else if (key === Qt.Key_T) { if (b && !event.isAutoRepeat) replyToBubble(b) }
+    else if (key === Qt.Key_D || key === Qt.Key_Delete) { if (b && !event.isAutoRepeat) askDelete(b) }
+    else if (key === Qt.Key_R) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
     else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
     else if (key === Qt.Key_F) { if (b && !event.isAutoRepeat) forwardBubble(b) }
@@ -1558,16 +1561,49 @@ FocusScope {
     leaveBubbles()
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
-  /** Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
+  /** t, or Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
   function replyToBubble(b) {
     if (root.canReplyTo(b)) root.startReply(b)
     else if (root.canQuoteBubble(b)) root.quoteBubble(b)
   }
   // ---- undo send: unsend=on in bridge.conf, the Mac's imsg-unsend. The menu
   // offers it; the tool refuses past two minutes before it touches Messages.
-  // No optimistic tombstone: the bubble changes when chat.db says it did.
   readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false
-  readonly property bool unsendBusy: hostWidget ? hostWidget.unsendRunning === true : false
+  // ---- what was done to a message shows at once; the Mac catches up behind it (message-queue.ts).
+  // A refusal takes it back and stays on the message, with the reason, until it is tried again.
+  readonly property var acts: hostWidget && hostWidget.acts ? hostWidget.acts : []
+  readonly property var refusals: active ? MessageQueue.refusals(acts, String(active.chat)) : ({})
+  onActsChanged: showActs()
+  function showActs() {
+    if (!inThread || !active) return
+    var next = MessageQueue.overlay(bubbles, acts, String(active.chat))
+    if (next === bubbles) return
+    var place = notePlace(next)
+    // the selection goes on to the message that takes the place of a deleted one
+    if (bubbleCursorGuid !== "" && next.length > 0 && MessageActions.bubbleIndexByGuid(next, bubbleCursorGuid) < 0)
+      bubbleCursorGuid = String(next[Math.min(bubbleCursor, next.length - 1)].guid || "")
+    bubbles = next
+    bubblesJson = JSON.stringify(next)   // the next load brings the same, and builds nothing again
+    holdPlace(place)
+  }
+  // The reason is on the message. The status line has it as well only when that message is not in sight.
+  function refusalInSight(guid) {
+    var it = bubbleRepeater.itemAt(MessageActions.bubbleIndexByGuid(bubbles, guid))
+    if (!it) return false
+    var end = it.mapToItem(flick.contentItem, 0, 0).y + it.height
+    return end > flick.contentY + (flick.headRoom || 0) && end <= flick.contentY + flick.height + 1
+  }
+  Timer {
+    id: unseenRefusal
+    interval: 1200     // the message is back by then
+    property var act: null
+    onTriggered: {
+      var a = act
+      act = null
+      if (a && root.inThread && root.active && String(root.active.chat) === a.chat && !root.refusalInSight(a.guid))
+        root.note = MessageQueue.refusal(a) + ": " + a.reason
+    }
+  }
   readonly property var typingState: hostWidget ? hostWidget.typingState : ({})
   function isChatTyping(t, stateObj) {
     if (!t) return false
@@ -1579,19 +1615,29 @@ FocusScope {
   readonly property bool activeChatTyping: root.inThread && !!root.active
     && TypingState.isChatTyping(root.typingState, String(root.active.chat || ""), Date.now(), root.active.aliases || null)
   function canUnsendTo(b) {
-    return root.unsendOn && root.online && !!root.active && MessageActions.canUnsend(b, root.activeIsGroup, Date.now())
+    return root.unsendOn && root.online && !!root.active && MessageActions.canUnsend(b, Date.now())
   }
   function sendUnsend(message) {
-    if (!hostWidget || root.unsendBusy || !root.canUnsendTo(message)) return
-    var chat = String(root.active.chat)
-    var argv = SourceId.bridgeArgv(chat, "imsg-unsend", hostWidget.binDir).concat(["--guid", String(message.guid || ""), "--yes"])
-    root.note = "Undoing send…"
-    if (!hostWidget.runUnsend(chat, argv)) root.note = ""
+    if (hostWidget && root.canUnsendTo(message))
+      hostWidget.act({ kind: "unsend", chat: String(root.active.chat), guid: String(message.guid) })
+  }
+  // ---- deleting: delete=on, the Mac's imsg-delete. It goes from the reader's own devices, so DeleteMessage.qml
+  // asks first.
+  readonly property bool deletesOn: !!hostWidget && hostWidget.deletes === true
+  function canDeleteThis(b) { return root.deletesOn && root.online && !!root.active && MessageActions.canDelete(b) }
+  function askDelete(b) { if (canDeleteThis(b)) deleteCard.show(b, historyKeys.activeFocus) }
+  /** A message in one line: its words, its page or what kind of file it is. */
+  function quotedLine(b) { return MessageActions.replyTarget(b).text }
+  function sendDelete(guid) {
+    if (!hostWidget || !root.active) return
+    var i = MessageActions.bubbleIndexByGuid(root.bubbles, guid), b = i < 0 ? null : root.bubbles[i]
+    hostWidget.act({ kind: "delete", chat: String(root.active.chat), guid: guid,
+      like: b ? { text: b.text, link: !!b.link, ts: b.ts, from_me: b.from_me === true } : undefined })
   }
   // ---- editing: edit=on, the Mac's imsg-edit. The bubble itself becomes the field
-  // (EditBubble.qml) and keeps the words until chat.db has them, so none are lost to a refusal.
-  // The draft is not touched. What is typed lives here: a reload builds every bubble again.
-  property var editing: null        // {chat, guid, busy}
+  // (EditBubble.qml). Saved, the new words stand at once; refused, they are kept for Try again and
+  // for the next Edit. The draft is not touched. What is typed lives here: a reload builds every bubble again.
+  property var editing: null        // {chat, guid}
   property string editWords: ""
   property int editCaret: -1
   property bool editHasKeys: false     // the field has the keyboard, or had it when a reload took it
@@ -1599,17 +1645,18 @@ FocusScope {
   readonly property bool editsOn: !!hostWidget && hostWidget.edit === true
   function canEditTo(b) {
     return !!hostWidget && hostWidget.edit === true && root.online && !!root.active && !root.editOpen
-      && MessageActions.canEdit(b, root.activeIsGroup, Date.now())
+      && MessageActions.canEdit(b, Date.now())
       && ["SMS", "RCS"].indexOf(root.sendServiceFor(root.active.chat)) < 0
   }
   function startEdit(b) {
-    if (root.unsendBusy || !canEditTo(b)) return
+    if (!canEditTo(b)) return
     composeField.forceActiveFocus()   // a peeked conversation is being used now
-    root.editWords = String(b.text || "")
+    var refused = root.refusals[String(b.guid)]
+    root.editWords = refused && refused.kind === "edit" ? refused.text : String(b.text || "")
     root.editCaret = -1
     root.editHasKeys = true
     root.note = ""
-    root.editing = { chat: String(root.active.chat), guid: String(b.guid), busy: false }
+    root.editing = { chat: String(root.active.chat), guid: String(b.guid) }
   }
   function endEdit() {
     var had = root.editHasKeys
@@ -1620,40 +1667,13 @@ FocusScope {
   }
   function saveEdit(words) {
     var e = root.editing
-    if (!e || e.busy || !hostWidget) return
+    if (!e || !hostWidget) return
     var i = MessageActions.bubbleIndexByGuid(root.bubbles, e.guid)
     if (i < 0 || String(root.bubbles[i].text || "").trim() === words) { endEdit(); return }
     var bytes = SendState.messageBytes(words)
     if (bytes < 0) { root.note = "Use valid text with at most 4000 characters"; return }
-    var argv = SourceId.bridgeArgv(e.chat, "imsg-edit", hostWidget.binDir)
-      .concat(["--guid", e.guid, "--yes", "--text-stdin", "--text-stdin-bytes", String(bytes)])
-    if (!hostWidget.runEdit(e.chat, argv, words)) { root.note = "edit: Messages is busy, try again in a moment"; return }
-    root.editWords = words
-    root.editing = { chat: e.chat, guid: e.guid, busy: true }
-    root.editHasKeys = false
-    root.keysHome()
-    root.note = "Saving edit…"
-  }
-  function editDone(chat, code, reason) {
-    var e = root.editing
-    if (!e || e.chat !== chat) return
-    var here = root.editOpen
-    if (code !== 0) {
-      root.editHasKeys = here && composeField.text === ""   // back into the words, unless a draft was begun
-      root.editing = { chat: e.chat, guid: e.guid, busy: false }
-      if (here) root.note = reason
-      return
-    }
-    var words = root.editWords
-    root.editing = null
-    root.editWords = ""
-    if (!here) return
-    if (root.note === "Saving edit…") root.note = ""
-    // the new words at once; the reload brings the Mac's own row
-    root.bubbles = root.bubbles.map(function(b) {
-      return b.guid === e.guid ? Object.assign({}, b, { text: words, html: "", edited: true }) : b
-    })
-    root.requestThreadLoad(chat)
+    endEdit()
+    hostWidget.act({ kind: "edit", chat: e.chat, guid: e.guid, text: words })
   }
   function canQuoteBubble(b) {
     return !!b && MessageActions.quoteText(b) !== "" && root.online && root.isSendable(root.active)
@@ -1787,6 +1807,19 @@ FocusScope {
   //
   // One tapback is a circle, and two dots go down from its outer end, as from a
   // thought: Messages' shape, its places and sizes measured on macOS 27.
+  component LinkText: Text {
+    id: linkText
+    signal pressed()
+    textFormat: Text.PlainText
+    color: root.accent
+    font.family: root.fontFamily
+    font.pixelSize: root.fontBodySmall
+    font.bold: true
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: linkText.pressed()
+    MouseArea { anchors.fill: parent; anchors.margins: -Style.space(4); cursorShape: Qt.PointingHandCursor; onClicked: linkText.pressed() }
+  }
   component TapbackPill: Rectangle {
     id: pill
     property bool mine: false
@@ -1799,8 +1832,6 @@ FocusScope {
     // how far it stands over the top of what carries it
     readonly property real rise: height - overY
     visible: (tapbacks || []).length > 0
-    // a tapback on its way (tapback-actions.ts shownTapbacks) draws dimmed
-    opacity: (tapbacks || []).some(function(t) { return t.pending === true }) ? 0.45 : 1
     width: Math.max(height, Math.ceil(pillText.implicitWidth) + Style.space(8))
     height: Math.ceil(pillText.implicitHeight) + Style.space(10)
     radius: height / 2
@@ -3454,12 +3485,14 @@ FocusScope {
           if (d.ok === true) {
             var list = Array.isArray(d.bubbles) ? d.bubbles : []
             root.noteThreadService(root.threadRunningChat, d.service)
-            root.pendingTapback = TapbackActions.pendingAfterLoad(root.pendingTapback, root.threadRunningChat, list, root.threadTapbackDone)
+            var left = MessageQueue.afterLoad(root.acts, root.threadRunningChat, list, root.threadActsDone, TapbackActions.myTapback)
+            if (hostWidget && hostWidget.setActs) hostWidget.setActs(left.acts)
             // the tool is done but chat.db does not show it yet (a self-thread's echo lags): look again
-            if (root.threadTapbackDone && root.pendingTapback && root.pendingTapback.chat === root.threadRunningChat) {
+            if (left.again) {
               root.reloadChat = root.threadRunningChat
               reloadTimer.restart()
             }
+            list = MessageQueue.overlay(list, left.acts, root.threadRunningChat)
             var j = JSON.stringify(list)
             // What the eye can now see: the newest ts in THIS snapshot — of
             // real rows; a pending bubble carries this machine's clock.
@@ -3514,14 +3547,11 @@ FocusScope {
             // and only through what loaded, never the sidebar's newer ts.
             root.markRead(root.threadRunningChat, seen)
           } else {
-            // a failed load settles a confirmed tapback too, or the menu stays busy
-            root.pendingTapback = TapbackActions.pendingAfterLoad(root.pendingTapback, root.threadRunningChat, [], root.threadTapbackDone)
             root.bubbles = []
             root.rendered = false
             root.note = String(d.error || "could not load this thread")
           }
         } catch (e) {
-          root.pendingTapback = TapbackActions.pendingAfterLoad(root.pendingTapback, root.threadRunningChat, [], root.threadTapbackDone)
           root.bubbles = []
           root.rendered = false
           root.note = "could not load this thread"
@@ -3620,22 +3650,12 @@ FocusScope {
         root.requestThreadLoad(job.chat)
       }
     }
-    function onTapbackExited(chat, ok) {
-      if (ok) {
-        // the thread was left while it ran: nothing on screen is waiting for it
-        if (!root.inThread || String(root.active.chat) !== chat) root.pendingTapback = null
-        else if (root.pendingTapback) {
-          root.pendingTapback = Object.assign({}, root.pendingTapback, { done: true })
-          // the tool saw the row in chat.db before it exited: load now, not after reloadTimer
-          if (root.surfaceOpen) root.requestThreadLoad(chat)
-        }
-      } else {
-        root.pendingTapback = null
-        if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === chat) {
-          var why = root.hostWidget.takeTapbackFailure(chat)
-          if (why !== "") root.note = why
-        }
-      }
+    function onActLanded(act) { if (root.surfaceOpen && root.inThread && root.active && String(root.active.chat) === act.chat) root.requestThreadLoad(act.chat) }
+    function onActRefused(act) {
+      if (!root.surfaceOpen || !root.inThread || !root.active || String(root.active.chat) !== act.chat) return
+      unseenRefusal.act = act
+      unseenRefusal.restart()
+      root.requestThreadLoad(act.chat)     // as it was before
     }
     function onFacetimeUpdated(chat, phase, ok) {
       if (ok) {
@@ -3646,14 +3666,6 @@ FocusScope {
         var ftWhy = root.hostWidget && typeof root.hostWidget.takeFaceTimeFailure === "function" ? root.hostWidget.takeFaceTimeFailure(chat) : ""
         if (ftWhy !== "") root.note = ftWhy
       }
-    }
-    function onEditExited(chat, code, reason) { root.editDone(chat, code, reason) }
-    function onUnsendExited(chat, code, reason) {
-      if (!root.surfaceOpen || !root.inThread || !root.active || String(root.active.chat) !== chat) return
-      if (code === 0) {
-        if (root.note === "Undoing send…") root.note = ""
-        root.requestThreadLoad(chat)
-      } else root.note = reason
     }
     function onConversationBlocked(chat) {
       if (root.active && String(root.active.chat || "") === chat) {
@@ -6044,8 +6056,8 @@ FocusScope {
                 required property int index
                 readonly property bool mine: modelData.from_me === true
                 readonly property bool hasCursor: root.bubbleCursor === index
-                // with a tapback on its way drawn in (tapback-actions.ts)
-                readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.pendingTapback)
+                // with a tapback on its way drawn in (message-queue.ts)
+                readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.active ? MessageQueue.tapbackOn(root.acts, String(root.active.chat), String(modelData.guid || "")) : null)
                 readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
                 // In a group, whoever wrote a received message is drawn beside it: the room for
                 // that, and the width the message has left.
@@ -6757,7 +6769,6 @@ FocusScope {
                       active: bubble.editing
                       sourceComponent: EditBubble {
                         words: root.editWords; caret: root.editCaret; takeKeys: root.editHasKeys
-                        busy: !!root.editing && root.editing.busy
                         foreground: root.foreground; accent: root.accent
                         fontFamily: root.fontFamily; fontSize: root.fontBody; unit: Style.space(100) / 100
                         onChanged: function(text, caret) { root.editWords = text; root.editCaret = caret }
@@ -7104,6 +7115,46 @@ FocusScope {
                   Layout.leftMargin: bubbleRow.gutter + bubbleRow.metaIn
                   Layout.rightMargin: bubbleRow.metaIn
                   onPressed: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(replies.last)
+                }
+
+                // What the Mac refused to do to this message: why, and another try.
+                RowLayout {
+                  id: refusedRow
+                  objectName: "blipRefused"
+                  readonly property var refused: root.refusals[String(modelData.guid || "")] || null
+                  visible: !!refused
+                  Layout.fillWidth: true
+                  spacing: Style.space(8)
+                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
+                  Text {
+                    objectName: "blipRefusedWhy"
+                    Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + bubbleRow.metaIn
+                    Layout.maximumWidth: Math.max(1, Math.floor(content.width - bubbleRow.gutter - bubbleRow.metaIn * 2 - Style.space(16)
+                      - Math.ceil(refusedAgain.implicitWidth) - Math.ceil(refusedClose.implicitWidth)))
+                    text: refusedRow.refused ? "⚠ " + MessageQueue.refusal(refusedRow.refused) + " · " + refusedRow.refused.reason : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Qt.tint(root.urgent, Qt.alpha(root.foreground, 0.22))
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                    font.bold: true
+                  }
+                  LinkText {
+                    id: refusedAgain
+                    objectName: "blipRefusedAgain"
+                    visible: !!refusedRow.refused && refusedRow.refused.final !== true
+                    text: "Try again"
+                    onPressed: hostWidget.retryAct(refusedRow.refused.id)
+                  }
+                  LinkText {
+                    id: refusedClose
+                    objectName: "blipRefusedClose"
+                    text: "✕"
+                    Layout.rightMargin: bubbleRow.mine ? bubbleRow.metaIn : 0
+                    Accessible.name: "Dismiss"
+                    onPressed: hostWidget.dismissAct(refusedRow.refused.id)
+                  }
+                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
                 // timestamp under the last bubble of a run, same spacer trick;
@@ -7850,9 +7901,7 @@ FocusScope {
 
   // ---- outgoing tapbacks: tapbacks=on in bridge.conf, the Mac's imsg-react
   // (#69). The tool decides from chat.db and verifies there. The choice is
-  // drawn at once, dimmed, as pendingTapback, until a thread load shows what
-  // chat.db says; a failure takes it away and is said once on the status line.
-  // One at a time: the menu's row is busy until then.
+  // drawn at once and settled by a thread load; a failure takes it away and says so on the message.
   readonly property bool facetimeOn: hostWidget ? hostWidget.facetime === true : false
   readonly property bool facetimeRunning: hostWidget ? hostWidget.facetimeRunning === true : false
   readonly property string facetimePhase: hostWidget ? String(hostWidget.facetimePhase || "") : ""
@@ -7868,23 +7917,19 @@ FocusScope {
   }
 
   readonly property bool tapbacksOn: hostWidget ? hostWidget.tapbacks === true : false
-  property var pendingTapback: null
-  readonly property bool tapbacksBusy: (hostWidget ? hostWidget.tapbackRunning === true : false) || pendingTapback !== null
   function sendTapback(message, kind) {
-    if (root.tapbacksBusy || !root.tapbacksOn || !hostWidget || !TapbackActions.canTapback(message, root.activeIsGroup)) return
-    var chat = String(root.active.chat)
-    var current = TapbackActions.myTapback(message)
-    var request = TapbackActions.tapbackRequest(String(message.guid), kind, current)
-    if (!request) { root.note = "That reaction is not supported"; return }
-    var argv = SourceId.bridgeArgv(chat, "imsg-react", hostWidget.binDir).concat(request.args)
-    // the dimmed pill says it is on its way; an earlier failure is old news
-    if (root.note.indexOf("tapback: ") === 0) root.note = ""
+    if (!root.tapbacksOn || !hostWidget || !TapbackActions.canTapback(message, root.activeIsGroup)) return
+    var chat = String(root.active.chat), guid = String(message.guid), mine = root.myTapbackOn(message)
+    if (!TapbackActions.tapbackRequest(guid, kind, mine)) { root.note = "That reaction is not supported"; return }
     root.holdPlace(root.notePlace(root.bubbles) || root.topPlace())
-    hostWidget.takeTapbackFailure(chat)
-    root.pendingTapback = TapbackActions.pendingTapback(chat, String(message.guid), kind, current)
-    if (!hostWidget.runTapback(chat, argv, request.stdin)) root.pendingTapback = null
+    hostWidget.act({ kind: "tapback", chat: chat, guid: guid, want: mine === kind ? "" : kind, base: TapbackActions.myTapback(message) })
     // a tapback given is an emoji used (taking one back is not)
-    else if (current !== kind) root.noteEmojiUse(TapbackActions.reactionEmoji(kind))
+    if (mine !== kind) root.noteEmojiUse(TapbackActions.reactionEmoji(kind))
+  }
+  /** Yours on this message, the one on its way included. */
+  function myTapbackOn(message) {
+    var act = message && root.active ? MessageQueue.tapbackOn(root.acts, String(root.active.chat), String(message.guid || "")) : null
+    return act ? act.want : TapbackActions.myTapback(message)
   }
   function openEmojiPicker() {
     if (emojiPopup.visible) { emojiPopup.close(); return }
@@ -8061,8 +8106,7 @@ FocusScope {
     onTrackRequested: if (root.messageContext) Qt.callLater(root.trackBubble, root.messageContext)
     onEventRequested: root.openEvent("", root.messageContext)
     tapbacksShown: root.tapbacksOn && TapbackActions.canTapback(root.messageContext, root.activeIsGroup)
-    tapbacksBusy: root.tapbacksBusy
-    myTapback: TapbackActions.myTapback(root.messageContext)
+    myTapback: root.myTapbackOn(root.messageContext)
     // as it stood when the menu opened: the pick that closes it must not
     // reshuffle the grid on its way out
     onAboutToShow: reactionFirst = root.emojiFirst
@@ -8070,12 +8114,13 @@ FocusScope {
     canUnsend: root.canUnsendTo(root.messageContext)
     canEdit: root.canEditTo(root.messageContext)
     onEditRequested: if (root.messageContext) { var b = root.messageContext; Qt.callLater(function() { root.startEdit(b) }) }
-    unsendBusy: root.unsendBusy
+    canDelete: root.canDeleteThis(root.messageContext)
+    onDeleteRequested: if (root.messageContext) { var gone = root.messageContext; Qt.callLater(function() { root.askDelete(gone) }) }
     onUnsendRequested: if (root.messageContext) root.sendUnsend(root.messageContext)
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null
-      if (keyHints && !eventCard.visible) {
+      if (keyHints && !eventCard.visible && !deleteCard.visible) {
         historyKeys.forceActiveFocus()
         Qt.callLater(root.settleHistoryKeys)
       }
@@ -8083,6 +8128,7 @@ FocusScope {
   }
 
   RenameGroup { id: renameCard; view: root }
+  DeleteMessage { id: deleteCard; view: root; onConfirmed: guid => root.sendDelete(guid) }
   Connections {
     target: root.hostWidget
     ignoreUnknownSignals: true
@@ -8505,7 +8551,7 @@ FocusScope {
     objectName: "blipInboxScrim"
     anchors.fill: parent
     anchors.margins: -root.cardInset
-    visible: root.historyOpen || renameCard.visible || eventCard.visible
+    visible: root.historyOpen || renameCard.visible || deleteCard.visible || eventCard.visible
     z: 700
     radius: root.cardRadius
     color: Qt.rgba(0, 0, 0, 0.5)

@@ -363,7 +363,7 @@ describe("QML safety invariants", () => {
         rows++;
       });
     }
-    expect(rows).toBe(10);
+    expect(rows).toBe(8);
   });
 
   test("pin, mark as unread and hide alerts are offered for every conversation the Mac can select", () => {
@@ -418,7 +418,7 @@ describe("QML safety invariants", () => {
     for (const letter of letters) expect(caps).toContain(letter);
     // the message menu's own, which it draws itself, are named together
     const menu = readFileSync(new URL("./MessageMenu.qml", import.meta.url), "utf8");
-    for (const m of menu.matchAll(/^    letter: "([a-zA-Z])"/gm)) if (m[1] !== "Q") expect(caps).toContain(m[1]!);
+    for (const m of menu.matchAll(/^    letter: "([a-zA-Z])"/gm)) expect(caps).toContain(m[1]!);
   });
 
   test("handleTextKey runs slash, n, and 1-9 before the inThread return", () => {
@@ -2045,7 +2045,7 @@ describe("QML lifecycle hardening and interface polish", () => {
 test("a group's messages say who wrote them once a run, in a lane the bubble never leaves", () => {
   // every kind of row a received message can be made of starts beside the avatar, or it lies under it
   const row = panel.slice(panel.indexOf("id: bubbleRow\n"), panel.indexOf("id: typingBubbleRow"));
-  expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(8);
+  expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(9);
   expect(row).toContain("readonly property real maxInner: Math.round(bubbleRow.lane * 0.78)");
   expect(row).toContain("visible: bubbleRow.faced");
   expect(row).toContain('before.sender !== modelData.sender');

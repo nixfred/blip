@@ -121,20 +121,29 @@ export function canReply(message: ReplyableMessage | null | undefined, _group = 
 }
 
 /** True when the menu may offer Undo Send. The Mac tool remains the hard gate.
- *  Own plain text, inside two minutes of the bubble's UTC stamp, in a 1:1.
+ *  Own plain text, inside two minutes of the bubble's UTC stamp, in a 1:1 or a group.
  *  A stamp up to a minute in the future is clock skew; exactly two minutes is
  *  too old. Pictures, links and cards stay out until their action is measured. */
-export function canUnsend(message: ReplyableMessage | null | undefined, group: boolean, now: number): boolean {
-  return ownWithin(message, group, now, 120_000);
+export function canUnsend(message: ReplyableMessage | null | undefined, now: number): boolean {
+  return ownWithin(message, now, 120_000);
 }
 
 /** True when the menu may offer Edit: the same messages, for fifteen minutes. */
-export function canEdit(message: ReplyableMessage | null | undefined, group: boolean, now: number): boolean {
-  return ownWithin(message, group, now, 900_000);
+export function canEdit(message: ReplyableMessage | null | undefined, now: number): boolean {
+  return ownWithin(message, now, 900_000);
 }
 
-function ownWithin(message: ReplyableMessage | null | undefined, group: boolean, now: number, limit: number): boolean {
-  if (!message || group || message.from_me !== true || !String(message.guid || "")) return false;
+/** True when the menu may offer Delete: anybody's message of one part, words or a file. The Mac tool is the gate. */
+export function canDelete(message: ReplyableMessage | null | undefined): boolean {
+  if (!message || !String(message.guid || "")) return false;
+  if (message.retracted || message.pending || message.failed || message.scheduled) return false;
+  if (message.link) return true;
+  const words = String(message.text || "").replace(/\uFFFC/g, "").trim() !== "", files = message.attachments ?? [];
+  return words ? files.length === 0 : files.length === 1 && !files[0]!.sticker;
+}
+
+function ownWithin(message: ReplyableMessage | null | undefined, now: number, limit: number): boolean {
+  if (!message || message.from_me !== true || !String(message.guid || "")) return false;
   if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link) return false;
   if ((message.attachments ?? []).length > 0) return false;
   const text = String(message.text || "").replace(/\uFFFC/g, "").trim();

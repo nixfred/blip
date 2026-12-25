@@ -16,8 +16,8 @@ function bridgeArgv(chat, tool, binDir, extra = EXTRA_SOURCES) {
   return sourceFor(chat, extra).argv(tool, binDir);
 }
 export {
-  EXTRA_SOURCES,
-  IMESSAGE,
+  sourceFor,
   bridgeArgv,
-  sourceFor
+  IMESSAGE,
+  EXTRA_SOURCES
 };

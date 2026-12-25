@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, pendingAfterLoad, SETTLE_TRIES, pendingTapback, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
-  tapbackSettled, tapbacksOn, unsendFailure, unsendOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
+  canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
+  tapbacksOn, unsendFailure, unsendOn, deleteFailure, deleteOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 
@@ -61,16 +61,6 @@ test("search supports categories, compound names, skin tones, and direct paste",
   expect(searchReactionEmoji("woman technologist medium skin").some((r) => r.emoji === "👩🏽‍💻")).toBe(true);
   expect(searchReactionEmoji("👩🏽‍💻")[0].kind).toBe("emoji:👩🏽‍💻");
   expect(searchReactionEmoji("not-a-real-emoji-name")).toEqual([]);
-});
-
-test("custom pending state replaces yours and waits for the exact emoji", () => {
-  const p = pendingTapback("chat", "ABC-123", "emoji:🚀", "emoji:🎉");
-  const message = { ...text, tapbacks: [{emoji:"🎉",from_me:true,kind:"emoji"}] };
-  expect(shownTapbacks(message, p)).toEqual([{emoji:"🚀",from_me:true,pending:true}]);
-  expect(tapbackSettled(message, p)).toBe(false);
-  expect(tapbackSettled({ ...text, tapbacks:[{emoji:"🚀",from_me:true,kind:"emoji"}] }, p)).toBe(true);
-  const customLike = pendingTapback("chat", "ABC-123", "emoji:👍", "");
-  expect(tapbackSettled({ ...text, tapbacks:[{emoji:"👍",from_me:true}] }, customLike)).toBe(false);
 });
 
 test("offered on every delivered message with a GUID (text, link, card, attachment, audio, app card)", () => {
@@ -194,52 +184,16 @@ test("the deployed QML module agrees with tapback-actions.ts", async () => {
 describe("a tapback on its way", () => {
   const theirs = { emoji: "👍", from_me: false };
   const bubble = (tapbacks: { emoji: string; from_me: boolean }[]) => ({ ...text, tapbacks });
-
-  test("an add is drawn at once, pending, in place of yours; theirs stay", () => {
-    const p = pendingTapback("chat", "ABC-123", "laugh", "love");
-    expect(p).toEqual({ chat: "chat", guid: "ABC-123", kind: "laugh", remove: false, done: false, tries: 0 });
-    expect(shownTapbacks(bubble([theirs, { emoji: "❤️", from_me: true }]), p))
-      .toEqual([theirs, { emoji: "😂", from_me: true, pending: true }]);
+  test("is drawn at once in place of yours, or gone at once; theirs stay", () => {
+    const both = bubble([theirs, { emoji: "❤️", from_me: true }]);
+    expect(shownTapbacks(both, { want: "laugh" })).toEqual([theirs, { emoji: "😂", from_me: true }]);
+    expect(shownTapbacks(both, { want: "" })).toEqual([theirs]);
+    expect(shownTapbacks(both, { want: "love" })).toBe(both.tapbacks);
+    expect(shownTapbacks(both, null)).toBe(both.tapbacks);
   });
-
-  test("a removal keeps yours, pending, until chat.db has it gone", () => {
-    const p = pendingTapback("chat", "ABC-123", "love", "love");
-    expect(p.remove).toBe(true);
-    expect(shownTapbacks(bubble([{ emoji: "❤️", from_me: true }]), p)).toEqual([{ emoji: "❤️", from_me: true, pending: true }]);
-    expect(shownTapbacks(bubble([theirs]), p)).toEqual([theirs]);
-  });
-
-  test("other bubbles, and a bubble that already shows the answer, draw as chat.db has them", () => {
-    const p = pendingTapback("chat", "ABC-123", "love", "");
-    const settled = bubble([{ emoji: "❤️", from_me: true }]);
-    expect(tapbackSettled(settled, p)).toBe(true);
-    expect(shownTapbacks(settled, p)).toBe(settled.tapbacks);
-    expect(shownTapbacks({ ...text, guid: "OTHER", tapbacks: [theirs] }, p)).toEqual([theirs]);
-    expect(shownTapbacks(bubble([theirs]), null)).toEqual([theirs]);
-  });
-
-  test("a load settles it when the answer shows", () => {
-    const p = pendingTapback("chat", "ABC-123", "love", "");
-    expect(pendingAfterLoad(p, "chat", [bubble([])], false)).toBe(p);
-    expect(pendingAfterLoad(p, "chat", [bubble([{ emoji: "❤️", from_me: true }])], false)).toBeNull();
-    expect(pendingAfterLoad(p, "chat", [bubble([{ emoji: "❤️", from_me: true }])], true)).toBeNull();
-    expect(pendingAfterLoad(p, "other", [bubble([])], true)).toBe(p);
-    expect(pendingAfterLoad(null, "chat", [], true)).toBeNull();
-  });
-
-  test("after the tool is done, a lagging chat.db is given a few loads, then the last word", () => {
-    // a self-thread removal: your row is gone, the echo from your own address not yet
-    const p = { ...pendingTapback("chat", "ABC-123", "love", "love"), done: true };
-    const lagging = [bubble([{ emoji: "❤️", from_me: true }])];
-    let q: typeof p | null = p;
-    for (let i = 1; i < SETTLE_TRIES; i++) {
-      q = pendingAfterLoad(q, "chat", lagging, true);
-      expect(q?.tries).toBe(i);
-    }
-    expect(pendingAfterLoad(q, "chat", lagging, true)).toBeNull();
-    expect(pendingAfterLoad(p, "chat", [bubble([])], true)).toBeNull();
-    // gone from the load altogether: nothing left to wait on
-    expect(pendingAfterLoad(p, "chat", [], true)).toBeNull();
+  test("an emoji that looks like a classic is read back as the emoji it is", () => {
+    expect(myTapback(bubble(shownTapbacks(bubble([]), { want: "emoji:👍" })))).toBe("emoji:👍");
+    expect(myTapback(bubble(shownTapbacks(bubble([]), { want: "like" })))).toBe("like");
   });
 });
 
@@ -365,4 +319,6 @@ test("edit= is its own key, and its failures name the edit", () => {
   expect(editFailure(255, "")).toBe("edit: Mac unreachable");
   expect(editFailure(69, "imsg-edit: the Mac's screen is locked\n")).toBe("edit: the Mac's screen is locked");
   expect(editFailure(75, "")).toBe("edit: imsg-edit exit 75");
+  expect([deleteOn(""), deleteOn("edit=on\n"), deleteOn("delete=on\n")]).toEqual([false, false, true]);
+  expect(deleteFailure(75, "imsg-delete: another message looks just like that one; nothing was done\n")).toBe("delete: another message looks just like that one; nothing was done");
 });

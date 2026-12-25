@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyCounts, replyJoined, threadBreak, threadLine, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canDelete, canEdit, canReply, canUnsend, forwardOf, openableMime, quotedDraft, quoteLabel, quoteText, replyCounts, replyJoined, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime, sentFileName, threadBreak, threadLine } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -107,6 +107,15 @@ test("a reply target carries what the banner and the pending bubble show", () =>
     .toEqual({ guid: "G", text: "Photo", mine: false, name: "Ann", attachment: file });
 });
 
+test("Delete is for one message of one part, whoever wrote it", () => {
+  const words = { guid: "G", text: "hello", from_me: false }, pic = { mime: "image/png" };
+  expect([canDelete(words), canDelete({ ...words, from_me: true }), canDelete({ guid: "G", link: { url: "https://example.com" } }),
+    canDelete({ guid: "G", text: "\uFFFC", attachments: [pic] })]).toEqual([true, true, true, true]);
+  for (const no of [null, { text: "hello" }, { guid: "G", text: "" }, { ...words, attachments: [pic] }, { guid: "G", attachments: [pic, pic] },
+    { guid: "G", attachments: [{ mime: "image/heic", sticker: {} as never }] }, { ...words, retracted: true }, { ...words, pending: true },
+    { ...words, failed: true }, { ...words, scheduled: true }]) expect(canDelete(no)).toBe(false);
+});
+
 test("a quotation of nothing but a link names the page", () => {
   const url = "https://www.example.com/a/b?c=1";
   expect(quoteLabel(url, { link: { url, title: "The Lake Trail\n12 likes" } })).toBe("The Lake Trail");
@@ -167,30 +176,29 @@ test("the QML runtime's reply rules are the same build", async () => {
 test("undo send is offered only for your own recent plain text", async () => {
   const now = Date.parse("2026-11-27T18:00:00Z");
   const mine = { guid: "G", from_me: true, text: "hello", ts: "2026-11-27T17:59:00Z" };
-  expect(canUnsend(mine, false, now)).toBe(true);
-  expect(canUnsend(mine, true, now)).toBe(false);
-  expect(canUnsend({ ...mine, from_me: false }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, guid: "" }, false, now)).toBe(false);
-  expect(canUnsend(null, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, text: "see https://example.com" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, text: "www.example.com" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, link: { url: "https://example.com" } }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, text: "\uFFFC" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, text: "  \uFFFC hello  " }, false, now)).toBe(true);
+  expect(canUnsend(mine, now)).toBe(true);
+  expect(canUnsend({ ...mine, from_me: false }, now)).toBe(false);
+  expect(canUnsend({ ...mine, guid: "" }, now)).toBe(false);
+  expect(canUnsend(null, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "see https://example.com" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "www.example.com" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, link: { url: "https://example.com" } }, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "\uFFFC" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, text: "  \uFFFC hello  " }, now)).toBe(true);
   for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
-    expect(canUnsend({ ...mine, [flag]: true }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, attachments: [{ mime: "image/png" }] }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, ts: "" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, ts: "not-a-stamp" }, false, now)).toBe(false);
-  expect(canUnsend(mine, false, Number.NaN)).toBe(false);
+    expect(canUnsend({ ...mine, [flag]: true }, now)).toBe(false);
+  expect(canUnsend({ ...mine, attachments: [{ mime: "image/png" }] }, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "not-a-stamp" }, now)).toBe(false);
+  expect(canUnsend(mine, Number.NaN)).toBe(false);
   // exactly two minutes is too old; a minute of future skew is still inside
-  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00.001Z" }, false, now)).toBe(true);
-  expect(canUnsend({ ...mine, ts: "2026-11-27T18:01:00Z" }, false, now)).toBe(false);
-  expect(canUnsend({ ...mine, ts: "2026-11-27T18:00:59.999Z" }, false, now)).toBe(true);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T17:58:00.001Z" }, now)).toBe(true);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T18:01:00Z" }, now)).toBe(false);
+  expect(canUnsend({ ...mine, ts: "2026-11-27T18:00:59.999Z" }, now)).toBe(true);
   const runtime = await import("./MessageActions.mjs");
-  expect(runtime.canUnsend(mine, false, now)).toBe(canUnsend(mine, false, now));
-  expect(runtime.canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, false, now)).toBe(false);
+  expect(runtime.canUnsend(mine, now)).toBe(canUnsend(mine, now));
+  expect(runtime.canUnsend({ ...mine, ts: "2026-11-27T17:58:00Z" }, now)).toBe(false);
 });
 
 test("a reply keeps its message and the rest of the thread in focus", () => {
@@ -206,10 +214,9 @@ test("a reply keeps its message and the rest of the thread in focus", () => {
 test("edit is offered on the messages Undo Send is, for fifteen minutes", () => {
   const now = Date.parse("2026-12-23T12:00:00Z");
   const at = (s: number) => ({ guid: "A", text: "hello", from_me: true, ts: new Date(now - s * 1000).toISOString() }) as any;
-  expect([0, 119, 121, 899].map((s) => canEdit(at(s), false, now))).toEqual([true, true, true, true]);
-  expect(canUnsend(at(121), false, now)).toBe(false);
-  expect(canEdit(at(900), false, now)).toBe(false);
-  expect(canEdit(at(5), true, now)).toBe(false);
-  expect(canEdit({ ...at(5), from_me: false }, false, now)).toBe(false);
-  expect(canEdit({ ...at(5), text: "https://example.com" }, false, now)).toBe(false);
+  expect([0, 119, 121, 899].map((s) => canEdit(at(s), now))).toEqual([true, true, true, true]);
+  expect(canUnsend(at(121), now)).toBe(false);
+  expect(canEdit(at(900), now)).toBe(false);
+  expect(canEdit({ ...at(5), from_me: false }, now)).toBe(false);
+  expect(canEdit({ ...at(5), text: "https://example.com" }, now)).toBe(false);
 });
