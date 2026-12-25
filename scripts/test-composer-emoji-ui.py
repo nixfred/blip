@@ -107,6 +107,7 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
     anchors.leftMargin: 120; anchors.rightMargin: 90; anchors.bottomMargin: 14
     height: 46
+    property real inset: 7
     Flickable {
       id: composeFlick
       anchors.fill: parent

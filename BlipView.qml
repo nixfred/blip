@@ -7093,16 +7093,15 @@ FocusScope {
           Layout.topMargin: Math.max(0, Style.spacing.popupPadding - Style.space(8))
           spacing: Style.space(6)
 
-          // The two buttons are circles of one size, centred on the draft's LAST line: a line is
-          // taller than they are, so on the row's bottom edge they hung below its middle.
+          // The two buttons are circles as tall as a draft of one line, and stay beside its LAST line.
           Button {
             id: attachBtn
             horizontalPadding: 0
             verticalPadding: 0
             radius: height / 2
             background: Qt.alpha(root.foreground, 0.15)
-            Layout.preferredWidth: composeSlot.buttonSize
-            Layout.preferredHeight: composeSlot.buttonSize
+            Layout.preferredWidth: composeSlot.oneLine
+            Layout.preferredHeight: composeSlot.oneLine
             Layout.alignment: Qt.AlignBottom
             // Drawn, not typed: the font's own "+" is small and sits off the middle.
             Repeater {
@@ -7119,7 +7118,6 @@ FocusScope {
                 opacity: attachBtn.enabled ? 1 : 0.4
               }
             }
-            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
             Accessible.name: "Attach files"
             tooltipText: "Attach files"
@@ -7137,12 +7135,15 @@ FocusScope {
             Layout.alignment: Qt.AlignBottom
             // a line is tall enough for an emoji, so typing one does not move the draft
             readonly property real line: Math.max(Math.ceil(composeField.font.pixelSize * 1.35), root.fontEmoji)
-            readonly property real pad: composeField.topPadding + composeField.bottomPadding
-            readonly property real oneLine: Math.round(line + pad)
-            // of the same parity as the line, or the middle of one is half a pixel off the other's
-            readonly property real buttonSize: Style.space(28) + (oneLine - Style.space(28)) % 2
-            readonly property real buttonInset: Math.max(0, (oneLine - buttonSize) / 2)
-            Layout.preferredHeight: Math.round(Math.min(Math.max(composeField.contentHeight + pad, line + pad), line * 5 + pad))
+            // The field with one line in it is as tall as the buttons beside it. It grows to 300 points, and never
+            // to more than 43% of the view: both measured in Messages (macOS 27.3). In a small popout, five lines.
+            readonly property real oneLine: Math.round(Math.max(Style.space(30), line + Style.space(12)))
+            // over and under the text, so that one line of it is in the middle
+            readonly property real inset: Math.round((oneLine - composeMetrics.height) / 2)
+            readonly property real pad: 2 * inset
+            FontMetrics { id: composeMetrics; font: composeField.font }
+            readonly property real tallest: Math.max(line * 5 + pad, Math.min(Style.space(300), root.height * 0.43))
+            Layout.preferredHeight: Math.round(composeField.contentHeight <= line ? oneLine : Math.min(composeField.contentHeight + pad, tallest))
             clip: true
 
             // The border belongs to the SLOT, not the field: inside composeFlick
@@ -7176,7 +7177,7 @@ FocusScope {
             }
 
             // A TextArea scrolls to its caret ONLY when it lives in a Flickable.
-            // Anchored to fill this clipped slot it did not: past the fifth line
+            // Anchored to fill this clipped slot it did not: past the last line it shows
             // the text was still laid out, just below the visible area, and you
             // typed blind (Fred, 2026-09-07).
             Flickable {
@@ -7208,7 +7209,7 @@ FocusScope {
                 spellingColor: root.urgent
                 width: composeFlick.width
                 // At least the viewport, so a click in empty space still lands in
-                // the field; taller than it once the text outgrows five lines.
+                // the field; taller than it once the text outgrows the slot.
                 height: Math.max(composeFlick.height, contentHeight + topPadding + bottomPadding)
                 background: null
                 onCursorRectangleChanged: composeFlick.showCaret()
@@ -7258,8 +7259,8 @@ FocusScope {
                   root.foreground, root.mineFill)
                 leftPadding: Style.spacing.controlPaddingX + Border.left(_composeBorder) + Style.space(4)
                 rightPadding: Style.spacing.controlPaddingX + Border.right(_composeBorder) + Style.space(4)
-                topPadding: Style.spacing.inputPaddingY + Border.top(_composeBorder)
-                bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_composeBorder)
+                topPadding: composeSlot.inset
+                bottomPadding: composeSlot.inset
                 // While a typed `:name` shows its matches, the picker gets
                 // first refusal on the draft's keys: the arrows, Tab, Enter
                 // (so Enter picks instead of sending) and Esc. Forwarding
@@ -7333,10 +7334,9 @@ FocusScope {
           // follows it: Enter sends, as on the Mac, and every way to attach a file ends in the draft.
           Rectangle {
             id: emojiBtn
-            Layout.preferredWidth: composeSlot.buttonSize
-            Layout.preferredHeight: composeSlot.buttonSize
+            Layout.preferredWidth: composeSlot.oneLine
+            Layout.preferredHeight: composeSlot.oneLine
             Layout.alignment: Qt.AlignBottom
-            Layout.bottomMargin: composeSlot.buttonInset
             enabled: root.online && root.inThread && root.isSendable(root.active)
             opacity: enabled ? 1 : 0.4
             radius: height / 2
