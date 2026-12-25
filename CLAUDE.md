@@ -847,6 +847,11 @@ what it is handed. Keep it that way.
   `cutLink` use `cardWords` in message-actions.ts. The address is back in the words if there is
   no card. Its picture stays when Apple's own card lands (`early`). A message with two links or more has no card, only
   its links: Messages sends it whole (30 of 30 in one chat.db, and two tests on macOS 27.3).
+- **A card has its picture's colour, not the bubble's** (Jon, 2026-12-24; measured from Apple's own LPLinkView, macOS 27.3).
+  `card-color.ts` → `CardColor.mjs` has the rule: the strip is the picture's main colour a step darker (a dark one a step
+  lighter), whoever sent it, with dark words when it is light; a post on X is X's navy (pale blue on a light theme). The picture
+  goes from edge to edge, a tall one in a narrower card. `CardTints.qml` reads each picture once and keeps the answer for
+  the view. A post shows its words, then its icon beside who wrote it, also under a picture: `icon_id` from the bridge.
 - **A link gets its card only when Messages itself sends it** (Jon, 2026-12-23; `link_card_send=on`, off by default).
   AppleScript sends a link as bare text, with no card data in chat.db, and the reader is shown "Tap to Load Preview".
   Typed in the composer (`link_send.py`, behind `imsg-send --link-card`), Messages splits the words from the link and gives

@@ -10,6 +10,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["audio-waveform.ts", "AudioWaveform.mjs"],
   ["avatar-size.ts", "AvatarSize.mjs"],
   ["bin-dir.ts", "BinDir.mjs"],
+  ["card-color.ts", "CardColor.mjs"],
   ["city-policy.ts", "City.mjs"],
   ["emoji-picker.ts", "EmojiPicker.mjs"],
   ["emoji-text.ts", "EmojiText.mjs"],

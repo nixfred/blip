@@ -1095,7 +1095,7 @@ describe("media renders at its intended scale", () => {
   });
 
   test("tall link artwork keeps its aspect ratio", () => {
-    expect(panel).toContain("Math.min(Style.space(480)");
+    expect(panel).toContain("linkCard.width * Math.min(2, implicitHeight");
     expect(panel).toContain("fillMode: Image.PreserveAspectFit");
   });
 });

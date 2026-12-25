@@ -113,6 +113,8 @@ export interface ImsgMessage {
 
 export interface LinkCard {
   url: string; title: string; summary: string; image_id: string;
+  /** The icon beside a picture: a post's card has both. */
+  icon_id?: string;
   /** The picture is the page's icon, not a picture of the page: drawn small, as Messages does. */
   icon?: boolean;
   /** A post on X: `summary` is what it says, so it comes first. */
