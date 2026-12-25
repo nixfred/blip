@@ -18,6 +18,9 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# --update: Bridge health's button. Name the Mac before touching it, and restart the shell at the end.
+update=0
+if [[ "${1:-}" == --update ]]; then update=1; shift; fi
 host="${1:-}"
 
 # 0. Linux prerequisites — say exactly what is missing instead of failing later
@@ -150,6 +153,10 @@ fi
 # OPTION and pull a ProxyCommand out of an attacker's file (Astra D#1).
 if ! [[ "$host" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._:-]*$ ]]; then
   echo "✗ '$host' is not a [user@]hostname — no spaces, quotes, or shell characters" >&2; exit 64
+fi
+if (( update )); then
+  echo "This updates Blip's tools on $host and its commands on this computer."
+  read -r -p "Press Enter to go on, or Ctrl-C to stop: " _ || { echo "✗ No terminal to confirm on. Nothing was changed." >&2; exit 1; }
 fi
 
 # 1. config. Keys the installer does not own — push_read, link_previews,
@@ -424,6 +431,14 @@ if blip_smoke_check "$bin_dir/imsg"; then
       esac
     fi
     echo
+  fi
+  if (( update )); then
+    read -r -p "Restart the Omarchy shell now, so Blip uses the new tools? [Y/n] " ans || ans=n
+    case "$ans" in
+      [Nn]*) echo "  Run omarchy-restart-shell when it suits you." ;;
+      *) omarchy-restart-shell ;;
+    esac
+    exit 0
   fi
   echo "Next: restart the Omarchy shell (omarchy-restart-shell). Toasts are allowlist-only:"
   echo "  ~/.config/blip/allowlist.json  →  { \"allow\": [\"+15551234567\"] }"

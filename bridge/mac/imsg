@@ -3178,6 +3178,28 @@ def gui_session_alive():
     return r.returncode == 0
 
 
+# install.sh's inventory; bridge-tools.test.ts holds the two together.
+TOOLSET = ("imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-edit",
+           "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js", "contact-save", "contact-save.js",
+           "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch", "calling_codes.py",
+           "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py")
+
+
+def toolset_digest(folder: str) -> str:
+    """One digest over the installed tools, or "" when one cannot be read.
+
+    Blip works out the same over the tools it ships (bridge-tools.ts), so a Mac that was not updated with the
+    app is seen without anybody raising a version number."""
+    every = hashlib.sha256()
+    try:
+        for name in sorted(TOOLSET):
+            with open(os.path.join(folder, name), "rb") as source:
+                every.update(f"{name} {hashlib.sha256(source.read()).hexdigest()}\n".encode())
+    except OSError:
+        return ""
+    return every.hexdigest()[:16]
+
+
 def cmd_session(con, args):
     """One JSON line: is anyone logged in at the Mac's screen (see gui_session_alive)."""
     if not getattr(args, "health", False):
@@ -3201,7 +3223,7 @@ def cmd_session(con, args):
             tools = False
             break
     print(json.dumps({"version": 1, "gui": gui_session_alive(), "mac": platform.mac_ver()[0],
-                      "bridge": "3.2.0", "protocol": 2, "tools": tools}))
+                      "protocol": 2, "tools": tools, "digest": toolset_digest(folder)}))
 
 
 def cmd_watch(con, args):

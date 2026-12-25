@@ -7875,7 +7875,7 @@ FocusScope {
   }
 
   // ---- the title line's menu: everything that is neither the list nor a new message
-  readonly property bool toolsOld: !!(hostWidget && hostWidget.bridgeHealth && hostWidget.bridgeHealth.compatibility === "Update Mac tools")
+  readonly property bool toolsOld: !!(hostWidget && hostWidget.bridgeHealth && hostWidget.bridgeHealth.stale)
   readonly property bool healthAsks: !online || toolsOld || (titleState.wantsSync && !titleState.syncFits)
   readonly property int remindersWaiting: (hostWidget && hostWidget.savedRows || []).filter(function(r) { return r.due > 0 && !r.notified }).length
   /** Under its button, right edges together, and never past the left of the view. The button is the

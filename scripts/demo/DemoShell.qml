@@ -39,7 +39,7 @@ ShellRoot {
     property bool checking: false
     property bool saveFailed: false
     property var syncSample: ({last:Date.now(),elapsed:245,recovery:1700,interrupted:0})
-    property var bridgeHealth: ({mac:"27.2.1",helper:"3.2.0",session:"Signed in",compatibility:"Compatible"})
+    property var bridgeHealth: ({mac:"27.2.1",session:"Signed in",compatibility:"Up to date", stale:false})
     function checkBridge() {}
     function reconnectBridge() {}
     function saveItem(guid, action) { host.savedRows = Inbox.changeSaved(host.savedRows, guid, action, Date.now()) }

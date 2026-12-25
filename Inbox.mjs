@@ -92,14 +92,17 @@ function recoveries(old, submitted, remaining, unconfirmed) {
   }
   return next;
 }
-function bridgeInfo(raw) {
+function bridgeInfo(raw, shipped = "") {
   const version = (v) => typeof v === "string" && /^\d{1,3}(\.\d{1,3}){1,2}$/.test(v) ? v : "unknown";
   const gui = raw && raw.version === 1 ? raw.gui : null;
+  const digest = (v) => typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : "";
+  const ours = digest(shipped);
+  const compatibility = raw && raw.legacy ? "Update needed" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update needed" : raw.tools !== true ? "Reinstall needed" : !ours ? "Compatible" : digest(raw.digest) === ours ? "Up to date" : "Don't match app";
   return {
     session: gui === true ? "Signed in" : gui === false ? "Signed out" : "Unavailable",
     mac: version(raw && raw.mac),
-    helper: version(raw && raw.bridge),
-    compatibility: raw && raw.legacy ? "Update Mac tools" : typeof gui !== "boolean" ? "Check connection" : raw.protocol !== 2 ? "Update Mac tools" : raw.tools !== true ? "Reinstall Mac tools" : "Compatible"
+    compatibility,
+    stale: ["Update needed", "Reinstall needed", "Don't match app"].indexOf(compatibility) !== -1
   };
 }
 function healthRows(app, info, online, healthy, live, sample, read, now, uncertain) {
@@ -115,21 +118,21 @@ function healthRows(app, info, online, healthy, live, sample, read, now, uncerta
     ["Mac session", info.session],
     ["Read sync", read && read.reason === "permission" ? "Check permissions" : read && read.reason === "unsupported" ? "Unsupported on Mac" : count + " pending" + (!count ? "" : read.reason === "locked" ? " · unlock Mac" : " · retrying")],
     ["Unconfirmed sends", String(Math.max(0, Math.floor(uncertain) || 0))],
-    ["App / bridge", appVersion + " / " + info.helper],
-    ["macOS " + info.mac, info.compatibility === "Compatible" && appVersion !== "unknown" && appVersion.replace(/^v/, "") !== info.helper ? "Update both sides" : info.compatibility]
+    ["App / macOS", appVersion + " / " + info.mac],
+    ["Mac tools", info.compatibility]
   ];
 }
 export {
-  bridgeInfo,
-  changeSaved,
-  filterThreads,
-  healthRows,
-  markDue,
-  matches,
-  readStatus,
-  recoveries,
-  savedRows,
-  sectionQuery,
+  validId,
   syncSample,
-  validId
+  sectionQuery,
+  savedRows,
+  recoveries,
+  readStatus,
+  matches,
+  markDue,
+  healthRows,
+  filterThreads,
+  changeSaved,
+  bridgeInfo
 };
