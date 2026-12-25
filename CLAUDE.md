@@ -472,10 +472,14 @@ what it is handed. Keep it that way.
 - **Forward ends in a draft, never in a send** (Jon, 2026-12-24). `f` opens New Message with the latest conversations, groups
   too; the one picked gets the words after whatever was typed there, and the files. `forwardOf` offers nothing rather than
   drop a part. Every row of the message menu has a letter of its own, and `test-reaction-ui.py` holds it to that.
-- **What a reply answers is drawn as Messages draws it** (Jon, 2026-12-24, from two of his screenshots, macOS 27.3). Right under
-  it (`replyJoined`) nothing is repeated, only a line down the reply's free side joins them. Further down it is there again in
-  outline, on ITS OWN side, with its writer small beside it and a line to the reply, and the original says "1 Reply" (`replyCounts`,
-  only what is loaded). A click on that opens the reply view, which gathers all of the thread and scrolls when it is taller. Measured: own under own, and own under a received card further up. The received side is that, mirrored.
+- **What a reply answers is drawn as Messages draws it** (Jon, 2026-12-25, against Messages itself on macOS 27.3, fifteen
+  threads of every kind). A thread is quoted once, in outline on the side of whoever wrote it, blue when it is the reader's own
+  words and grey for a card, and not at all when the message is right above. ONE line goes down it, always at the left:
+  out of the middle of the reader's own message (`bend`) or from under theirs, past the reader's replies, broken 7 points clear of a
+  received bubble (in a group, of a face: it runs through that column), and into the last reply if that is the reader's. Where it goes on from
+  the reader's to somebody else's it has a small ring (`loop`). `threadLine` draws a stretch, each row its own; `threadBreak` gives the
+  message where a thread begins or ends its tail and room. "2 Replies" is under the quotation and the original; one reply right under
+  its original says nothing. A click on it opens the reply view.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
 - **Cache file extensions follow the gated MIME**, never the sender's name —

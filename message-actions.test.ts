@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyCounts, replyJoined, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyCounts, replyJoined, threadBreak, threadLine, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -121,10 +121,31 @@ test("a reply is joined to what it answers only when nothing else is between the
   expect([replyJoined([a, r, r2], 0), replyJoined([a, r, r2], 1), replyJoined([a, r, r2], 2)]).toEqual([false, true, true]);
   expect(replyJoined([a, { guid: "X", from_me: true }, r], 2)).toBe(false);
   expect(replyJoined([{ ...a, from_me: false }, r], 1)).toBe(true);
-  expect(replyCounts([a, r, r2])).toEqual({});
+  expect(replyCounts([a, r])).toEqual({});
+  expect(replyCounts([a, r, r2])).toEqual({ A: { n: 2, last: "S" } });
   expect(replyCounts([a, r, { guid: "X" }, r2])).toEqual({ A: { n: 2, last: "S" } });
   expect(replyJoined([a, { ...r, day: "Today" }], 1)).toBe(false);
   expect(replyJoined([r], 0)).toBe(false);
+});
+
+test("a thread is set apart from what is before and after it, and not inside", () => {
+  const a = { guid: "A" }, r = { guid: "R", replyGuid: "A" }, s = { guid: "S", replyGuid: "A" }, x = { guid: "X" }, y = { guid: "Y" };
+  const breaks = (...b: any[]) => b.map((_, i) => threadBreak(b, i));
+  expect(breaks(x, a, r, s, y)).toEqual([false, true, false, true, false]);
+  expect(breaks(x, r, s)).toEqual([true, false, false]);                       // quoted above R
+  expect(breaks(a, r, { ...s, day: "Today" })).toEqual([true, true, false]);   // quoted again
+});
+
+test("the line of a thread starts and ends where it is told to, at any height", () => {
+  expect(threadLine(10, 14, "", "", 1)).toBe("M 14 0 L 14 10");
+  for (const h of [4, 30, 300]) for (const start of ["", "bend", "loop"] as const) for (const end of ["", "bend", "loop"] as const) {
+    const path = threadLine(h, 14, start, end, 1);
+    expect(path).not.toContain("NaN");
+    expect(path.startsWith(start === "bend" ? "M 41 0" : start === "loop" ? "M 16.75 0" : "M 14 0")).toBe(true);
+    const down = path.replace(/ a .*/, "").split(/[MLC] /).filter(Boolean).flatMap((p) => p.trim().split(" ").map(Number).filter((_, i) => i % 2));
+    expect(down).toEqual([...down].sort((p, q) => p - q));       // it never turns back up
+    expect(down.at(-1)).toBe(h);
+  }
 });
 
 test("a forward takes the words, or a card's address, and every file, or is not offered", () => {

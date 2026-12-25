@@ -173,17 +173,29 @@ function quoteLabel(text, original) {
   return title || only[0].href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
 }
 function replyJoined(bubbles, index) {
-  const reply = bubbles[index], to = reply && reply.replyGuid;
-  if (!to)
+  const reply = bubbles[index], above = bubbles[index - 1], to = reply && reply.replyGuid;
+  return !!to && !!above && !reply.day && !above.retracted && (above.guid === to || above.replyGuid === to);
+}
+function threadBreak(bubbles, index) {
+  const row = bubbles[index], next = bubbles[index + 1];
+  if (!row || !next)
     return false;
-  for (let i = index;i > 0 && !bubbles[i].day; i--) {
-    const above = bubbles[i - 1];
-    if (above.guid === to)
-      return true;
-    if (above.replyGuid !== to)
-      return false;
-  }
-  return false;
+  return (row.replyGuid || "") !== (next.replyGuid || "") || !!next.replyGuid && !replyJoined(bubbles, index + 1);
+}
+function threadLine(height, at, start, end, unit) {
+  const n = (v) => Math.round(v * 100) / 100;
+  const share = height / Math.max(1, (start ? 1 : 0) + (end ? 1 : 0));
+  const r = Math.min(24 * unit, share), k = Math.min(12 * unit, share);
+  const out = at + 27 * unit, flat = at + 21 * unit, side = at + 2.75 * unit;
+  let path = start === "bend" ? `M ${n(out)} 0 L ${n(flat)} 0 C ${n(at + 6 * unit)} 0 ${n(at)} ${n(r / 3)} ${n(at)} ${n(r)}` : start === "loop" ? `M ${n(side)} 0 C ${n(side)} ${n(k / 3)} ${n(at)} ${n(k / 2)} ${n(at)} ${n(k)}` : `M ${n(at)} 0`;
+  if (end === "bend")
+    path += ` L ${n(at)} ${n(height - r)} C ${n(at)} ${n(height - r / 3)} ${n(at + 6 * unit)} ${n(height)} ${n(flat)} ${n(height)} L ${n(out)} ${n(height)}`;
+  else if (end === "loop") {
+    const d = n(11 * unit), a = n(5.5 * unit);
+    path += ` L ${n(at)} ${n(height - k)} C ${n(at)} ${n(height - k / 2)} ${n(side)} ${n(height - k / 3)} ${n(side)} ${n(height)}` + ` a ${a} ${a} 0 1 0 ${d} 0 a ${a} ${a} 0 1 0 ${-d} 0`;
+  } else
+    path += ` L ${n(at)} ${n(height)}`;
+  return path;
 }
 function replyCounts(bubbles) {
   const all = {};
@@ -195,7 +207,7 @@ function replyCounts(bubbles) {
   });
   const out = {};
   for (const guid of Object.keys(all))
-    if (all[guid].apart)
+    if (all[guid].apart || all[guid].n > 1)
       out[guid] = { n: all[guid].n, last: all[guid].last };
   return out;
 }
@@ -224,6 +236,8 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
+  threadLine,
+  threadBreak,
   sentFileName,
   saveableMime,
   replyThread,
