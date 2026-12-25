@@ -1328,7 +1328,7 @@ def perform(target: dict, action: str, run=jxa, deadline=None) -> dict:
     while True:
         r = run(request)
         late = deadline is not None and time.monotonic() >= deadline
-        if r.get("error") == "unsettled" and settles < MAX_SETTLES and not late:
+        if r.get("error") in ("unsettled", "moved") and settles < MAX_SETTLES and not late:   # neither pressed anything
             settles += 1
             request = {**request, "frame": r.get("frame", "")}
             time.sleep(SETTLE_PAUSE)
