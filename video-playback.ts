@@ -6,6 +6,10 @@
  * and sound tracks are copied, not re-encoded, into a plain MP4 beside it. That also leaves out what an
  * iPhone adds (spatial audio, metadata tracks). Anything unexpected is no playback here, and the view
  * hands the original to the desktop's player instead.
+ *
+ * An iPhone's HDR (HLG) picture is called an ordinary one in the copy. Qt draws HLG that the graphics chip
+ * decoded partly transparent (measured, 6.12.1), so what lies under the video showed through it, and HLG is
+ * made to look right on a screen that takes it for ordinary video. Only the label changes, not the picture.
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, utimesSync } from "node:fs";
@@ -36,7 +40,7 @@ function readHead(path: string): Buffer {
 }
 
 /** Which tracks to copy, or null for a video that is not played here. */
-export function chooseTracks(probe: any): { picture: number; sound: number; copySound: boolean } | null {
+export function chooseTracks(probe: any): { picture: number; sound: number; copySound: boolean; hlg: boolean } | null {
   const streams = Array.isArray(probe?.streams) ? probe.streams.slice(0, 32) : [];
   const ok = (s: any) => Number.isInteger(s?.index) && s.index >= 0 && s.index < 64;
   const picture = streams.find((s: any) => ok(s) && s.codec_type === "video" && s?.disposition?.attached_pic !== 1);
@@ -45,7 +49,7 @@ export function chooseTracks(probe: any): { picture: number; sound: number; copy
   if (!(w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE)) return null;
   const sounds = streams.filter((s: any) => ok(s) && s.codec_type === "audio");
   const sound = sounds.find((s: any) => SOUND.includes(String(s.codec_name)));
-  return { picture: picture.index, sound: sound ? sound.index : -1, copySound: !!sound && ["aac", "mp3", "ac3", "eac3"].includes(String(sound.codec_name)) };
+  return { picture: picture.index, hlg: picture.codec_name === "hevc" && picture.color_transfer === "arib-std-b67", sound: sound ? sound.index : -1, copySound: !!sound && ["aac", "mp3", "ac3", "eac3"].includes(String(sound.codec_name)) };
 }
 
 /** `file` is a fetched original in the media cache: `<id>-orig-<name>`; what is played is `<id>-play-<name>.mp4`. */
@@ -67,7 +71,7 @@ export function videoPlayback(file: string, runner: any = spawnSync): VideoPlayb
     if (!videoContainer(readHead(file))) return NONE;
     const safe = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov"];
     const probe = runner("ffprobe", [...safe, "-show_entries",
-      "stream=index,codec_type,codec_name,width,height:stream_disposition=attached_pic", "-of", "json", "-i", file],
+      "stream=index,codec_type,codec_name,width,height,color_transfer:stream_disposition=attached_pic", "-of", "json", "-i", file],
     { timeout: 10000, maxBuffer: 1 << 20 });
     if (probe.status !== 0) return NONE;
     const tracks = chooseTracks(JSON.parse(String(probe.stdout)));
@@ -76,7 +80,7 @@ export function videoPlayback(file: string, runner: any = spawnSync): VideoPlayb
     closeSync(openSync(tmp, "wx", 0o600));
     const made = runner("ffmpeg", ["-nostdin", "-y", ...safe, "-i", file, "-map", `0:${tracks.picture}`,
       ...(tracks.sound >= 0 ? ["-map", `0:${tracks.sound}`] : []), "-map_metadata", "-1", "-map_chapters", "-1",
-      "-c:v", "copy", ...(tracks.sound >= 0 ? ["-c:a", tracks.copySound ? "copy" : "aac"] : []),
+      "-c:v", "copy", ...(tracks.hlg ? ["-bsf:v", "hevc_metadata=transfer_characteristics=1"] : []), ...(tracks.sound >= 0 ? ["-c:a", tracks.copySound ? "copy" : "aac"] : []),
       "-movflags", "+faststart", "-f", "mp4", tmp], { timeout: 60000, maxBuffer: 1 << 20 });
     if (made.status !== 0 || lstatSync(tmp).size <= 0) return NONE;
     renameSync(tmp, out);

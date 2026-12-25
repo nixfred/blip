@@ -26,10 +26,10 @@ describe("the tracks that are played", () => {
   test("an iPhone's video: the picture and the plain sound, not the spatial one or the data", () => {
     expect(chooseTracks({ streams: [picture, { index: 1, codec_type: "audio", codec_name: "unknown" },
       { index: 2, codec_type: "audio", codec_name: "aac" }, { index: 3, codec_type: "data" }] }))
-      .toEqual({ picture: 0, sound: 2, copySound: true });
+      .toEqual({ picture: 0, sound: 2, copySound: true, hlg: false });
   });
   test("a silent video plays, and sound MP4 players may not know is made AAC", () => {
-    expect(chooseTracks({ streams: [picture] })).toEqual({ picture: 0, sound: -1, copySound: false });
+    expect(chooseTracks({ streams: [picture] })).toEqual({ picture: 0, sound: -1, copySound: false, hlg: false });
     expect(chooseTracks({ streams: [picture, { index: 1, codec_type: "audio", codec_name: "alac" }] })!.copySound).toBe(false);
   });
   test("another codec, a huge frame, a cover picture or no picture is left to the desktop's player", () => {
@@ -65,6 +65,20 @@ describe("the copy that is played", () => {
     expect(statSync(out).mode & 0o777).toBe(0o600);
     expect(String(spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream_side_data=rotation", "-of", "csv=p=0", out]).stdout)).toContain("90");
     expect(videoPlayback(file, () => { throw new Error("made again"); })).toEqual(got);
+  });
+  test("an iPhone's HDR picture is relabelled, never re-encoded, and no other one is", () => {
+    const copyOf = (id: string, stream: object) => {
+      const file = join(dir, id + "-orig-clip.mov");
+      writeFileSync(file, Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from("ftypqt  ")]));
+      const calls: string[][] = [];
+      videoPlayback(file, (_: string, args: string[]) => { calls.push(args); return calls.length === 1 ? { status: 0, stdout: JSON.stringify({ streams: [stream] }) } : { status: 1 }; });
+      expect(calls[0].join(" ")).toContain("color_transfer");
+      return calls[1].join(" ");
+    };
+    const hdr = copyOf("5", { ...picture, color_transfer: "arib-std-b67" });
+    expect(hdr).toContain("-c:v copy -bsf:v hevc_metadata=transfer_characteristics=1");
+    for (const other of [picture, { ...picture, color_transfer: "bt709" }, { ...picture, codec_name: "h264", color_transfer: "arib-std-b67" }])
+      expect(copyOf("6", other)).not.toContain("-bsf:v");
   });
   test("a failed copy leaves nothing behind", () => {
     const file = join(dir, "8-orig-clip.mov");

@@ -843,6 +843,7 @@ what it is handed. Keep it that way.
   leaves the file's name. Qt opens only the copy `video-playback.ts` makes; what that refuses goes to the desktop's player.
   The surface is a visible item that cuts its own outline: as the hidden source of the picture's mask it was redrawn about
   once a second, unless the controls' moving line happened to redraw the window (Jon, 2026-12-24).
+  An iPhone's HLG picture is labelled ordinary video in that copy: Qt 6.12 draws hardware-decoded HLG partly transparent.
   The player is the view's and a bubble lends it a surface, because a reload builds every bubble again. `stopAudio` stops
   it too. What lies on the controls takes its press with a MouseArea: a TapHandler only watches, and the bubble's own
   would pause the video as well. `scripts/test-video-ui.py` plays a real clip under real clicks.
