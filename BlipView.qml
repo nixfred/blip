@@ -6582,6 +6582,13 @@ FocusScope {
                         layer.enabled: true
                         Rectangle { anchors.fill: parent; topLeftRadius: linkCard.radius; topRightRadius: linkCard.radius }
                       }
+                      Item {
+                        id: linkIconMask
+                        width: Style.space(36); height: width
+                        visible: false
+                        layer.enabled: true
+                        Rectangle { anchors.fill: parent; radius: Style.space(4) }
+                      }
                       ColumnLayout {
                         id: linkCol
                         width: parent.width
@@ -6637,6 +6644,8 @@ FocusScope {
                             autoTransform: true
                             sourceSize.width: 144
                             sourceSize.height: 144
+                            layer.enabled: true
+                            layer.effect: MultiEffect { maskEnabled: true; maskSource: linkIconMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
                           }
                           ColumnLayout {
                             Layout.fillWidth: true
