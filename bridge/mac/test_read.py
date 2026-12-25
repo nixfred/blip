@@ -49,7 +49,12 @@ class ReadTests(unittest.TestCase):
     def test_group_and_direct_urls(self):
         for identifier, key in [("chat12345", "groupid"), ("a" * 32, "groupid"),
                                 ("+15551234567", "address"), ("12345", "address"),
-                                ("person+tag@example.com", "address")]:
+                                ("person+tag@example.com", "address"),
+                                # address= opens New Message for a business sender (27.3)
+                                ("shop_ab12_agent@rbm.goog", "groupid"),
+                                ("Shop_agent@RBM.goog", "groupid"),
+                                ("person@rbm.goog.example.com", "address"),
+                                ("person@notrbm.goog", "address")]:
             self.assertEqual(parse_qs(urlparse(read.chat_url(identifier)).query), {key: [identifier]})
             self.assertTrue(read.chat_url(identifier).startswith("imessage:open?"))
 
@@ -68,6 +73,8 @@ class ReadTests(unittest.TestCase):
     def test_no_url_parameter_injection(self):
         handle = "person&body=wrong@example.com"
         self.assertEqual(parse_qs(urlparse(read.chat_url(handle)).query), {"address": [handle]})
+        handle = "agent&body=wrong@rbm.goog"
+        self.assertEqual(parse_qs(urlparse(read.chat_url(handle)).query), {"groupid": [handle]})
         for value in ["", "group name", "chat123?body=bad", "person\x00@example.com", "a" * 255]:
             with self.assertRaises(ValueError):
                 read.chat_url(value)
