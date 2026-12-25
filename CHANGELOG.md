@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.1 - 2026-12-25 - Quoted link replies show the site's icon
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **Quoted page icons (`#269`)**: `autoFetchImages()` now fetches a link card's `icon_id` when a reply in the open conversation quotes that page (in addition to posts on X), so reply quotations show the site's icon instead of a cropped preview image.
+
 ## 3.5.0 - 2026-12-25 - Inline video, Messages-style link cards & replies, forward, delete, group edit/unsend, and live bridge-tool checks
 
 Update the plugin, Mac helpers (including new `imsg-delete` and updated `imsg`, `imsg-read`, `imsg-react`, `imsg-reply`, `imsg-edit`, `imsg-unsend`, `blip-dispatch`, `install.sh`), and Linux shims (`imsg-delete` + refreshed `blip-shim`) together, then restart the shell.
