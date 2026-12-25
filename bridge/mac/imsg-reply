@@ -9,8 +9,8 @@ Accessibility, the way imsg-react drives "Tapback Details…". Measured on macOS
 27.2; see docs/replies.md for what was tried, what was refused and why.
 
 How one run goes:
-  1. chat.db alone decides the target and refuses what is not proven: groups,
-     links and cards, captions, several attachments, anything but one picture,
+  1. chat.db alone decides the target and refuses what is not proven:
+     app cards, a link in a caption, several attachments, anything but one picture,
      and two pictures on one side in the same minute (their labels are identical).
   2. A draft in the Mac's composer stops the run. "Reply…" moves the draft into the
      reply field, so sending would take it along or overwrite it.
@@ -126,7 +126,20 @@ function stripReactionSuffix(body) {
   }
   return body;
 }
+// A link is labelled by its page, not its text: imsg-react's rule, and the same words (test_reply.py).
+function linkBodyIs(body, q) {
+  if (q.text && bodyIs(body, q.text)) return true;
+  const clean = stripReactionSuffix(body).replace(/, \d+ (?:images?|videos?|icons?|attachments?)$/i, "").trim();
+  const lower = clean.toLowerCase();
+  const title = q.link && q.link.title ? norm(q.link.title) : "";
+  const hosts = (q.link && q.link.hosts) || [];
+  if (title && (clean === title || hosts.some(h => lower === (title + ", " + h).toLowerCase()))) return true;
+  // A shared post goes on after the site with what it says (27.3): "title, x.com, <two words>: the post".
+  if (title && hosts.some(h => lower.startsWith((title + ", " + h + ", ").toLowerCase()))) return true;
+  return hosts.some(h => lower === h || lower.endsWith(", " + h));
+}
 function replyBodyIs(body, q) {
+  if (q.link) return linkBodyIs(body, q);
   if (bodyIs(body, q.text)) return true;
   if (!q.picture) return false;
   const clean = stripReactionSuffix(body)
@@ -276,7 +289,8 @@ function run() {
   if (!(pid > 0) && q.mode !== "composer") return JSON.stringify({ ok: false, error: "no-pid" });
   if (q.mode === "composer") {
     const c = composer();
-    return JSON.stringify(c ? { ok: true, length: c.length, inReply: c.placeholder === "Reply" } : { ok: false, error: "no-conversation" });
+    return JSON.stringify(c ? { ok: true, length: c.length, inReply: c.placeholder === "Reply",
+                                title: norm(safe(() => conversationWindow().name(), "")) } : { ok: false, error: "no-conversation" });
   }
   if (q.mode === "send") return JSON.stringify(send(q));
   if (q.mode === "close") {
@@ -351,8 +365,6 @@ def resolve_picture(con, imsg, row, self_handles: list) -> dict:
     refuses whenever that does not pick out one bubble."""
     if rx.norm(imsg.message_text(row)):
         raise Stop("unsupported", EX_UNSUPPORTED, "replying to a picture with a caption is not supported yet")
-    if row["style"] == 43:
-        raise Stop("unsupported", EX_UNSUPPORTED, "groups are not supported")
     files = _attachments(con, row["ROWID"])
     if len(files) != 1:
         raise Stop("unsupported", EX_UNSUPPORTED, "replying to a message with several attachments is not supported yet")
@@ -364,7 +376,9 @@ def resolve_picture(con, imsg, row, self_handles: list) -> dict:
     guids = [row["guid"]]
     from_me = bool(row["is_from_me"])
     date, rowid = row["date"], row["ROWID"]
-    self_thread = row["chat_identifier"] in self_handles
+    self_thread = row["style"] != 43 and row["chat_identifier"] in self_handles
+    cluster_map = getattr(imsg, "_group_cluster_map", None)
+    canon = (cluster_map(con) if callable(cluster_map) else {}).get(row["chat_identifier"], row["chat_identifier"])
     def picture(r):
         files = _attachments(con, r["ROWID"])
         return not rx.norm(imsg.message_text(r)) and len(files) == 1 and not files[0]["sticker"] and str(files[0]["mime_type"] or "").lower().startswith("image/")
@@ -396,7 +410,7 @@ def resolve_picture(con, imsg, row, self_handles: list) -> dict:
             newest = {"text": body, "from_me": bool(r["is_from_me"]), "hhmm": rx.hhmm(r["date"])}
             break
     return {"guids": guids, "chats": chats, "text": PICTURE_LABEL, "from_me": from_me, "hhmm": minute,
-            "ordinal": ordinal, "chat": row["chat_identifier"], "self_thread": self_thread, "picture": True,
+            "ordinal": ordinal, "chat": canon, "self_thread": self_thread, "picture": True,
             "newest": newest or {"text": PICTURE_LABEL, "from_me": from_me, "hhmm": minute}}
 
 
@@ -407,23 +421,23 @@ def resolve(con, imsg, guid: str, self_handles: list) -> dict:
               JOIN chat c ON c.ROWID = j.chat_id WHERE m.guid = ?""", (guid,)).fetchone()
     if not row:
         raise Stop("no-such-message", EX_UNSUPPORTED, "no message with that GUID")
-    if row["style"] == 43:
-        raise Stop("unsupported", EX_UNSUPPORTED, "replying in a group is not supported yet")
     if row["item_type"] != 0 or (row["associated_message_type"] or 0) in range(2000, 4000):
         raise Stop("unsupported", EX_UNSUPPORTED, "that row is not a message bubble")
-    if row["balloon_bundle_id"]:
-        raise Stop("unsupported", EX_UNSUPPORTED, "replying to a link or app card is not supported yet")
-    if row["cache_has_attachments"]:
+    card = rx._is_url_balloon(row)
+    if row["balloon_bundle_id"] and not card:
+        raise Stop("unsupported", EX_UNSUPPORTED, "replying to an app card is not supported yet")
+    if row["cache_has_attachments"] and not card:
         if rx.norm(imsg.message_text(row)):
             target = rx.resolve(con, imsg, guid, self_handles, allow_links=False, allow_attachments=True)
             target["picture"] = True
         else:
             target = resolve_picture(con, imsg, row, self_handles)
     else:
-        target = rx.resolve(con, imsg, guid, self_handles, allow_links=False, allow_attachments=False)
+        target = rx.resolve(con, imsg, guid, self_handles, allow_attachments=False)
     # The reply transcript cannot verify which identical label was selected.
     if target["ordinal"] > 0:
         raise Stop("ambiguous", EX_TEMPFAIL, "another message has the same text and time label; nothing was sent")
+    target["group"] = row["style"] == 43
     return target
 
 
@@ -550,6 +564,13 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
             raise Stop("unavailable", EX_TEMPFAIL, "the conversation did not open in Messages; nothing was sent")
         if state.get("length", 0) > 0 or state.get("inReply"):
             raise Stop("draft", EX_TEMPFAIL, NOT_SENT["draft"])
+        chat_names = [target["chat"]]
+        if target.get("group"):
+            # An unnamed group's window is titled in Messages' own words, so there is no name to expect. Messages'
+            # record of the selected conversation says it is this group; from here to Return the title must stay.
+            chat_names = [str(state.get("title") or "")]
+            if not chat_names[0] or ui.selection_is(ui.selection_ids(target["chat"])) is not True:
+                raise Stop("wrong-conversation", EX_TEMPFAIL, NOT_SENT["wrong-conversation"])
         expected = threads(con, target)
         since = rx.apple_now()
         pressed = perform(target, REPLY_ACTION, deadline=started + rx.RUN_LIMIT)
@@ -558,12 +579,11 @@ def reply(con, imsg, target: dict, text: str, ui, run=jxa, perform=None, pause=t
                 raise Stop(pressed["error"], EX_TEMPFAIL, "Messages could not find that message on screen; nothing was sent")
             raise rx.failure(pressed, REPLY_ACTION)
         opened = True
-        chat_names = [target["chat"]]
-        name = imsg.name_for(target["chat"]) if hasattr(imsg, "name_for") else None
+        name = imsg.name_for(target["chat"]) if hasattr(imsg, "name_for") and not target.get("group") else None
         if name: chat_names.append(name)
         try:
             sent = run({"chatNames": chat_names, "mode": "send", "body": text, "text": target["text"],
-                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture")), "file": staged,
+                        "hhmm": target["hhmm"], "polls": OPEN_POLLS, "picture": bool(target.get("picture")), "link": target.get("link"), "file": staged,
                         "thread": thread_labels(con, imsg, expected)})
         except Exception:
             return confirm_safely(con, imsg, expected, text, since, pause, file)
@@ -668,7 +688,7 @@ def main(argv=None) -> int:
         try:
             target = resolve(con, imsg, a.guid, self_handles)
             if not a.yes:
-                return emit({"ok": True, "result": "dry-run", "target": "picture" if target.get("picture") else "text"})
+                return emit({"ok": True, "result": "dry-run", "target": "picture" if target.get("picture") else "link" if target.get("link") else "text"})
             ui = rx.sibling("imsg-read")
             if a.file_stdin:
                 return emit(reply_file(con, imsg, lambda: resolve(con, imsg, a.guid, self_handles), text, ui, a.name, a.file_bytes))

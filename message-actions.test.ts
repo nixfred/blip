@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, openableMime, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canEdit, canReply, canUnsend, forwardOf, openableMime, quoteLabel, replyCounts, replyJoined, threadBreak, threadLine, sentFileName, quotedDraft, quoteText, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -84,11 +84,13 @@ test("replies are offered only where imsg-react's sibling tool has been proven",
   const picture = { guid: "G", text: "", attachments: [{ id: "1", mime: "image/heic" }] };
   expect(canReply(text, false)).toBe(true);
   expect(canReply(picture, false)).toBe(true);
-  expect(canReply(text, true)).toBe(false);
+  expect(canReply(text, true)).toBe(true);
   expect(canReply(null, false)).toBe(false);
   expect(canReply({ text: "no guid" }, false)).toBe(false);
-  expect(canReply({ guid: "G", text: "see https://example.com" }, false)).toBe(false);
-  expect(canReply({ ...text, link: { url: "https://example.com" } }, false)).toBe(false);
+  expect(canReply({ guid: "G", text: "see https://example.com" }, false)).toBe(true);
+  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, false)).toBe(true);
+  expect(canReply({ guid: "G", text: "", link: { url: "https://example.com" } }, true)).toBe(true);
+  expect(canReply({ ...picture, text: "see https://example.com" }, false)).toBe(false);   // the Mac refuses it
   for (const flag of ["retracted", "audio", "pending", "failed", "scheduled"])
     expect(canReply({ ...text, [flag]: true }, false)).toBe(false);
   expect(canReply({ ...picture, text: "caption" }, false)).toBe(true);
@@ -103,6 +105,57 @@ test("a reply target carries what the banner and the pending bubble show", () =>
   const file = { id: "7", mime: "image/png" };
   expect(replyTarget({ guid: "G", text: "", name: "Ann", attachments: [file] }))
     .toEqual({ guid: "G", text: "Photo", mine: false, name: "Ann", attachment: file });
+});
+
+test("a quotation of nothing but a link names the page", () => {
+  const url = "https://www.example.com/a/b?c=1";
+  expect(quoteLabel(url, { link: { url, title: "The Lake Trail\n12 likes" } })).toBe("The Lake Trail");
+  expect(quoteLabel(url)).toBe("example.com");
+  expect(quoteLabel("see " + url, { link: { url, title: "The Lake Trail" } })).toBe("see " + url);
+  expect(quoteLabel("hello")).toBe("hello");
+  expect(replyTarget({ guid: "G", text: url, link: { url, title: "The Lake Trail" } }).text).toBe("The Lake Trail");
+});
+
+test("a reply is joined to what it answers only when nothing else is between them", () => {
+  const a = { guid: "A", from_me: true }, r = { guid: "R", replyGuid: "A", from_me: true }, r2 = { ...r, guid: "S" };
+  expect([replyJoined([a, r, r2], 0), replyJoined([a, r, r2], 1), replyJoined([a, r, r2], 2)]).toEqual([false, true, true]);
+  expect(replyJoined([a, { guid: "X", from_me: true }, r], 2)).toBe(false);
+  expect(replyJoined([{ ...a, from_me: false }, r], 1)).toBe(true);
+  expect(replyCounts([a, r])).toEqual({});
+  expect(replyCounts([a, r, r2])).toEqual({ A: { n: 2, last: "S" } });
+  expect(replyCounts([a, r, { guid: "X" }, r2])).toEqual({ A: { n: 2, last: "S" } });
+  expect(replyJoined([a, { ...r, day: "Today" }], 1)).toBe(false);
+  expect(replyJoined([r], 0)).toBe(false);
+});
+
+test("a thread is set apart from what is before and after it, and not inside", () => {
+  const a = { guid: "A" }, r = { guid: "R", replyGuid: "A" }, s = { guid: "S", replyGuid: "A" }, x = { guid: "X" }, y = { guid: "Y" };
+  const breaks = (...b: any[]) => b.map((_, i) => threadBreak(b, i));
+  expect(breaks(x, a, r, s, y)).toEqual([false, true, false, true, false]);
+  expect(breaks(x, r, s)).toEqual([true, false, false]);                       // quoted above R
+  expect(breaks(a, r, { ...s, day: "Today" })).toEqual([true, true, false]);   // quoted again
+});
+
+test("the line of a thread starts and ends where it is told to, at any height", () => {
+  expect(threadLine(10, 14, "", "", 1)).toBe("M 14 0 L 14 10");
+  for (const h of [4, 30, 300]) for (const start of ["", "bend", "loop"] as const) for (const end of ["", "bend", "loop"] as const) {
+    const path = threadLine(h, 14, start, end, 1);
+    expect(path).not.toContain("NaN");
+    expect(path.startsWith(start === "bend" ? "M 41 0" : start === "loop" ? "M 16.75 0" : "M 14 0")).toBe(true);
+    const down = path.replace(/ a .*/, "").split(/[MLC] /).filter(Boolean).flatMap((p) => p.trim().split(" ").map(Number).filter((_, i) => i % 2));
+    expect(down).toEqual([...down].sort((p, q) => p - q));       // it never turns back up
+    expect(down.at(-1)).toBe(h);
+  }
+});
+
+test("a forward takes the words, or a card's address, and every file, or is not offered", () => {
+  const png = { id: "7", mime: "image/png", name: "a.png" };
+  expect(forwardOf({ guid: "G", text: " see \uFFFC this ", attachments: [png] })).toEqual({ text: "see  this", files: [png] });
+  expect(forwardOf({ guid: "G", text: "", link: { url: "https://example.com/a" } })).toEqual({ text: "https://example.com/a", files: [] });
+  for (const no of [null, {}, { guid: "G" }, { guid: "G", text: "x", retracted: true }, { guid: "G", text: "x", pending: true },
+    { guid: "G", text: "x", attachments: [{ id: "7", mime: "image/svg+xml" }] }, { guid: "G", text: "x", attachments: [{ ...png, sticker: {} }] },
+    { guid: "G", attachments: [{ mime: "image/png" }] }]) expect(forwardOf(no as any)).toBeNull();
+  expect(["123-orig-a.png", "9-jpg-b.jpg", "2024-orig.png", "notes.txt"].map(sentFileName)).toEqual(["a.png", "b.jpg", "2024-orig.png", "notes.txt"]);
 });
 
 test("the QML runtime's reply rules are the same build", async () => {

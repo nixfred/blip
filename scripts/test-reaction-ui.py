@@ -402,6 +402,47 @@ Rectangle {
             tryCompare(menu, "visible", false)
             menu.canReply = was[0]; menu.canQuote = was[1]; menu.canCopy = was[2]; menu.canSaveMessage = was[3]
         }
+        function test_a_link_has_its_rows_and_a_reply() {
+            picker.visible = false
+            var was = menu.canReply
+            menu.canReply = true; menu.linkUrl = "https://example.com/a"; menu.canAddEvent = true
+            function open(keys) { menu.keyHints = keys; menu.popup(root, 20, 20); tryVerify(function() { return menu.opened }); return shownRows() }
+            var rows = open(true)
+            for (var name of ["Reply", "Open in browser", "Copy link", "Share link…", "Add to calendar…"]) verify(rows[name] !== undefined, name)
+            var copied = []
+            var take = function(url) { copied.push(url) }
+            menu.copyLinkRequested.connect(take)
+            keyClick(Qt.Key_L)
+            menu.copyLinkRequested.disconnect(take)
+            compare(copied, ["https://example.com/a"])
+            tryCompare(menu, "visible", false)
+            rows = open(false)
+            verify(rows["Reply"] !== undefined, "the link itself was right-clicked")
+            verify(rows["Add to calendar…"] === undefined)
+            menu.close(); tryCompare(menu, "visible", false)
+            menu.canReply = was; menu.linkUrl = ""; menu.canAddEvent = false
+        }
+        function test_every_row_has_a_letter_of_its_own() {
+            picker.visible = false
+            var on = ["canReply", "canQuote", "canCopy", "canForward", "canSaveMessage", "canAddEvent", "canEdit", "canUnsend"], was = on.map(function(n) { return menu[n] })
+            on.forEach(function(n) { menu[n] = true })
+            menu.parcels = 1
+            var file = { open: true, copy: true, save: true, saveLabel: "Save image…" }
+            for (var c of [["", null], ["https://example.com/a", null], ["", file]]) {
+                menu.linkUrl = c[0]; menu.attachmentRows = c[1]; menu.keyHints = true
+                menu.popup(root, 20, 20); tryVerify(function() { return menu.opened })
+                var rows = shownRows(), taken = {}
+                for (var name in rows) {
+                    var letter = rows[name].letter
+                    verify(letter !== "" && taken[letter] === undefined, name + " shares " + letter + " with " + taken[letter])
+                    taken[letter] = name
+                }
+                verify(taken.f === "Forward…")
+                menu.close(); tryCompare(menu, "visible", false)
+            }
+            on.forEach(function(n, i) { menu[n] = was[i] })
+            menu.parcels = 0; menu.linkUrl = ""; menu.attachmentRows = null; menu.keyHints = false
+        }
         function test_letters_are_typed_in_the_catalogues_search() {
             picker.visible = false
             var was = menu.canSaveMessage; menu.canSaveMessage = true

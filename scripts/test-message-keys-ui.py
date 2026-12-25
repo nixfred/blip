@@ -71,6 +71,7 @@ Item {
   function startPaste() { act("paste") }
   function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
+  function forwardBubble(b) { act("forward", b) }
   function hasEvent(b) { return !!b && b.dated === true }
   function openEvent(u, b) { act("event" + u, b) }
   function trackBubble(b) { act("track", b); return true }
@@ -182,6 +183,24 @@ Item {
       keyClick("j"); keyClick("j")                         // never into the draft, as a letter
       compare(root.bubbleCursor, 19); compare(composeField.text, "hello there")
     }
+    function test_the_menu_knows_the_messages_one_page() {
+      var page = "https://example.com/a"
+      var cases = [[{ text: "see " + page }, page], [{ text: page + " " + page }, page], [{ text: page + " https://example.org/b" }, ""],
+                   [{ text: page + "?s=42", link: { url: page } }, page], [{ text: "", link: { url: page } }, page], [{ text: "hello" }, ""]]
+      for (var i = 0; i < cases.length; i++) {
+        root.openMessageMenuAt(cases[i][0], null)
+        compare(messageMenu.linkUrl, cases[i][1], JSON.stringify(cases[i][0]))
+        messageMenu.close()
+      }
+      messageMenu.linkUrl = ""
+      var one = { id: "7", mime: "image/png" }
+      root.openMessageMenuAt({ text: "", attachments: [one] }, null); compare(root.attachmentContext, one); messageMenu.close()
+      root.openMessageMenuAt({ text: "", attachments: [one, one] }, null); compare(root.attachmentContext, null); messageMenu.close()
+    }
+    function test_f_forwards_the_message() {
+      keyClick(Qt.Key_PageUp); root.did = []; keyClick("f")
+      compare(root.did.length, 1); compare(root.did[0].indexOf("forward:"), 0)
+    }
     function test_the_menu_data() {
       return [{ tag: "r", key: Qt.Key_R, mod: Qt.NoModifier }, { tag: "t", key: Qt.Key_T, mod: Qt.NoModifier }, { tag: "ctrl+e", key: Qt.Key_E, mod: Qt.ControlModifier }]
     }
@@ -283,7 +302,7 @@ def main():
         "@FUNCTIONS@": "\n  ".join(function(n) for n in (
             "enterBubbles", "takeHistoryKeys", "settleHistoryKeys", "historyKey", "moveBubbleCursor", "pageBubbles",
             "revealBubbleCursor", "clearBubbleCursor", "restoreBubbleCursor", "leaveBubbles", "selectedBubble",
-            "edgeVisible", "repeaterItems", "openMessageMenuAt", "canSaveBubble", "savedRow", "saveBubble")),
+            "edgeVisible", "repeaterItems", "openMessageMenuAt", "allUrls", "canSaveBubble", "savedRow", "saveBubble")),
         "@SAVED@": "property var askedSave: null\n  " + handler("onSavedMessagesChanged: {", "property var askedSave"),
         "@KEYS@": "Item " + braces(VIEW, VIEW.index("{", keys)),
         "@CLOSED@": handler("onClosed: {", "id: messageMenu"),

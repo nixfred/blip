@@ -839,7 +839,7 @@ describe("QML safety invariants", () => {
     // HEIC arrives as JPEG (fetch.ts wantsJpeg): the clipboard type must say so
     expect(panel).toContain('root.fetchJobMime === "image/heic" || root.fetchJobMime === "image/heif" ? "image/jpeg"');
     // the inline preview stays put while the original is fetched for the clipboard (or a save)
-    expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]');
+    expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
     // The status floats over the conversation and takes no room in it; only failures are red.
@@ -1385,7 +1385,7 @@ test("a conversation's avatar is drawn, and sized, in one place", () => {
   expect(avatar).toContain("implicitWidth: size\n  implicitHeight: size");
   expect(avatar).not.toMatch(/^  (width|height):/m);
   const uses = [...panel.matchAll(/ThreadAvatar \{\n([\s\S]*?)onPhotoFailed/g)].map((m) => m[1]!);
-  expect(uses).toHaveLength(4);   // a tile, a row, beside a message in a group, and the header
+  expect(uses).toHaveLength(5);   // a tile, a row, beside a message in a group, beside one quoted there, and the header
   expect(uses.filter((use) => use.includes('use: root.railed ? "row" : "pin"'))).toHaveLength(1);
   for (const use of uses) {
     expect(use).toContain("pinCap: root.avatarSize");
@@ -2047,7 +2047,7 @@ test("a group's messages say who wrote them once a run, in a lane the bubble nev
   const row = panel.slice(panel.indexOf("id: bubbleRow\n"), panel.indexOf("id: typingBubbleRow"));
   expect(row.match(/Layout\.leftMargin: (?:bubbleRow\.mine \? 0 : )?bubbleRow\.gutter/g)).toHaveLength(8);
   expect(row).toContain("readonly property real maxInner: Math.round(bubbleRow.lane * 0.78)");
-  expect(row).toContain("visible: bubbleRow.gutter > 0 && modelData.groupEnd === true");
+  expect(row).toContain("visible: bubbleRow.faced");
   expect(row).toContain('before.sender !== modelData.sender');
   // one outline: a tail laid against a translucent bubble shows the join
   expect(row).toContain('color: bubbleRow.tailOn === "text" ? "transparent" : fill');

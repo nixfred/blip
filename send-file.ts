@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import { aliasesOf, loadState } from "./collector";
 import { readStdinBounded } from "./contact-review";
+import { sentFileName } from "./message-actions";
 import { isGroupChat, messageBytes, replyCanRestore, resolveSendTarget, type SendTarget } from "./send-state";
 export type { SendTarget } from "./send-state";
 
@@ -101,7 +102,7 @@ export function sendFile(
   const args = [
     ...(replyGuid ? ["--guid", replyGuid] : target.args),
     "--file-stdin",
-    "--name=" + basename(path),
+    "--name=" + sentFileName(basename(path)),
     "--yes",
     "--file-bytes", String(buf.length),      // the Mac refuses a short stream (cut ssh) instead of sending a truncated file
     ...(replyGuid ? [] : ["--keep-dashes"]),  // users' punctuation is theirs; imsg-reply never touches it

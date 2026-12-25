@@ -737,6 +737,12 @@ function run() {
     const down = q.direction === "down";
     let c = null;
     for (let n = 0; n < rows.length && !c; n++) c = liveCopies(copies(rows[down ? rows.length - 1 - n : n]), q)[0];
+    // Nothing live: only pictures on screen (their live bubble is a button), or own messages that offer
+    // no classic tapback. The rows carry the page actions too; one that carries neither says nothing.
+    for (let n = 0; n < rows.length && !c; n++) {
+      const el = rows[down ? rows.length - 1 - n : n].el, names = actionNames(el);
+      if (names.some(x => /^scroll (?:up|down) by a page$/.test(x))) c = { el, names };
+    }
     if (!c) return JSON.stringify({ ok: false, error: "no-bubbles" });
     const i = c.names.indexOf(down ? "scroll down by a page" : "scroll up by a page");
     if (i < 0) return JSON.stringify(down ? { ok: true, atBottom: true } : { ok: false, error: "no-page-action" });

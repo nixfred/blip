@@ -73,19 +73,21 @@ function quotedDraft(message, draft) {
 
 ` + draft;
 }
-function canReply(message, group) {
-  if (!message || group || !String(message.guid || ""))
+var LINK = /:\/\/|\bwww\./i;
+function canReply(message, _group = false) {
+  if (!message || !String(message.guid || ""))
     return false;
-  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled || message.link)
+  if (message.retracted || message.audio || message.pending || message.failed || message.scheduled)
     return false;
   const text = String(message.text || "").trim();
   const files = message.attachments ?? [];
+  if (message.link)
+    return true;
   if (text !== "")
-    return !/:\/\/|\bwww\./i.test(text);
+    return files.length === 0 || !LINK.test(text);
   const only = files[0];
   return files.length === 1 && !!only && !only.sticker && String(only.mime || "").toLowerCase().startsWith("image/");
 }
-var LINK = /:\/\/|\bwww\./i;
 function canUnsend(message, group, now) {
   return ownWithin(message, group, now, 120000);
 }
@@ -112,7 +114,7 @@ function replyTarget(message) {
   const attachment = (message.attachments ?? [])[0] ?? null;
   return {
     guid: String(message.guid || ""),
-    text: quoteText(message) || (attachment ? "Photo" : ""),
+    text: quoteLabel(quoteText(message), message) || (attachment ? "Photo" : ""),
     mine: message.from_me === true,
     name: String(message.name || ""),
     attachment
@@ -162,6 +164,65 @@ function attachmentActions(att) {
   const image = safe && String(att?.mime || "").trim().toLowerCase().indexOf("image/") === 0;
   return { open: true, copy: image, save: safe, saveLabel: image ? "Save image…" : "Save…" };
 }
+function quoteLabel(text, original) {
+  const only = findUrls(text);
+  if (only.length !== 1 || only[0].url !== text.trim())
+    return text;
+  const title = String(original?.link?.title || "").split(`
+`)[0].trim();
+  return title || only[0].href.replace(/^https?:\/\/(?:www\.)?([^/?#]+).*$/i, "$1");
+}
+function replyJoined(bubbles, index) {
+  const reply = bubbles[index], above = bubbles[index - 1], to = reply && reply.replyGuid;
+  return !!to && !!above && !reply.day && !above.retracted && (above.guid === to || above.replyGuid === to);
+}
+function threadBreak(bubbles, index) {
+  const row = bubbles[index], next = bubbles[index + 1];
+  if (!row || !next)
+    return false;
+  return (row.replyGuid || "") !== (next.replyGuid || "") || !!next.replyGuid && !replyJoined(bubbles, index + 1);
+}
+function threadLine(height, at, start, end, unit) {
+  const n = (v) => Math.round(v * 100) / 100;
+  const share = height / Math.max(1, (start ? 1 : 0) + (end ? 1 : 0));
+  const r = Math.min(24 * unit, share), k = Math.min(12 * unit, share);
+  const out = at + 27 * unit, flat = at + 21 * unit, side = at + 2.75 * unit;
+  let path = start === "bend" ? `M ${n(out)} 0 L ${n(flat)} 0 C ${n(at + 6 * unit)} 0 ${n(at)} ${n(r / 3)} ${n(at)} ${n(r)}` : start === "loop" ? `M ${n(side)} 0 C ${n(side)} ${n(k / 3)} ${n(at)} ${n(k / 2)} ${n(at)} ${n(k)}` : `M ${n(at)} 0`;
+  if (end === "bend")
+    path += ` L ${n(at)} ${n(height - r)} C ${n(at)} ${n(height - r / 3)} ${n(at + 6 * unit)} ${n(height)} ${n(flat)} ${n(height)} L ${n(out)} ${n(height)}`;
+  else if (end === "loop") {
+    const d = n(11 * unit), a = n(5.5 * unit);
+    path += ` L ${n(at)} ${n(height - k)} C ${n(at)} ${n(height - k / 2)} ${n(side)} ${n(height - k / 3)} ${n(side)} ${n(height)}` + ` a ${a} ${a} 0 1 0 ${d} 0 a ${a} ${a} 0 1 0 ${-d} 0`;
+  } else
+    path += ` L ${n(at)} ${n(height)}`;
+  return path;
+}
+function replyCounts(bubbles) {
+  const all = {};
+  bubbles.forEach((b, i) => {
+    if (!b.replyGuid)
+      return;
+    const was = all[b.replyGuid];
+    all[b.replyGuid] = { n: (was ? was.n : 0) + 1, last: String(b.guid || ""), apart: !!was && was.apart || !replyJoined(bubbles, i) };
+  });
+  const out = {};
+  for (const guid of Object.keys(all))
+    if (all[guid].apart || all[guid].n > 1)
+      out[guid] = { n: all[guid].n, last: all[guid].last };
+  return out;
+}
+function forwardOf(message) {
+  if (!message || !String(message.guid || "") || message.retracted || message.pending || message.failed || message.scheduled)
+    return null;
+  const files = message.attachments ?? [];
+  if (files.length > 5 || files.some((f) => !String(f.id ?? "") || !!f.sticker || !saveableMime(f.mime)))
+    return null;
+  const text = String(message.text || message.link && message.link.url || "").replace(/\uFFFC/g, "").trim();
+  return text !== "" || files.length > 0 ? { text, files: files.slice() } : null;
+}
+function sentFileName(name) {
+  return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
+}
 function replyThread(bubbles, guid) {
   const target = guid ? bubbles.find((b) => b.guid === guid) : undefined;
   if (!target)
@@ -175,20 +236,27 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
-  SAFE_ATTACHMENT_MIMES,
-  attachmentActions,
-  bubbleIndexByGuid,
-  canEdit,
-  canReply,
-  canUnsend,
-  cardWords,
-  distinctUrls,
-  escapeHtml,
-  findUrls,
-  openableMime,
-  quoteText,
-  quotedDraft,
-  replyTarget,
+  threadLine,
+  threadBreak,
+  sentFileName,
+  saveableMime,
   replyThread,
-  saveableMime
+  replyTarget,
+  replyJoined,
+  replyCounts,
+  quotedDraft,
+  quoteText,
+  quoteLabel,
+  openableMime,
+  forwardOf,
+  findUrls,
+  escapeHtml,
+  distinctUrls,
+  cardWords,
+  canUnsend,
+  canReply,
+  canEdit,
+  bubbleIndexByGuid,
+  attachmentActions,
+  SAFE_ATTACHMENT_MIMES
 };

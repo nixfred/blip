@@ -39,6 +39,7 @@ Popup {
       ["Open its link or picture", "Space", "o"],
       ["Add its day or time to a calendar", "e"],
       ["Track its package", "p"],
+      ["Forward", "f"],
       ["Copy", "Ctrl C"],
       ["Quote and reply", "Ctrl Q"]
     ].concat(view.repliesOn ? [["Reply", "Ctrl Shift Q"]] : [], view.editsOn ? [["Edit your message", "Ctrl Shift E"]] : [], [
@@ -50,7 +51,11 @@ Popup {
     { title: "In a message’s menu", rows: [
       ["React", "1 – 6"],
       ["Every emoji", "0"],
-      ["Copy, quote, save, remind, calendar, track", "c q s r R e p"],
+      ["Copy, quote, forward, save", "c q f s"],
+      ["Remind, calendar, track", "r R e p"],
+      ["Reply, edit, Undo Send", "Q E u"],
+      ["Open, copy or share its link", "o l L"],
+      ["Open, copy or save its picture", "o c S"],
       ["One of several packages", "1 – 9"]
     ] },
     { title: "In a new event", rows: [

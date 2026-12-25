@@ -465,8 +465,28 @@ what it is handed. Keep it that way.
   macOS 27.3 VM a System Events `keyCode` reached nothing and raised nothing: a reply stayed in its field. `press` in
   `imsg-reply` makes a CGEvent with its flags set and posts it to the pid. Pasting is the only way to attach a file to a
   reply, and the clipboard then holds the file's address for that Mac alone, never any words, until it gets back what it held.
+- **A reply can answer a link** (Jon, 2026-12-24; sent live on macOS 27.3). Its bubble is labelled by the page's title and site, so
+  `linkBodyIs` in `imsg-reply` is `imsg-react`'s, word for word (`test_reply.py` holds them equal). Two links to one site in
+  one minute are refused. The menu opened by key has the rows of the message's one link, as a right-click on it does.
+- **A reply in a group is held to the group twice** (Jon, 2026-12-24; macOS 27.3). An unnamed group's window is titled in
+  Messages' own words, so no name can be expected of it. Messages' record of the selected conversation must say it is this
+  group, and from then to Return the window's title may not change. A picture that was sent as a file is still refused.
+- **Forward ends in a draft, never in a send** (Jon, 2026-12-24). `f` opens New Message with the latest conversations, groups
+  too; the one picked gets the words after whatever was typed there, and the files. `forwardOf` offers nothing rather than
+  drop a part. Every row of the message menu has a letter of its own, and `test-reaction-ui.py` holds it to that.
+- **What a reply answers is drawn as Messages draws it** (Jon, 2026-12-25, against Messages itself on macOS 27.3, fifteen
+  threads of every kind). A thread is quoted once, in outline on the side of whoever wrote it, blue when it is the reader's own
+  words and grey for a card, and not at all when the message is right above. ONE line goes down it, always at the left:
+  out of the middle of the reader's own message (`bend`) or from under theirs, past the reader's replies, broken 7 points clear of a
+  received bubble (in a group, of a face: it runs through that column), and into the last reply if that is the reader's. Where it goes on from
+  the reader's to somebody else's it has a small ring (`loop`). `threadLine` draws a stretch, each row its own; `threadBreak` gives the
+  message where a thread begins or ends its tail and room. "2 Replies" is under the quotation and the original; one reply right under
+  its original says nothing. A click on it opens the reply view.
 - **A reply is shown on the conversation, not in a banner** (`ReplyFocus.qml`; Jon, 2026-12-23). It draws rows again
   through `ShaderEffectSource` and changes none. Inside a delegate there an id called `focus` is Item's own `focus`; the id is `reply`.
+  The thread slides to the middle of what the header and the draft leave, each message from its own place, and back when it is
+  given up (Jon, 2026-12-25). The list under it never scrolls. While it is up, `flick` has no clip and its contents are not drawn:
+  the blur is, and it runs to the card's sides. `focusTop` and `focusGap` are the parts of a row left out there.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
 - **A desktop notification carries its conversation's own avatar** (Jon, 2026-12-22), the one the list draws: a

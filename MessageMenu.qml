@@ -82,6 +82,8 @@ Menu {
   signal replyRequested()
   signal quoteRequested()
   signal copyRequested()
+  property bool canForward: false
+  signal forwardRequested()
   signal eventRequested()
   signal trackRequested()
   signal unsendRequested()
@@ -180,6 +182,7 @@ Menu {
 
   MessageRow {
     text: "Open"
+    letter: "o"
     visible: menu.attachmentShown
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -187,7 +190,7 @@ Menu {
   }
   MessageRow {
     text: "Copy image"
-    letter: menu.canCopy ? "" : "c"
+    letter: menu.canCopy ? "C" : "c"
     visible: menu.attachmentShown && menu.attachmentRows.copy === true
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -195,6 +198,7 @@ Menu {
   }
   MessageRow {
     text: menu.attachmentShown ? String(menu.attachmentRows.saveLabel || "Save…") : "Save…"
+    letter: "S"
     visible: menu.attachmentShown && menu.attachmentRows.save === true
     enabled: visible
     height: visible ? implicitHeight : 0
@@ -203,7 +207,7 @@ Menu {
   MessageRow {
     text: "Reply"
     letter: "Q"
-    visible: menu.canReply && menu.linkUrl === ""
+    visible: menu.canReply
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.replyRequested()
@@ -228,6 +232,14 @@ Menu {
     onTriggered: menu.copyRequested()
   }
   MessageRow {
+    text: "Forward…"
+    letter: "f"
+    visible: menu.canForward
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.forwardRequested()
+  }
+  MessageRow {
     text: "Edit"
     letter: "E"
     visible: menu.canEdit && menu.textRowsShown
@@ -239,7 +251,7 @@ Menu {
   MessageRow {
     text: "Add to calendar…"
     letter: "e"
-    visible: menu.canAddEvent && menu.linkUrl === ""
+    visible: menu.canAddEvent && (menu.linkUrl === "" || menu.keyHints)
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.eventRequested()
@@ -247,13 +259,14 @@ Menu {
   MessageRow {
     text: menu.parcels > 1 ? "Track a package…" : "Track package"
     letter: "p"
-    visible: menu.parcels > 0 && menu.linkUrl === ""
+    visible: menu.parcels > 0 && (menu.linkUrl === "" || menu.keyHints)
     height: visible ? implicitHeight : 0
     enabled: visible
     onTriggered: menu.trackRequested()
   }
   MessageRow {
     text: "Undo Send"
+    letter: "u"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
     enabled: visible && !menu.unsendBusy
@@ -261,7 +274,7 @@ Menu {
     onTriggered: menu.unsendRequested()
   }
   MessageRow {
-    letter: menu.eventLink ? "e" : menu.trackLink ? "p" : ""
+    letter: menu.eventLink ? "e" : menu.trackLink ? "p" : "o"
     text: menu.eventLink ? "Add to calendar…" : menu.trackLink ? "Track package" : menu.mapLink ? "Open in Maps" : "Open in browser"
     visible: menu.linkUrl !== ""
     enabled: visible
@@ -269,6 +282,7 @@ Menu {
     onTriggered: menu.openRequested(menu.linkUrl)
   }
   MessageRow {
+    letter: "l"
     text: menu.mapLink ? "Copy address" : menu.trackLink ? "Copy tracking number" : "Copy link"
     visible: menu.linkUrl !== "" && !menu.eventLink
     enabled: visible
@@ -277,6 +291,7 @@ Menu {
   }
   MessageRow {
     text: "Share link…"
+    letter: "L"
     // the share sheet is for a page: a QR code and LocalSend take an http(s) link
     visible: menu.linkUrl !== "" && !menu.mapLink && !menu.eventLink && !menu.trackLink
     enabled: visible

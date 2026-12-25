@@ -10,8 +10,8 @@ existing Accessibility and Automation grants. `Quote and reply` is still there, 
 message while the reply is open; `imsg-reply --file-stdin` sends both with one Return.
 
 **It looks as it does in Messages.** The conversation goes out of focus, the message
-being answered and the rest of its thread stay sharp where they are, and the draft says
-`Reply`. Esc, or a click on the conversation, gives the reply up. When that message is not
+being answered stays sharp with its whole thread gathered around it, and the draft says
+`Reply`. "2 Replies" under a message opens the same view. Esc, or a click on the conversation, gives the reply up. When that message is not
 among those loaded, a line over the draft names it instead.
 
 Update the Mac bridge alongside the plugin. The reply process now sends
@@ -21,7 +21,7 @@ flag before sending. Run `blip-setup` again to update it.
 
 Blip 3.0 also accepts a text caption on an attachment in a direct conversation.
 The Mac matches the caption to the target message. It refuses ambiguous
-matches, links and app cards. The measurements below predate caption support.
+matches, a link in a caption, and app cards. The measurements below predate caption support.
 
 The original tests used macOS 27.2 in a self-thread (2026-11-07). If you
 are about to investigate replies, read this first: these paths have been walked.
@@ -34,6 +34,8 @@ are about to investigate replies, read this first: these paths have been walked.
 | One picture, no caption, in a 1:1 | Sent and confirmed |
 | A message that is already a reply | Sent; names the start of the thread |
 | Multi-line text with emoji | Sent intact |
+| The same in a group (macOS 27.3) | The reply view named the right message for text, pictures and links, in named and unnamed groups; one was sent by hand |
+| A link or its card | Sent and confirmed (macOS 27.3): matched by title and site, as for a tapback |
 
 A run takes 11 to 13 seconds and brings Messages to the front on the Mac, then
 restores whichever app was there.
@@ -147,14 +149,13 @@ picture of yours in that thread since Return confirms it; another file by its na
 ## Not built, and what it would take
 
 Keep `canReply` (`message-actions.ts`) and `imsg-reply` in sync. Use synthetic
-fixtures for groups. Use only your own self-thread for live tests.
+fixtures for groups. Send only to your own self-thread in live tests.
 
 | Feature | What to measure first |
 |---|---|
-| Groups | Bubble labels with several senders, and how to pick the side. The route should be the same. |
 | Several pictures without a caption | The label, whether each picture has its own `Reply…`, and how the part number maps |
 | Uncaptioned videos and files, voice messages | Each label |
-| Link and app cards | The label is the page's title, not the text, so `chat.db` can't predict it |
+| App cards | The label is the app's own |
 | Two pictures in one minute | Whether bubble order can be trusted, and how to check it in the reply view |
 | Replying with several files | Whether one paste of several arrives as one row |
 | Thread view like Apple's | Blip only; `thread_originator_guid` has what it needs |

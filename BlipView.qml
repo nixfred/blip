@@ -18,10 +18,12 @@ import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
 import "CardColor.mjs" as CardColor
+import "AvatarSize.mjs" as AvatarSize
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import QtQuick.Effects
@@ -937,6 +939,7 @@ FocusScope {
     searchResults = []
     searchNote = ""
     searchField.text = ""
+    forwarding = null
     newMode = false
     newRecipients = []
     newResults = []
@@ -1439,6 +1442,7 @@ FocusScope {
     else if (key === Qt.Key_R || key === Qt.Key_T) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
     else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
+    else if (key === Qt.Key_F) { if (b && !event.isAutoRepeat) forwardBubble(b) }
     else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
              || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
@@ -1746,6 +1750,25 @@ FocusScope {
     for (var i = 0; i < (list || []).length; i++) s += list[i].emoji
     return s
   }
+  /** "2 Replies", under a message that was answered and under the quotation of one. */
+  component ReplyCount: Text {
+    id: replyLabel
+    property var replies: null
+    signal pressed()
+    opacity: root.replyTarget ? 0 : 1   // the thread is on show
+    text: replies ? replies.n + (replies.n === 1 ? " Reply" : " Replies") : ""
+    textFormat: Text.PlainText
+    color: root.accent
+    font.family: root.fontFamily
+    font.pixelSize: root.fontCaption
+    font.bold: true
+    font.underline: countHover.hovered
+    Accessible.role: Accessible.Link
+    Accessible.name: text
+    HoverHandler { id: countHover; cursorShape: Qt.PointingHandCursor }
+    TapHandler { onTapped: replyLabel.pressed() }
+  }
+
   // The tapback pill, on the top corner opposite the tail. One
   // definition for the text bubble and for the attachments: a picture-only
   // message hides its text bubble, so the pill sits on the picture (or the
@@ -2512,7 +2535,7 @@ FocusScope {
       return
     }
     var parts = p.split("/")
-    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: parts[parts.length - 1] || "file" }])
+    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: MessageActions.sentFileName(parts[parts.length - 1]) || "file" }])
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
 
@@ -2575,7 +2598,49 @@ FocusScope {
     else exitSearch()
     cursor = 0
   }
+  // Forward: what is on its way, and the conversation it is from. New Message then offers the conversations
+  // there are, groups too, and picking one puts it in that draft. Nothing is sent until Enter there.
+  property var forwarding: null
+  property string forwardFilesTo: ""
+  function forwardBubble(b) {
+    var what = online ? MessageActions.forwardOf(b) : null
+    if (!what) return
+    for (var i = 0; i < what.files.length; i++)
+      if (fetchingId === String(what.files[i].id)) { note = "still loading — try Forward again in a moment"; return }
+    what.from = active
+    clearBubbleCursor()
+    if (!splitView) back()
+    startNew()
+    forwarding = what
+    newResults = forwardChoices("")
+  }
+  /** The conversations a forward can go to: the latest, or with words typed the groups of that name (people come from Contacts). */
+  function forwardChoices(q) {
+    var words = q.toLowerCase()
+    return threads.filter(function(t) {
+      return isSendable(t) && (words === "" || !isDmChat(t) && String(t.name || "").toLowerCase().indexOf(words) >= 0)
+    }).slice(0, 8).map(function(t) {
+      return { name: String(t.name || t.chat), handle: isDmChat(t) ? String(t.handle || t.chat) : "group", kind: "conversation", thread: t }
+    })
+  }
+  function forwardTo(hit) {
+    var what = forwarding
+    forwarding = null
+    exitNew()
+    if (hit.thread) openThread(hit.thread)
+    else openContact(hit)
+    replyTarget = null
+    if (what.text !== "") {
+      composeField.text = composeField.text.trim() === "" ? what.text : composeField.text + "\n\n" + what.text
+      composeField.cursorPosition = composeField.length
+    }
+    forwardFilesTo = String(active.chat)
+    what.files.forEach(function(f) { enqueueFetch(f, "forward") })
+  }
+
   function exitNew() {
+    var from = forwarding && !splitView ? forwarding.from : null   // the popout went to the list for this: go back
+    forwarding = null
     newMode = false
     newRecipients = []
     newResults = []
@@ -2585,6 +2650,7 @@ FocusScope {
     newField.text = ""
     newField.focus = false
     root.navigationFocusRequested()
+    if (from) { openThread(from); return }
     // the window's right pane shows the cursor row again, unless a
     // conversation opened on purpose is still there
     if (splitView && !inThread) peekTimer.restart()
@@ -2618,7 +2684,7 @@ FocusScope {
     if (newFieldQuery() === "") {
       newSearchTimer.stop()
       contactSeq++                      // an in-flight answer must not repopulate an emptied field (Astra A#5)
-      newResults = []
+      newResults = forwarding ? forwardChoices("") : []
       newNote = ""
       newQueryRan = ""
       newCursor = 0
@@ -2651,7 +2717,7 @@ FocusScope {
   }
   function acceptNewField() {
     var q = newFieldQuery()
-    if (q !== "" && q === newQueryRan && newResults.length > 0) {
+    if ((q !== "" || forwarding) && q === newQueryRan && newResults.length > 0) {
       var i = Math.max(0, Math.min(newCursor, newResults.length - 1))
       addNewRecipient(newResults[i])
       return
@@ -2669,6 +2735,7 @@ FocusScope {
   }
 
   function addNewRecipient(hit) {
+    if (forwarding) { forwardTo(hit); return }
     var result = NewConversation.addRecipient(newRecipients, hit)
     newRecipients = result.recipients
     if (result.error !== "") { newNote = result.error; return }
@@ -3061,6 +3128,16 @@ FocusScope {
   }
 
   /** Scroll the open transcript to the bubble matching `guid` and flash it briefly. */
+  readonly property var replyCounts: MessageActions.replyCounts(bubbles)
+  /** The card a quoted link had: its title, site and small picture. Null for a message that says more than the link. */
+  function quotedCard(b) {
+    var text = String(b.text || (b.link && b.link.url) || ""), host = MessageActions.quoteLabel(text)
+    if (host === text) return null
+    var link = b.link && b.link.title ? b.link : linkCards[firstUrl(text)]
+    if (!link || !link.title) return null
+    var id = link.icon_id || link.image_id
+    return { title: String(link.title).split("\n")[0], host: host, image: id ? String(attFiles[String(id)] || attFiles[String(link.image_id)] || "") : String(link.badge || link.image || "") }
+  }
   function jumpToBubbleGuid(guid) {
     var target = String(guid || "")
     if (target === "" || !root.inThread) return
@@ -3602,7 +3679,7 @@ FocusScope {
           // A copy fetches the ORIGINAL for the clipboard; the bubble keeps
           // the preview it already draws. Swapping its source and metrics
           // re-decodes and re-lays out the picture under the reader's eyes.
-          var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save") && !!root.attFiles[id]
+          var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]
           var m = Object.assign({}, root.attFiles)
           if (!keepInline) m[id] = d.ok === true ? String(d.url || "") : ""
           root.attFiles = m
@@ -3627,6 +3704,8 @@ FocusScope {
             Quickshell.execDetached(["sh", "-c", 'wl-copy --type "$1" < "$2"', "sh", mime, String(d.path || "")])
             root.note = "copied"
             noteTimer.restart()
+          } else if (d.ok === true && root.fetchJobAction === "forward") {
+            if (root.active && String(root.active.chat) === root.forwardFilesTo) root.addAttachment(String(d.path || ""))
           } else if (d.ok === true && root.fetchJobAction === "save") {
             // Path and name are arguments; the script only accepts a fetched
             // original inside the media cache and writes without replacing.
@@ -3794,7 +3873,7 @@ FocusScope {
         try {
           var d = JSON.parse(text.trim())
           if (d.ok === true) {
-            root.newResults = Array.isArray(d.results) ? d.results : []
+            root.newResults = (root.forwarding ? root.forwardChoices(root.newQueryRan) : []).concat(Array.isArray(d.results) ? d.results : [])
             root.newCursor = 0
             root.newNote = root.newResults.length === 0 ? "no matches — try a number or email" : ""
           } else {
@@ -4364,7 +4443,7 @@ FocusScope {
               visible: !unreadPill.visible
               anchors.verticalCenter: parent.verticalCenter
               width: Math.min(Math.ceil(implicitWidth) + 1, parent.width)
-              text: (!root.online ? "Mac unreachable — bridge offline" : root.newMode ? "new message" : "all caught up").toUpperCase()
+              text: (!root.online ? "Mac unreachable — bridge offline" : root.forwarding ? "forward to" : root.newMode ? "new message" : "all caught up").toUpperCase()
               textFormat: Text.PlainText
               color: !root.online ? root.urgent : root.dim
               font.family: root.fontFamily
@@ -4716,7 +4795,8 @@ FocusScope {
               Keys.onEscapePressed: root.exitNew()
               Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Down) {
-                  if (text === "" && root.newRecipients.length === 0) root.listFromTop()
+                  if (root.forwarding) root.moveNewCursor(1)
+                  else if (text === "" && root.newRecipients.length === 0) root.listFromTop()
                   else if (text !== "") root.moveNewCursor(1)
                   event.accepted = true
                 }
@@ -5759,7 +5839,7 @@ FocusScope {
           Layout.fillHeight: true
           contentWidth: width
           contentHeight: content.implicitHeight
-          clip: true
+          clip: !replyFocus.active   // that draws the messages itself, and its blur runs past them
           boundsBehavior: Flickable.StopAtBounds
           // NOT interactive: wheel scrolling is MouseArea.onWheel (see CLAUDE.md),
           // and an interactive Flickable grabs every drag — which is exactly what
@@ -5874,10 +5954,16 @@ FocusScope {
           }
 
           Loader {
+            id: replyFocus
+            readonly property bool open: root.replyRows.length > 0
+            property bool showing: false
+            onOpenChanged: if (open) showing = true; else if (!item) showing = false
+            onActiveChanged: if (!active && !open) showing = false
             parent: flick
             anchors.fill: parent
             z: 4
-            active: root.replyRows.length > 0 && root.surfaceOpen
+            // until the thread has slid back, unless what it slides over is gone
+            active: root.surfaceOpen && root.inThread && showing
             sourceComponent: ReplyFocus {
               list: flick
               rows: bubbleRepeater
@@ -5885,7 +5971,10 @@ FocusScope {
               target: MessageActions.bubbleIndexByGuid(root.bubbles, root.replyTarget ? root.replyTarget.guid : "")
               headRoom: flick.headRoom
               unit: Style.space(100) / 100
-              surface: Commons.Color.background
+              travel: function(wheel) { return root.wheelTravel(wheel, "conversation") }
+              open: replyFocus.open
+              onClosed: replyFocus.showing = false
+              bleed: root.splitView ? conversationColumn.anchors.leftMargin : root.cardInset
               onCancelled: { root.replyTarget = null; composeField.forceActiveFocus() }
             }
           }
@@ -5963,11 +6052,14 @@ FocusScope {
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
                 // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
-                // An emoji alone and a sticker have no bubble for one to be on.
+                // One answered right under it has its own, too. An emoji alone and a sticker have no bubble for one to be on.
                 // Beside its card a link is not written out again (thread.ts cutLink).
                 readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
-                readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
+                // So has one where a thread begins or ends under it.
+                readonly property bool parted: MessageActions.threadBreak(root.bubbles, index)
+                readonly property bool parting: index > 0 && MessageActions.threadBreak(root.bubbles, index - 1)
+                readonly property string tailOn: (modelData.groupEnd !== true && !parted) || modelData.retracted ? ""
                   : linkRow.visible ? "card"
                   : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : lastFile && !lastFile.sticker ? "file" : ""
@@ -5975,12 +6067,34 @@ FocusScope {
                 // A picture's tail is cut out of the picture; any other hangs below its row.
                 readonly property bool tailInside: tailOn === "file" && root.pictureOf(lastFile) !== ""
                 // how far in from the bubble's side the time line starts: past a tail, as in Messages
-                readonly property real metaIn: Style.space(tailed ? 16 : mine ? 6 : 11)
+                readonly property real metaIn: Style.space(!mine && gutter === 0 && goesOn ? 22 : tailed ? 16 : mine ? 6 : 11)   // (22: clear of a thread's line)
                 // the name, once for as long as they are the one writing, and again on a new day
                 readonly property var before: index > 0 ? root.bubbles[index - 1] : null
-                readonly property bool named: gutter > 0 && modelData.groupStart === true
-                  && (!before || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
+                readonly property bool named: gutter > 0 && (modelData.groupStart === true || parting)
+                  && (!before || parting || before.from_me === true || before.sender !== modelData.sender || String(modelData.day || "") !== "")
                 onHasCursorChanged: if (hasCursor) root.bubbleCursorItem = bubbleRow
+                readonly property bool joined: !modelData.retracted && MessageActions.replyJoined(root.bubbles, index)
+                // where the reply view starts to draw it: under the message it repeats, which is there itself
+                readonly property real focusTop: ghostRow.visible && replyChip.original ? (ghostCount.visible
+                  ? ghostCount.y + ghostCount.height + ghostCount.Layout.bottomMargin : ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin) + spacing : 0
+                // the room of "2 Replies", which is not shown there: what is under it moves up (`focusGap`)
+                readonly property real focusGap: replyCount.visible ? replyCount.height + spacing : 0
+                // ---- the line down a thread, always at the left (measured in Messages, macOS 27.3): beside the reader's
+                // own messages and through the column of faces in a group, clear of a face or a received bubble.
+                readonly property bool goesOn: MessageActions.replyJoined(root.bubbles, index + 1)   // to the row under this one
+                readonly property bool faced: gutter > 0 && (modelData.groupEnd === true || parted)
+                readonly property bool passed: mine || (gutter > 0 && !faced)
+                readonly property string lineStart: !mine || !goesOn ? "" : modelData.replyGuid ? (index + 1 < root.bubbles.length && root.bubbles[index + 1].from_me !== true ? "loop" : "") : "bend"
+                readonly property real pieceTop: Math.min(linkRow.visible ? linkRow.y : height, textBubbleRow.visible ? textBubbleRow.y : height, files.count > 0 && files.itemAt(0) ? files.itemAt(0).y : height)
+                readonly property real pieceEnd: Math.max(linkRow.visible ? linkRow.y + linkRow.height : 0, textBubbleRow.visible ? textBubbleRow.y + textBubbleRow.height : 0,
+                  files.count > 0 && files.itemAt(files.count - 1) ? files.itemAt(files.count - 1).y + files.itemAt(files.count - 1).height : 0)
+                readonly property real lineIn: passed ? middle : (faced ? senderFace.y + senderFace.start : pieceTop) - Style.space(7)
+                readonly property real lineOut: passed ? middle : (faced ? senderFace.y + senderFace.finish : pieceEnd) + Style.space(7)
+                // the middle of the message itself, where the line meets it
+                readonly property real middle: {
+                  var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : files.itemAt(files.count - 1)
+                  return piece ? piece.y + piece.height / 2 : height / 2
+                }
 
                 Layout.fillWidth: true
                 spacing: Style.space(2)
@@ -5998,6 +6112,192 @@ FocusScope {
                   font.bold: true
                   topPadding: Style.space(10)
                   bottomPadding: Style.space(4)
+                }
+
+                // What a reply answers, as Messages shows it (macOS 27.3). Right under it nothing is repeated.
+                // Further down it is there again, small and in outline, on its own side with its writer beside it.
+                RowLayout {
+                  id: ghostRow
+                  Layout.fillWidth: true
+                  visible: !modelData.retracted && String(modelData.replyText || "") !== "" && !bubbleRow.joined
+                  // 33 points under what is above it; a time line there is most of that
+                  Layout.topMargin: Style.space(bubbleRow.parting && bubbleRow.before.groupEnd !== true ? 29 : 8)
+                  Layout.bottomMargin: Style.space(ghostCount.visible ? 2 : 6)   // clear of its tail
+                  spacing: 0
+                  Item { Layout.fillWidth: true; visible: modelData.replyMine === true }
+                  Item {
+                    id: ghostSender
+                    visible: root.activeIsGroup && !modelData.replyMine
+                    implicitWidth: Style.space(28 + 7)
+                    implicitHeight: 1
+                    Layout.alignment: Qt.AlignBottom
+                    Loader {
+                      active: ghostSender.visible && ghostRow.visible && !!replyChip.original
+                      sourceComponent: ThreadAvatar {
+                        use: "sender"
+                        pinCap: root.avatarSize
+                        // drawn at a sender's size and made small: its sizes are its own
+                        scale: Style.space(18) / Math.max(1, width)
+                        transformOrigin: Item.BottomLeft
+                        x: (Style.space(28) - Style.space(18)) / 2
+                        y: Style.space(5) - height
+                        thread: ({ handle: replyChip.original.sender, name: replyChip.original.name })
+                        avatarFiles: root.avatarFiles
+                        foreground: root.foreground
+                        fontFamily: root.fontFamily
+                        onRequestAvatar: handle => root.requestAvatar(handle)
+                        onPhotoFailed: handle => root.setAvatar(handle, "")
+                      }
+                    }
+                  }
+                  Item {
+                    id: replyChip
+                    readonly property var original: root.bubbles[MessageActions.bubbleIndexByGuid(root.bubbles, String(modelData.replyGuid || ""))] || null
+                    readonly property var card: original ? root.quotedCard(original) : null
+                    readonly property var att: modelData.replyAttachment || null
+                    readonly property string thumb: card ? card.image : root.pictureOf(att)
+                    readonly property real inset: thumb !== "" ? Style.space(6 + 26 + 6) : Style.space(11)
+                    // the reader's own words are in their bubble's blue; a card is grey, whoever sent it
+                    readonly property bool blue: modelData.replyMine === true && !card
+                    readonly property bool leads: String(modelData.replyGuid || "") !== ""
+                    readonly property bool lit: leads && replyChipHover.hovered
+                    Layout.preferredWidth: Math.min(Math.ceil(Math.max(replySnippet.implicitWidth, replySite.visible ? replySite.implicitWidth : 0)) + inset + Style.space(11),
+                      Math.round(bubbleRow.width * 0.7))
+                    Layout.preferredHeight: Math.max(Math.ceil(ghostWords.implicitHeight) + Style.space(12), thumb !== "" ? Style.space(26 + 14) : 0)
+                    opacity: lit ? 1 : 0.8
+                    HoverHandler { id: replyChipHover; enabled: replyChip.leads }
+                    Loader {
+                      anchors.fill: parent
+                      active: ghostRow.visible
+                      sourceComponent: BubbleShape {
+                        objectName: "blipReplyGhost"
+                        mine: modelData.replyMine === true
+                        color: "transparent"
+                        line: replyChip.lit ? root.accent : replyChip.blue ? Qt.alpha(root.accent, 0.55) : Qt.alpha(root.foreground, 0.3)
+                        lineWidth: Math.max(1, Style.space(1))
+                        unit: Style.space(100) / 100
+                      }
+                    }
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: replyChip.leads
+                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                      onClicked: root.jumpToBubbleGuid(modelData.replyGuid)
+                    }
+                    Image {
+                      id: ghostThumb
+                      visible: false
+                      width: Style.space(26); height: width
+                      source: replyChip.thumb
+                      fillMode: Image.PreserveAspectCrop
+                      asynchronous: true
+                      autoTransform: true
+                      sourceSize.width: width * 2; sourceSize.height: height * 2
+                    }
+                    Rectangle {
+                      id: ghostThumbMask
+                      visible: false
+                      layer.enabled: true
+                      width: ghostThumb.width; height: width
+                      radius: Style.space(5)
+                    }
+                    MultiEffect {
+                      visible: replyChip.thumb !== ""
+                      x: Style.space(6)
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: ghostThumb.width; height: width
+                      source: ghostThumb
+                      maskEnabled: true
+                      maskSource: ghostThumbMask
+                    }
+                    Column {
+                      id: ghostWords
+                      x: replyChip.inset
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width - x - Style.space(11)
+                      Text {
+                        id: replySnippet
+                        width: parent.width
+                        text: replyChip.card ? replyChip.card.title : MessageActions.quoteLabel(String(modelData.replyText || ""), replyChip.original)
+                        textFormat: Text.PlainText
+                        wrapMode: replyChip.card ? Text.NoWrap : Text.Wrap
+                        elide: Text.ElideRight
+                        maximumLineCount: replyChip.card ? 1 : 3
+                        color: replyChip.blue ? Qt.alpha(root.accent, 0.85) : root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: replyChip.card ? root.fontBodySmall : root.fontCaption
+                        font.bold: !!replyChip.card
+                      }
+                      Text {
+                        id: replySite
+                        visible: !!replyChip.card
+                        width: parent.width
+                        text: replyChip.card ? replyChip.card.host : ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: root.dim
+                        opacity: 0.8
+                        font.family: root.fontFamily
+                        font.pixelSize: root.fontBodySmall
+                      }
+                    }
+                  }
+                  Item { Layout.fillWidth: true; visible: modelData.replyMine !== true }
+                }
+
+                // how many replies the quoted message has, when this is not the only one
+                ReplyCount {
+                  id: ghostCount
+                  objectName: "blipGhostCount"
+                  replies: root.replyCounts[String(modelData.replyGuid || "")] || null
+                  visible: ghostRow.visible && !!replies && replies.n > 1
+                  Layout.alignment: modelData.replyMine === true ? Qt.AlignRight : Qt.AlignLeft
+                  Layout.leftMargin: Style.space(root.activeIsGroup ? 28 + 7 + 12 : 24)
+                  Layout.rightMargin: Style.space(12)
+                  Layout.topMargin: Style.space(3)
+                  Layout.bottomMargin: Style.space(4)
+                  onPressed: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(modelData.replyGuid)
+                }
+
+                // The line to this message from the one above it in the thread, or from the quotation of the first.
+                Item {
+                  id: threadLine
+                  objectName: "blipThreadLine"
+                  property Item above: null
+                  Component.onCompleted: if (bubbleRow.index > 0) above = bubbleRepeater.itemAt(bubbleRow.index - 1)
+                  readonly property bool joins: bubbleRow.joined && !!above
+                  readonly property real from: joins ? above.y + above.lineOut - bubbleRow.y
+                    : modelData.replyMine === true ? ghostRow.y + ghostRow.height / 2 : ghostRow.y + ghostRow.height + Style.space(root.activeIsGroup ? 12 : 10)
+                  visible: joins || ghostRow.visible || bubbleRow.parting
+                  opacity: root.replyTarget ? 0 : 1   // its room stays, or the reply view would move the list
+                  // Messages leaves 24 points between a bubble and its reply, 9 under a card, and 33 after a thread
+                  Layout.topMargin: ghostRow.visible || !bubbleRow.parting || !above || above.modelData.groupEnd === true ? 0
+                    : Style.space(!joins ? 29 : above.tailOn === "card" ? 5 : 20)
+                  Layout.fillWidth: true
+                  Layout.preferredHeight: 0
+                  Shape {
+                    id: threadStroke
+                    objectName: "blipThreadStroke"
+                    readonly property string start: threadLine.joins ? threadLine.above.lineStart : modelData.replyMine === true ? "bend" : ""
+                    readonly property string end: !bubbleRow.mine ? "" : bubbleRow.goesOn ? bubbleRow.lineStart : "bend"
+                    visible: (threadLine.joins || ghostRow.visible) && height >= Style.space(3)
+                    y: threadLine.from - threadLine.y
+                    width: Style.space(44)
+                    height: bubbleRow.lineIn - threadLine.from
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                      strokeWidth: Style.space(3)
+                      // not see-through: two stretches meet beside a message, and would be darker there
+                      strokeColor: Qt.tint(appearance.background, Qt.alpha(root.foreground, 0.18))
+                      fillColor: "transparent"
+                      capStyle: ShapePath.RoundCap
+                      joinStyle: ShapePath.RoundJoin
+                      PathSvg {
+                        path: MessageActions.threadLine(Math.max(1, threadStroke.height), root.activeIsGroup ? senderFace.across : Style.space(14),
+                          threadStroke.start, threadStroke.end, Style.space(100) / 100)
+                      }
+                    }
+                  }
                 }
 
                 // in a group, iMessage names the sender above each run of theirs
@@ -6039,60 +6339,6 @@ FocusScope {
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
 
-                // inline-reply context: the quoted snippet, dimmed, above the bubble
-                RowLayout {
-                  Layout.fillWidth: true
-                  Layout.leftMargin: bubbleRow.gutter
-                  visible: !modelData.retracted && String(modelData.replyText || "") !== ""
-                  Layout.topMargin: modelData.groupStart ? Style.space(6) : 0
-                  spacing: 0
-                  Item { Layout.fillWidth: true; visible: bubbleRow.mine }
-                  Rectangle {
-                    id: replyChip
-                    readonly property var att: modelData.replyAttachment || null
-                    readonly property string thumb: root.pictureOf(att)
-                    readonly property int thumbSpace: thumb !== "" ? Style.space(28) + Style.space(6) : 0
-                    Layout.preferredWidth: Math.min(Math.ceil(replySnippet.implicitWidth) + Style.space(18) + thumbSpace, Math.round(content.width * 0.7))
-                    Layout.preferredHeight: Math.max(Math.ceil(replySnippet.implicitHeight), thumb !== "" ? Style.space(28) : 0) + Style.space(10)
-                    radius: Style.space(12)
-                    color: String(modelData.replyGuid || "") !== ""
-                      ? Qt.alpha(root.foreground, replyChipHover.hovered ? 0.12 : 0.05)
-                      : "transparent"
-                    border.color: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? root.accent : root.dim
-                    border.width: 1
-                    opacity: replyChipHover.hovered && String(modelData.replyGuid || "") !== "" ? 0.95 : 0.78
-                    HoverHandler { id: replyChipHover; enabled: String(modelData.replyGuid || "") !== "" }
-                    MouseArea {
-                      anchors.fill: parent
-                      enabled: String(modelData.replyGuid || "") !== ""
-                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                      onClicked: root.jumpToBubbleGuid(modelData.replyGuid)
-                    }
-                    Image {
-                      visible: replyChip.thumb !== ""
-                      x: Style.space(9); y: Style.space(5)
-                      width: Style.space(28); height: width
-                      source: replyChip.thumb
-                      fillMode: Image.PreserveAspectCrop
-                      asynchronous: true
-                      sourceSize.width: width * 2; sourceSize.height: height * 2
-                    }
-                    Text {
-                      id: replySnippet
-                      x: Style.space(9) + replyChip.thumbSpace
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: parent.width - x - Style.space(9)
-                      text: "↩ " + (modelData.replyMine ? "You: " : "") + String(modelData.replyText || "")
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      maximumLineCount: 1
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: root.fontBodySmall
-                    }
-                  }
-                  Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
-                }
 
                 // attachment chips — metadata only, the file itself is on the
                 // Mac. One chip per ROW: a single horizontal run of chips once
@@ -6100,6 +6346,7 @@ FocusScope {
                 // the whole column past the panel edge (a URL message can
                 // carry several attachments).
                 Repeater {
+                  id: files
                   model: modelData.retracted ? [] : (modelData.attachments || [])
                   delegate: RowLayout {
                     id: chipRow
@@ -6460,7 +6707,7 @@ FocusScope {
                   Layout.leftMargin: bubbleRow.gutter
                   // The name's own line is that room, when the name ends short of the pill.
                   readonly property bool besideName: senderName.visible
-                    && (modelData.attachments || []).length === 0 && String(modelData.replyText || "") === ""
+                    && (modelData.attachments || []).length === 0 && (String(modelData.replyText || "") === "" || bubbleRow.joined)
                     && bubbleRow.shownTapbacks.length <= 1
                     && senderName.implicitWidth + Style.space(11 + 24) < bubble.width
                   Layout.topMargin: (modelData.groupStart && !senderName.visible ? Style.space(6) : 0)
@@ -6820,7 +7067,13 @@ FocusScope {
                 // Whoever wrote it, beside the end of their run, level with the tail's tip. It hangs up
                 // from a line of no height: the last thing above may be text, a picture or a card.
                 Item {
-                  visible: bubbleRow.gutter > 0 && modelData.groupEnd === true
+                  id: senderFace
+                  // the face from its own top to its end, counted from this line, and its middle across
+                  readonly property real size: Style.space(AvatarSize.avatarSizes(root.avatarSize).sender)
+                  readonly property real finish: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(5) : 0
+                  readonly property real start: finish - size
+                  readonly property real across: size / 2
+                  visible: bubbleRow.faced
                   Layout.topMargin: -bubbleRow.spacing
                   implicitWidth: 1
                   implicitHeight: 0
@@ -6841,11 +7094,24 @@ FocusScope {
                   }
                 }
 
+                // answered further down: how often. A click opens the thread to read or answer, as in Messages.
+                ReplyCount {
+                  id: replyCount
+                  objectName: "blipReplyCount"
+                  replies: root.replyCounts[String(modelData.guid || "")] || null
+                  visible: !!replies && !modelData.retracted
+                  Layout.alignment: bubbleRow.mine ? Qt.AlignRight : Qt.AlignLeft
+                  Layout.leftMargin: bubbleRow.gutter + bubbleRow.metaIn
+                  Layout.rightMargin: bubbleRow.metaIn
+                  onPressed: if (root.canReplyTo(modelData)) root.startReply(modelData); else root.jumpToBubbleGuid(replies.last)
+                }
+
                 // timestamp under the last bubble of a run, same spacer trick;
                 // carries the "Edited" and "sent with <effect>" tags too, and the
                 // receipt of the newest sent message
                 RowLayout {
                   Layout.fillWidth: true
+                  transform: Translate { y: root.replyTarget ? -bubbleRow.focusGap : 0 }
                   Layout.topMargin: bubbleRow.tailed && !bubbleRow.tailInside ? Style.space(4) : 0   // clear of the tail
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
@@ -7556,7 +7822,12 @@ FocusScope {
   function openMessageMenuAt(message, item) {
     messageContext = message
     attachmentContext = null
-    messageMenu.linkUrl = ""
+    // its one page, as a right-click on it has; several are a choice, which o makes (the share sheet)
+    var pages = allUrls(message.text), card = message.link ? String(message.link.url || "") : ""
+    messageMenu.linkUrl = card !== "" && pages.length < 2 ? card : pages.length === 1 ? pages[0] : ""
+    // and its one picture or file, as a right-click on that has
+    var files = message.attachments || []
+    if (messageMenu.linkUrl === "" && files.length === 1 && String(files[0].id || "") !== "") attachmentContext = files[0]
     messageMenu.keyHints = true
     // placed under the bubble but parented to the view: a reload rebuilds the
     // bubble's row, and a menu parented to it would close with it
@@ -7775,6 +8046,8 @@ FocusScope {
     canCopy: root.messageContext !== null && String(root.messageContext.text || "") !== ""
     onQuoteRequested: if (root.messageContext) root.quoteBubble(root.messageContext)
     onCopyRequested: if (root.messageContext) root.copyBubble(root.messageContext)
+    canForward: root.online && MessageActions.forwardOf(root.messageContext) !== null
+    onForwardRequested: if (root.messageContext) Qt.callLater(root.forwardBubble, root.messageContext)
     onOpenRequested: function(url) { if (EventLinks.isEventLink(url)) root.openEvent(url, root.messageContext); else root.openLink(url) }
     // an address copies as the address, not as the link that opens it
     onCopyLinkRequested: function(url) { root.copyText(TrackLinks.isTrackLink(url) ? TrackLinks.trackOf(url).number : AddressLinks.isMapLink(url) ? AddressLinks.mapQuery(url) : url) }
