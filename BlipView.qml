@@ -5922,11 +5922,13 @@ FocusScope {
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
                 readonly property real lane: content.width - gutter
                 // Which piece of the last message of a run has the tail: the lowest one, whatever it is.
-                // An emoji alone and a sticker have no bubble for one to be on.
+                // One answered right under it has its own, too. An emoji alone and a sticker have no bubble for one to be on.
                 // Beside its card a link is not written out again (thread.ts cutLink).
                 readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
-                readonly property string tailOn: modelData.groupEnd !== true || modelData.retracted ? ""
+                readonly property bool answered: index + 1 < root.bubbles.length && !!modelData.guid
+                  && root.bubbles[index + 1].replyGuid === modelData.guid && MessageActions.replyJoined(root.bubbles, index + 1)
+                readonly property string tailOn: (modelData.groupEnd !== true && !answered) || modelData.retracted ? ""
                   : linkRow.visible ? "card"
                   : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
                   : lastFile && !lastFile.sticker ? "file" : ""
@@ -5945,9 +5947,8 @@ FocusScope {
                 readonly property real focusTop: ghostRow.visible && replyChip.original ? ghostRow.y + ghostRow.height + ghostRow.Layout.bottomMargin + spacing : 0
                 // the middle of the message itself, where a reply's bracket meets it
                 readonly property real middle: {
-                  if (typeof linkRow === "undefined" || typeof textBubbleRow === "undefined" || typeof chipRow === "undefined") return 0   // asked by the reply under it while the list is taken down
-                  var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : chipRow
-                  return piece.y + piece.height / 2
+                  var piece = linkRow.visible ? linkRow : textBubbleRow.visible ? textBubbleRow : files.itemAt(files.count - 1)
+                  return piece ? piece.y + piece.height / 2 : height / 2
                 }
 
                 Layout.fillWidth: true
@@ -6106,13 +6107,17 @@ FocusScope {
                   readonly property bool whole: bubbleRow.joined ? !!above && above.mine === bubbleRow.mine : (modelData.replyMine === true) === bubbleRow.mine
                   readonly property real from: !whole ? (bubbleRow.joined ? 0 : ghostRow.y + ghostRow.height + Style.space(7))
                     : bubbleRow.joined ? above.y + above.middle - bubbleRow.y : ghostRow.y + ghostRow.height / 2
-                  visible: (bubbleRow.joined || ghostRow.visible) && !root.replyTarget
+                  visible: bubbleRow.joined || ghostRow.visible
+                  opacity: root.replyTarget ? 0 : 1   // its room stays, or the reply view would move the list
+                  // Messages leaves 24 points between a bubble and its reply, and 9 under a card
+                  Layout.topMargin: bubbleRow.joined && above && above.answered && above.modelData.groupEnd !== true
+                    ? Style.space(above.tailOn === "card" ? 5 : 20) : 0
                   Layout.fillWidth: true
                   Layout.preferredHeight: 0
                   Item {
                     clip: true
                     x: bubbleRow.mine ? Style.space(14) : parent.width - width - Style.space(14)
-                    width: Style.space(28)
+                    width: Style.space(30)
                     y: replyBracket.from - replyBracket.y
                     height: Math.max(0, bubbleRow.middle - replyBracket.from)
                     Rectangle {
@@ -6120,10 +6125,10 @@ FocusScope {
                       y: replyBracket.whole ? 0 : -Style.space(40)
                       width: parent.width * 2
                       height: parent.height - y
-                      radius: Style.space(16)
+                      radius: Style.space(20)
                       color: "transparent"
-                      border.width: Style.space(2)
-                      border.color: Qt.alpha(root.foreground, 0.2)
+                      border.width: Style.space(3)
+                      border.color: Qt.alpha(root.foreground, 0.16)
                     }
                   }
                 }
@@ -6173,6 +6178,7 @@ FocusScope {
                 // the whole column past the panel edge (a URL message can
                 // carry several attachments).
                 Repeater {
+                  id: files
                   model: modelData.retracted ? [] : (modelData.attachments || [])
                   delegate: RowLayout {
                     id: chipRow
@@ -6839,7 +6845,7 @@ FocusScope {
                 // Whoever wrote it, beside the end of their run, level with the tail's tip. It hangs up
                 // from a line of no height: the last thing above may be text, a picture or a card.
                 Item {
-                  visible: bubbleRow.gutter > 0 && modelData.groupEnd === true
+                  visible: bubbleRow.gutter > 0 && (modelData.groupEnd === true || bubbleRow.answered)
                   Layout.topMargin: -bubbleRow.spacing
                   implicitWidth: 1
                   implicitHeight: 0
