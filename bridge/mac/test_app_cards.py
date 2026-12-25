@@ -115,6 +115,16 @@ class AppCards(unittest.TestCase):
         self.assertEqual([parse(card(**c))["icon_index"] for c in ({"icon": 0, "image": 1}, {"icon": 0}, {"image": 0})], [0, None, None])
         self.assertEqual([parse(card())[k] for k in ("image_index", "icon")], [None, False])
 
+    def test_a_lone_file_is_never_both_the_picture_and_the_icon(self) -> None:
+        pick = load_imsg()._card_pictures
+        self.assertEqual(pick(["7", "8"], 1, 0), {"image_id": "8", "icon_id": "7"})
+        self.assertEqual(pick(["7"], 1, 0), {"image_id": "7"})          # iCloud brought one of the two
+        self.assertEqual(pick(["", "8"], 1, 0), {"image_id": "8"})      # an empty file keeps its place in the count
+        self.assertEqual(pick(["7", ""], 1, 0), {"image_id": "7"})
+        self.assertEqual(pick(["7"], None, 0), {"image_id": "7"})
+        self.assertEqual(pick([], 1, 0), {"image_id": ""})
+        self.assertEqual(pick(["7"], 0, 0), {"image_id": "7"})
+
 
 if __name__ == "__main__":
     unittest.main()

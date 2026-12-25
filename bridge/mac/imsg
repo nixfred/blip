@@ -1119,6 +1119,18 @@ def _chunked_in(con, sql_tmpl: str, ids: list, chunk: int = 500):
         yield from con.execute(sql_tmpl.format(marks=marks), part)
 
 
+def _card_pictures(ids: list[str], image: int | None, icon: int | None) -> dict:
+    """Which files a card draws. `ids` has one entry per file, "" for an empty one. iCloud often brings only one of
+    a card's two, and nothing says which: it is then the picture, as ever, and there is no icon beside it."""
+    def at(n: int | None) -> str:
+        return ids[n] if isinstance(n, int) and 0 <= n < len(ids) else ""
+    own = at(image)
+    out = {"image_id": own or next((i for i in ids if i), "")}
+    if own and at(icon) and at(icon) != own:
+        out["icon_id"] = at(icon)
+    return out
+
+
 def _parse_rich_link(blob: bytes) -> dict | None:
     """Decode a URL balloon's payload_data (NSKeyedArchiver plist wrapping an
     LPLinkMetadata) into {url, title, summary, image_index, icon, icon_index}. image_index
@@ -1374,24 +1386,20 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
     if link_rows:
         for a in _chunked_in(
             con,
-            """SELECT maj.message_id AS mid, a.ROWID AS aid
+            """SELECT maj.message_id AS mid, a.ROWID AS aid, a.total_bytes > 0 AS held
                FROM message_attachment_join maj JOIN attachment a ON a.ROWID = maj.attachment_id
-               WHERE a.transfer_name LIKE '%.pluginPayloadAttachment' AND a.total_bytes > 0
+               WHERE a.transfer_name LIKE '%.pluginPayloadAttachment'
                  AND maj.message_id IN ({marks}) ORDER BY a.ROWID""",
             [r["ROWID"] for r in link_rows],
         ):
-            payload_ids.setdefault(a["mid"], []).append(a["aid"])
+            payload_ids.setdefault(a["mid"], []).append(str(a["aid"]) if a["held"] else "")
         for r in link_rows:
             link = _parse_rich_link(r["payload_data"])
             if not link:
                 continue
-            ids = payload_ids.get(r["ROWID"], [])
-            idx, small = link.pop("image_index"), link.pop("icon_index")
-            if isinstance(small, int) and 0 <= small < len(ids):
-                link["icon_id"] = str(ids[small])
+            link.update(_card_pictures(payload_ids.get(r["ROWID"], []), link.pop("image_index"), link.pop("icon_index")))
             if not link["icon"]:
                 del link["icon"]
-            link["image_id"] = str(ids[idx]) if isinstance(idx, int) and 0 <= idx < len(ids) else (str(ids[0]) if ids else "")
             extras[r["ROWID"]]["link"] = link
 
     # Inline-reply context: resolve originator guids (often outside the window).
