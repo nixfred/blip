@@ -98,6 +98,11 @@ Item {
     property int searchCursor: 0
     property var searchResults: []
     property bool historyOpen: false
+    // a sheet in a window that is gone: it says it is not visible, and is there again with the window
+    component Sheet: QtObject { readonly property bool visible: false; property bool up: false; function close() { up = false } }
+    Sheet { id: shortcutSheet }
+    Sheet { id: settingsSheet }
+    Sheet { id: inbox }
     function moveSearchCursor(dy) {}
     function acceptSearchField() {}
     function refocusSearch() { startSearch() }
@@ -498,6 +503,13 @@ Item {
             root.threads = tapped()                   // the whole list this open asked for arrives
             wait(30)
             compare(root.loads, ["B"])
+        }
+        function test_a_sheet_does_not_come_back_with_the_popout() {
+            root.threads = rows()
+            hostOpen()
+            settingsSheet.up = shortcutSheet.up = inbox.up = true
+            hide()
+            compare([settingsSheet.up, shortcutSheet.up, inbox.up], [false, false, false])
         }
         function test_a_reader_up_in_the_history_keeps_their_place() {
             root.threads = rows()

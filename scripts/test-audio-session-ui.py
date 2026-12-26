@@ -45,6 +45,10 @@ Item {
   property string note: ""
   property bool rendered: true
   property bool historyOpen: false
+  component Sheet: QtObject { function close() {} }
+  Sheet { id: shortcutSheet }
+  Sheet { id: settingsSheet }
+  Sheet { id: inbox }
   QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
   property string fetchingId: ""
   property string fetchJobAction: ""
