@@ -1446,11 +1446,12 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
     if origins:
         for o in _chunked_in(
             con,
-            f"SELECT ROWID, guid, text, attributedBody, is_from_me FROM {MESSAGE_SRC} m WHERE guid IN ({{marks}})",
+            f"""SELECT ROWID, guid, text, attributedBody, is_from_me, balloon_bundle_id, payload_data
+                FROM {MESSAGE_SRC} m WHERE guid IN ({{marks}})""",
             origins,
         ):
             osnip[o["guid"]] = {
-                "text": (o["text"] or decode_attributed_body(o["attributedBody"]) or "")[:120],
+                "text": message_text(o)[:120],
                 "from_me": bool(o["is_from_me"]),
                 "rowid": o["ROWID"],
                 "body": o["attributedBody"],
