@@ -349,14 +349,15 @@ def read_caption(stream, expected=None) -> str:
     return read_text(head, expected)
 
 
-def _attachments(con, rowid: int) -> list:
+def _attachments(con, imsg, row) -> list:
     cols = {r[1] for r in con.execute("PRAGMA table_info(attachment)")}
     sticker = "a.is_sticker" if "is_sticker" in cols else "0"
     rows = con.execute(
-        f"""SELECT a.mime_type, a.transfer_name, {sticker} AS sticker
+        f"""SELECT a.ROWID AS id, a.mime_type, a.transfer_name, {sticker} AS sticker
               FROM message_attachment_join j JOIN attachment a ON a.ROWID = j.attachment_id
-             WHERE j.message_id = ?""", (rowid,)).fetchall()
-    return [r for r in rows if not str(r["transfer_name"] or "").endswith(".pluginPayloadAttachment")]
+             WHERE j.message_id = ?""", (row["ROWID"],)).fetchall()
+    return imsg.shown_files(con, row["attributedBody"],
+                            [r for r in rows if not str(r["transfer_name"] or "").endswith(".pluginPayloadAttachment")])
 
 
 def resolve_picture(con, imsg, row, self_handles: list) -> dict:
@@ -365,7 +366,7 @@ def resolve_picture(con, imsg, row, self_handles: list) -> dict:
     refuses whenever that does not pick out one bubble."""
     if rx.norm(imsg.message_text(row)):
         raise Stop("unsupported", EX_UNSUPPORTED, "replying to a picture with a caption is not supported yet")
-    files = _attachments(con, row["ROWID"])
+    files = _attachments(con, imsg, row)
     if len(files) != 1:
         raise Stop("unsupported", EX_UNSUPPORTED, "replying to a message with several attachments is not supported yet")
     if files[0]["sticker"] or not str(files[0]["mime_type"] or "").lower().startswith("image/"):
@@ -380,7 +381,7 @@ def resolve_picture(con, imsg, row, self_handles: list) -> dict:
     cluster_map = getattr(imsg, "_group_cluster_map", None)
     canon = (cluster_map(con) if callable(cluster_map) else {}).get(row["chat_identifier"], row["chat_identifier"])
     def picture(r):
-        files = _attachments(con, r["ROWID"])
+        files = _attachments(con, imsg, r)
         return not rx.norm(imsg.message_text(r)) and len(files) == 1 and not files[0]["sticker"] and str(files[0]["mime_type"] or "").lower().startswith("image/")
     if self_thread:
         twins = [t for t in rx.bubbles(con, chats, "m.cache_has_attachments AND ABS(m.date - ?) < ?",

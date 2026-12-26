@@ -1119,6 +1119,41 @@ def _chunked_in(con, sql_tmpl: str, ids: list, chunk: int = 500):
         yield from con.execute(sql_tmpl.format(marks=marks), part)
 
 
+def _on_disk(path: str | None) -> bool:
+    return bool(path) and os.path.exists(os.path.expanduser(path))
+
+
+def shown_files(con, body: bytes | None, files: list) -> list:
+    """One message's files as Messages shows them. `files`: its attachment rows, each with the ROWID as "id".
+
+    The body names its files by guid. A photo that came by RCS or SMS often has a second row under the same
+    file name that the body does not name. Messages draws nothing for it; listed, it was the same photo twice,
+    one of them mostly a file that never loads. Now and then only that second row still has its file, so of
+    the two the one on the disk is shown, and the message's own when both or neither are."""
+    if not body or len(files) < 2:
+        return files
+    rows = {str(r["aid"]): r for r in _chunked_in(
+        con, "SELECT ROWID AS aid, guid, transfer_name AS name, filename FROM attachment WHERE ROWID IN ({marks})",
+        [int(f["id"]) for f in files])}
+    row = [rows[str(f["id"])] for f in files]
+    name = [os.path.splitext(r["name"])[0].casefold() if r["name"] else i for i, r in enumerate(row)]
+    own = [i for i, r in enumerate(row) if r["guid"] and r["guid"].encode() in body]
+    if not own:   # it names a file that has no row at all: what there is, once
+        own = [i for i in range(len(files)) if name[i] not in name[:i]]
+    spare = [i for i in range(len(files)) if i not in own]
+    out = []
+    for i in own:
+        twin = next((n for n in spare if name[n] == name[i] or len(files) == 2), None)
+        if twin is not None:
+            spare.remove(twin)
+            if _on_disk(row[twin]["filename"]) and not _on_disk(row[i]["filename"]):
+                i = twin
+        out.append(files[i])
+    # a place in the body that no row was named for
+    places = (decode_attributed_body(body) or "").count("\ufffc")
+    return out + [files[i] for i in spare[:max(0, places - len(out))]]
+
+
 def _card_pictures(ids: list[str], image: int | None, icon: int | None) -> dict:
     """Which files a card draws. `ids` has one entry per file, "" for an empty one. iCloud often brings only one of
     a card's two, and nothing says which: it is then the picture, as ever, and there is no icon beside it."""
@@ -1351,6 +1386,9 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
         if sticker is not None:
             attachment["sticker"] = sticker
         extras.setdefault(a["mid"], {}).setdefault("attachments", []).append(attachment)
+    for r in kept:
+        if "attachments" in extras[r["ROWID"]]:
+            extras[r["ROWID"]]["attachments"] = shown_files(con, r["attributedBody"], extras[r["ROWID"]]["attachments"])
 
     for mid in force_stickers:
         if not extras.get(mid, {}).get("attachments"):
@@ -1415,6 +1453,7 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
                 "text": (o["text"] or decode_attributed_body(o["attributedBody"]) or "")[:120],
                 "from_me": bool(o["is_from_me"]),
                 "rowid": o["ROWID"],
+                "body": o["attributedBody"],
             }
         # A reply to a picture has no text to quote, so the context names the file.
         bare = {v["rowid"]: k for k, v in osnip.items() if not v["text"].replace("\ufffc", "").strip()}
@@ -1430,8 +1469,9 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
             ):
                 origin_files.setdefault(bare[a["mid"]], []).append(
                     {"id": str(a["aid"]), "name": a["name"] or "file", "mime": a["mime"]})
+            origin_files = {guid: shown_files(con, osnip[guid]["body"], files) for guid, files in origin_files.items()}
         for snip in osnip.values():
-            del snip["rowid"]
+            del snip["rowid"], snip["body"]
 
     for r in kept:
         e = extras[r["ROWID"]]

@@ -12,10 +12,15 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from unittest.mock import patch
 
-_loader = SourceFileLoader("test_reply_tool", str(Path(__file__).with_name("imsg-reply")))
-_spec = spec_from_loader(_loader.name, _loader)
-tool = module_from_spec(_spec)
-_loader.exec_module(tool)
+
+def load(name):
+    loader = SourceFileLoader("test_reply_" + name.replace("-", "_"), str(Path(__file__).with_name(name)))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+tool = load("imsg-reply")
 rx = tool.rx
 
 SCHEMA = """
@@ -26,12 +31,13 @@ CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attribute
 CREATE TABLE chat_message_join (chat_id INT, message_id INT);
 CREATE TABLE chat_recoverable_message_join (chat_id INT, message_id INT);
 CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, mime_type TEXT, transfer_name TEXT, is_sticker INT DEFAULT 0,
-  total_bytes INT DEFAULT 0, filename TEXT);
+  total_bytes INT DEFAULT 0, filename TEXT, guid TEXT);
 CREATE TABLE message_attachment_join (message_id INT, attachment_id INT);
 """
 BASE = 800_000_000 * 10**9
 MINUTE = 60 * 10**9
-imsg = types.SimpleNamespace(message_text=lambda r: r["text"], chat_cluster_ids=lambda con, chat: [chat])
+imsg = types.SimpleNamespace(message_text=lambda r: r["text"], chat_cluster_ids=lambda con, chat: [chat],
+                             shown_files=load("imsg").shown_files)
 
 
 class Db:
@@ -73,6 +79,12 @@ class Targets(unittest.TestCase):
         self.assertEqual(tool.resolve(db.con, imsg, "T", [])["text"], "hello")
         picture = tool.resolve(db.con, imsg, "P", [])
         self.assertEqual((picture["text"], picture["picture"], picture["ordinal"]), (tool.PICTURE_LABEL, True, 0))
+
+    def test_a_photo_with_a_second_row_is_one_picture(self):
+        db = Db(self)
+        db.msg("P", "", files=[("image/heic", "a.heic", 0), PNG], attributedBody=b"at_1_P")
+        db.con.execute("UPDATE attachment SET guid = 'at_' || (ROWID - 1) || '_P'")
+        self.assertIs(tool.resolve(db.con, imsg, "P", [])["picture"], True)
 
     def test_what_is_unproven_is_refused(self):
         db = Db(self)
