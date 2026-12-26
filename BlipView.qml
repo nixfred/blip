@@ -1561,7 +1561,7 @@ FocusScope {
     root.replyTarget = target
     if (target.attachment && root.isImageMime(target.attachment.mime)) root.enqueueFetch(target.attachment, "", true)
     else if (target.attachment) root.enqueuePoster(target.attachment)
-    leaveBubbles()
+    clearBubbleCursor()   // not leaveBubbles(): given up, the list is where the reader left it
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
   /** t, or Ctrl+Shift+Q: a native reply where the Mac can send one, otherwise a "> quote". */
@@ -3103,9 +3103,12 @@ FocusScope {
   property bool pushPending: false
   function pushReload() {
     if (!inThread || !surfaceOpen) return
-    if (!flick.stick) { pushPending = true; return }
+    if (!flick.stick) {
+      pushPending = true
+      if (replyRows.length === 0) return   // a thread on show takes its new replies now
+    }
     if (threadProc.running && pendingThreadChat === String(active.chat)) return
-    pinToBottom = !placeItem
+    pinToBottom = flick.stick && !placeItem
     requestThreadLoad(String(active.chat))
   }
 
@@ -3300,10 +3303,7 @@ FocusScope {
       var item = bubbleRepeater.itemAt(i)
       if (!item) return
       root.pinToBottom = false
-      var maxY = Math.max(0, flick.contentHeight - flick.height)
-      var desired = Math.max(0, Math.min(maxY, item.y - Math.round(flick.height * 0.25)))
-      root.placeItem = null
-      flick.contentY = desired
+      root.scrollConversation(item.y - Math.round(flick.height * 0.25) - flick.contentY)
       root.flashGuid = target
       flashGuidTimer.restart()
       return
@@ -3624,6 +3624,8 @@ FocusScope {
               if (list[k].pending === true || list[k].scheduled === true) continue
               var ts = String(list[k].seen_ts || list[k].ts || ""); if (ts > seen) seen = ts
             }
+            // Nothing below a reader who is up in the history. It is loaded again when they come back down.
+            if (!flick.stick && !root.firstLoad) seen = root.seenTs
             // thread.ts hands back the sends it is still waiting on for this
             // chat; keep asking for a few seconds, then leave it to the next
             // ordinary reload (the bubble stays up either way).
@@ -3960,7 +3962,10 @@ FocusScope {
     root.applyFileReceipt(receipt, belongsHere)
     root.sendDraftPath = ""
     // Sent, the reply is over; refused, its target stays beside the file for another try.
-    if (receipt.fileSent && root.replyTarget && String(root.replyTarget.guid) === root.fileReplyGuid) root.replyTarget = null
+    if (receipt.fileSent && root.replyTarget && String(root.replyTarget.guid) === root.fileReplyGuid) {
+      root.replyTarget = null
+      root.scrollConversation(flick.contentHeight)   // to where it lands, as a text does
+    }
     if (receipt.ok) {
       if (root.fileQueue.length > 0) {
         Qt.callLater(root.pumpFileSend)

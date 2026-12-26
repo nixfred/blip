@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A reload must leave the reader where they were, and so must a tapback given at the newest message.
-What comes in below a reader up in the history is announced by the button down there.
+"""A reload must leave the reader where they were, and so must a tapback given at the newest message, a
+thread opened and given up, and what comes in below meanwhile, which the button down there announces.
 
 The view's own functions, its content-height handler, the lines that install a new list and that button,
 over rows that are plain rectangles. Nothing reaches a bridge.
@@ -163,12 +163,47 @@ Item {
       root.install(rows(30).slice(4)); wait(30)               // the far end drops off
       compare(at("g15"), before)
     }
+    function test_a_thread_opened_and_given_up_leaves_the_list_there() {
+      root.scrollConversation(700)
+      root.bubbleCursor = 14
+      root.startReply(root.bubbles[14]); wait(30)
+      compare(root.replyRows, [14]); compare(root.bubbleCursor, -1)
+      compare(flick.contentY, 700)
+      root.replyTarget = null; wait(30)
+      compare(flick.contentY, 700)
+      root.scrollConversation(99999); root.startReply(root.bubbles[14]); root.replyTarget = null; wait(30)
+      verify(flick.stick)                     // and at the newest message it still follows
+    }
+    function test_a_reply_that_arrives_is_in_the_thread_on_show() {
+      root.scrollConversation(700)
+      root.startReply(root.bubbles[14])
+      var before = at("g15")
+      arrives(31)
+      compare(root.asked, 1); verify(!root.pinToBottom)
+      root.install(rows(30).concat([{ guid: "g30", h: 50, ts: stamp(30), replyGuid: "g14" }])); wait(30)
+      compare(root.replyRows, [14, 30])
+      compare(at("g15"), before)
+      root.replyTarget = null; wait(30)
+      compare(at("g15"), before)
+      verify(root.newBelow)                   // it is down there, and it counts as read when the reader gets there
+      compare(root.seenTs, stamp(29))
+      root.scrollConversation(99999); wait(30)
+      compare(root.asked, 2); root.install(root.bubbles)
+      compare(root.seenTs, stamp(30)); verify(!root.newBelow)
+    }
     function test_what_arrives_waits_for_a_reader_in_the_history() {
       root.scrollConversation(700)
       arrives(31)
       compare(root.asked, 0); verify(root.newBelow)
       root.scrollConversation(99999); wait(30)
       compare(root.asked, 1); verify(!root.newBelow)
+    }
+    function test_a_quotation_clicked_at_the_newest_message_goes_to_its_original_and_stays() {
+      root.scrollConversation(99999)
+      root.jumpToBubbleGuid("g10")
+      compare(at("g10"), 100); verify(!flick.stick)
+      arrives(31); wait(30)
+      compare(at("g10"), 100)
     }
     function test_the_button_to_the_newest_message() {
       var button = jumpBottomPill, label = jumpBottomLabel
