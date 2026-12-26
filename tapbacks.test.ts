@@ -93,6 +93,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     }
     expect(run("imsg-delete", "delete=on\n").log).toContain("imsg-delete '--guid' 'ABC'");
   });
+  test("getting files back from iCloud has its own gate", () => {
+    for (const conf of ["", "icloud_attachments=off\n", "tapbacks=on\ndelete=on\n"]) {
+      const r = run("imsg-download", conf);
+      expect([r.code, r.log]).toEqual([78, ""]);
+      expect(r.err).toContain("icloud_attachments=on");
+    }
+    expect(run("imsg-download", "icloud_attachments=on\n").log).toContain("imsg-download '--guid' 'ABC'");
+  });
   test("the Mac opens a page only when it is told it may, and never with previews off", () => {
     for (const conf of ["", "mac_link_cards=off\n", "link_previews=on\n", "mac_link_cards=on\nlink_previews=off\n", "link_previews=NO\nmac_link_cards=1\n"]) {
       const r = run("link-card", conf);
@@ -113,12 +121,14 @@ describe("blip-shim: tapbacks=on gates imsg-react", () => {
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-unsend"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-edit"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-delete"/);
+    expect(dispatch).toMatch(/TOOLS = \{[^}]*"imsg-download"/);
     expect(dispatch).toMatch(/TOOLS = \{[^}]*"link-card"/);
     const install = readFileSync(new URL("./bridge/mac/install.sh", import.meta.url), "utf8");
     expect(install).toMatch(/for t in [^;]*\bimsg-react\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-unsend\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-edit\b/);
     expect(install).toMatch(/for t in [^;]*\bimsg-delete\b/);
+    expect(install).toMatch(/for t in [^;]*\bimsg-download\b/);
     expect(install).toMatch(/for t in [^;]*\blink-card link-card\.js\b/);
     const health = readFileSync(new URL("./bridge/mac/imsg", import.meta.url), "utf8");
     expect(health).toMatch(/for tool in \([^)]*"imsg-edit"[^)]*"link-card"\)/);

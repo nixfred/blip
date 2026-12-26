@@ -60,6 +60,7 @@ Item {
   property var fetchQueue: []
   readonly property int videoMaxSource: 100 * 1024 * 1024
   function pumpFetch() {}
+  QtObject { id: downloads; function holds(id) { return false } }   // test-missing-files-ui.py has the real one
   function stopAudio() { audioStops++; stopVideo() }
   function enqueueFetch(att, action) { requests = requests.concat([att.id + ":" + action]) }
   function openAttachment(att) { opened = opened.concat(["attachment " + att.id]) }

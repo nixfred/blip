@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""imsg-download: have Messages fetch one attachment from iCloud again. Dry run unless --yes.
+
+    imsg-download --id ID [--yes]        (ID as in `imsg attachment ID`)
+
+With Messages in iCloud a Mac holds only some of its attachments: macOS deletes the files again to save
+space, or never fetched them. chat.db still has the row, and Messages downloads the file when its place in
+the conversation is pressed. Showing it is not enough (macOS 27.3: two photos stayed as they were for 22 s
+in view, and were there 2 s after a press).
+
+This opens the message by its own link, presses the file and waits until chat.db and the disk have it. It
+never writes chat.db. `open -g` keeps Messages in the background, and a message opened by its link stays
+unread (measured with the conversation selected by the link, Messages in front and not). A minimized window
+comes up by itself and is minimized again; one that was closed is opened, and stays.
+
+What is pressed, always a button at the message's minute, and only while Messages says the conversation is
+the selected one:
+
+  - the one with the file's name: a file Messages never fetched, and every document and recording. The
+    message's other missing photos in view are pressed with it, as the caller wants those next.
+  - without a name, a picture or a video: one Messages had and macOS deleted is still drawn, as "Includes
+    picture". The link puts it in the middle of the window, so the one nearest to that is pressed first (it
+    was ours 26 times out of 26) and the next one only when chat.db does not say ours began. Such a press
+    also opens the picture in a Quick Look window. It is closed at once, which does not stop the download.
+
+A recording is never played by this: pressed without its file, it only loads (watched on a sent and on a
+received one). Nothing is done while somebody is using Messages on the Mac, as another conversation would
+come up under what they are typing.
+
+The Messages lock is held for the visit, one to two and a half seconds, and not while the file comes down. Then
+the transcript is put back at its newest message, where imsg-react starts to look.
+
+A link to another conversation can also catch Messages in a loop of its own, a few times in a hundred on
+macOS 27.3: it selects that conversation again and again, one core busy and every answer 0.3 s late, until
+the next link. So reading the window has one second before the link is opened again, which ended it every
+time, and once the file is there Messages is asked whether it is well.
+
+Only Accessibility is used, so nothing prompts. Enabled from Linux by icloud_attachments=on in bridge.conf.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import unicodedata
+from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def _load(name: str):
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(HERE, name))
+    spec = spec_from_loader(loader.name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+un = _load("imsg-unsend")
+rx = un.rx
+Stop = rx.Stop
+un.LOG = os.path.expanduser("~/.blip/download.log")
+
+FIND_S = 5            # for the file to be in view; it took 0.1 to 1.4 s
+START_S = 20          # the same when Messages has to start first
+REOPEN_S = 1.2        # a link can select the conversation and not scroll; the second one does
+TAKEN_S = 3           # for chat.db to say the download began; it took 0.1 to 0.6 s
+NEXT_S = 1.2          # before the next picture without a name is tried
+TRIES = 4             # of those, at most
+WINDOW_S = 0.5        # a Quick Look window came within 0.2 s; it can be closed once it has stopped growing
+LOOK_S = 1.0          # to read the window once; it takes 0.1 s
+IN_USE_S = 60         # Messages in front, and a key or the mouse touched this lately
+LATE_S = 0.15         # an answer later than this three times in a row is the loop; the others took 0.05 s at most
+SIBLING_MAX = 32 * 1024 * 1024      # what Blip fetches without being asked
+LOADING = (1, 2, 3, 4)              # transfer_state: 0 is not here, 5 is here or was, above that it failed
+CLOCK = re.compile(r", (\d{1,2})[:.](\d{2})(?: ([AP]M))?$")
+UNNAMED = {"Image": re.compile(r", (?:Includes picture|Image attached), "),
+           "Video": re.compile(r", (?:Includes video|Video attached), ")}
+
+NOT_SHOWN = "that is not a file Messages shows in a conversation"
+NO_ACCESS = ("Accessibility is not granted. System Settings ▸ Privacy & Security ▸ Accessibility → add "
+             "/usr/libexec/sshd-keygen-wrapper (the same entry that has Full Disk Access)")
+
+
+# ------------------------------------------------------------------ chat.db
+
+def plain(s) -> str:
+    """One spelling for a file's name in chat.db and in a label: a screenshot's has a narrow space in it."""
+    s = unicodedata.normalize("NFC", str(s or ""))
+    return rx.norm("".join(c for c in s if unicodedata.category(c) != "Cf"))
+
+
+def there(path) -> bool:
+    return bool(path) and os.path.isfile(os.path.expanduser(path))
+
+
+def files_of(con, imsg, attachment: int) -> list:
+    """Every file of the visible message this attachment belongs to."""
+    return con.execute(
+        f"""SELECT a.ROWID AS id, a.guid AS file_guid, a.transfer_name AS name, a.filename AS path,
+                   a.transfer_state AS state, a.total_bytes AS bytes, {imsg.attachment_mime_sql(con)} AS mime,
+                   m.guid AS guid, m.date AS date, c.chat_identifier AS chat,
+                   instr(m.attributedBody, CAST(a.guid AS BLOB)) AS in_body
+              FROM message_attachment_join f
+              JOIN attachment a ON a.ROWID = f.attachment_id
+              JOIN message m ON m.ROWID = f.message_id
+              JOIN chat_message_join j ON j.message_id = m.ROWID
+              JOIN chat c ON c.ROWID = j.chat_id
+             WHERE f.message_id = (SELECT message_id FROM message_attachment_join WHERE attachment_id = ? LIMIT 1)
+               AND {rx.SHOWN} AND COALESCE({imsg.sticker_flag_sql(con)}, 0) = 0
+               AND a.transfer_name IS NOT NULL AND a.transfer_name NOT LIKE '%.pluginPayloadAttachment'""",
+        (attachment,)).fetchall()
+
+
+def part_of(file_guid) -> int:
+    """Which part of its message a file is: its guid is at_<part>_<message guid>."""
+    m = re.match(r"at_(\d{1,4})_", str(file_guid or ""))
+    return int(m[1]) if m else 0
+
+
+def link(guid: str, part: int) -> str:
+    """The plain guid goes to the message's first part, p:<part>/ in front of it to that one."""
+    return f"p:{part}/{guid}" if part else guid
+
+
+def prepare(con, imsg, attachment: int) -> dict:
+    """The decision from chat.db alone. No Messages."""
+    files = files_of(con, imsg, attachment)
+    row = next((f for f in files if f["id"] == attachment), None)
+    if row is None or not un.GUID.fullmatch(str(row["guid"])):
+        raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
+    if there(row["path"]):
+        return {"id": attachment, "would": "unchanged"}
+    if row["in_body"] == 0:       # an RCS picture often has a second row, a leftover the message does not name
+        raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
+    if (row["bytes"] or 0) > imsg.ATTACH_MAX_BYTES:
+        raise Stop("too-large", rx.EX_UNSUPPORTED, "that file is too large for Blip to fetch")
+    missing = [f for f in files if f["id"] != attachment and not there(f["path"]) and f["state"] not in LOADING]
+    return {"id": attachment, "would": "download", "chat": row["chat"], "link": link(row["guid"], part_of(row["file_guid"])),
+            "hhmm": rx.hhmm(row["date"]), "bytes": row["bytes"] or 0, "name": plain(row["name"]),
+            "kind": str(row["mime"] or "").split("/")[0].capitalize(),
+            "siblings": sorted({plain(f["name"]) for f in missing
+                                if str(f["mime"] or "").startswith("image/") and (f["bytes"] or 0) <= SIBLING_MAX})}
+
+
+def progress(con, attachment: int) -> tuple:
+    """(transfer_state, whether the file is there), as they are now."""
+    rows = con.execute("SELECT transfer_state, filename FROM attachment WHERE ROWID = ?", (attachment,)).fetchall()
+    return (rows[0][0] or 0, there(rows[0][1])) if rows else (0, False)
+
+
+def begun(con, want: dict) -> bool:
+    state, here = progress(con, want["id"])
+    return here or state in LOADING
+
+
+def newest(con, ids: set) -> str:
+    """The link to the end of the transcript."""
+    last = None
+    for (chat,) in con.execute(f"SELECT ROWID FROM chat WHERE lower(chat_identifier) IN ({','.join('?' * len(ids))})",
+                               sorted(ids)).fetchall():
+        row = con.execute(f"""SELECT m.date, m.ROWID, m.guid FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+                               WHERE j.chat_id = ? AND {rx.BUBBLE} AND {rx.SHOWN}
+                               ORDER BY j.message_date DESC LIMIT 1""", (chat,)).fetchone()
+        last = max(filter(None, (last, tuple(row) if row else None)), default=None)
+    if last is None or not un.GUID.fullmatch(str(last[2])):
+        return ""
+    parts = con.execute("""SELECT a.guid FROM message_attachment_join f JOIN attachment a ON a.ROWID = f.attachment_id
+                            WHERE f.message_id = ?""", (last[1],)).fetchall()
+    return link(last[2], max((part_of(g) for (g,) in parts), default=0))
+
+
+# ------------------------------------------------------------------ Messages
+
+def stands_for(label, want: dict) -> str:
+    """What a button with this label is: "wanted" and "sibling" by the name in it, "unnamed" for a picture or a
+    video that could be ours, else "".
+
+    "<sender>, Image attached, <name>, Image · 2.3 MB, 2:27 PM" and "<sender>, <name>, PDF Document · 27 KB,
+    2:27 PM" have the name. "<sender>, Includes picture, 2:27 PM" is one that is drawn, whether or not its
+    file is still there, and a few messages say "<sender>, Image attached, 2:27 PM". The reactions of a
+    message come before its time."""
+    label = plain(label)
+    at = CLOCK.search(label)
+    if not at:
+        return ""
+    hour = int(at[1]) % 12 + (12 if at[3] == "PM" else 0) if at[3] else int(at[1])
+    if f"{hour:02d}:{at[2]}" != want["hhmm"]:
+        return ""
+    body = label[:at.start()] + ", "
+    if f", {want['name']}, " in body:
+        return "wanted"
+    if any(f", {name}, " in body for name in want["siblings"]):
+        return "sibling"
+    could = UNNAMED.get(want["kind"])
+    return "unnamed" if could and could.search(body) and "·" not in body else ""
+
+
+class Messages:
+    """The app through Accessibility. The tests hand in another."""
+
+    def __init__(self):
+        self.ax, self.put_away, self.opened = None, [], False
+        frameworks = rx.NativeAX(time.monotonic() + 5, require_app=False)
+        trusted = frameworks.ax.AXIsProcessTrusted
+        trusted.restype = frameworks.C.c_bool
+        self.trusted = trusted()
+        self.running = self.attach()
+        if self.running:
+            self.put_away = [w for w in self.windows() if self.ax.attr(w, "AXMinimized") is True]
+
+    def attach(self) -> bool:
+        if self.ax is None:
+            try:
+                ax = rx.NativeAX(float("inf"))        # look() has a limit of its own, and so has every question
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                return False       # not up yet
+            limit = ax.ax.AXUIElementSetMessagingTimeout
+            limit.argtypes, limit.restype = [ax.C.c_void_p, ax.C.c_float], ax.C.c_int
+            limit(ax.system, 1.0)                     # on the system's element it is for all; six seconds otherwise
+            self.ax = ax
+        return True
+
+    def in_use(self) -> bool:
+        """Whether somebody is at the Mac, in Messages."""
+        if not self.running or self.ax.attr(self.ax.app, "AXFrontmost") is not True:
+            return False
+        idle = self.ax.ax.CGEventSourceSecondsSinceLastEventType
+        idle.argtypes, idle.restype = [self.ax.C.c_int, self.ax.C.c_uint], self.ax.C.c_double
+        return idle(1, 0xFFFFFFFF) < IN_USE_S        # the hardware's events, of any kind
+
+    def windows(self) -> list:
+        return self.ax.attr(self.ax.app, "AXWindows") or []
+
+    def open(self, where: str) -> None:
+        self.opened = True
+        try:
+            subprocess.run(["/usr/bin/open", "-g", "messages://open?message-guid=" + where], capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def looping(self) -> bool:
+        for _ in range(3):
+            start = time.monotonic()
+            self.windows()
+            if time.monotonic() - start < LATE_S:
+                return False
+        return True
+
+    def look(self, want: dict):
+        """(what it is, button) for what could be pressed in the window, the one nearest its middle first. None
+        when Messages took too long to tell."""
+        found = []
+
+        def walk(el, depth):
+            for kid in self.ax.children(el):
+                if self.ax.attr(kid, "AXIdentifier") == "ConversationList":
+                    continue
+                if self.ax.attr(kid, "AXRole") == "AXButton":
+                    whose = stands_for(self.ax.attr(kid, "AXDescription"), want)
+                    if whose:
+                        found.append((abs(self.middle(kid) - middle), whose, kid))
+                if depth < 40:
+                    walk(kid, depth + 1)
+
+        if not self.attach():
+            return []
+        self.ax.deadline = time.monotonic() + LOOK_S
+        try:
+            middle = self.middle(next((w for w in self.windows() if self.ax.attr(w, "AXSubrole") == "AXStandardWindow"), None))
+            walk(self.ax.app, 0)
+        except TimeoutError:
+            return None
+        finally:
+            self.ax.deadline = float("inf")
+        return [(whose, kid) for _, whose, kid in sorted(found, key=lambda f: f[0])]
+
+    def middle(self, el) -> float:
+        _, y, _, height = (el and self.ax.frame(el)) or (0, 0, 0, 0)
+        return y + height / 2
+
+    def press(self, button) -> None:
+        self.ax.press(button)
+
+    def close_pictures(self) -> bool:
+        """Close the window a pressed picture opens. True while there is one."""
+        there_are = [w for w in self.windows() if self.ax.attr(w, "AXSubrole") == "Quick Look"]
+        for close in filter(None, (self.ax.attr(w, "AXCloseButton") for w in there_are)):
+            self.ax.press(close)
+        return bool(there_are)
+
+    def tidy(self) -> None:
+        """Minimize again what a link brought up."""
+        for window in self.put_away:
+            self.ax.setattr(window, self.ax.key("AXMinimized"), self.ax.C.c_void_p.in_dll(self.ax.cf, "kCFBooleanTrue"))
+
+
+def visit(con, want: dict, app, ui, sleep=time.sleep, monotonic=time.monotonic) -> None:
+    """Show the message, press the file, and leave once the download has begun."""
+    ids = ui.selection_ids(want["chat"])
+    if ui.in_spam(ids):
+        raise Stop("spam", rx.EX_UNSUPPORTED, ui.IN_SPAM)
+    if app.in_use():
+        raise Stop("in-use", rx.EX_TEMPFAIL, "somebody is using Messages on the Mac")
+    end = monotonic() + (FIND_S if app.running else START_S)
+    opened, why = None, ""
+    tried, at, drawn = 0, 0.0, False       # how many were pressed, when the last one was, whether it opens a window
+    try:
+        while not begun(con, want):
+            now = monotonic()
+            if now >= end:
+                raise Stop("not-taken" if tried else "not-shown", rx.EX_TEMPFAIL,
+                           "Messages did not start the download" if tried else
+                           why or "Messages did not show that file to download; nothing was pressed")
+            if not tried and (opened is None or now - opened >= REOPEN_S):
+                app.open(want["link"])
+                opened = now
+            if drawn:
+                app.close_pictures()
+            if tried < TRIES and (not tried or now >= at + NEXT_S):
+                found = app.look(want)
+                if found is None:       # its loop, or a long conversation that is still loading: the link again
+                    found, opened, why = [], now - REOPEN_S, "Messages on the Mac is not answering"
+                named = [button for whose, button in found if whose == "wanted"]
+                ours = named or [button for whose, button in found if whose == "unnamed"]
+                if len(ours) > tried:
+                    if ui.selection_is(ids) is True:
+                        app.press(ours[tried])
+                        if not tried:
+                            for button in (b for whose, b in found if whose == "sibling"):
+                                app.press(button)
+                        tried, at, drawn = tried + 1, monotonic(), drawn or not named
+                        end = at + TAKEN_S
+                    else:
+                        why = ui.NOT_SELECTED
+            sleep(0.05)
+    finally:
+        if opened is not None:
+            while drawn and (app.close_pictures() or monotonic() < at + WINDOW_S) and monotonic() < at + TAKEN_S:
+                sleep(0.05)
+            back = newest(con, ids)
+            if back and back != want["link"]:
+                app.open(back)
+            app.tidy()
+
+
+def calm(con, want: dict, app, ui, sleep=time.sleep) -> None:
+    """Do not leave Messages in its loop. The lock is taken only when there is something to do; whoever has it
+    then opens a link too."""
+    try:
+        for _ in range(3):
+            if not app.looping():
+                return
+            with ui.messages_ui_lock():
+                app.open(newest(con, ui.selection_ids(want["chat"])) or want["link"])
+            sleep(0.5)
+    except OSError:
+        pass
+
+
+def wait_for(con, want: dict, sleep=time.sleep, monotonic=time.monotonic) -> None:
+    end = monotonic() + 20 + want["bytes"] / 1e6
+    while True:
+        state, here = progress(con, want["id"])
+        if here and state not in LOADING:
+            return
+        if state > 5 or (not state and not here):
+            raise Stop("refused", rx.EX_TEMPFAIL, "iCloud did not deliver that file")
+        if monotonic() >= end:
+            raise Stop("slow", rx.EX_TEMPFAIL, "that file is still on its way from iCloud")
+        sleep(0.1)
+
+
+def emit(result) -> int:
+    if isinstance(result, Stop):
+        un.log_outcome(str(result.result.get("code", "?")), result.exit_code)
+        if result.why:
+            sys.stderr.write(f"imsg-download: {result.why}\n")
+        print(json.dumps(result.result, ensure_ascii=False))
+        return result.exit_code
+    un.log_outcome(str(result.get("result", "ok")), 0, result.get("seconds"))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="imsg-download", allow_abbrev=False,
+                                     description="Have Messages fetch one attachment from iCloud again. Dry run unless --yes.")
+    parser.add_argument("--id", required=True, help="the attachment's id, as `imsg attachment` takes it")
+    parser.add_argument("--yes", action="store_true", help="act; without it nothing on the Mac changes")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return rx.EX_USAGE if exc.code else 0
+    try:
+        if not re.fullmatch(r"[0-9]{1,18}", args.id):
+            raise Stop("usage", rx.EX_USAGE, "an attachment id is decimal digits")
+        imsg, started = rx.sibling("imsg"), time.monotonic()
+        with closing(sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)) as con:
+            con.row_factory = sqlite3.Row
+            want = prepare(con, imsg, int(args.id))
+            if want["would"] == "unchanged":
+                return emit({"ok": True, "result": "unchanged"})
+            if not args.yes:
+                return emit({"ok": True, "result": "dry-run", "would": want["would"]})
+            app = ui = None
+            try:
+                if not begun(con, want):
+                    ui = rx.sibling("imsg-read")
+                    with ui.messages_ui_lock():
+                        app = Messages()
+                        if not app.trusted:
+                            raise Stop("accessibility", rx.EX_NOPERM, NO_ACCESS)
+                        visit(con, want, app, ui)
+                wait_for(con, want)
+            finally:
+                if app and app.opened:
+                    calm(con, want, app, ui)
+            return emit({"ok": True, "result": "downloaded", "seconds": round(time.monotonic() - started, 1)})
+    except Stop as stop:
+        return emit(stop)
+    except TimeoutError as exc:
+        return emit(Stop("busy", rx.EX_TEMPFAIL, str(exc)))
+    except (sqlite3.Error, OSError) as exc:
+        return emit(Stop("unavailable", rx.EX_UNAVAILABLE, str(exc)))
+    except Exception as exc:
+        return emit(Stop("error", rx.EX_SOFTWARE, type(exc).__name__))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -15,6 +15,7 @@ import "SourceId.mjs" as SourceId
 import "NewConversation.mjs" as NewConversation
 import "TapbackActions.mjs" as TapbackActions
 import "MessageQueue.mjs" as MessageQueue
+import "MissingFiles.mjs" as MissingFiles
 import "FaceTimeActions.mjs" as FaceTimeActions
 import "TypingState.mjs" as TypingState
 import "WheelTravel.mjs" as WheelTravel
@@ -1711,7 +1712,7 @@ FocusScope {
   }
   /** Not a problem. (What is still going on, or to be done, stays until it is over.) */
   function noteCalm(note) {
-    return noteBrief(note) || note.indexOf("sending…") === 0
+    return noteBrief(note) || note.indexOf("sending…") === 0 || note === icloudNote
       || ["Creating group…", "Undoing send…", "Saving edit…", "Send the first message to create this group"].indexOf(note) >= 0
   }
   function quoteBubble(b) {
@@ -2433,6 +2434,9 @@ FocusScope {
     // (a fetch under way may be for something else than playing: that one is asked for again)
     if (id === "" || fetchingId === id && action !== "video-play") return
     if (attFiles[id] !== undefined && !action) return
+    var job = { id: id, name: String(att.name || "file"), mime: String(att.mime || ""), sticker: !!att.sticker, action: action || "",
+                auto: auto === true, bytes: att.bytes, chat: root.active ? String(root.active.chat) : "" }
+    if (downloads.holds(id)) { downloads.add(job); return }
     for (var i = 0; i < fetchQueue.length; i++) {
       if (fetchQueue[i].id === id) {
         // A gesture on a queued auto-pull wants the ORIGINAL: drop the
@@ -2441,9 +2445,7 @@ FocusScope {
         return
       }
     }
-    fetchQueue.push({ id: id, name: String(att.name || "file"),
-                      mime: String(att.mime || ""), sticker: !!att.sticker, action: action || "",
-                      auto: auto === true })
+    fetchQueue.push(job)
     pumpFetch()
   }
 
@@ -2453,12 +2455,66 @@ FocusScope {
     if (!isVideoMime(att.mime) || att.sticker || String(att.id || "") === "") return
     if (typeof bytes !== "number" || bytes <= 0 || bytes > root.videoMaxSource) return
     var key = posterKey(att)
-    if (attFiles[key] !== undefined || fetchingId === key || fetchQueue.some(function(job) { return job.id === key })) return
+    if (attFiles[key] !== undefined || fetchingId === key || downloads.holds(key) || fetchQueue.some(function(job) { return job.id === key })) return
     fetchQueue.push({ id: key, source: String(att.id), name: String(att.name || "video"), mime: String(att.mime),
-                      sticker: false, action: "", auto: true, poster: true })
+                      sticker: false, action: "", auto: true, poster: true, bytes: bytes, chat: root.active ? String(root.active.chat) : "" })
     pumpFetch()
   }
 
+  // ---- a file the Mac does not have: its Messages gets it back from iCloud, and it is fetched again as it was
+  // asked for (missing-files.ts). icloud_attachments=on; without it the file has its ⚠ at once.
+  readonly property bool icloudOn: !!hostWidget && hostWidget.icloudAttachments === true
+  readonly property string icloudNote: "getting it from iCloud…"
+  AttachmentDownloads {
+    id: downloads
+    binDir: root.hostWidget ? String(root.hostWidget.binDir || "") : ""
+    chat: root.active ? String(root.active.chat) : ""
+    place: flick.contentY
+    inSight: root.fileInSight
+    // a glance at a conversation with something new in it leaves it alone on the Mac as well
+    held: !root.surfaceOpen || !root.inThread || !root.online || root.peeking && Number(root.active.unread || 0) > 0
+    onLanded: function(job) { root.fileThere(job) }
+    onRefused: function(job, why) { root.fileRefused(job, why) }
+  }
+  function askForFile(job) {
+    if (!root.icloudOn || !job || !MissingFiles.canAsk(job)) return false
+    downloads.add(job)
+    if (job.action !== "") root.note = root.icloudNote
+    return true
+  }
+  function fileInSight(id) {
+    for (var i = 0; i < bubbles.length; i++) {
+      if (!(bubbles[i].attachments || []).concat(bubbles[i].replyAttachment || []).some(function(a) { return String(a.id) === id })) continue
+      var row = bubbleRepeater.itemAt(i)
+      var top = row ? row.mapToItem(flick.contentItem, 0, 0).y : 0
+      if (row && top + row.height > flick.contentY + flick.headRoom && top < flick.contentY + flick.height) return true
+    }
+    return false
+  }
+  function fileThere(job) {
+    if (root.note === root.icloudNote) root.note = ""
+    fetchQueue.unshift(job)
+    // while the file was away its first frame could not be made either
+    if (job.poster !== true && root.attFiles[posterKey(job)] === "") {
+      var files = Object.assign({}, root.attFiles)
+      delete files[posterKey(job)]
+      root.attFiles = files
+      enqueuePoster(job)
+    }
+    pumpFetch()
+  }
+  function fileRefused(job, why) {
+    if (!root.attFiles[job.id]) {
+      var files = Object.assign({}, root.attFiles)
+      files[job.id] = ""
+      root.attFiles = files
+    }
+    root.settleAudioFetch(job.id, false, why)
+    root.settleVideoFetch(job.id, false, why)
+    if (job.action !== "") root.note = "fetch failed — " + why
+  }
+
+  property var fetchJob: null
   property bool fetchJobSticker: false
   property string fetchJobAction: ""
   property string fetchJobMime: ""
@@ -2467,6 +2523,7 @@ FocusScope {
     if (fetchProc.running || root.fetchingId !== "" || fetchQueue.length === 0) return
     var job = fetchQueue.shift()
     fetchProc.runId += 1
+    fetchJob = job
     fetchingId = job.id
     fetchJobAction = job.action
     fetchJobMime = job.mime
@@ -3696,6 +3753,10 @@ FocusScope {
         var id = root.fetchingId
         try {
           var d = JSON.parse(text.trim())
+          if (d.missing === true) {
+            if (root.askForFile(root.fetchJob)) return
+            if (!root.icloudOn) d.error = "the Mac does not have this file; Settings ▸ Messages has it fetched from iCloud"
+          }
           // A copy fetches the ORIGINAL for the clipboard; the bubble keeps
           // the preview it already draws. Swapping its source and metrics
           // re-decodes and re-lays out the picture under the reader's eyes.
@@ -6653,7 +6714,7 @@ FocusScope {
                       playing: root.playingAudio === chipRow.attId && root.audioPlaying
                       muted: root.audioMuted
                       resetToken: root.audioResetToken
-                      loading: root.fetchingId === chipRow.attId || root.fetchQueue.some(function(job) { return job.id === chipRow.attId })
+                      loading: root.fetchingId === chipRow.attId || downloads.waits(chipRow.attId) || root.fetchQueue.some(function(job) { return job.id === chipRow.attId })
                       failed: chipRow.attId === "" || chipRow.failed || (!!chipRow.fileUrl && (chipRow.imageMetrics.audio || {}).playable !== true)
                       fillColor: chipRow.tailed ? "transparent" : chipRow.fill
                       textColor: bubbleRow.mine ? root.mineText : root.theirsText
@@ -6698,7 +6759,7 @@ FocusScope {
                         width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(18)))
                         elide: Text.ElideMiddle
                         text: (chipRow.failed ? "⚠ " : "") +
-                              (root.fetchingId === chipRow.attId ? "⏳ " : "") +
+                              (root.fetchingId === chipRow.attId || downloads.waits(chipRow.attId) ? "⏳ " : "") +
                               root.attachmentIcon(chipRow.modelData.mime) + " " +
                               String(chipRow.modelData.name || "file")
                         textFormat: Text.PlainText

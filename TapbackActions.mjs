@@ -4041,6 +4041,9 @@ function editOn(conf) {
 function deleteOn(conf) {
   return confOn(conf, "delete");
 }
+function icloudAttachmentsOn(conf) {
+  return confOn(conf, "icloud_attachments");
+}
 function confValue(conf, key) {
   let v = "";
   const want = String(key || "").toLowerCase();
@@ -4228,6 +4231,9 @@ function editFailure(code, stderr) {
 function deleteFailure(code, stderr) {
   return actionFailure("delete", code, stderr);
 }
+function downloadFailure(code, stderr) {
+  return actionFailure("download", code, stderr);
+}
 function actionFailure(what, code, stderr) {
   const tool = "imsg-" + what;
   if (code < 0)
@@ -4261,9 +4267,11 @@ export {
   moveTapbackCursor,
   linkCardSendOn,
   initialTapbackCursor,
+  icloudAttachmentsOn,
   emojiKind,
   editOn,
   editFailure,
+  downloadFailure,
   deleteOn,
   deleteFailure,
   confValue,
