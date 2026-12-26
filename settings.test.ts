@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mapWindowWanted } from "./address-links";
 import { parseSharedCity, parseSharedPlace } from "./city-policy";
-import { notifyAll, notifyPreview, preferImessagePolicy, pushReadPolicy } from "./collector";
+import { notifyAll, notifyPreview, notifyStay, preferImessagePolicy, pushReadPolicy } from "./collector";
 import { facetimeOn } from "./facetime-actions";
 import { macCardsEnabled, previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
@@ -25,6 +25,7 @@ describe("the sheet says what each key's own reader does", () => {
   const read: Record<string, (conf: string, file: string) => string> = {
     notify: (_, f) => (notifyAll(f) ? "all" : "allowed"),
     notify_preview: (_, f) => notifyPreview(f),
+    notify_stay: (_, f) => onOff(notifyStay(f)),
     push_read: (_, f) => pushReadPolicy(f),
     prefer_imessage: (_, f) => onOff(preferImessagePolicy(f)),
     link_previews: (_, f) => onOff(previewsEnabled(f)),

@@ -514,6 +514,9 @@ what it is handed. Keep it that way.
   goes out instead. Never for a code or a failure.
   Following a link explicitly hands the chosen URL to the browser.
   Street addresses always travel to map-window.ts over stdin. Both launch modes pass only a one-use loopback URL.
+- **A notification that stays is never waited for** (`notify_stay=on`). `drainToasts` sends one at a time and waits for it
+  to close, so a sticky card would hold up every later one. `omarchy-sticky` goes with no `--wait` and no action, and the
+  click is `omarchy-exec-argv` alone; without that hint a toast is an ordinary one.
 - **The number-only `sms:` path carries nothing in.** `sms_links=on` makes `blip-setup`
   register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)

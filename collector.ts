@@ -172,6 +172,8 @@ export interface Toast {
   preview?: string;
   /** `notify_preview=keep`: the desktop may keep it in its notification center. */
   keep?: true;
+  /** `notify_stay=on`: it stays on screen until it is clicked or dismissed. */
+  stay?: true;
   failureCode?: number;
   ts: string;
   /** Opaque digest persisted for dedupe; never contains message text. */
@@ -976,6 +978,18 @@ export function labelToasts(toasts: Toast[], threads: Pick<Thread, "chat" | "nam
     const preview = row && !extractCode(row.text) ? messagePreview(row.text, row.attachments?.[0]).slice(0, 300) : "";
     return { ...t, ...(name && name !== chat ? { group: name } : {}), ...(preview ? { preview } : {}), ...(preview && keep ? { keep: true as const } : {}) };
   });
+}
+
+/** `notify_stay=on`: a notification stays on screen until it is clicked or dismissed. Off by default. */
+export function notifyStay(path = BRIDGE_CONF): boolean {
+  let stay = false;
+  try {
+    for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const m = /^\s*notify_stay\s*=\s*['"]?([A-Za-z0-9]+)['"]?\s*$/.exec(raw.replace(/#.*$/, ""));
+      if (m) stay = /^(on|yes|true|1)$/i.test(m[1]!);
+    }
+  } catch { /* no conf: the default */ }
+  return stay;
 }
 
 export function notifyAll(path = BRIDGE_CONF): boolean {
@@ -3389,6 +3403,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     }
   }
   const syncStatus = classifyReadSync({ persisted, remoteReads, pendingReads, syncError });
+  const staying = (list: Toast[]): Toast[] => notifyStay() ? list.map((t) => ({ ...t, stay: true as const })) : list;
   return {
     ok: true,
     online: true,
@@ -3398,8 +3413,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     unreadCounts: remoteReads ? exactCounts : undefined,
     threads,
     // Never emit notifications that could not be committed to the dedupe ring.
-    toast: persisted ? toast : [],
-    failures: persisted ? failures : [],
+    toast: persisted ? staying(toast) : [],
+    failures: persisted ? staying(failures) : [],
     links: persisted ? links : [],
     codes: persisted ? codes : [],
     persisted,

@@ -1898,12 +1898,17 @@ BarWidget {
     var again = notifyProc.toastCode === "" && reopen.length > 0 ? reopen[0].replace("--hint=string:omarchy-exec-argv:", "") : ""
     if (reopen.length > 0 && notifyProc.toastCode === "") root.rememberToasted(chatArg)
 
+    // notify_stay: the card waits for the user, so nothing may wait for the card. This queue sends one at a
+    // time and would stop behind it. The sender leaves at once, and the click runs the hint above. A toast
+    // without that way back (a code) keeps the ordinary eight seconds.
+    var stay = t.stay === true && again !== ""
+
     // notify_preview: what the message says, on stdin, to a helper. It asks for it not to be kept unless
     // the file says keep; a kept one gets the way back too, as the fixed label has.
     var said = notifyProc.toastCode === "" && t.failureCode === undefined ? String(t.preview || "") : ""
     notifyProc.said = said === "" ? "" : JSON.stringify(
       { title: title, body: (t.group ? String(t.name || t.chat || "") + ": " : "") + said, picture: picture,
-        keep: t.keep === true, open: t.keep === true ? again : "" })
+        keep: t.keep === true, stay: stay, open: t.keep === true || stay ? again : "" })
     notifyProc.unsaid = said === "" ? null : Object.assign({}, t, { preview: "" })
     notifyProc.stdinEnabled = said !== ""
     notifyProc.command = said !== "" ? ["/usr/bin/python3", "-I", root.collectorPath.replace(/collector\.ts$/, "notify-preview.py")] : [
@@ -1915,9 +1920,9 @@ BarWidget {
       // Only `default` (clicking the card): the Omarchy notification daemon
       // renders no action BUTTONS and only ever invokes default — an
       // advertised Reply button would be a lie (Codex, read the daemon).
-      "--wait",
-      notifyProc.toastCode !== "" ? "--action=default=Copy" : "--action=default=Open",
-    ].concat(reopen).concat(picture === "" ? [] : ["--hint=string:image-path:" + picture]).concat([
+      // One that stays has neither: its click is the hint above.
+    ].concat(stay ? ["--hint=boolean:omarchy-sticky:true"]
+      : ["--wait", notifyProc.toastCode !== "" ? "--action=default=Copy" : "--action=default=Open"]).concat(reopen).concat(picture === "" ? [] : ["--hint=string:image-path:" + picture]).concat([
       "--",                                   // a name starting with "-" is data
       title,
       body

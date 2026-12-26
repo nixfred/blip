@@ -4,7 +4,8 @@
 notify-send takes its text as arguments, which any local program can read, so this takes JSON on stdin and calls the
 notification service itself. `transient` asks the service not to keep it: Omarchy then writes it to no file. With
 `keep` it is left out, and `open` is what a click on the kept notification runs. Omarchy keeps no picture, only the
-name of an icon, so a kept one gets its avatar as an icon too (`icon`). Waits until the notification closes and prints `default` when it was clicked, as `notify-send --wait` does.
+name of an icon, so a kept one gets its avatar as an icon too (`icon`). With `stay` it is on screen until the user acts,
+and this leaves at once: the click runs `open`. Otherwise it waits until the notification closes and prints `default` when it was clicked, as `notify-send --wait` does.
 Exit 3: nothing was shown, and the caller sends its fixed label. Errors never quote the input.
 """
 import hashlib
@@ -49,8 +50,11 @@ def request(raw):
     hints = {} if given.get("keep") is True else {"transient": True}
     if isinstance(picture, str) and picture.startswith("/"):
         hints["image-path"] = picture
-    if given.get("keep") is True and isinstance(given.get("open"), str) and given["open"].startswith("["):
+    keep, stay = given.get("keep") is True, given.get("stay") is True
+    if (keep or stay) and isinstance(given.get("open"), str) and given["open"].startswith("["):
         hints["omarchy-exec-argv"] = given["open"]
+        if stay:                # never without a way back: nobody is left to hear the click
+            hints["omarchy-sticky"] = True
     return title, escape(body), hints
 
 
@@ -101,6 +105,7 @@ def main():
     except Exception:
         return 3
     title, body, wanted = asked
+    stay = "omarchy-sticky" in wanted
     face = PLAIN_ICON if "transient" in wanted else icon(wanted.get("image-path", ""))
     loop, shown = GLib.MainLoop(), {"id": None, "clicked": False}
     name = "org.freedesktop.Notifications"
@@ -122,11 +127,13 @@ def main():
     try:
         answer = bus.call_sync(name, path, name, "Notify",
                                GLib.Variant("(susssasa{sv}i)", ("Blip", 0, face, title, body,
-                                                                ["default", "Open"], hints, 8000)),
+                                                                [] if stay else ["default", "Open"], hints, 8000)),
                                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
     except GLib.Error as error:
         # No answer in time may still be a notification on screen: a second one would repeat it.
         return 0 if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT) else 3
+    if stay:
+        return 0
     shown["id"] = answer.unpack()[0]
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
     loop.run()
