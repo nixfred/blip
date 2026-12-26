@@ -304,7 +304,7 @@ and names `ffmpeg` and `mpv` as optional: voice messages need them)
 It writes `~/.config/blip/bridge.conf`, adds an ssh ControlMaster block
 (polling costs ~50 ms instead of a handshake), installs the bridge shim as
 `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`,
-`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-edit`, `~/bin/imsg-delete`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
+`~/bin/imsg-reply`, `~/bin/imsg-unsend`, `~/bin/imsg-edit`, `~/bin/imsg-delete`, `~/bin/imsg-download`, `~/bin/imsg-typing`, `~/bin/imsg-facetime`,
 `~/bin/contacts`, `~/bin/contact-save` (set `bin_dir=~/.local/bin`
 in `bridge.conf`, or `BLIP_BIN_DIR`, before running it to install them
 somewhere else — Blip reads the same key to find them), copies the Mac tools to
@@ -586,6 +586,7 @@ permissions. Messages can briefly take focus on the Mac.
 | `unsend=on` | [Undo Send](#undo-send) for your own plain text, within two minutes |
 | `edit=on` | [Edit](#edit) your own plain text in an iMessage chat, within fifteen minutes |
 | `delete=on` | [Delete](#delete) a message from all your own devices |
+| `icloud_attachments=on` | [Files the Mac does not have](#files-the-mac-does-not-have) are fetched from iCloud. On the Mac, Messages switches to that conversation, in the background |
 | `link_card_send=on` | Send a link through Messages' own window, so the other person gets its preview. Needs Accessibility; brings Messages forward for a few seconds |
 | `typing=on` | [Incoming typing indicators](#incoming-typing-indicators) for conversations visible to Messages |
 | `facetime=on` | [Creating FaceTime links](#facetime-web-links) in sendable direct and group chats |
@@ -685,6 +686,29 @@ imsg-delete --guid <message GUID> --yes
 
 It needs the same grants, and logs outcomes only to `~/.blip/delete.log`. Measured on macOS
 27.3, in English.
+
+### Files the Mac does not have
+
+With Messages in iCloud, a Mac keeps only some attachments on its disk: macOS deletes others
+again to save space, and never downloads some at all. In Blip such a photo is a ⚠ with its name.
+With `icloud_attachments=on`, Blip has the Mac's Messages download it: a photo (or a video's first
+frame) when it comes on screen, everything else when you click it. A ⏳ shows meanwhile. A file
+usually takes two to three seconds, one after another. Blip keeps its own copy, so a picture seen
+once stays in Blip's cache when macOS deletes it again.
+
+```sh
+imsg-download --id <attachment id>         # dry run
+imsg-download --id <attachment id> --yes
+```
+
+It is off by default because Messages on the Mac shows the conversation while it does this. It
+stays in the background, and the message stays unread. For a picture that was there before, its
+window opens for about a second and is closed. While somebody is using Messages on the Mac, and
+while you only glance at a conversation with something new in it, nothing is fetched. What iCloud
+does not deliver keeps its ⚠, with the reason; a click tries again.
+
+It needs Accessibility, as replies do, and logs outcomes only to `~/.blip/download.log`.
+Measured on macOS 27.3, in English.
 
 ### Shown at once
 
@@ -891,7 +915,7 @@ plus `blip-bridged` in `~/bin`, backing up anything it displaced as
 
 ```bash
 rm -f ~/bin/imsg ~/bin/imsg-send ~/bin/imsg-read ~/bin/imsg-react ~/bin/imsg-reply \
-  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-delete ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save ~/bin/link-card \
+  ~/bin/imsg-unsend ~/bin/imsg-edit ~/bin/imsg-delete ~/bin/imsg-download ~/bin/imsg-facetime ~/bin/imsg-typing ~/bin/contacts ~/bin/contact-save ~/bin/link-card \
   ~/bin/blip-bridged
 ls ~/bin/*.pre-blip.* 2>/dev/null        # restore any of these you want back
 ```

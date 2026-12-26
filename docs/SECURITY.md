@@ -152,6 +152,12 @@ after reading that message's own words there, and never into the draft.
 `--yes`. It refuses a message with a lookalike beside it, answers only Messages' own question about
 that message, cancels it if another conversation is selected by then, and never deletes a conversation.
 
+`imsg-download`, under `icloud_attachments=on`, has Messages download one attachment again, by its id, with
+`--yes`. It sends nothing and changes no message: it opens the message by its own link, presses only a button
+that stands for a file of that message's minute while Messages says that conversation is the selected one, and
+closes only Quick Look windows. It refuses conversations in Spam and what is too large for Blip, does nothing
+while somebody is using Messages on the Mac, and needs the same Accessibility grant (exit 77 without it).
+
 ## Optional link cards made by the Mac
 
 The confined key can invoke `link-card`. That widens `blip-dispatch`'s TOOLS set with the one tool that makes the Mac

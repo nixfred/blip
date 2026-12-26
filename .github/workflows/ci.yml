@@ -98,6 +98,8 @@ jobs:
         run: python3 scripts/test-action-queue-ui.py
       - name: Asking before a message is deleted (synthetic QtTest)
         run: python3 scripts/test-delete-ui.py
+      - name: Files the Mac does not have, asked for one at a time (synthetic QtTest, the shipping view code)
+        run: python3 scripts/test-missing-files-ui.py
       - name: The line from a message to its reply (synthetic QtTest)
         run: python3 scripts/test-reply-line-ui.py
       - name: Editing a message in its bubble (synthetic QtTest)
@@ -113,7 +115,7 @@ jobs:
           python3 -m py_compile otp-desktop.py
           python3 test_otp_desktop.py
       - name: Mac tools compile (python3 syntax, no macOS needed)
-        run: python3 -m py_compile bridge/linux/blip-bridged bridge/mac/imsg bridge/mac/imsg-send bridge/mac/contacts bridge/mac/tcc-check bridge/mac/blip-check bridge/mac/blip-dispatch bridge/mac/imsg-read bridge/mac/imsg-react bridge/mac/imsg-reply bridge/mac/imsg-unsend bridge/mac/imsg-edit bridge/mac/imsg-delete bridge/mac/imsg-facetime bridge/mac/imsg-typing bridge/mac/calling_codes.py bridge/mac/contact-save bridge/mac/link-card bridge/mac/read_state.py bridge/mac/findmy_city.py bridge/mac/group_compose.py bridge/mac/link_send.py
+        run: python3 -m py_compile bridge/linux/blip-bridged bridge/mac/imsg bridge/mac/imsg-send bridge/mac/contacts bridge/mac/tcc-check bridge/mac/blip-check bridge/mac/blip-dispatch bridge/mac/imsg-read bridge/mac/imsg-react bridge/mac/imsg-reply bridge/mac/imsg-unsend bridge/mac/imsg-edit bridge/mac/imsg-delete bridge/mac/imsg-download bridge/mac/imsg-facetime bridge/mac/imsg-typing bridge/mac/calling_codes.py bridge/mac/contact-save bridge/mac/link-card bridge/mac/read_state.py bridge/mac/findmy_city.py bridge/mac/group_compose.py bridge/mac/link_send.py
       # actions/setup-python has no 3.9 for the current Ubuntu; uv's standalone builds do.
       - uses: astral-sh/setup-uv@v6
       - name: Mac tools load under Python 3.9, the Mac's /usr/bin/python3 (definitions run, tools do not)
@@ -163,6 +165,8 @@ jobs:
         run: python3 bridge/mac/test_imsg_edit.py
       - name: Deleting a message (synthetic chat.db)
         run: python3 bridge/mac/test_imsg_delete.py
+      - name: A file fetched from iCloud again (synthetic chat.db and Messages, no macOS needed)
+        run: python3 bridge/mac/test_imsg_download.py
       - name: Link cards from the Mac (no macOS needed)
         run: python3 bridge/mac/test_link_card.py
       - name: Incoming typing indicators (synthetic log stream and AX, no macOS needed)

@@ -21,6 +21,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["list-keys.ts", "ListKeys.mjs"],
   ["list-landing.ts", "ListLanding.mjs"],
   ["message-actions.ts", "MessageActions.mjs"],
+  ["missing-files.ts", "MissingFiles.mjs"],
   ["new-conversation.ts", "NewConversation.mjs"],
   ["panel-size.ts", "PanelSize.mjs"],
   ["read-sync-qml.ts", "ReadSync.mjs"],

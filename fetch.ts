@@ -553,8 +553,13 @@ export interface FetchResult {
   animated: boolean;
   /** A transparent still is available, but its source animation could not be decoded. */
   animationUnavailable: boolean;
+  /** The Mac has the message and not its file, which Messages may get back from iCloud (missing-files.ts). */
+  missing?: true;
   /** Real decoded envelope, kept in memory; absent for non-audio media. */
 }
+
+/** What `imsg attachment` says of a file that is in iCloud and not on the Mac's disk. */
+const NOT_ON_THE_MAC = /^error: attachment (not downloaded on the Mac yet|file missing on disk)/;
 
 /** An iPhone voice message (CAF, Opus inside) → Ogg Opus, so the default
  *  audio player opens it. Measured on a real one (2026-09-26): ffmpeg cannot
@@ -668,7 +673,7 @@ export function fetchAttachment(
   if (res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
   if (res.status !== 0) {
     const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
-    return fail(err);
+    return NOT_ON_THE_MAC.test(err) ? { ...fail(err), missing: true } : fail(err);
   }
   const raw = res.stdout as Buffer;
   if (!raw || raw.length === 0) return fail("empty attachment stream");
