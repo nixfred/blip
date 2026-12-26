@@ -821,7 +821,14 @@ FocusScope {
   // (including a tapback/sticker that leaves last_ts unchanged), the bubbles
   // reload themselves. The guard makes unchanged refreshes free.
   property string activeLastTs: ""
-  property string activeActivityTs: ""
+  property string activeActivityTs: ""   // (a tapback moves this one alone)
+  // A message came in below a reader who is up in the history. The button down there says so.
+  property bool newBelow: false
+  function noteActivity(t) {
+    if (!flick.stick && String(t.last_ts || "") > activeLastTs) newBelow = true
+    activeLastTs = String(t.last_ts || "")
+    activeActivityTs = String(t.activity_ts || t.last_ts || "")
+  }
   onThreadsChanged: {
     // the cursor an open landed stays on its conversation as the list fills in
     settleLanding()
@@ -845,20 +852,13 @@ FocusScope {
       if (String(t.chat) !== String(active.chat)) continue
       var curActivity = String(t.activity_ts || t.last_ts || "")
       if (String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs) {
-        activeLastTs = String(t.last_ts)
-        activeActivityTs = curActivity
+        noteActivity(t)
         active = t              // fresher name/guid too (a group can BECOME sendable)
         // The push ping usually started this exact load already — don't
         // stack a second one behind it.
         var busyHere = (threadProc.running && threadRunningChat === String(t.chat))
                        || pendingThreadChat === String(t.chat)
-        if (!busyHere) {
-          if (!flick.stick) { pushPending = true }  // reading history — defer
-          else {
-            pinToBottom = !placeItem
-            requestThreadLoad(String(t.chat))
-          }
-        }
+        if (!busyHere) pushReload()
       }
       return
     }
@@ -1009,10 +1009,7 @@ FocusScope {
     // be ahead of the bubbles: note that, or the list this open fetches asks
     // for the same load again.
     var row = threads[indexOfChat(chat)]
-    if (row) {
-      activeLastTs = String(row.last_ts || "")
-      activeActivityTs = String(row.activity_ts || row.last_ts || "")   // (a tapback moves this one alone)
-    }
+    if (row) noteActivity(row)
     // A turn later, and only for the conversation still open then: a toast or
     // an sms: link calls the host's open() and then openThread() for ANOTHER
     // conversation in the same turn, and must not load the one it is leaving.
@@ -1202,6 +1199,7 @@ FocusScope {
     seenTs = ""
     firstLoad = true
     pushPending = false
+    newBelow = false
     threadLimit = 80
     earlierAnchorH = -1
     note = ""
@@ -6026,9 +6024,12 @@ FocusScope {
           onMovementEnded: stick = atYEnd
           // A reload deferred while the user read history fires the moment
           // they return to the bottom.
-          onStickChanged: if (stick && root.pushPending) {
-            root.pushPending = false
-            Qt.callLater(root.pushReload)
+          onStickChanged: if (stick) {
+            root.newBelow = false
+            if (root.pushPending) {
+              root.pushPending = false
+              Qt.callLater(root.pushReload)
+            }
           }
 
           // Wheel scrolling is DIRECT, 1:1 — no animation by default. Two
@@ -7475,13 +7476,15 @@ FocusScope {
               font.pixelSize: root.fontBody
             }
           }
-          // Floating jump-to-latest / new messages pill: sibling of `content`
-          // so it never adds a pixel to the conversation layout.
+          // Floating jump-to-latest / new messages pill. `parent: flick`, or it lies at the end of the
+          // messages and nobody who is up in them sees it. Not over a thread on show.
           Rectangle {
             id: jumpBottomPill
             objectName: "blipJumpLatestPill"
+            parent: flick
             z: 20
-            visible: root.inThread && !flick.stick && flick.contentHeight > flick.height + Style.space(120)
+            visible: root.inThread && !flick.stick && !replyFocus.active
+              && (root.newBelow || flick.contentHeight - flick.height - flick.contentY > Style.space(120))
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: Style.space(12)
@@ -7489,31 +7492,30 @@ FocusScope {
             width: jumpBottomLabel.implicitWidth + Style.space(18)
             height: jumpBottomLabel.implicitHeight + Style.space(10)
             radius: height / 2
-            color: root.pushPending ? root.mineFill : Commons.Color.background
-            border.width: root.pushPending ? 0 : 1
-            border.color: jumpBottomHover.hovered ? root.accent : Qt.alpha(root.foreground, 0.22)
+            color: root.newBelow ? root.mineFill : Commons.Color.background
+            border.width: root.newBelow ? 0 : 1
+            border.color: jumpBottomArea.containsMouse ? root.accent : Qt.alpha(root.foreground, 0.22)
             Accessible.role: Accessible.Button
-            Accessible.name: root.pushPending ? "Jump to new messages" : "Jump to latest message"
+            Accessible.name: root.newBelow ? "Jump to new messages" : "Jump to latest message"
             Text {
               id: jumpBottomLabel
               anchors.centerIn: parent
-              text: root.pushPending ? "↓ New messages" : "↓"
+              text: root.newBelow ? "↓ New messages" : "↓"
               textFormat: Text.PlainText
-              color: root.pushPending ? root.mineText : (jumpBottomHover.hovered ? root.foreground : root.dim)
+              color: root.newBelow ? root.mineText : (jumpBottomArea.containsMouse ? root.foreground : root.dim)
               font.family: root.fontFamily
               font.pixelSize: root.fontBodySmall
-              font.bold: root.pushPending
+              font.bold: root.newBelow
             }
-            HoverHandler { id: jumpBottomHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-              onTapped: {
-                root.placeItem = null
-                flick.contentY = Math.max(0, flick.contentHeight - flick.height)
-                flick.stick = true
-              }
+            MouseArea {   // a TapHandler only watches: the picture or link under the button would open as well
+              id: jumpBottomArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.scrollConversation(flick.contentHeight)
             }
             PanelToolTip {
-              visible: jumpBottomHover.hovered && !root.pushPending
+              visible: jumpBottomArea.containsMouse && !root.newBelow
               text: "Jump to latest"
               fontFamily: root.fontFamily
             }

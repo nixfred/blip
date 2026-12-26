@@ -491,6 +491,9 @@ what it is handed. Keep it that way.
   The thread slides to the middle of what the header and the draft leave, each message from its own place, and back when it is
   given up (Jon, 2026-12-25). The list under it never scrolls. While it is up, `flick` has no clip and its contents are not drawn:
   the blur is, and it runs to the card's sides. `focusTop` and `focusGap` are the parts of a row left out there.
+- **The button to the newest message is `parent: flick`.** What is declared in a Flickable is laid in its contents: the button lay
+  at the end of the messages, where nobody up in the history could see it. "New messages" is `newBelow`, a message that came in
+  below the reader. `pushPending` is not that: any change on the Mac sets it, also one in another conversation.
 - **Cache file extensions follow the gated MIME**, never the sender's name —
   `xdg-open` dispatches on extension (war room #49).
 - **A desktop notification carries its conversation's own avatar** (Jon, 2026-12-22), the one the list draws: a

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("land", "endLanding", "settleLanding", "resume", "resetToList", "pushReload",
+FUNCTIONS = ("land", "endLanding", "settleLanding", "resume", "resetToList", "pushReload", "noteActivity",
              "dismissTransients",
              "moveCursor", "cursorMoved", "activateCursor", "indexOfChat", "isShowing", "openThread",
              "peekCursor", "endPeek", "startSearch", "startNew")
@@ -107,6 +107,8 @@ Item {
     property string threadRunningChat: ""
     property string pendingThreadChat: ""
     property bool pushPending: false
+    property bool newBelow: false
+    property var replyRows: []
     property bool pinToBottom: false
     property Item placeItem: null
     // a conversation that is shown has loaded (openThread reloads a peek whose load failed)
@@ -503,6 +505,7 @@ Item {
             root.threads = rows()
             hostOpen()
             root.activateCursor()
+            root.activeLastTs = "2026-12-08T12:05:00Z"   // as its load left it
             flick.stick = false
             hide()
             hostOpen()
@@ -510,6 +513,13 @@ Item {
             compare(root.loads, [])
             verify(root.pushPending)                  // it loads when they come back down
             verify(!root.pinToBottom)
+            verify(!root.newBelow)                    // and nothing came in
+            hide()
+            root.threads = later()
+            hostOpen()
+            wait(30)
+            compare(root.loads, [])
+            verify(root.newBelow)
         }
         // A toast or an sms: link: BarWidget calls open() and then openThread()
         // for the conversation it names, in one turn.
