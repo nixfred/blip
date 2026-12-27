@@ -21,7 +21,6 @@ var SECTIONS = [
     },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
-    toggle("auto_share_links", "Pop up Share Link for arriving links", "Otherwise open it from a link's menu or Space / o."),
     toggle("hide_spam", "Hide spam"),
     toggle("hide_unknown", "Hide unknown senders"),
     {
@@ -48,7 +47,8 @@ var SECTIONS = [
     toggle("edit", "Edit messages, for fifteen minutes"),
     toggle("delete", "Delete messages"),
     toggle("icloud_attachments", "Get missing files from iCloud"),
-    toggle("facetime", "FaceTime links")
+    toggle("facetime", "FaceTime links"),
+    toggle("auto_share_links", "Pop up Share Link for arriving links")
   ] },
   { title: "Look & scrolling", rows: [
     {

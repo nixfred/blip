@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.8.0 - 2026-12-27 - Automatic SMS/RCS retry on iMessage refusal, sticky notifications, same-second arrivals, and bridge resilience
+
+Update the plugin, Mac helpers (updated `imsg`, `imsg-send`, `imsg-react`, `imsg-reply`), and Linux `blip-shim` together, then restart the shell.
+
+- **Automatic SMS/RCS fallback on error 22 (`#275`, `#276`)**: `collector.ts` now checks the newest telling iMessage (`reachedByImessage()`) so contacts who left iMessage stop alternating failed blue sends, drops the old `prefer_imessage` toggle (30-day `LEFT_AFTER_MS` fallback handles quiet departures), and updates `imsg-send` (when called without `--service`) to wait up to 8 s for Apple's verdict (skipped within an hour of a successful iMessage) and retry once as RCS or SMS only on error 22 (`is_sent=0`). Blip folds the refused + text pair into one `"Sent as Text Message"` bubble (`foldRefused`), shows `"Sending..."` via `imsg`'s new `sending` flag until settled, and waits 30 s before firing an error-22 failure toast.
+- **Sticky desktop notifications (`#274`, opt-in `notify_stay=on`)**: Adds **Settings -> Notifications -> Keep them up until I act** (default off) using `omarchy-sticky` + `omarchy-exec-argv` (security codes stay non-sticky), and closes `shortcutSheet`, `settingsSheet`, and `inbox` when the popout hides.
+- **Same-second notifications & code pairing (`#273`)**: Tracks `seenRow` (`chat.db` ROWID) in `state.json` via `arrivedSince()` (10-minute watermark clamp, time-only for self-thread) so messages arriving in the same second as a prior poll still trigger notifications, codes, links, and group lookups; pairs security codes and toasts by message key instead of `chat+ts`.
+- **Reply thread scroll preservation (`#272`)**: Keeps conversation scroll place when opening or closing a reply view (`clearBubbleCursor()`), reparents the jump-to-bottom pill to `flick` using `newBelow`, and preserves quoted-message jump position across thread reloads.
+- **RCS/SMS duplicate photo dedup & app card quotes (`#271`)**: Deduplicates photos echoed twice by Messages via `shown_files()` in `bridge/mac/imsg` (shared by `imsg-react` and `imsg-reply`) and extracts app card text via `message_text()` instead of `U+FFFD`.
+- **Opt-in arriving Share Link popup & bridge hang resilience**: Makes the arriving-link Share Link auto-popup opt-in (`auto_share_links=on`, default off, under **Settings -> Messages -> Pop up Share Link for arriving links**; manual Share Link always works), traps `TERM`/`INT`/`HUP` + adds `ServerAliveInterval=10`/`ServerAliveCountMax=2` in `bridge/linux/blip-shim` so cancelled polls never orphan `ssh` processes on the Mac, and probes `os.open(DB_PATH)` under a 10 s `ITIMER_REAL` guard before `sqlite3.connect()` in `bridge/mac/imsg` (skipping DB open for `imsg session`).
+
 ## 3.7.0 - 2026-12-26 - Searchable GIF picker (KLIPY, GIPHY, Recent, and Local)
 
 Update the plugin and restart the shell (no Mac helper or shim changes).
