@@ -16,7 +16,7 @@ Item {
 
   onOnChanged: {
     if (on) { check.running = false; check.running = true }
-    else { available = false; waiting = []; said = ({}) }
+    else { available = false; waiting = []; said = ({}); job = ""; lost.stop(); proc.running = false }
   }
   function put(id, state, text) {
     var next = Object.assign({}, said)

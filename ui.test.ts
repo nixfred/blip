@@ -1206,7 +1206,7 @@ test("what became of a message of mine: failed, not delivered yet, or refused, e
   expect(fired.map((t) => [t.chat, t.name, t.stay, t.late])).toEqual([
     ["+15551234567", "⚠ Not delivered to Pat", true, undefined], ["+15551234568", "Not delivered yet to Sam", undefined, true]]);
   expect(JSON.stringify(fired)).not.toContain("private fixture");
-  expect(widget).toContain('root.notePoll(d.online === true && d.macSession !== "signed-out")');
+  expect(widget).toContain('root.notePoll(d.ok === true && d.online === true && d.macSession !== "signed-out")');
   const at = widget.indexOf("root.fireToasts([{ chat: a.chat");
   const refuse = new Function("root", "a", "MessageQueue", "Settings", widget.slice(at, widget.indexOf("}])", at) + 3));
   for (const conf of ["notify_stay=on", ""]) refuse({ ...root, confText: conf }, { chat: "+15551234567" }, { refusal: () => "Not edited" }, { settingValue });

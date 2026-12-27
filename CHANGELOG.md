@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.9.0 - 2026-12-27 - Offline voice message transcripts, Send as Text Message, and 1-hour late-delivery notifications
+
+Update the plugin and Mac helpers (including new `as_text.py` and updated `imsg`, `imsg-send`, `install.sh`) together, then restart the shell.
+
+- **Local offline voice message transcripts (`#277`, opt-in `transcripts=on`)**: Adds **Transcribe** under voice message waveforms (`transcribe.ts`, `Transcripts.qml`, `AudioMessage.qml`) using local Voxtype Whisper isolated inside `unshare --map-current-user --net` with a private `0600` config in `$XDG_RUNTIME_DIR/blip/voxtype.toml` and scrubbed environment variables. Audio travels over stdin and words return over stdout (memory-only on `BarWidget`, shared by popout and window, never touching disk or argv), one recording at a time, capped at 10 minutes, and offered only when `voxtype`, `ffmpeg`, `unshare`, and a Whisper model are installed.
+- **Not Delivered Yet + Send as Text Message / Send as SMS (`#278`)**: Shows **Not Delivered Yet** after 3 minutes for undelivered 1:1 iMessage/RCS messages (skipping messages answered on the same service or RCS threads without receipts) and offers **Send as Text Message** / **Send as SMS** immediately in the message menu (`T`) or via `Shift+T` (`bridge/mac/as_text.py`, `imsg-send --as-text <guid> --yes`). Runs Messages' native bubble action on the Mac so pictures and device history stay one message, falling back to a plain AppleScript text resend only when locked or unavailable and there are no attachments; folds resent rows cleanly via `foldResent` and adds `as_text.py` to `TOOLSET` and `install.sh`.
+- **1-hour late-delivery notifications & sticky failure toast fix (`#279`)**: Sends a single content-free **"Not delivered yet to ..."** notification per conversation for messages still awaiting delivery between 1 and 24 hours old (gated on `--late` after 5 continuous minutes of healthy polls so wake-from-sleep receipt catch-up never false-alarms, and never auto-texting); fixes `#274` so `notify_stay=on` keeps failed-send and refused-action notifications up until dismissed.
+- **Review hardening folded into 3.9.0**: `Transcripts.qml` stops any in-flight transcription process and clears `job`/`lost` when `transcripts` is toggled off; `BarWidget.qml` requires `d.ok === true` in `notePoll()` so a TCC-stalled poll (`online=true, ok=false`) resets the 5-minute steady clock before `--late` fires.
+
 ## 3.8.1 - 2026-12-27 - Honest macOS TCC deadlock diagnosis, zero orphan watchers, and instant recovery
 
 Update the plugin and Mac helpers (`imsg`, `imsg-typing`) together, then restart the shell.

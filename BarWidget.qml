@@ -1582,7 +1582,7 @@ BarWidget {
           if (typeof d.readPush === "string") root.readPush = d.readPush
           root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1
           if (d.macSession === "ok" || d.macSession === "signed-out" || d.macSession === "unknown") root.macSession = d.macSession
-          root.notePoll(d.online === true && d.macSession !== "signed-out")
+          root.notePoll(d.ok === true && d.online === true && d.macSession !== "signed-out")
           if (d.ok === true) {
             // Filter through the optimistic-read ledger: a poll that was
             // already in flight when the user opened a thread must not
