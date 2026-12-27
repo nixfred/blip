@@ -1231,13 +1231,23 @@ test("desktop notifications never pass previews, codes or extracted domains to n
   // notify_preview=on: the words go to the helper on stdin, and its fall-back is the fixed label
   const says = run({...inbound, preview:"private fixture"}, "/cache/toast-0.png", true);
   expect(says.args).toEqual(["/usr/bin/python3", "-I", "/blip/notify-preview.py"]);
-  expect(JSON.parse(says.said)).toEqual({title:"Example", body:"private fixture", picture:"/cache/toast-0.png", keep:false, open:""});
+  expect(JSON.parse(says.said)).toEqual({title:"Example", body:"private fixture", picture:"/cache/toast-0.png", keep:false, stay:false, open:""});
   expect(says.unsaid.preview).toBe("");
   expect(JSON.parse(run({...inbound, group:"Trail Crew", preview:"private fixture"}, "", true).said))
-    .toEqual({title:"Trail Crew", body:"Example: private fixture", picture:"", keep:false, open:""});
+    .toEqual({title:"Trail Crew", body:"Example: private fixture", picture:"", keep:false, stay:false, open:""});
   // notify_preview=keep: it may be kept, and then it knows the way back
   const kept = JSON.parse(run({...inbound, preview:"private fixture", keep:true}, "", true).said);
   expect([kept.keep, JSON.parse(kept.open).slice(-2)[0]]).toEqual([true, "notified"]);
+  // notify_stay=on: nothing waits for the card, or it would hold up every later one; its click is the hint
+  const waits = (args:string[]) => args.some((x) => x === "--wait" || x.startsWith("--action"));
+  const up = run({...inbound, stay:true});
+  expect([waits(normal.args), waits(up.args)]).toEqual([true, false]);
+  expect(up.args).toContain("--hint=boolean:omarchy-sticky:true");
+  expect(up.args.join(" ")).toContain("omarchy-exec-argv");
+  const upSays = JSON.parse(run({...inbound, preview:"private fixture", stay:true}, "", true).said);
+  expect([upSays.keep, upSays.stay, JSON.parse(upSays.open).slice(-2)[0]]).toEqual([false, true, "notified"]);
+  // a toast with no way back keeps its eight seconds
+  expect(waits(run({...inbound, chat:"", code:"123456", at:Date.now(), stay:true}).args)).toBe(true);
   // never for a code or a failure, whatever the collector sent
   expect(run({...inbound, chat:"", code:"123456", at:Date.now(), preview:"private fixture"}).said).toBe("");
   expect(run({...inbound, failureCode:25, preview:"private fixture"}).said).toBe("");

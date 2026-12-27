@@ -478,7 +478,10 @@ is not kept, so it will not be in the notification center afterwards.
 a file, so the text of those messages is then on disk for up to a day. The avatar is kept
 for it as well, as an icon in `~/.local/share/icons/hicolor/192x192/apps/`.
 
-Without that key you choose who is heard. Right-click a person's conversation row or
+`notify_stay=on` keeps a notification on screen until you click or dismiss it. Security codes still
+go away by themselves.
+
+Without `notify=all` you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
 **Allow Blip Notifications**. The same menu offers **Stop Blip Notifications**
 when that conversation's phone number or email is already allowed.

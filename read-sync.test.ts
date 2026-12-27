@@ -181,6 +181,20 @@ test("a group made while Blip is closed has its people by its first notification
   expect(f.shallow().threads[0].name).toBe("Trail Crew");   // known now: not asked again
 });
 
+test("a poll says which notifications stay, and only with notify_stay=on", () => {
+  for (const [line, stay] of [["", undefined], ["notify_stay=on\n", true]] as const) {
+    const f = fixture();
+    writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify=all\n" + line);
+    f.run();
+    const now = new Date().toISOString().slice(0, 19) + "Z";
+    f.put("remote.json", snapshot(1, now));
+    f.put("control.json", { latest: now });
+    const out = f.shallow();
+    expect(out.toast).toHaveLength(1);
+    expect(out.toast[0].stay).toBe(stay);
+  }
+});
+
 describe("collector read sync lifecycle", () => {
   test("every poll says how many conversations the Mac still has unread, when it can", () => {
     const f = fixture();

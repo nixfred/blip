@@ -13,6 +13,7 @@ import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSettin
 import { dictionaries } from "./spellcheck";
 import { confOn, confValue, icloudAttachmentsOn, linkCardSendOn, deleteOn, editOn, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
 import { typingOn } from "./typing-state";
+import { notifyStay } from "./collector";
 
 let dir: string;
 let path: string;
@@ -25,6 +26,7 @@ describe("the sheet says what each key's own reader does", () => {
   const read: Record<string, (conf: string, file: string) => string> = {
     notify: (_, f) => (notifyAll(f) ? "all" : "allowed"),
     notify_preview: (_, f) => notifyPreview(f),
+    notify_stay: (_, f) => onOff(notifyStay(f)),
     push_read: (_, f) => pushReadPolicy(f),
     prefer_imessage: (_, f) => onOff(preferImessagePolicy(f)),
     link_previews: (_, f) => onOff(previewsEnabled(f)),

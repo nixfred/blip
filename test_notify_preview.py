@@ -30,7 +30,7 @@ def called(bus, sender, path, interface, method, args, call):
     seen["args"] = args.unpack()
     call.return_value(GLib.Variant("(u)", (7,)))
     if sys.argv[2] == "click": bus.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (7, "default")))
-    bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (7, 1)))
+    if sys.argv[2] != "ignore": bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (7, 1)))
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 bus.register_object(PATH, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], called, None, None)
 def named(*_):
@@ -70,6 +70,13 @@ class Request(unittest.TestCase):
         self.assertEqual(tool.request(json.dumps({"title": "A", "body": "b", "keep": True, "open": way}))[2], {"omarchy-exec-argv": way})
         for keep in (False, None, 1, "yes"):
             self.assertEqual(tool.request(json.dumps({"title": "A", "body": "b", "keep": keep, "open": way}))[2], {"transient": True})
+
+    def test_one_that_stays_needs_a_way_back(self):
+        way = '["qs","ipc"]'
+        ask = lambda **more: tool.request(json.dumps({"title": "A", "body": "b", **more}))[2]
+        self.assertEqual(ask(stay=True, open=way), {"transient": True, "omarchy-exec-argv": way, "omarchy-sticky": True})
+        self.assertEqual(ask(stay=True, keep=True, open=way), {"omarchy-exec-argv": way, "omarchy-sticky": True})
+        self.assertEqual(ask(stay=True, open=""), {"transient": True})
 
 
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -130,6 +137,11 @@ class RoundTrip(unittest.TestCase):
     def test_a_kept_one_is_not_transient_and_knows_the_way_back(self):
         hints = self.ask("close", keep=True, open='["qs"]')["args"][6]
         self.assertEqual(hints, {"image-path": "/tmp/face.png", "omarchy-exec-argv": '["qs"]'})
+
+    def test_one_that_stays_is_not_waited_for(self):
+        # "ignore": the service never closes it, so only leaving at once ends this
+        seen = self.ask("ignore", stay=True, open='["qs"]')
+        self.assertEqual((seen["args"][5], seen["args"][6]["omarchy-sticky"], seen["out"], seen["code"]), ([], True, "", 0))
 
     def test_only_a_kept_one_leaves_its_avatar_as_an_icon(self):
         with tempfile.TemporaryDirectory() as box, unittest.mock.patch.dict(os.environ, XDG_DATA_HOME=box + "/data"):

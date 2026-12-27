@@ -2211,7 +2211,8 @@ FocusScope {
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
-    if (!surfaceOpen && root.historyOpen) root.closeSheets()
+    // Each by itself: in a window that is gone a sheet says it is not visible, and would come back with it.
+    if (!surfaceOpen) { shortcutSheet.close(); settingsSheet.close(); inbox.close() }
     if (!surfaceOpen) quickLook.close()
     if (!surfaceOpen) eventCard.close()
     if (!surfaceOpen && typeof root.dismissTransients === "function") root.dismissTransients()
