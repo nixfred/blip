@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mapWindowWanted } from "./address-links";
 import { parseSharedCity, parseSharedPlace } from "./city-policy";
-import { notifyAll, notifyPreview, notifyStay, preferImessagePolicy, pushReadPolicy } from "./collector";
+import { notifyAll, notifyPreview, preferImessagePolicy, pushReadPolicy } from "./collector";
 import { facetimeOn } from "./facetime-actions";
 import { macCardsEnabled, previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
@@ -13,6 +13,7 @@ import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSettin
 import { dictionaries } from "./spellcheck";
 import { confOn, confValue, icloudAttachmentsOn, linkCardSendOn, deleteOn, editOn, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
 import { typingOn } from "./typing-state";
+import { notifyStay } from "./collector";
 
 let dir: string;
 let path: string;
