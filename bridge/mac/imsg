@@ -33,10 +33,12 @@ import os
 import platform
 import plistlib
 import re
+import signal
 import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import unicodedata
 from contextlib import closing
 from glob import glob
@@ -646,11 +648,47 @@ def label(handle: str | None, is_from_me: int, with_names: bool) -> str:
     return handle
 
 
-def open_db() -> sqlite3.Connection:
-    if not os.path.exists(DB_PATH):
-        sys.exit(f"chat.db not found at {DB_PATH}")
-    # mode=ro alone (without immutable=1) so we still see uncommitted WAL writes
-    con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+OPEN_DB_TIMEOUT = 10.0
+
+
+class _DbOpenTimeout(Exception):
+    pass
+
+
+def open_db(timeout: float = OPEN_DB_TIMEOUT) -> sqlite3.Connection:
+    # Guard open() with a real-time timer on the main thread: when macOS
+    # sandboxd/TCC is deadlocked on an unanswered permission prompt,
+    # sqlite3.connect blocks indefinitely inside kernel open() and leaks
+    # processes even after the SSH client disconnects.
+    armed = (
+        timeout > 0
+        and hasattr(signal, "SIGALRM")
+        and hasattr(signal, "setitimer")
+        and threading.current_thread() is threading.main_thread()
+    )
+    prev_handler = None
+    prev_timer = (0.0, 0.0)
+    if armed:
+        def _on_alarm(_signum, _frame):
+            raise _DbOpenTimeout()
+        prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+        prev_timer = signal.setitimer(signal.ITIMER_REAL, float(timeout))
+    try:
+        if not os.path.exists(DB_PATH):
+            sys.exit(f"chat.db not found at {DB_PATH}")
+        # mode=ro alone (without immutable=1) so we still see uncommitted WAL writes
+        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    except _DbOpenTimeout:
+        sys.stderr.write(
+            "imsg: timed out opening chat.db — check for an unanswered macOS permission prompt on the Mac\n"
+        )
+        sys.exit(69)
+    finally:
+        if armed:
+            signal.setitimer(signal.ITIMER_REAL, 0.0)
+            signal.signal(signal.SIGALRM, prev_handler)
+            if prev_timer != (0.0, 0.0):
+                signal.setitimer(signal.ITIMER_REAL, *prev_timer)
     # macOS 12 and earlier have no Recently Deleted table: filter without it
     # instead of dying with a traceback on every command.
     global MESSAGE_SRC
@@ -3602,6 +3640,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
+    if args.func is cmd_session:
+        args.func(None, args)
+        return
     with closing(open_db()) as con:
         args.func(con, args)
 

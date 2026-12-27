@@ -246,9 +246,41 @@ fi
 if (( longlived )); then
   exec "${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -- "$host" "$remote"
 fi
+# Forward termination signals to the one-shot ssh child. Callers (collector,
+# thread, avatar) enforce timeouts by sending SIGTERM to this shim; without
+# trapping and forwarding it, bash exits and orphans ssh, which keeps its mux
+# channel or direct TCP connection open on the Mac indefinitely. When the Mac
+# stalls (e.g. a wedged TCC/sandboxd prompt), enough orphaned ssh clients fill
+# ControlMaster's MaxSessions, spill into direct connections, and exhaust
+# macOS launchd's sshd instance cap (42), locking every host out of SSH.
+# Preserve fd 0 across the backgrounded ssh via fd 3 so --file-stdin /
+# --text-stdin-bytes / search --stdin never see /dev/null.
+ssh_pid=""
+cleanup_ssh() {
+  local sig="$1"
+  if [[ -n "$ssh_pid" ]]; then
+    kill -TERM "$ssh_pid" 2>/dev/null || true
+    wait "$ssh_pid" 2>/dev/null || true
+  fi
+  trap - "$sig"
+  kill -s "$sig" "$$"
+}
+trap 'cleanup_ssh TERM' TERM
+trap 'cleanup_ssh INT' INT
+trap 'cleanup_ssh HUP' HUP
 set +e
-"${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -- "$host" "$remote"
+if { true <&0; } 2>/dev/null; then
+  exec 3<&0
+  "${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -- "$host" "$remote" <&3 3<&- &
+  ssh_pid=$!
+  exec 3<&-
+else
+  "${ssh[@]}" -o ConnectTimeout=5 -o BatchMode=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -- "$host" "$remote" <&- &
+  ssh_pid=$!
+fi
+wait "$ssh_pid"
 rc=$?
+trap - TERM INT HUP
 set -e
 if (( rc == 255 )); then
   # ssh has already printed its own reason (auth, host key, dispatch refusal)

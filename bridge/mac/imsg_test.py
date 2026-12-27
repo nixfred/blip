@@ -50,6 +50,26 @@ class DatabaseLifetimeTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.ProgrammingError):
                     con.execute("SELECT 1")
 
+    def test_open_db_times_out_instead_of_hanging_forever(self):
+        import time
+        err = io.StringIO()
+        with patch.object(imsg, "DB_PATH", __file__), \
+             patch.object(imsg.sqlite3, "connect", side_effect=lambda *a, **kw: time.sleep(5)), \
+             contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                imsg.open_db(timeout=0.05)
+        self.assertEqual(cm.exception.code, 69)
+        self.assertIn("timed out opening chat.db", err.getvalue())
+
+    def test_main_session_does_not_open_chat_db(self):
+        out = io.StringIO()
+        with patch.object(imsg.sys, "argv", ["imsg", "--json", "session"]), \
+             patch.object(imsg, "open_db", side_effect=AssertionError("must not open chat.db")), \
+             patch.object(imsg, "gui_session_alive", return_value=True), \
+             contextlib.redirect_stdout(out):
+            imsg.main()
+        self.assertEqual(json.loads(out.getvalue()), {"version": 1, "gui": True})
+
 
 class ShortNameTests(unittest.TestCase):
     def test_structured_short_names_preserve_multiword_names_and_safe_fallbacks(self):
