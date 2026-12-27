@@ -700,7 +700,7 @@ export function selectThread(
  */
 export function threadSendService(msgs: ImsgMessage[], chat: string, preferImessage = false): SendService | undefined {
   const own = msgs.filter((m) => chatKey(m) === chat);
-  return own.length ? sendServiceForMessages(own, preferImessage, chat) : undefined;
+  return own.length ? sendServiceForMessages(own, preferImessage, chat, true) : undefined;
 }
 
 // ---------------------------------------------------------------- transport

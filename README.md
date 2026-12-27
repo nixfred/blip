@@ -569,11 +569,15 @@ otherwise sends RCS/SMS next. Opt in:
 prefer_imessage=on
 ```
 
-A thread with a successful iMessage in the loaded window then stays
-iMessage. A never-iMessage RCS/SMS thread stays green. A failed iMessage to
+A thread then stays iMessage as long as the newest iMessage in it got
+through. A never-iMessage RCS/SMS thread stays green. A failed iMessage to
 a phone still flips the next send to RCS, if that is how they last texted
 you, or to SMS, so the send does not stick. Groups are unchanged
-(they send by chat id). Default is off.
+(they send by chat id). Default is off. In Settings it is **Stay on
+iMessage after an SMS or RCS**.
+
+With or without it: when the Mac says a number is not on iMessage any more,
+the thread stays green until they write on iMessage or one gets through again.
 
 ## Mac actions
 

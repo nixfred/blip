@@ -2103,6 +2103,62 @@ describe("which service a DM sends on (@lukejmorrison, PR #4)", () => {
     ], true)).toBe("RCS");
   });
 
+  /** Six sends one after another to somebody who has left iMessage, each on the service the rows so far say. */
+  const sixSends = (rows: ImsgMessage[], prefer: boolean, receipts: boolean): string[] => {
+    const all = [...rows];
+    return Array.from({ length: 6 }, (_, i) => {
+      const service = sendServiceForMessages(all, prefer, undefined, receipts);
+      all.push(at(10 + i, { from_me: true, service, error: service === "iMessage" ? 22 : 0 }));
+      return service === "iMessage" ? "refused" : service;
+    });
+  };
+  const blue = [
+    at(0, { from_me: false, service: "iMessage" }),
+    at(1, { from_me: true, service: "iMessage", delivered: true }),
+  ];
+
+  test("somebody who left iMessage misses one message at most, not every other one", () => {
+    const greenSince = [...blue, at(2, { from_me: false, service: "RCS" })];
+    for (const receipts of [true, false]) {
+      expect(sixSends(greenSince, true, receipts)).toEqual(["refused", "RCS", "RCS", "RCS", "RCS", "RCS"]);
+      expect(sixSends(greenSince, false, receipts)).toEqual(Array(6).fill("RCS"));
+      // they have not written since: their last message is still an iMessage
+      for (const prefer of [true, false])
+        expect(sixSends(blue, prefer, receipts)).toEqual(["refused", "SMS", "SMS", "SMS", "SMS", "SMS"]);
+    }
+    // the way our own last green message went, when they never wrote a green one
+    expect(sendServiceForMessages([...blue, at(2, { from_me: true, service: "iMessage", error: 22 }),
+      at(3, { from_me: true, service: "RCS", delivered: true })])).toBe("RCS");
+  });
+
+  test("...until an iMessage gets through again", () => {
+    const left = [...blue, at(2, { from_me: true, service: "iMessage", error: 22 }), at(3, { from_me: true, service: "SMS", error: 0 })];
+    expect(sendServiceForMessages(left, true)).toBe("SMS");
+    expect(sendServiceForMessages([...left, at(4, { from_me: true, service: "iMessage", scheduled: true })], true)).toBe("SMS");
+    expect(sendServiceForMessages([...left, at(4, { from_me: true, service: "iMessage", delivered: true })], true)).toBe("iMessage");
+    for (const prefer of [true, false])
+      expect(sendServiceForMessages([...left, at(4, { from_me: false, service: "iMessage" })], prefer)).toBe("iMessage");
+  });
+
+  test("a send that failed for another reason says nothing about them: the next goes green, then iMessage again", () => {
+    const failed = [...blue, at(2, { from_me: true, service: "iMessage", error: 39 })];
+    for (const prefer of [true, false]) {
+      expect(sendServiceForMessages(failed, prefer)).toBe("SMS");
+      expect(sendServiceForMessages([...failed, at(3, { from_me: true, service: "SMS", error: 0 })], prefer)).toBe("iMessage");
+    }
+  });
+
+  // A phone given up without signing out of iMessage: nothing fails, nothing arrives.
+  test("an iMessage without a receipt, answered by SMS or RCS, did not reach them", () => {
+    const silent = [...blue, at(2, { from_me: true, service: "iMessage", error: 0 })];
+    const answered = [...silent, at(3, { from_me: false, service: "RCS" })];
+    expect(sendServiceForMessages(silent, true, undefined, true)).toBe("iMessage");       // only just sent, or their phone is off
+    expect(sendServiceForMessages(answered, true, undefined, true)).toBe("RCS");
+    expect(sendServiceForMessages(answered, true, undefined, false)).toBe("iMessage");    // these rows cannot tell
+    answered[2] = { ...answered[2]!, delivered: true };
+    expect(sendServiceForMessages(answered, true, undefined, true)).toBe("iMessage");     // it was only late
+  });
+
   test("prefer_imessage=on is off by default and reads like other bridge.conf flags", () => {
     const { preferImessagePolicy } = require("./collector") as typeof import("./collector");
     const conf = (body: string): string => {
