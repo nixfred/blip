@@ -52,14 +52,19 @@ class DatabaseLifetimeTests(unittest.TestCase):
 
     def test_open_db_times_out_instead_of_hanging_forever(self):
         import time
-        err = io.StringIO()
-        with patch.object(imsg, "DB_PATH", __file__), \
-             patch.object(imsg.sqlite3, "connect", side_effect=lambda *a, **kw: time.sleep(5)), \
-             contextlib.redirect_stderr(err):
-            with self.assertRaises(SystemExit) as cm:
-                imsg.open_db(timeout=0.05)
-        self.assertEqual(cm.exception.code, 69)
-        self.assertIn("timed out opening chat.db", err.getvalue())
+        for target in ("os.open", "sqlite3.connect"):
+            with self.subTest(target=target):
+                err = io.StringIO()
+                patcher = (
+                    patch.object(imsg.os, "open", side_effect=lambda *a, **kw: time.sleep(5))
+                    if target == "os.open"
+                    else patch.object(imsg.sqlite3, "connect", side_effect=lambda *a, **kw: time.sleep(5))
+                )
+                with patch.object(imsg, "DB_PATH", __file__), patcher, contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as cm:
+                        imsg.open_db(timeout=0.05)
+                self.assertEqual(cm.exception.code, 69)
+                self.assertIn("timed out opening chat.db", err.getvalue())
 
     def test_main_session_does_not_open_chat_db(self):
         out = io.StringIO()

@@ -676,6 +676,12 @@ def open_db(timeout: float = OPEN_DB_TIMEOUT) -> sqlite3.Connection:
     try:
         if not os.path.exists(DB_PATH):
             sys.exit(f"chat.db not found at {DB_PATH}")
+        # Probe open() in Python BEFORE sqlite3.connect(): libsqlite3's C
+        # robust_open() retries open() on EINTR without returning to Python,
+        # which would swallow SIGALRM if macOS sandboxd/TCC stalls __open().
+        # Python's os.open() runs PyErr_CheckSignals() on EINTR and unwinds.
+        fd = os.open(DB_PATH, os.O_RDONLY)
+        os.close(fd)
         # mode=ro alone (without immutable=1) so we still see uncommitted WAL writes
         con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     except _DbOpenTimeout:

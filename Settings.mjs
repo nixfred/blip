@@ -20,6 +20,7 @@ var SECTIONS = [
       choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }]
     },
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("auto_share_links", "Pop up Share Link for arriving links", "Otherwise open it from a link's menu or Space / o."),
     toggle("hide_spam", "Hide spam"),
     toggle("hide_unknown", "Hide unknown senders"),
     {
@@ -106,7 +107,7 @@ var line = (key) => new RegExp("^(\\s*" + key + "\\s*=\\s*)([^#\\r]*?)(\\s*(?:#[
 function written(conf, key) {
   const at = line(key);
   const found = String(conf || "").split(`
-`).map((l) => at.exec(l)).filter((m2) => m2 !== null);
+`).map((l) => at.exec(l)).filter((m) => m !== null);
   if (!found.length)
     return null;
   const m = FIRST_WINS.indexOf(key) >= 0 ? found[0] : found[found.length - 1];
@@ -192,11 +193,11 @@ function nextStop(key, value, direction) {
   return ahead.length ? String(ahead[0]) : value;
 }
 export {
-  withSetting,
-  settingValue,
-  settingFor,
-  nextStop,
-  meaning,
+  SECTIONS,
   acceptSetting,
-  SECTIONS
+  meaning,
+  nextStop,
+  settingFor,
+  settingValue,
+  withSetting
 };

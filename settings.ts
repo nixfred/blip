@@ -39,6 +39,7 @@ export const SECTIONS: Section[] = [
       hint: "“Keep” leaves it in the notification center, which is a file on this computer.",
       choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }] },
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("auto_share_links", "Pop up Share Link for arriving links", "Otherwise open it from a link's menu or Space / o."),
     toggle("hide_spam", "Hide spam"),
     toggle("hide_unknown", "Hide unknown senders"),
     { key: "bar_clicks", label: "Bar icon's other buttons", kind: "choice", fallback: "read",

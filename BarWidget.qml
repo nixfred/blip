@@ -450,6 +450,7 @@ BarWidget {
   // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
   readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
   readonly property bool linkPreviews: Settings.settingValue(confText, "link_previews") !== "off"
+  readonly property bool autoShareLinks: Settings.settingValue(confText, "auto_share_links") === "on"
   property var confPending: ({})
   property string confError: ""
   function setSetting(key, value) {
@@ -1108,9 +1109,9 @@ BarWidget {
     return p.openSmsDraft(t || { chat: chat, handle: chat, name: chat }, draft.body) ? "shown" : "kept"
   }
 
-  /** Newest arriving link → the share sheet on whichever surface is open. */
+  /** Newest arriving link → the share sheet on whichever surface is open (opt-in: auto_share_links=on). */
   function shareArrivingLink(link) {
-    if (!link || !link.url) return
+    if (!root.autoShareLinks || !link || !link.url) return
     // Every link of the message: the sheet steps through them.
     var urls = Array.isArray(link.urls) && link.urls.length > 0 ? link.urls.map(String) : [String(link.url)]
     var w = windowLoader.item
@@ -1573,12 +1574,11 @@ BarWidget {
             var codeKeys = {}
             if (Array.isArray(d.codes)) d.codes.forEach(function(c) { codeKeys[String(c.chat) + "\u0000" + String(c.ts)] = true })
             if (Array.isArray(d.toast)) root.fireToasts(d.toast.filter(function(t) { return !codeKeys[String(t.chat) + "\u0000" + String(t.ts)] }))
-            // A link that just arrived opens the share sheet (Fred, 2.3.0).
-            // Only onto a surface that is ALREADY open: Omarchy runs
-            // focus_on_activate=false and Blip never steals focus, so a bank
-            // alert must not throw a panel over full-screen work. When Blip is
-            // closed the desktop toast is still the notification.
-            if (Array.isArray(d.links) && d.links.length > 0) root.shareArrivingLink(d.links[d.links.length - 1])
+            // A link that just arrived opens the share sheet only when opted in
+            // (`auto_share_links=on`), and only onto a surface that is ALREADY
+            // open: Omarchy runs focus_on_activate=false and Blip never steals
+            // focus. Manual Share Link (link menu, Space / o) always works.
+            if (root.autoShareLinks && Array.isArray(d.links) && d.links.length > 0) root.shareArrivingLink(d.links[d.links.length - 1])
             // A security code that just arrived: hold the newest, toast it.
             if (Array.isArray(d.codes) && d.codes.length > 0) root.noteCode(d.codes[d.codes.length - 1])
             // A send of YOURS that died — not allowlist-gated, interrupts once.

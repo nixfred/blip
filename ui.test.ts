@@ -171,8 +171,11 @@ describe("QML safety invariants", () => {
     expect(panel).toContain("String((linkRow.fetched && linkRow.fetched.image)");
   });
 
-  test("an arriving link opens the sheet only on a surface already open", () => {
+  test("an arriving link opens the sheet only when opted in and on a surface already open", () => {
+    expect(widget).toContain('readonly property bool autoShareLinks: Settings.settingValue(confText, "auto_share_links") === "on"');
     expect(widget).toContain("function shareArrivingLink(link)");
+    expect(widget).toContain("if (!root.autoShareLinks || !link || !link.url) return");
+    expect(widget).toContain("root.autoShareLinks && Array.isArray(d.links) && d.links.length > 0");
     expect(widget).toContain("d.links[d.links.length - 1]");          // newest only, never a queue
     expect(widget).toContain("link.urls.map(String) : [String(link.url)]");   // all of that message's links
     expect(widget).toContain("p.opened === true");                    // panel must already be open

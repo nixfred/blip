@@ -46,6 +46,7 @@ describe("the sheet says what each key's own reader does", () => {
     map_window: (c) => onOff(mapWindowWanted(confValue(c, "map_window"))),
     smooth_scroll: (c) => onOff(confOn(c, "smooth_scroll")),
     touchpad_momentum: (c) => onOff(confOn(c, "touchpad_momentum")),
+    auto_share_links: (c) => onOff(confOn(c, "auto_share_links")),
     sms_links: (c) => onOff(confOn(c, "sms_links")),
   };
   const values = ["on", "off", "ON", "keep", "yes", "no", "true", "false", "1", "0", "all", "allowed", "thread", "chat", "browser", "nonsense", ""];
