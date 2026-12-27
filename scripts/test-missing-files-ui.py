@@ -206,7 +206,11 @@ Item {
       compare(root.viewed, ["file:///cache/2.mov"]); tryCompare(fetchProc, "running", true); compare(fetchProc.command.slice(-1), ["--poster"])
     }
     function test_with_the_setting_off_it_is_as_before_and_a_click_says_where_it_is() {
+      root.enqueueFetch(photo(8), "", true); gone()
+      verify(downloads.jobs.length === 1)
       root.hostWidget.icloudAttachments = false
+      compare(downloads.jobs, [])
+      flick.contentY = 650; wait(350); compare(asked(), "")
       root.enqueueFetch(photo(1), "", true); gone()
       compare(root.attFiles["1"], ""); compare(root.note, ""); compare(downloads.jobs, [])
       root.openAttachment(photo(1)); gone()
@@ -226,6 +230,8 @@ Item {
       mac.stderr.text = "imsg-download: late words"; mac.stderr.streamFinished()
       compare(root.note, "fetch failed — late words"); verify(!root.noteCalm(root.note))
       tryVerify(function() { return asked() === "/bin/imsg-download --id 2 --yes" }, 200)
+      wait(150)
+      compare(asked(), "/bin/imsg-download --id 2 --yes")
     }
   }
 }

@@ -35,6 +35,7 @@ class Imsg:
     ATTACH_MAX_BYTES = 100 * MB
     attachment_mime_sql = staticmethod(lambda con: "a.mime_type")
     sticker_flag_sql = staticmethod(lambda con: "a.is_sticker")
+    _in_message_store = staticmethod(lambda path: True)
 
 
 class Db:
@@ -190,6 +191,25 @@ class Decide(unittest.TestCase):
         db.con.execute("UPDATE attachment SET guid = '0F0F0F0F-0000-4000-8000-000000000000'")
         self.assertEqual(db.want(10)["link"], "GUID-1")
 
+    def test_non_bubble_rows_and_escaping_paths_are_refused(self):
+        db = Db(self)
+        db.msg(1, item_type=1)
+        db.file(10, 1, "IMG_1.HEIC")
+        db.msg(2, associated_message_type=2000)
+        db.file(20, 2, "IMG_2.HEIC")
+        for row in (10, 20):
+            self.refused(db, row, "no-such-file")
+
+        db.msg(3)
+        db.file(30, 3, "IMG_3.HEIC", state=5)
+        outside = type("StrictImsg", (Imsg,), {"_in_message_store": staticmethod(lambda p: False)})
+        with self.assertRaises(rx.Stop) as caught:
+            tool.prepare(db.con, outside, 30)
+        self.assertEqual((caught.exception.result["code"], caught.exception.exit_code), ("no-such-file", rx.EX_UNSUPPORTED))
+        # NULL filename (never downloaded from iCloud) is allowed
+        db.con.execute("UPDATE attachment SET filename = NULL, transfer_state = 0 WHERE ROWID = 30")
+        self.assertEqual(tool.prepare(db.con, outside, 30)["would"], "download")
+
 
 class Labels(unittest.TestCase):
     def setUp(self):
@@ -241,6 +261,10 @@ class Labels(unittest.TestCase):
             self.assertEqual(tool.stands_for(f"Pat Doe, Image attached, IMG_1.HEIC, Image · 2.1 MB, {clock}", want), whose)
         want["hhmm"] = "00:08"
         self.assertEqual(tool.stands_for("Pat Doe, Image attached, IMG_1.HEIC, Image · 2.1 MB, 12:08 AM", want), "wanted")
+
+    def test_empty_or_invisible_name_does_not_match_blank_commas(self):
+        want = {"hhmm": "14:08", "name": "", "siblings": [""], "kind": "Application"}
+        self.assertEqual(tool.stands_for("Pat Doe, , , 2:08 PM", want), "")
 
 
 class Look(unittest.TestCase):
@@ -319,6 +343,20 @@ class Look(unittest.TestCase):
         self.tree({"sub": "AXStandardWindow", "close": "main"})
         self.assertFalse(self.app.close_pictures())
         self.assertEqual(self.app.ax.pressed, [])
+
+    def test_look_stays_in_scene_window_and_handles_missing_ax(self):
+        self.tree(
+            {"sub": "Quick Look", "frame": (0, 0, 400, 400), "kids": [self.button(200, shown())]},
+            {"sub": "AXStandardWindow", "id": "SignIn", "frame": (0, 0, 500, 500), "kids": [self.button(250, shown())]},
+            {"sub": "AXStandardWindow", "id": "SceneWindow", "frame": (0, 0, 1000, 800), "kids": [self.button(420, shown())]},
+        )
+        got = [(whose, button["frame"][1]) for whose, button in self.app.look(self.db.want(10))]
+        self.assertEqual(got, [("wanted", 420)])
+        self.tree({"sub": "Quick Look", "frame": (0, 0, 400, 400), "kids": [self.button(200, shown())]})
+        self.assertEqual(self.app.look(self.db.want(10)), [])
+        self.app.ax, self.app.running, self.app.put_away = None, True, []
+        self.assertEqual((self.app.windows(), self.app.looping(), self.app.in_use(), self.app.close_pictures()), ([], False, False, False))
+        self.app.tidy()
 
 
 class Visit(unittest.TestCase):
@@ -435,6 +473,15 @@ class Visit(unittest.TestCase):
         app = self.photos()
         app.used = True
         self.assertEqual((self.go(app), app.opened, app.tidied), ("in-use", [], 0))
+        # User focuses Messages after link opens, before pressing
+        app2 = self.photos(lands=1)
+        orig_look = app2.look
+
+        def arrive(want):
+            app2.used = True
+            return orig_look(want)
+        app2.look = arrive
+        self.assertEqual((self.go(app2), app2.pressed), ("in-use", []))
 
     def test_messages_that_has_to_start_gets_longer(self):
         app = self.photos(lands=99)

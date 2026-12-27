@@ -97,8 +97,17 @@ def plain(s) -> str:
     return rx.norm("".join(c for c in s if unicodedata.category(c) != "Cf"))
 
 
-def there(path) -> bool:
-    return bool(path) and os.path.isfile(os.path.expanduser(path))
+def in_store(path, imsg) -> bool:
+    return not path or imsg._in_message_store(os.path.realpath(os.path.expanduser(path)))
+
+
+def there(path, imsg=None) -> bool:
+    if not path:
+        return False
+    real = os.path.realpath(os.path.expanduser(path))
+    if imsg is not None and not imsg._in_message_store(real):
+        return False
+    return os.path.isfile(real)
 
 
 def files_of(con, imsg, attachment: int) -> list:
@@ -114,7 +123,7 @@ def files_of(con, imsg, attachment: int) -> list:
               JOIN chat_message_join j ON j.message_id = m.ROWID
               JOIN chat c ON c.ROWID = j.chat_id
              WHERE f.message_id = (SELECT message_id FROM message_attachment_join WHERE attachment_id = ? LIMIT 1)
-               AND {rx.SHOWN} AND COALESCE({imsg.sticker_flag_sql(con)}, 0) = 0
+               AND {rx.BUBBLE} AND {rx.SHOWN} AND COALESCE({imsg.sticker_flag_sql(con)}, 0) = 0
                AND a.transfer_name IS NOT NULL AND a.transfer_name NOT LIKE '%.pluginPayloadAttachment'""",
         (attachment,)).fetchall()
 
@@ -136,18 +145,21 @@ def prepare(con, imsg, attachment: int) -> dict:
     row = next((f for f in files if f["id"] == attachment), None)
     if row is None or not un.GUID.fullmatch(str(row["guid"])):
         raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
-    if there(row["path"]):
+    if not in_store(row["path"], imsg):
+        raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
+    if there(row["path"], imsg):
         return {"id": attachment, "would": "unchanged"}
     if row["in_body"] == 0:       # an RCS picture often has a second row, a leftover the message does not name
         raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
     if (row["bytes"] or 0) > imsg.ATTACH_MAX_BYTES:
         raise Stop("too-large", rx.EX_UNSUPPORTED, "that file is too large for Blip to fetch")
-    missing = [f for f in files if f["id"] != attachment and not there(f["path"]) and f["state"] not in LOADING]
+    missing = [f for f in files if f["id"] != attachment and in_store(f["path"], imsg)
+               and not there(f["path"], imsg) and f["state"] not in LOADING]
     return {"id": attachment, "would": "download", "chat": row["chat"], "link": link(row["guid"], part_of(row["file_guid"])),
             "hhmm": rx.hhmm(row["date"]), "bytes": row["bytes"] or 0, "name": plain(row["name"]),
             "kind": str(row["mime"] or "").split("/")[0].capitalize(),
-            "siblings": sorted({plain(f["name"]) for f in missing
-                                if str(f["mime"] or "").startswith("image/") and (f["bytes"] or 0) <= SIBLING_MAX})}
+            "siblings": sorted({n for n in (plain(f["name"]) for f in missing
+                                            if str(f["mime"] or "").startswith("image/") and (f["bytes"] or 0) <= SIBLING_MAX) if n})}
 
 
 def progress(con, attachment: int) -> tuple:
@@ -195,9 +207,9 @@ def stands_for(label, want: dict) -> str:
     if f"{hour:02d}:{at[2]}" != want["hhmm"]:
         return ""
     body = label[:at.start()] + ", "
-    if f", {want['name']}, " in body:
+    if want["name"] and f", {want['name']}, " in body:
         return "wanted"
-    if any(f", {name}, " in body for name in want["siblings"]):
+    if any(name and f", {name}, " in body for name in want["siblings"]):
         return "sibling"
     could = UNNAMED.get(want["kind"])
     return "unnamed" if could and could.search(body) and "·" not in body else ""
@@ -207,11 +219,16 @@ class Messages:
     """The app through Accessibility. The tests hand in another."""
 
     def __init__(self):
-        self.ax, self.put_away, self.opened = None, [], False
+        self.ax, self.put_away, self.opened, self.running = None, [], False, False
         frameworks = rx.NativeAX(time.monotonic() + 5, require_app=False)
-        trusted = frameworks.ax.AXIsProcessTrusted
-        trusted.restype = frameworks.C.c_bool
-        self.trusted = trusted()
+        try:
+            trusted = frameworks.ax.AXIsProcessTrusted
+            trusted.restype = frameworks.C.c_bool
+            self.trusted = trusted()
+        finally:
+            frameworks.close()
+        if not self.trusted:
+            return
         self.running = self.attach()
         if self.running:
             self.put_away = [w for w in self.windows() if self.ax.attr(w, "AXMinimized") is True]
@@ -230,13 +247,15 @@ class Messages:
 
     def in_use(self) -> bool:
         """Whether somebody is at the Mac, in Messages."""
-        if not self.running or self.ax.attr(self.ax.app, "AXFrontmost") is not True:
+        if not self.running or self.ax is None or self.ax.attr(self.ax.app, "AXFrontmost") is not True:
             return False
         idle = self.ax.ax.CGEventSourceSecondsSinceLastEventType
         idle.argtypes, idle.restype = [self.ax.C.c_int, self.ax.C.c_uint], self.ax.C.c_double
         return idle(1, 0xFFFFFFFF) < IN_USE_S        # the hardware's events, of any kind
 
     def windows(self) -> list:
+        if self.ax is None:
+            return []
         return self.ax.attr(self.ax.app, "AXWindows") or []
 
     def open(self, where: str) -> None:
@@ -247,6 +266,8 @@ class Messages:
             pass
 
     def looping(self) -> bool:
+        if self.ax is None:
+            return False
         for _ in range(3):
             start = time.monotonic()
             self.windows()
@@ -274,8 +295,13 @@ class Messages:
             return []
         self.ax.deadline = time.monotonic() + LOOK_S
         try:
-            middle = self.middle(next((w for w in self.windows() if self.ax.attr(w, "AXSubrole") == "AXStandardWindow"), None))
-            walk(self.ax.app, 0)
+            standards = [w for w in self.windows() if self.ax.attr(w, "AXSubrole") == "AXStandardWindow"]
+            scenes = [w for w in standards if self.ax.attr(w, "AXIdentifier") == "SceneWindow"]
+            win = scenes[0] if len(scenes) == 1 else (standards[0] if standards else None)
+            if win is None:
+                return []
+            middle = self.middle(win)
+            walk(win, 0)
         except TimeoutError:
             return None
         finally:
@@ -291,6 +317,8 @@ class Messages:
 
     def close_pictures(self) -> bool:
         """Close the window a pressed picture opens. True while there is one."""
+        if self.ax is None:
+            return False
         there_are = [w for w in self.windows() if self.ax.attr(w, "AXSubrole") == "Quick Look"]
         for close in filter(None, (self.ax.attr(w, "AXCloseButton") for w in there_are)):
             self.ax.press(close)
@@ -298,6 +326,8 @@ class Messages:
 
     def tidy(self) -> None:
         """Minimize again what a link brought up."""
+        if self.ax is None:
+            return
         for window in self.put_away:
             self.ax.setattr(window, self.ax.key("AXMinimized"), self.ax.C.c_void_p.in_dll(self.ax.cf, "kCFBooleanTrue"))
 
@@ -331,6 +361,8 @@ def visit(con, want: dict, app, ui, sleep=time.sleep, monotonic=time.monotonic) 
                 named = [button for whose, button in found if whose == "wanted"]
                 ours = named or [button for whose, button in found if whose == "unnamed"]
                 if len(ours) > tried:
+                    if app.in_use():
+                        raise Stop("in-use", rx.EX_TEMPFAIL, "somebody is using Messages on the Mac")
                     if ui.selection_is(ids) is True:
                         app.press(ours[tried])
                         if not tried:
@@ -420,9 +452,16 @@ def main(argv=None) -> int:
                             raise Stop("accessibility", rx.EX_NOPERM, NO_ACCESS)
                         visit(con, want, app, ui)
                 wait_for(con, want)
+                after = con.execute("SELECT filename FROM attachment WHERE ROWID = ?", (want["id"],)).fetchone()
+                if not after or not in_store(after[0], imsg):
+                    raise Stop("no-such-file", rx.EX_UNSUPPORTED, NOT_SHOWN)
             finally:
-                if app and app.opened:
-                    calm(con, want, app, ui)
+                try:
+                    if app and app.opened:
+                        calm(con, want, app, ui)
+                finally:
+                    if app and getattr(app, "ax", None) is not None and hasattr(app.ax, "close"):
+                        app.ax.close()
             return emit({"ok": True, "result": "downloaded", "seconds": round(time.monotonic() - started, 1)})
     except Stop as stop:
         return emit(stop)

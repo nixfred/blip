@@ -2467,6 +2467,7 @@ FocusScope {
   readonly property string icloudNote: "getting it from iCloud…"
   AttachmentDownloads {
     id: downloads
+    allowed: root.icloudOn
     binDir: root.hostWidget ? String(root.hostWidget.binDir || "") : ""
     chat: root.active ? String(root.active.chat) : ""
     place: flick.contentY

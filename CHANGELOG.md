@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.6.0 - 2026-12-26 - Fetch iCloud-offloaded attachments back to the Mac
+
+Update the plugin, Mac helpers (including new `imsg-download` and updated `imsg`, `blip-dispatch`, `install.sh`), and Linux shims (`imsg-download` + refreshed `blip-shim`) together, then restart the shell.
+
+- **iCloud attachment recovery (`#270`, opt-in `icloud_attachments=on`)**: When Messages in iCloud has evicted or not yet fetched an attachment on the Mac, Blip can now ask Messages to download it via native macOS Accessibility (`bridge/mac/imsg-download`, zero JXA/Automation prompts, dry-run unless `--yes`) and then display or open it cleanly (`AttachmentDownloads.qml`, `MissingFiles.mjs`, `missing-files.ts`). Off by default; enable in **Settings -> Messages -> Fetch attachments from iCloud**.
+- **Review hardening folded into 3.6.0**: Stopped `AttachmentDownloads`'s late-stderr timer on finish/next and ordered watchdog teardown before `finish()` so a queued next download is never aborted by a stale timer; cleared queued jobs immediately when `icloud_attachments` is toggled off; guarded `imsg-download` against `None` AX teardown in `calm()`, enforced `imsg._in_message_store()` and `rx.BUBBLE` parity, scoped AX traversal to Messages' `SceneWindow`, guarded empty transfer names, and re-checked `app.in_use()` right before pressing.
+
 ## 3.5.1 - 2026-12-25 - Quoted link replies show the site's icon
 
 Update the plugin and restart the shell (no Mac helper or shim changes).
