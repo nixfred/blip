@@ -205,6 +205,8 @@ jobs:
         run: python3 bridge/linux/test_bridged.py
       - name: send waits for the Automation prompt (no macOS needed)
         run: python3 bridge/mac/test_imsg_send_wait.py
+      - name: a number that is not on iMessage gets a text, once (no macOS needed)
+        run: python3 bridge/mac/test_text_when_refused.py
       - name: unloaded group sends load the chat before failing (no macOS needed)
         run: python3 bridge/mac/test_send_unloaded_chat.py
       - name: shell scripts (bash -n + shellcheck)

@@ -143,7 +143,7 @@ function textSendFailure(code, status, detail) {
   if (status !== 0 || !refused || !raw || /(?:^|[^\d])-1712(?:\D|$)|timed out|Messages did not answer/i.test(raw)) {
     return { reason: UNCONFIRMED, restore: false };
   }
-  return { reason: friendlySendError(raw).slice(0, 240), restore: true };
+  return { reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
 }
 function replyExitCode(code, status) {
   return status === 0 ? code : 76;

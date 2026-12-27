@@ -1581,6 +1581,8 @@ def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = 
             }
             if _is_pending_schedule(r["schedule_type"], r["schedule_state"]):
                 row["scheduled"] = True   # ts is the time it WILL send
+            elif r["is_from_me"] and not r["is_sent"] and not r["error"]:
+                row["sending"] = True     # written down, and neither gone nor refused yet
             if rich:
                 row["guid"] = r["guid"]
                 row.update(extras.get(r["ROWID"], {}))
@@ -1853,8 +1855,9 @@ def base_select(con) -> str:
             if _chat_has_col(con, "last_read_message_timestamp")
             else "NULL AS last_read_message_timestamp"
         )
+        sent_col = "m.is_sent" if _has_col(con, "is_sent") else "1 AS is_sent"
         _BASE_SELECT_CACHE = f"""
-            SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody,
+            SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, {sent_col},
                    m.service, h.id AS handle, c.chat_identifier, c.room_name,
                    m.guid, m.date_read, m.is_delivered, m.is_read, m.error, {edit_cols} {sched_cols}
                    m.associated_message_type AS assoc_type,

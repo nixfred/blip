@@ -48,8 +48,7 @@ var SECTIONS = [
     toggle("edit", "Edit messages, for fifteen minutes"),
     toggle("delete", "Delete messages"),
     toggle("icloud_attachments", "Get missing files from iCloud"),
-    toggle("facetime", "FaceTime links"),
-    toggle("prefer_imessage", "Stay on iMessage after an SMS or RCS")
+    toggle("facetime", "FaceTime links")
   ] },
   { title: "Look & scrolling", rows: [
     {

@@ -270,6 +270,6 @@ test("connection loss and timeout never put an uncertain send back into the comp
     expect(canRetryFailedSend({failed:true, text:"fixture", failureReason:result.reason})).toBe(false);
   }
   expect(textSendFailure(-1, 0, "").restore).toBe(true);
-  expect(textSendFailure(1, 0, "error: message too long").restore).toBe(true);
+  expect(textSendFailure(1, 0, "error: message too long")).toEqual({ reason: "Message too long", restore: true });
   expect(textSendFailure(1, 0, "LaunchServices (-10810)").reason).toContain("nobody is logged in");
 });
