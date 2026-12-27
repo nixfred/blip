@@ -1121,6 +1121,12 @@ what it is handed. Keep it that way.
   sentence Messages itself shows when it cannot render the app, then the
   caption, then the app name (`_app_card_text`). Link cards are the one
   balloon that is not an app; they stay links.
+  A reply's quotation of a card reads it there too (`message_text`), or it says "◆?".
+- **A message's files are the ones its body names** (Jon, 2026-12-26, macOS 27.3). A photo that came by RCS or SMS
+  often has a second attachment row under the same file name, which the body does not name and Messages does not draw.
+  `shown_files` in `imsg` is the one rule for it, and whatever counts a message's files asks it: the conversation,
+  the quotation, `imsg-react` (and `imsg-delete` through it) and `imsg-reply`. Of the two rows the one on the disk is
+  shown. Counted against a real chat.db: 230 of 825 messages with several files were listed with too many.
 - **A read of a canonical conversation covers its aliases.** The unread
   ledger counts on ORIGINAL chat keys and `foldChatRecord` merges afterwards,
   so `--read <canonical>` also marks every alias (`aliasesOf`), or an alias's

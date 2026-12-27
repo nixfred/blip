@@ -46,7 +46,7 @@ def db():
           thread_originator_guid TEXT);
         CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
         CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
-        CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, transfer_name TEXT, mime_type TEXT,
+        CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, transfer_name TEXT, mime_type TEXT,
                                  uti TEXT, total_bytes INTEGER);
         CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
         CREATE TABLE chat_recoverable_message_join (message_id INTEGER);
@@ -145,6 +145,15 @@ class Resolve(unittest.TestCase):
             self.resolve(guid)
         self.assertEqual(stop.exception.exit_code, react.EX_UNSUPPORTED)
         return stop.exception.why
+
+    def test_a_photo_with_a_second_row_is_one_picture(self):
+        add(self.con, 1, "P", "\ufffc", False, T0, cache_has_attachments=1, attributedBody=b"at_1_P")
+        for n, name in ((1, "IMG_1.HEIC"), (2, "IMG_1.jpeg")):
+            self.con.execute("INSERT INTO attachment (ROWID, guid, transfer_name, mime_type) VALUES (?, ?, ?, 'image/jpeg')",
+                             (n, f"at_{n - 1}_P", name))
+            self.con.execute("INSERT INTO message_attachment_join VALUES (1, ?)", (n,))
+        found = react.resolve(self.con, imsg, "P", [ME])["attachment"]
+        self.assertEqual((found["names"], found["count"], found["picture"]), (["IMG_1.jpeg"], 1, True))
 
     def test_resolves_attachments_and_app_cards_and_refuses_empty_text(self):
         add(self.con, 1, "A", "a picture", False, T0, cache_has_attachments=1)

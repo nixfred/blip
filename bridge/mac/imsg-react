@@ -289,18 +289,18 @@ def bubbles(con, chats: list, where: str, order: str, params=()):
              ORDER BY {order}""", (*chats, *params))
 
 
-def _attachments_for_row(con, rowid: int) -> list:
+def _attachments_for_row(con, imsg, row) -> list:
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "message_attachment_join" not in tables or "attachment" not in tables:
         return []
     cols = {r[1] for r in con.execute("PRAGMA table_info(attachment)")}
     want = [c for c in ("mime_type", "transfer_name", "filename") if c in cols]
     if not want:
-        return [{} for _ in con.execute("SELECT 1 FROM message_attachment_join WHERE message_id = ?", (rowid,))]
-    return [dict(r) for r in con.execute(
-        f"""SELECT {', '.join('a.' + c for c in want)}
+        return [{} for _ in con.execute("SELECT 1 FROM message_attachment_join WHERE message_id = ?", (row["ROWID"],))]
+    return imsg.shown_files(con, row["attributedBody"], [dict(r) for r in con.execute(
+        f"""SELECT a.ROWID AS id, {', '.join('a.' + c for c in want)}
               FROM message_attachment_join j JOIN attachment a ON a.ROWID = j.attachment_id
-             WHERE j.message_id = ? ORDER BY j.attachment_id""", (rowid,))]
+             WHERE j.message_id = ? ORDER BY j.attachment_id""", (row["ROWID"],))])
 
 
 def _is_audio_row(con, rowid: int) -> bool:
@@ -338,7 +338,7 @@ def resolve(con, imsg, guid: str, self_handles: list, allow_links: bool = True, 
         raise Stop("unsupported", EX_UNSUPPORTED, "link card has no URL or title")
     attachment = None
     if row["cache_has_attachments"] and not is_url_card:
-        files = _attachments_for_row(con, row["ROWID"])
+        files = _attachments_for_row(con, imsg, row)
         names = [os.path.basename(str(f.get("transfer_name") or f.get("filename") or "")) for f in files if f.get("transfer_name") or f.get("filename")]
         is_pic = len(files) == 1 and str(files[0].get("mime_type") or "").lower().startswith("image/")
         attachment = {

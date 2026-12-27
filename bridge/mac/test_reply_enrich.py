@@ -76,6 +76,15 @@ class ReplyEnrichment(unittest.TestCase):
         extra = self.enrich([r])[1]
         self.assertEqual(extra[r]["reply_to"]["attachment"]["id"], "2")
 
+    def test_a_reply_to_an_app_card_quotes_what_the_card_says(self):
+        p = self.message("P")
+        card = plistlib.dumps({"$objects": ["$null", {"ldtext": "Requested $20"}], "$top": {"root": plistlib.UID(1)}},
+                              fmt=plistlib.FMT_BINARY)
+        self.con.execute("UPDATE message SET text = char(65533), balloon_bundle_id = 'app:x', payload_data = ? WHERE ROWID = ?", (card, p))
+        r = self.message("R")
+        self.con.execute("UPDATE message SET thread_originator_guid = 'P' WHERE ROWID = ?", (r,))
+        self.assertEqual(self.enrich([r])[1][r]["reply_to"]["text"], "Requested $20")
+
 
 if __name__ == "__main__":
     unittest.main()
