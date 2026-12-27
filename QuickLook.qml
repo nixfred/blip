@@ -17,13 +17,13 @@ Popup {
   property bool animated: false
   readonly property Item picture: animated ? moving : still
   readonly property real dpr: Screen.devicePixelRatio || 1
-  readonly property real roomW: (parent ? parent.width : 0) - Style.space(48) - leftPadding - rightPadding
-  readonly property real roomH: (parent ? parent.height : 0) - Style.space(48) - topPadding - bottomPadding
-    - caption.implicitHeight - column.spacing
+  readonly property real roomW: Math.max(0, (parent ? parent.width : 0) - Style.space(48) - leftPadding - rightPadding)
+  readonly property real roomH: Math.max(0, (parent ? parent.height : 0) - Style.space(48) - topPadding - bottomPadding
+    - caption.implicitHeight - column.spacing)
   // Its own size, or as much of it as there is room for. Never enlarged.
   readonly property real pictureW: knownW > 0 && knownH > 0 ? knownW : picture.implicitWidth
   readonly property real pictureH: knownW > 0 && knownH > 0 ? knownH : picture.implicitHeight
-  readonly property real shrink: pictureW > 0 && pictureH > 0
+  readonly property real shrink: pictureW > 0 && pictureH > 0 && roomW > 0 && roomH > 0
     ? Math.min(1, roomW * dpr / pictureW, roomH * dpr / pictureH) : 0
   readonly property real shownW: Math.round(pictureW * shrink / dpr)
   readonly property real shownH: Math.round(pictureH * shrink / dpr)
@@ -47,7 +47,9 @@ Popup {
   /** What Qt cannot draw is still the desktop's viewer's to open. */
   function failed() { if (visible && source !== "") Qt.callLater(openElsewhere) }
 
-  parent: Overlay.overlay
+  parent: Overlay.overlay || (view && view.Window.window ? view.Window.window.contentItem : view)
+  popupType: Popup.Item
+  z: 1000
   anchors.centerIn: parent
   modal: true
   dim: false       // Qt's dimming fills the window, and the popout's window is the whole screen
@@ -85,7 +87,7 @@ Popup {
         source: look.animated ? "" : look.source
         // No more pixels than the screen can show: a 48-megapixel photo is 190 MB drawn whole.
         // Only for a picture known to be larger, because Qt ENLARGES a smaller one to this size.
-        sourceSize: look.knownW > 0 && look.knownH > 0 && look.shrink < 1
+        sourceSize: look.knownW > 0 && look.knownH > 0 && look.shrink < 1 && look.shownW > 0 && look.shownH > 0
           ? Qt.size(Math.round(look.shownW * look.dpr), Math.round(look.shownH * look.dpr)) : undefined
         autoTransform: true
         asynchronous: true
@@ -121,17 +123,25 @@ Popup {
         font.family: look.view.fontFamily
         font.pixelSize: look.view.fontBodySmall
       }
-      Text {
-        text: "Open in viewer ↵"
-        textFormat: Text.PlainText
-        color: viewerHover.hovered ? look.view.accent : look.view.dim
-        font.family: look.view.fontFamily
-        font.pixelSize: look.view.fontBodySmall
+      Rectangle {
+        Layout.preferredWidth: viewerLabel.implicitWidth + Style.space(14)
+        Layout.preferredHeight: viewerLabel.implicitHeight + Style.space(8)
+        radius: Style.space(6)
+        color: viewerHover.hovered ? Qt.alpha(look.view.accent, 0.16) : Qt.alpha(look.view.foreground, 0.08)
+        Text {
+          id: viewerLabel
+          anchors.centerIn: parent
+          text: "Open in viewer ↵"
+          textFormat: Text.PlainText
+          color: viewerHover.hovered ? look.view.accent : look.view.foreground
+          font.family: look.view.fontFamily
+          font.pixelSize: look.view.fontBodySmall
+        }
         Accessible.role: Accessible.Button
         Accessible.name: "Open in viewer"
         Accessible.onPressAction: look.openElsewhere()
         HoverHandler { id: viewerHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: look.openElsewhere() }
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: look.openElsewhere() }
       }
     }
   }

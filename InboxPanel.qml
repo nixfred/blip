@@ -406,6 +406,8 @@ Popup {
                 sourceSize.width: 240
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: view.openAttachment(attachment.modelData) }
                 Component.onCompleted: if (attachment.image && attachment.modelData.bytes > 0 &&
                     attachment.modelData.bytes <= view.autoFetchMaxSource) view.enqueueFetch(attachment.modelData, "", true)
               }

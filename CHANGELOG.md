@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.6.1 - 2026-12-26 - Reliable image opening and viewer always opens in front of Blip
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **Viewer and links always open in front of Blip**: `openInViewer()` and `openLink()` now close the bar popout (whose `WlrLayer.Overlay` sat above every app window) before handing off to `xdg-open`, and `openInViewer()` resolves the newly mapped or single-instance viewer window in Hyprland and dispatches both `hl.dsp.focus` and `hl.dsp.window.bring_to_top()` so `imv`/`omaview` never lands behind Blip under `focus_on_activate=false`.
+- **Reliable image and link-card clicks**: `enqueueFetch()` no longer drops user clicks (`open`/`copy`/`save`/`video-play`) while an auto-fetch preview for the same attachment is in flight and promotes user clicks to the front of `fetchQueue`; inline image, file-chip, link-card, and Photos-gallery thumbnail `TapHandler`s use `TapHandler.ReleaseWithinBounds` so slight mouse movement never cancels a click; `keepInline` preserves the inline photo during `open`; `QuickLook.qml` sets `popupType: Popup.Item`, `z: 1000`, safe parent fallback, non-negative size clamping, and a larger clickable pill for `Open in viewer ↵`.
+
 ## 3.6.0 - 2026-12-26 - Fetch iCloud-offloaded attachments back to the Mac
 
 Update the plugin, Mac helpers (including new `imsg-download` and updated `imsg`, `blip-dispatch`, `install.sh`), and Linux shims (`imsg-download` + refreshed `blip-shim`) together, then restart the shell.

@@ -1878,7 +1878,7 @@ FocusScope {
 
   // ---------------------------------------------------- attachment fetching
 
-  function isImageMime(m) { return String(m || "").indexOf("image/") === 0 }
+  function isImageMime(m) { return String(m || "").trim().toLowerCase().indexOf("image/") === 0 }
   /** Videos drawn and played in the conversation (video-playback.ts takes only these containers). */
   function isVideoMime(m) { return ["video/mp4", "video/quicktime", "video/x-m4v"].indexOf(String(m || "").toLowerCase()) >= 0 }
   /** A video's first frame has a place of its own in attFiles: the video itself may be there as well. */
@@ -1909,6 +1909,7 @@ FocusScope {
     // browser on another workspace is invisible — "clicking links does
     // nothing" (Fred, 2.1.4). The class is derived from the default handler's
     // .desktop name (brave-browser, firefox, chromium, google-chrome…).
+    if (!root.splitView && root.hostWidget && typeof root.hostWidget.close === "function") root.hostWidget.close()
     Quickshell.execDetached(["sh", "-c",
       'xdg-open "$1" >/dev/null 2>&1; b=$(xdg-settings get default-web-browser 2>/dev/null | sed "s/[.]desktop$//" | tr "[:upper:]" "[:lower:]"); [ -n "$b" ] || exit 0; ' +
       focusWindowOf, "blip", u, windowOfClass])
@@ -1953,6 +1954,16 @@ FocusScope {
   // the jq filter travels as $2 so no quote ever nests inside a QML string
   readonly property string windowOfClass:
       '[.[] | select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))] | sort_by(.focusHistoryID) | .[0].address // empty'
+  // Pick the viewer window xdg-open just mapped (any non-Blip address not in $before, preferring
+  // one matching the handler class $b), or — once a new window had time to appear ($fb == "1") —
+  // an existing single-instance viewer window matching $b.
+  readonly property string viewerWindowOf:
+      '($before | split("\n") | map(select(length > 0))) as $old | ' +
+      '[.[] | select(((.class // "") == "org.quickshell" and ((.title // "") | test("^Blip"))) | not)] as $all | ' +
+      '[$all[] | select(.address as $a | ($old | index($a) | not))] as $fresh | ' +
+      '($fresh | map(select($b != "" and (((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b))))) | .[0].address) // ' +
+      '($fresh | .[0].address) // ' +
+      '(if ($fb == "1" and $b != "") then ($all | map(select(((.class // "") | ascii_downcase | contains($b)) or ((.initialClass // "") | ascii_downcase | contains($b)))) | sort_by(.focusHistoryID) | .[0].address) else empty end) // empty'
   /** What the window's helper is told of a link: a map's address, or a parcel's own link. */
   function windowQuery(u) { return TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u) }
   function windowFailed(u) { root.note = TrackLinks.isTrackLink(u) ? "Tracking page unavailable. Use Copy tracking number." : "Map unavailable. Use Copy address." }
@@ -2431,21 +2442,27 @@ FocusScope {
    *  save-attachment.ts (picker, then a copy that never overwrites). */
   function enqueueFetch(att, action, auto) {
     var id = String(att.id || "")
-    // (a fetch under way may be for something else than playing: that one is asked for again)
-    if (id === "" || fetchingId === id && action !== "video-play") return
-    if (attFiles[id] !== undefined && !action) return
-    var job = { id: id, name: String(att.name || "file"), mime: String(att.mime || ""), sticker: !!att.sticker, action: action || "",
+    var act = action || ""
+    // A user gesture (open/copy/save/play) while an auto-fetch for the same id is in flight
+    // must not be dropped: queue it at the front so it runs as soon as the current fetch ends.
+    if (id === "" || fetchingId === id && (!act || act === fetchJobAction)) return
+    if (attFiles[id] !== undefined && !act) return
+    var job = { id: id, name: String(att.name || "file"), mime: String(att.mime || ""), sticker: !!att.sticker, action: act,
                 auto: auto === true, bytes: att.bytes, chat: root.active ? String(root.active.chat) : "" }
     if (downloads.holds(id)) { downloads.add(job); return }
     for (var i = 0; i < fetchQueue.length; i++) {
       if (fetchQueue[i].id === id) {
         // A gesture on a queued auto-pull wants the ORIGINAL: drop the
         // transfer cap, or a save is handed the -prev- preview it refuses.
-        if (action) { fetchQueue[i].action = action; fetchQueue[i].auto = false }
+        if (act) {
+          fetchQueue[i].action = act; fetchQueue[i].auto = false
+          if (i > 0) fetchQueue.unshift(fetchQueue.splice(i, 1)[0])
+        }
         return
       }
     }
-    fetchQueue.push(job)
+    if (act) fetchQueue.unshift(job)
+    else fetchQueue.push(job)
     pumpFetch()
   }
 
@@ -2585,8 +2602,44 @@ FocusScope {
     if (!root.attFiles[id]) root.enqueueFetch(att, "preview", true)
     else root.openAttachment(att)
   }
-  /** The desktop's own viewer or player, for a file openableMime has let through. */
-  function openInViewer(url) { Quickshell.execDetached(["xdg-open", String(url)]) }
+  /** The desktop's own viewer or player, for a file openableMime has let through.
+   *  Closes the bar popout (its WlrLayer.Overlay sits above every window) and focuses + raises
+   *  the viewer window in Hyprland so it never opens behind Blip under focus_on_activate=false. */
+  function openInViewer(url) {
+    var target = String(url || "")
+    if (target === "") return
+    var filePath = target
+    if (target.indexOf("file://") === 0) {
+      var stripped = target.replace(/^file:\/\/(?:localhost)?/, "")
+      try { filePath = decodeURIComponent(stripped) } catch (e) { filePath = stripped }
+    }
+    if (!root.splitView && root.hostWidget && typeof root.hostWidget.close === "function") root.hostWidget.close()
+    Quickshell.execDetached(["sh", "-c",
+      'before=$(hyprctl clients -j 2>/dev/null | jq -r ".[].address" 2>/dev/null); ' +
+      'xdg-open "$1" >/dev/null 2>&1 & ' +
+      'command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || exit 0; ' +
+      'm=$([ -n "$2" ] && xdg-mime query filetype "$2" 2>/dev/null); ' +
+      'd=$([ -n "$m" ] && xdg-mime query default "$m" 2>/dev/null); ' +
+      'b=""; ' +
+      'if [ -n "$d" ]; then ' +
+      '  for dir in "${XDG_DATA_HOME:-$HOME/.local/share}/applications" /usr/local/share/applications /usr/share/applications; do ' +
+      '    [ -f "$dir/$d" ] || continue; ' +
+      '    b=$(sed -n "s/^StartupWMClass=//p" "$dir/$d" | head -1); break; ' +
+      '  done; ' +
+      '  [ -z "$b" ] && b=${d%.desktop}; ' +
+      '  b=$(printf "%s" "$b" | tr "[:upper:]" "[:lower:]"); ' +
+      'fi; ' +
+      'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ' +
+      '  sleep 0.15; ' +
+      '  fb=0; [ "$i" -ge 4 ] && fb=1; ' +
+      '  a=$(hyprctl clients -j 2>/dev/null | jq -r --arg before "$before" --arg b "$b" --arg fb "$fb" "$3" 2>/dev/null); ' +
+      '  if [ -n "$a" ]; then ' +
+      '    hyprctl dispatch "hl.dsp.focus({ window = \\"address:$a\\" })" >/dev/null 2>&1; ' +
+      '    hyprctl dispatch "hl.dsp.window.bring_to_top()" >/dev/null 2>&1; ' +
+      '    exit 0; ' +
+      '  fi; ' +
+      'done', "blip", target, filePath, viewerWindowOf])
+  }
   function openAttachment(att) {
     if (String(att.mime || "").toLowerCase().indexOf("audio/") === 0 && audioPlayback.status !== Loader.Error) { root.toggleAudio(att); return }
     var id = String(att.id || "")
@@ -2611,7 +2664,7 @@ FocusScope {
     if (saveProc.running) { root.note = "a save dialog is already open"; return }
     // enqueueFetch drops a request for the id already in flight (the inline
     // preview being pulled); say so instead of doing nothing.
-    if (fetchingId === String(att.id)) { root.note = "still loading — try Save again in a moment"; return }
+    if (fetchingId === String(att.id) && fetchJobAction === "save") { root.note = "still loading — try Save again in a moment"; return }
     enqueueFetch(att, "save")
   }
 
@@ -3761,7 +3814,7 @@ FocusScope {
           // A copy fetches the ORIGINAL for the clipboard; the bubble keeps
           // the preview it already draws. Swapping its source and metrics
           // re-decodes and re-lays out the picture under the reader's eyes.
-          var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]
+          var keepInline = (root.fetchJobAction === "open" || root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]
           var m = Object.assign({}, root.attFiles)
           if (!keepInline) m[id] = d.ok === true ? String(d.url || "") : ""
           root.attFiles = m
@@ -6658,7 +6711,7 @@ FocusScope {
                         }
                       }
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
-                      TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }
+                      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.activateAttachment(chipRow.modelData) }
                       TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
@@ -6769,7 +6822,7 @@ FocusScope {
                         font.pixelSize: root.fontBodySmall
                       }
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
-                      TapHandler { onTapped: root.openAttachment(chipRow.modelData) }
+                      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openAttachment(chipRow.modelData) }
                       TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
@@ -7137,7 +7190,7 @@ FocusScope {
                         }
                       }
                       HoverHandler { cursorShape: Qt.PointingHandCursor }
-                      TapHandler { onTapped: root.openLink(String(linkCard.link.url || "")) }
+                      TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openLink(String(linkCard.link.url || "")) }
                       TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
                     }
                     TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }

@@ -843,7 +843,7 @@ describe("QML safety invariants", () => {
     expect(hiddenPicture).not.toContain("VideoSurface.qml");
     expect(panel).toContain("item.outline = attImageMask; videoPlayer.item.output = item");
     // a click on what the bubble draws goes the same way: a video plays where it is
-    expect(panel).toContain("TapHandler { onTapped: root.activateAttachment(chipRow.modelData) }");
+    expect(panel).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.activateAttachment(chipRow.modelData) }");
     expect(open).toContain("openShare(urls, false)");   // a link goes to the sheet, never straight to the browser
     expect(keys).toContain("copyBubble(b)");
     const copy = qmlFunction("copyBubble");
@@ -852,8 +852,8 @@ describe("QML safety invariants", () => {
     expect(panel).toContain(`'wl-copy --type "$1" < "$2"', "sh", mime, String(d.path || "")`);
     // HEIC arrives as JPEG (fetch.ts wantsJpeg): the clipboard type must say so
     expect(panel).toContain('root.fetchJobMime === "image/heic" || root.fetchJobMime === "image/heif" ? "image/jpeg"');
-    // the inline preview stays put while the original is fetched for the clipboard (or a save)
-    expect(panel).toContain('var keepInline = (root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]');
+    // the inline preview stays put while the original is fetched for open, clipboard, save, or forward
+    expect(panel).toContain('var keepInline = (root.fetchJobAction === "open" || root.fetchJobAction === "copy" || root.fetchJobAction === "save" || root.fetchJobAction === "forward") && !!root.attFiles[id]');
     expect(panel).not.toContain("fetchJobOpen");
     expect(qmlFunction("quoteBubble")).toContain("leaveBubbles()");
     // The status floats over the conversation and takes no room in it; only failures are red.
@@ -2140,4 +2140,78 @@ test("a layer is never switched off by what its item shows", () => {
       expect(`${file}: ${value!.trim()}`).toBe(`${file}: true`);
     }
   }
+});
+
+describe("opening images never stalls behind auto-fetches or opens behind Blip", () => {
+  test("openInViewer closes the bar popout and focuses + raises the viewer window", () => {
+    const fn = qmlFunction("openInViewer");
+    expect(fn).toContain("!root.splitView && root.hostWidget");
+    expect(fn).toContain("root.hostWidget.close()");
+    expect(fn).toContain('xdg-open "$1"');
+    expect(fn).toContain('hl.dsp.focus({ window = \\\\"address:$a\\\\" })');
+    expect(fn).toContain("hl.dsp.window.bring_to_top()");
+
+    // Run the shipped viewerWindowOf jq filter against synthetic Hyprland clients
+    const filterBlock = panel.slice(panel.indexOf("readonly property string viewerWindowOf:"), panel.indexOf("/** What the window's helper"));
+    const jqExpr = [...filterBlock.matchAll(/'([^']*)'/g)].map((m) => m[1]).join("");
+    const runFilter = (clients: object[], before: string, b: string, fb: string) => {
+      const res = Bun.spawnSync(["jq", "-r", "--arg", "before", before, "--arg", "b", b, "--arg", "fb", fb, jqExpr], {
+        stdin: Buffer.from(JSON.stringify(clients)),
+      });
+      expect(res.exitCode).toBe(0);
+      return res.stdout.toString().trim();
+    };
+    const blip = { address: "0x1", class: "org.quickshell", initialClass: "org.quickshell", title: "Blip", focusHistoryID: 0 };
+    const oldImv = { address: "0x2", class: "imv", initialClass: "imv", title: "old.jpg", focusHistoryID: 2 };
+    const newImv = { address: "0x3", class: "imv", initialClass: "imv", title: "new.jpg", focusHistoryID: 1 };
+    const omaview = { address: "0x4", class: "omaview", initialClass: "omaview", title: "Media Viewer", focusHistoryID: 1 };
+    const wrapper = { address: "0x5", class: "swayimg", initialClass: "swayimg", title: "photo.jpg", focusHistoryID: 1 };
+    // Prefers a brand-new matching viewer over an older instance and ignores Blip
+    expect(runFilter([blip, oldImv, newImv], "0x1\n0x2", "imv", "0")).toBe("0x3");
+    // Falls back to any brand-new non-Blip window when the viewer uses a wrapper class
+    expect(runFilter([blip, wrapper], "0x1", "custom-viewer", "0")).toBe("0x5");
+    // Single-instance reuse (no new address): waits until fallback pass (fb=1) then matches existing class
+    expect(runFilter([blip, omaview], "0x1\n0x4", "omaview", "0")).toBe("");
+    expect(runFilter([blip, omaview], "0x1\n0x4", "omaview", "1")).toBe("0x4");
+    // Never focuses Blip itself
+    expect(runFilter([blip], "", "org.quickshell", "1")).toBe("");
+  });
+
+  test("enqueueFetch prioritizes user clicks ahead of auto-fetches and does not drop clicks while preview is in flight", () => {
+    const fn = qmlFunction("enqueueFetch");
+    const run = (state: { fetchingId: string; fetchJobAction: string; attFiles: Record<string, string>; fetchQueue: any[] },
+      att: any, action: string, auto?: boolean) => {
+      let pumped = 0;
+      new Function("att", "action", "auto", "fetchingId", "fetchJobAction", "attFiles", "fetchQueue", "root", "downloads", "pumpFetch",
+        fn.slice(fn.indexOf("{") + 1))(
+        att, action, auto, state.fetchingId, state.fetchJobAction, state.attFiles, state.fetchQueue,
+        { active: { chat: "+15550100001" } }, { holds: () => false, add: () => {} }, () => { pumped += 1; });
+      return pumped;
+    };
+    // Clicking an image while its auto-fetch preview is currently in flight queues "open" at the front
+    const s1 = { fetchingId: "10", fetchJobAction: "", attFiles: {}, fetchQueue: [{ id: "11", action: "", auto: true }] };
+    run(s1, { id: "10", name: "a.jpg", mime: "image/jpeg" }, "open", false);
+    expect(s1.fetchQueue.map((j) => `${j.id}:${j.action}:${j.auto}`)).toEqual(["10:open:false", "11::true"]);
+    // Duplicate same-action click while already opening is still deduped
+    run({ ...s1, fetchingId: "10", fetchJobAction: "open" }, { id: "10", name: "a.jpg", mime: "image/jpeg" }, "open", false);
+    expect(s1.fetchQueue.length).toBe(2);
+    // Clicking a photo queued behind other auto-fetches promotes it to index 0
+    const s2 = { fetchingId: "9", fetchJobAction: "", attFiles: {}, fetchQueue: [{ id: "11", action: "", auto: true }, { id: "12", action: "", auto: true }] };
+    run(s2, { id: "12", name: "b.jpg", mime: "image/jpeg" }, "open", false);
+    expect(s2.fetchQueue.map((j) => `${j.id}:${j.action}:${j.auto}`)).toEqual(["12:open:false", "11::true"]);
+  });
+
+  test("QuickLook stays in-window above sheets, clamps geometry, and image taps tolerate mouse wiggle", () => {
+    const ql = readFileSync(new URL("./QuickLook.qml", import.meta.url), "utf8");
+    const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
+    expect(ql).toContain("popupType: Popup.Item");
+    expect(ql).toContain("z: 1000");
+    expect(ql).toContain("Math.max(0,");
+    expect(ql).toContain("look.shownW > 0 && look.shownH > 0");
+    expect(panel).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.activateAttachment(chipRow.modelData) }");
+    expect(panel).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openAttachment(chipRow.modelData) }");
+    expect(panel).toContain('TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openLink(String(linkCard.link.url || "")) }');
+    expect(qmlFunction("openLink")).toContain("root.hostWidget.close()");
+    expect(inbox).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: view.openAttachment(attachment.modelData) }");
+  });
 });
