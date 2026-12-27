@@ -30,7 +30,18 @@ Rectangle {
   readonly property bool ready: player.ready
   readonly property bool seekable: player.seekable
   readonly property bool decodeFailed: player.decodeFailed
-  readonly property bool controlsFocused: playButton.activeFocus || timeline.activeFocus
+  readonly property bool controlsFocused: playButton.activeFocus || timeline.activeFocus || wordsButton.activeFocus
+  // What it says, under the waveform once asked for: "" | "busy" | "done" | "failed" (Transcripts.qml)
+  property bool transcriptOffered: false
+  property string transcriptState: ""
+  property string transcript: ""
+  property int wordsFontSize: fontSize
+  readonly property string words: !transcriptOffered ? "" : transcriptState === "failed" ? "No transcript: " + transcript
+    : transcriptState === "done" ? transcript || "No speech heard" : ""
+  readonly property real wordsHeight: words === "" ? 0 : Math.ceil(wordsText.implicitHeight) + 12
+  readonly property real playerHeight: height - wordsHeight
+  signal transcriptRequested()
+  signal copyRequested()
   signal toggleRequested()
   signal playbackEnded()
   signal playbackFailed()
@@ -39,12 +50,12 @@ Rectangle {
   Keys.onEscapePressed: root.escapeRequested()
 
   implicitWidth: 268
-  implicitHeight: 68
+  implicitHeight: 68 + wordsHeight
   radius: 18
   color: fillColor
   Item {
     id: playButton
-    x: 10; y: (root.height - height) / 2
+    x: 10; y: (root.playerHeight - height) / 2
     width: 38; height: 38
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -139,7 +150,7 @@ Rectangle {
   }
   Text {
     x: timeline.x + 4; y: 42
-    width: timeline.width - 8
+    width: timeline.width - 8 - (wordsButton.visible ? wordsButton.width + 8 : 0)
     text: root.loading ? "Loading…" : root.failed || root.decodeFailed ? "Audio unavailable · retry"
       : root.totalDurationMs > 0 ? AudioWaveform.durationLabel(Math.max(0, root.totalDurationMs - root.positionMs)) : "Audio message"
     textFormat: Text.PlainText
@@ -148,6 +159,50 @@ Rectangle {
     opacity: 0.88
     font.family: root.fontFamily
     font.pixelSize: root.fontSize
+  }
+  Text {
+    id: wordsButton
+    objectName: "blipTranscribe"
+    readonly property bool canPress: root.transcriptState !== "busy"
+    function press() {
+      if (!canPress) return
+      if (root.transcriptState === "done") root.copyRequested()
+      else root.transcriptRequested()
+    }
+    visible: root.transcriptOffered && !(root.transcriptState === "done" && root.transcript === "")
+    anchors.right: timeline.right
+    anchors.rightMargin: 4
+    y: 42
+    text: root.transcriptState === "busy" ? "Transcribing…" : root.transcriptState === "done" ? "Copy text" : root.transcriptState === "failed" ? "Try again" : "Transcribe"
+    textFormat: Text.PlainText
+    color: root.textColor
+    opacity: canPress ? 1 : 0.6
+    font.family: root.fontFamily
+    font.pixelSize: root.fontSize
+    font.underline: activeFocus || wordsHover.hovered && canPress
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: press()
+    Keys.onSpacePressed: press()
+    Keys.onReturnPressed: press()
+    Keys.onEnterPressed: press()
+    HoverHandler { id: wordsHover; cursorShape: wordsButton.canPress ? Qt.PointingHandCursor : Qt.ArrowCursor }
+    TapHandler { onTapped: wordsButton.press() }
+  }
+  Text {
+    id: wordsText
+    objectName: "blipTranscript"
+    visible: root.words !== ""
+    x: 14; y: root.playerHeight
+    width: Math.max(1, root.width - 28)
+    text: root.words
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+    color: root.textColor
+    opacity: root.transcriptState === "done" && root.transcript !== "" ? 1 : 0.7
+    font.family: root.fontFamily
+    font.pixelSize: root.wordsFontSize
   }
   TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.contextRequested() }
 }

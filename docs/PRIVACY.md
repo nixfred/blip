@@ -118,6 +118,13 @@ quote the message.
 
 Threat model and the audit findings behind these notes: [SECURITY.md](SECURITY.md).
 
+### Voice message transcripts
+
+With `transcripts=on`, a voice message you ask about is transcribed on this
+computer by Voxtype, run without a network whatever its own config says. The
+sound crosses a pipe and the words stay in the shell's memory; neither is
+written to disk. `$XDG_RUNTIME_DIR/blip/voxtype.toml` holds a model's name and a language.
+
 ### Security-code autofill
 
 With `otp_autofill=on`, one pending code lives in Blip's private helper for at

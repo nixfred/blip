@@ -179,6 +179,14 @@ BarWidget {
   /** `icloud_attachments=on`: a file the Mac does not have is fetched from iCloud by its Messages, through
    *  imsg-download. OFF by default, gated the same way. */
   property bool icloudAttachments: false
+  /** `transcripts=on`: a voice message offers its words, made on this machine by Voxtype. OFF by default. */
+  property bool transcripts: false
+  readonly property alias transcriptStore: voiceWords
+  Transcripts {
+    id: voiceWords
+    on: root.transcripts
+    script: root.collectorPath.replace(/collector\.ts$/, "transcribe.ts")
+  }
   /** `link_card_send=on`: links go out through Messages' own window, with their card. OFF by default. */
   property bool linkCardSend: false
   /** `typing=on` in bridge.conf: streams incoming typing indicators ("...")
@@ -2239,13 +2247,14 @@ BarWidget {
       root.edit = TapbackActions.editOn(t)
       root.deletes = TapbackActions.deleteOn(t)
       root.icloudAttachments = TapbackActions.icloudAttachmentsOn(t)
+      root.transcripts = TapbackActions.confOn(t, "transcripts")
       root.linkCardSend = TapbackActions.linkCardSendOn(t)
       root.typing = TypingState.typingOn(t)
       if (!root.typing) root.typingState = ({})
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.transcripts = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2274,6 +2283,7 @@ BarWidget {
         + (root.edit ? " edit=on" : "")
         + (root.deletes ? " delete=on" : "")
         + (root.icloudAttachments ? " icloud_attachments=on" : "")
+        + (root.transcripts ? " transcripts=" + (voiceWords.available ? "ready" : "unavailable") : "")
         + (root.linkCardSend ? " link_card_send=on" : "")
         + (root.typing ? " typing=on" : "")
         + (root.smsLinks ? " sms_links=on" : "")

@@ -2378,7 +2378,29 @@ FocusScope {
     // An in-flight auto-fetch also satisfies this captured play intent.
     root.enqueueFetch(att, "audio-play", false)
   }
+  // ---- what a voice message says (transcripts=on). The file is fetched as for a play, then BarWidget's
+  // Transcripts asks Voxtype, once, when it is asked for: opening a conversation never does.
+  readonly property var transcriptStore: hostWidget && hostWidget.transcriptStore ? hostWidget.transcriptStore : null
+  readonly property bool transcriptsOffered: !!transcriptStore && transcriptStore.offered === true
+  property var transcriptFetches: ({})
+  onIcloudOnChanged: if (!icloudOn) transcriptFetches = ({})   // what waited on the Mac was dropped with it
+  function askTranscript(att) {
+    var id = String(att.id || "")
+    if (id === "" || !transcriptsOffered || transcriptFetches[id]) return
+    var asked = Object.assign({}, transcriptFetches)
+    asked[id] = true
+    transcriptFetches = asked
+    enqueueFetch(att, "transcribe", false)
+  }
+  function settleTranscriptFetch(id, ok) {
+    if (!transcriptFetches[id]) return
+    var asked = Object.assign({}, transcriptFetches)
+    delete asked[id]
+    transcriptFetches = asked
+    if (ok && transcriptStore) transcriptStore.add(id, String(attFiles[id] || ""))
+  }
   function settleAudioFetch(id, ok, error) {
+    root.settleTranscriptFetch(id, ok)
     if (root.pendingAudioId !== id) return
     var belongsHere = root.surfaceOpen && root.inThread
       && String(root.active.chat) === root.pendingAudioChat
@@ -6768,7 +6790,7 @@ FocusScope {
                       active: chipRow.isAudio && audioPlayback.status !== Loader.Error
                       visible: active
                       Layout.preferredWidth: Math.min(Style.space(270), content.width * 0.80)
-                      Layout.preferredHeight: Style.space(64)
+                      Layout.preferredHeight: Style.space(64) + (item ? item.wordsHeight : 0)
                       sourceComponent: Component { AudioMessage {
                       anchors.fill: parent
                       objectName: chipRow.isAudio ? "blipAudio:" + chipRow.attId : ""
@@ -6797,6 +6819,13 @@ FocusScope {
                         if (root.focusedAudio === audioMessage) root.focusedAudio = null
                       }
                       onEscapeRequested: { root.focusedAudio = null; root.keysHome() }
+                      readonly property var said: (root.transcriptStore ? root.transcriptStore.said[chipRow.attId] : null) || ({})
+                      transcriptOffered: root.transcriptsOffered && chipRow.attId !== ""
+                      transcriptState: root.transcriptFetches[chipRow.attId] ? "busy" : String(said.state || "")
+                      transcript: String(said.text || "")
+                      wordsFontSize: root.fontBody
+                      onTranscriptRequested: root.askTranscript(chipRow.modelData)
+                      onCopyRequested: root.copyText(transcript)
                       onToggleRequested: root.toggleAudio(chipRow.modelData)
                       onContextRequested: root.openAttachmentMenu(bubbleRow.modelData, chipRow.modelData)
                       Loader {
