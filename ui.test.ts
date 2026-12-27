@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, existsSync, readFileSync } from "node:fs";
+import { settingValue } from "./settings";
 import { parseUiFontSize, scaleFontPx } from "./ui-font";
 import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadMomentum, parseTouchpadScrollGain } from "./scroll-gain";
 
@@ -1193,6 +1194,20 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
   expect(readme).toContain(`badge/version-${manifest}-`);
   const released = /^## (\d+\.\d+\.\d+)\b/m.exec(changelog);
   expect(released?.[1]).toBe(manifest);
+});
+
+test("what became of a message of mine: failed or refused, each up for as long as notify_stay says", () => {
+  const fired: any[] = [];
+  const start = widget.indexOf("root.fireToasts(d.failures.map(");
+  const root: any = { fireToasts: (l: any[]) => fired.push(...l), readingSurface: () => null };
+  new Function("root", "d", widget.slice(start, widget.indexOf("}))", start) + 3))(root, { failures: [
+    { chat: "+15551234567", name: "Pat", text: "private fixture", failureCode: 25, ts: "t", key: "a", stay: true }] });
+  expect(fired.map((t) => [t.chat, t.name, t.stay])).toEqual([["+15551234567", "⚠ Not delivered to Pat", true]]);
+  expect(JSON.stringify(fired)).not.toContain("private fixture");
+  const at = widget.indexOf("root.fireToasts([{ chat: a.chat");
+  const refuse = new Function("root", "a", "MessageQueue", "Settings", widget.slice(at, widget.indexOf("}])", at) + 3));
+  for (const conf of ["notify_stay=on", ""]) refuse({ ...root, confText: conf }, { chat: "+15551234567" }, { refusal: () => "Not edited" }, { settingValue });
+  expect(fired.slice(1).map((t) => [t.name, t.refused, t.stay])).toEqual([["⚠ Not edited", true, true], ["⚠ Not edited", true, false]]);
 });
 
 test("desktop notifications never pass previews, codes or extracted domains to notify-send", () => {

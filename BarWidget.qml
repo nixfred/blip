@@ -251,7 +251,8 @@ BarWidget {
       root.actRefused(a)
       var s = root.readingSurface()
       if (!s || String(s.active.chat) !== a.chat)
-        root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true }])
+        root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true,
+                           stay: Settings.settingValue(root.confText, "notify_stay") === "on" }])
     }
   }
   property var fileSendFailures: ({})
@@ -1599,7 +1600,7 @@ BarWidget {
             // A send of YOURS that died — not allowlist-gated, interrupts once.
             if (Array.isArray(d.failures) && d.failures.length > 0)
               root.fireToasts(d.failures.map(function(f) {
-                return { chat: f.chat, name: "⚠ Not delivered to " + f.name, failureCode: f.failureCode, ts: f.ts, key: f.key }
+                return { chat: f.chat, name: "⚠ Not delivered to " + f.name, failureCode: f.failureCode, stay: f.stay, ts: f.ts, key: f.key }
               }))
           } else {
             root.healthy = false
