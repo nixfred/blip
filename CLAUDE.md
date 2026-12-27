@@ -269,6 +269,12 @@ what it is handed. Keep it that way.
   It is offered from the start, and only the line waits. `as_text` from the bridge tells `reachedByImessage` that their
   iMessage did not reach them, unless `delivered` comes with it: `date_delivered` says it arrived after all (60 of 124 here).
   `textWay` is SMS after one, until they write. And it is a job of the action queue, so it shows at once and goes once.
+- **After an hour it is a notification too, and never a text by itself** (Jon, 2026-12-27; `selectLate`, collector.ts). An iPhone
+  makes a text of its own after five minutes and a Mac never does, but in one Mac's two years a text after an hour would have doubled at
+  least 42 iMessages and saved none. Four things to keep. One notification for all that wait in a conversation. Their keys go to the END of
+  `toasted` on every poll while they wait, or a busy day pushes them out; and a new key prefix goes in `normalizeToastKey`, or the
+  loader hashes the key again and it is told on every poll. Only a poll with `--late` tells or notes one, and the bar asks for that only when
+  polls have come in without a gap for five minutes (`steady`), because a Mac that was away gets the receipts it missed first.
 - **An unanswered Mac permission prompt for Messages deadlocks EVERY Messages AppleEvent (`-1712`).**
   `Messages.app`'s `AE.framework` holds its serial `designatedCodeRequirementsCacheQueue` across
   `TCCAccessRequestIndirect`, so any app with an open `UserNotificationCenter` Automation prompt targeting

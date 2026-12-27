@@ -41,6 +41,10 @@ Item {
         @GOTO@
     }
     @BINDING@
+    property double lastGoodPoll: 0
+    property double steadySince: 0
+    property string collectorPath: "collector.ts"
+    QtObject { id: collector; property var command: []; property bool running: false }
     function refresh() {}
     function anySurfaceOpen() { return false }
     @FUNCTIONS@
@@ -105,6 +109,22 @@ Item {
             compare(root.unread, 2)
             compare(root.threads[0].unread, 1)
         }
+        // The receipts a Mac missed come in its first minutes back. Asked any sooner, a message that has arrived would be
+        // told as one that has not.
+        function asksForLate() { root.runRefresh({readChat: ""}); return collector.command.indexOf("--late") > 0 }
+        function ago(minutes) { return Date.now() - minutes * 60000 }
+        function test_late_messages_are_asked_for_only_while_polls_come_in() {
+            compare(asksForLate(), false)                            // the bar has just started
+            root.notePoll(true); compare(asksForLate(), false)
+            root.steadySince = ago(4.9); compare(asksForLate(), false)
+            root.steadySince = ago(5.1); compare(asksForLate(), true)
+            root.lastGoodPoll = ago(2); root.notePoll(true); compare(asksForLate(), true)
+            root.lastGoodPoll = ago(60); compare(asksForLate(), false)   // this machine slept: not its first poll
+            root.notePoll(true); compare(asksForLate(), false)           // and not the ones right after
+            root.steadySince = ago(6); compare(asksForLate(), true)
+            root.notePoll(false); compare(asksForLate(), false)          // the Mac is away, or nobody is logged in to it
+            root.notePoll(true); compare(asksForLate(), false)
+        }
         function test_identical_poll_does_not_replace_model() {
             root.poll(rows())
             var model = root.threads
@@ -115,7 +135,7 @@ Item {
 }
 '''.replace("@BINDING@", binding).replace("@FUNCTIONS@", "\n".join(
         function(name) for name in ("unreadChatCount", "noteLocalRead", "applyLocalReads",
-                                    "markThreadRead", "markAllRead")
+                                    "markThreadRead", "markAllRead", "runRefresh", "notePoll", "steady")
     )).replace("@UPDATE@", source[start:end]).replace("@GOTO@", goto)
 
 

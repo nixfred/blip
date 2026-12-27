@@ -259,7 +259,8 @@ BarWidget {
       root.actRefused(a)
       var s = root.readingSurface()
       if (!s || String(s.active.chat) !== a.chat)
-        root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true }])
+        root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true,
+                           stay: Settings.settingValue(root.confText, "notify_stay") === "on" }])
     }
   }
   property var fileSendFailures: ({})
@@ -827,6 +828,20 @@ BarWidget {
   // (Messages cannot start without a GUI session). "unknown" is anything unclear, and never
   // shows a notice. Straight from the collector, which asks the Mac at most every 20 s.
   property string macSession: "unknown"
+  // Since when polls have come in without a gap. A Mac that was away, asleep or signed out gets the receipts it missed in
+  // its first minutes back. Until then a message that has arrived looks like one that has not, so the collector is asked
+  // for those (--late) only after five minutes. Measured by the clock: a timer stands still while this machine sleeps.
+  property double lastGoodPoll: 0
+  property double steadySince: 0
+  function notePoll(good) {
+    var now = Date.now()
+    if (!good || now - lastGoodPoll > 180000) steadySince = now
+    if (good) lastGoodPoll = now
+  }
+  function steady() {
+    var now = Date.now()
+    return now - lastGoodPoll < 180000 && now - steadySince > 300000
+  }
   // How many conversations the Mac itself still counts unread (the collector's macUnread), or
   // -1 when the last poll could not say. The view offers "mark all read" on it.
   property int macUnread: -1
@@ -1293,6 +1308,7 @@ BarWidget {
   function runRefresh(req) {
     var args = ["bun", collectorPath]
     if (req.deep) args.push("--deep")
+    if (steady()) args.push("--late")
     if (req.markRead) args.push("--mark-read")
     if (req.unreadChat) args.push("--mark-unread", req.unreadChat)
     if (req.act) { args.push("--act", req.act); if (req.actTarget) args.push("--target", req.actTarget) }
@@ -1566,6 +1582,7 @@ BarWidget {
           if (typeof d.readPush === "string") root.readPush = d.readPush
           root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1
           if (d.macSession === "ok" || d.macSession === "signed-out" || d.macSession === "unknown") root.macSession = d.macSession
+          root.notePoll(d.online === true && d.macSession !== "signed-out")
           if (d.ok === true) {
             // Filter through the optimistic-read ledger: a poll that was
             // already in flight when the user opened a thread must not
@@ -1604,10 +1621,11 @@ BarWidget {
             // open: Omarchy runs focus_on_activate=false and Blip never steals
             // focus. Manual Share Link (link menu, Space / o) always works.
             if (root.autoShareLinks && Array.isArray(d.links) && d.links.length > 0) root.shareArrivingLink(d.links[d.links.length - 1])
-            // A send of YOURS that died — not allowlist-gated, interrupts once.
+            // A send of YOURS that died, or has yet to arrive after an hour — not allowlist-gated, interrupts once.
             if (Array.isArray(d.failures) && d.failures.length > 0)
               root.fireToasts(d.failures.map(function(f) {
-                return { chat: f.chat, name: "⚠ Not delivered to " + f.name, failureCode: f.failureCode, ts: f.ts, key: f.key }
+                return { chat: f.chat, name: (f.late ? "Not delivered yet to " : "⚠ Not delivered to ") + f.name,
+                         late: f.late, failureCode: f.failureCode, stay: f.stay, ts: f.ts, key: f.key }
               }))
           } else {
             root.healthy = false
@@ -1895,6 +1913,7 @@ BarWidget {
              : t.failureCode === 22 ? "Not on iMessage"
              : Number.isSafeInteger(t.failureCode) ? "Messages error " + t.failureCode
              : t.refused === true ? "Open the conversation to see why"
+             : t.late === true ? "Sent over an hour ago"
              : t.group ? "New message from " + String(t.name || t.chat || "iMessage") : "New message"
     var title = String(t.group || t.name || t.chat || "iMessage")
     // Where this toast came from, in a form that outlives it.

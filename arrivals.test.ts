@@ -81,16 +81,17 @@ else:
 `, { mode: 0o755 });
   const statePath = join(home, ".local/state/blip/state.json");
   const rows: ImsgMessage[] = [];
-  const poll = (...args: string[]) => {
+  const run = (...args: string[]) => {
     writeFileSync(join(home, "rows.json"), JSON.stringify(rows));
-    const run = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts"), ...args], {
+    const said = spawnSync(process.execPath, [join(import.meta.dir, "collector.ts"), ...args], {
       encoding: "utf8", env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: home }, timeout: 10000 });
-    expect(run.status).toBe(0);
-    const out = JSON.parse(run.stdout);
+    expect(said.status).toBe(0);
+    const out = JSON.parse(said.stdout);
     expect([out.ok, out.error]).toEqual([true, ""]);
-    return out.toast.map((t: { chat: string }) => t.chat);
+    return out;
   };
-  return { rows, poll, statePath, state: () => JSON.parse(readFileSync(statePath, "utf8")), gone: () => rmSync(home, { recursive: true }) };
+  const poll = (...args: string[]) => run(...args).toast.map((t: { chat: string }) => t.chat);
+  return { rows, run, poll, home, statePath, state: () => JSON.parse(readFileSync(statePath, "utf8")), gone: () => rmSync(home, { recursive: true }) };
 }
 
 test("whole polls: each message that lands is announced once, whatever its time says", () => {
@@ -134,5 +135,34 @@ test("a state file from before row numbers announces nothing it may have had", (
     writeFileSync(f.statePath, JSON.stringify({ watermark: at, seenRow: junk }));
     expect(loadState(f.statePath).seenRow).toBeUndefined();
   }
+  f.gone();
+});
+
+test("whole polls: a message that has yet to arrive after an hour is told once, and only when the bar asks", () => {
+  const f = mac();
+  const late = (...args: string[]) => f.run(...args).failures.map((x: { chat: string; late?: boolean; stay?: boolean }) => [x.chat, x.late, x.stay]);
+  const sent = (id: number, minutes: number, over: Partial<ImsgMessage> = {}) =>
+    f.rows.push(row(id, { ts: before(minutes * 60, new Date().toISOString()), from_me: true, undelivered: true, ...over }));
+  sent(1, 62); sent(2, 40); sent(3, 90, { chat: BEN, handle: BEN, undelivered: undefined });
+  expect([late(), late()]).toEqual([[], []]);          // the Mac has just come back: not told, and not taken for told
+  expect(late("--late")).toEqual([[AVA, true, undefined]]);
+  expect(late("--late")).toEqual([]);
+  expect(f.state().toasted.filter((k: string) => k.startsWith("late:"))).toHaveLength(1);
+  sent(4, 61);                                         // another to the same person, while the first still waits
+  expect(late("--late")).toEqual([]);
+  sent(5, 75, { chat: BEN, handle: BEN });
+  writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify_stay=on\n");
+  expect(late("--late")).toEqual([[BEN, true, true]]); // notify_stay=on holds for these too
+  // a busy day: more notifications than the list of what was told has room for
+  writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify=all\n");
+  const waiting = f.rows.splice(0);
+  for (const from of [100, 300]) {
+    f.rows.splice(0, f.rows.length, ...waiting, ...Array.from({ length: 120 }, (_, i) =>
+      row(from + i, { ts: new Date().toISOString().slice(0, 19) + "Z", read: false, chat: `+1555020${from + i}`, handle: `+1555020${from + i}` })));
+    const busy = f.run("--late");
+    expect([busy.toast.length, busy.failures]).toEqual([120, []]);
+  }
+  expect([f.state().toasted.length, late("--late")]).toEqual([200, []]);
+  expect(JSON.stringify(f.state())).not.toContain("See you at noon");
   f.gone();
 });

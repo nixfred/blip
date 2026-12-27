@@ -16,10 +16,11 @@
  *   bun collector.ts --mark-read        # clear every dot (right-click)
  *   bun collector.ts --read <chat>      # clear one thread's dot (opened it)
  *   bun collector.ts --mark-unread <chat>  # blue-dot that thread again
+ *   bun collector.ts --late             # and say which messages of yours have yet to arrive after an hour
  */
 
 import { bridgeFor, shimPath } from "./shim-path";
-import { LATE_UNTIL_MS } from "./message-actions";
+import { isLate, LATE_UNTIL_MS } from "./message-actions";
 import { isGroupChat } from "./send-state";
 export { isGroupChat };
 import { openSync, writeSync, fsyncSync, closeSync } from "node:fs";
@@ -183,6 +184,8 @@ export interface Toast {
   /** `notify_stay=on`: it stays on screen until it is clicked or dismissed. */
   stay?: true;
   failureCode?: number;
+  /** A message of yours that has yet to arrive (`selectLate`). It did not fail. */
+  late?: true;
   ts: string;
   /** Opaque digest persisted for dedupe; never contains message text. */
   key: string;
@@ -267,7 +270,7 @@ export interface BlipOutput {
   unreadCounts?: Record<string, number>;
   threads: Thread[];
   toast: Toast[];
-  /** Your own recent sends that died (chat.db error≠0); toasted once each. */
+  /** Your own recent sends that died (chat.db error≠0) or have yet to arrive after an hour (`late`); toasted once each. */
   failures: Toast[];
   /** Links that just arrived — the surface opens the share sheet on the newest. */
   links: IncomingLink[];
@@ -1004,10 +1007,10 @@ function digest(value: string): string {
 }
 
 function normalizeToastKey(value: string): string {
-  // "fail:" (selectFailures), "link:" (selectIncomingLinks) and "code:"
+  // "fail:" (selectFailures), "late:" (selectLate), "link:" (selectIncomingLinks) and "code:"
   // (selectCodes) are key namespaces — keep them verbatim or their dedupe
   // rings reset every load.
-  return /^(fail:|link:|code:)?sha256:[0-9a-f]{64}$/.test(value) ? value : digest(value);
+  return /^(fail:|late:|link:|code:)?sha256:[0-9a-f]{64}$/.test(value) ? value : digest(value);
 }
 
 /** Stable opaque key for one message, used to suppress repeat toasts. */
@@ -1730,6 +1733,30 @@ export function selectFailures(
                text: failureCode === undefined ? "Not delivered" : `Not delivered (error ${failureCode})`, ts: m.ts, key });
   }
   return out;
+}
+
+/** After an hour without a receipt "Not Delivered Yet" is a notification as well as a line in the conversation. Nearly all have
+ *  arrived by then (153 of 154 on one Mac). After a day it is no news. */
+const TELL_AFTER_MS = 3_600_000, TELL_UNTIL_MS = 86_400_000;
+
+/**
+ * Your own messages that have yet to arrive after an hour. One notification for all that wait in a conversation, and a key
+ * for each of them, so that another one sent there brings no second notification while the first still waits. The caller
+ * puts these keys at the END of `toasted` each time: it holds 200, and a busy day would push out one that still waits.
+ */
+export function selectLate(msgs: ImsgMessage[], toasted: string[], now = nowTs()): { notices: Toast[]; keys: string[] } {
+  const at = Date.parse(now);
+  const late = foldResent(msgs).filter((m) => isLate(m, at, TELL_AFTER_MS) && !isLate(m, at, TELL_UNTIL_MS));
+  const keyOf = (m: ImsgMessage) => "late:" + toastKey(m);
+  const told = new Set(late.filter((m) => toasted.includes(keyOf(m))).map(chatKey));
+  const notices: Toast[] = [];
+  for (const m of late) {
+    const chat = chatKey(m);
+    if (told.has(chat)) continue;
+    told.add(chat);
+    notices.push({ chat, name: m.name ?? m.handle ?? chat, late: true, text: "Not delivered yet", ts: m.ts, key: keyOf(m) });
+  }
+  return { notices, keys: late.map(keyOf) };
 }
 
 export function maxTs(msgs: ImsgMessage[], fallback: string): string {
@@ -3000,7 +3027,7 @@ export function expandFailedMarkAll(
   return next;
 }
 
-export function collect(deep: boolean, markRead = false, readChat = "", seenTs = "", unreadChat = "", explicitRead = false): BlipOutput {
+export function collect(deep: boolean, markRead = false, readChat = "", seenTs = "", unreadChat = "", explicitRead = false, tellLate = false): BlipOutput {
   if (seenTs && !validReadStamp(seenTs)) throw new Error("invalid read timestamp");
   // When this POLL ran — the output's own metadata, not a message stamp.
   // Distinct from nowTs() below, which is the clock message stamps are
@@ -3421,7 +3448,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const toast = labelToasts(selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
     { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats }, state.seenRow)
     .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep");
-  const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
+  const mine = dropBlockedMessages(fetched.msgs, blocked, chatAliases);
+  const failures = selectFailures(mine, state.toasted, now);
+  const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow);
   const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
@@ -3454,8 +3483,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     mutedChats: muted.slice(0, 4000),
     muteKey,
     unselectable: [...unselectable],
-    toasted: [...state.toasted, ...toast.map((t) => t.key), ...failures.map((f) => f.key),
-      ...links.map((l) => l.key), ...codes.map((c) => c.key)],
+    toasted: [...state.toasted.filter((k) => !late.keys.includes(k)), ...toast.map((t) => t.key), ...failures.map((f) => f.key),
+      ...links.map((l) => l.key), ...codes.map((c) => c.key), ...late.keys],
   };
   const persisted = saveState(nextState);
 
@@ -3518,7 +3547,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     threads,
     // Never emit notifications that could not be committed to the dedupe ring.
     toast: persisted ? staying(toast) : [],
-    failures: persisted ? staying(failures) : [],
+    failures: persisted ? staying([...failures, ...late.notices]) : [],
     links: persisted ? links : [],
     codes: persisted ? codes : [],
     persisted,
@@ -3568,7 +3597,7 @@ if (import.meta.main && process.argv[2] === "--read-worker") {
           : did.error;
       }
     }
-    const out = collect(deep, markRead, readChat, seenTs, unreadChat, act === "read");
+    const out = collect(deep, markRead, readChat, seenTs, unreadChat, act === "read", process.argv.includes("--late"));
     if (actionError) out.error = actionError;
     console.log(JSON.stringify(out));
   } catch (e) {

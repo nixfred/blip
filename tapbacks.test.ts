@@ -313,6 +313,7 @@ describe("message menu: tapbacks", () => {
     expect(view).toContain('!root.refusalInSight(a.guid))\n        root.note = MessageQueue.refusal(a) + ": " + a.reason');
     expect(view).toContain('visible: !!refusedRow.refused && refusedRow.refused.final !== true');
     // fixed words only: a notification can be kept on disk
-    expect(widget).toContain('root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true }])');
+    expect(widget).toContain('root.fireToasts([{ chat: a.chat, name: "⚠ " + MessageQueue.refusal(a), refused: true,');
+    expect(widget.split("root.fireToasts([{ chat: a.chat,")[1]!.split("}])")[0]).not.toMatch(/reason|text|words/);
   });
 });
