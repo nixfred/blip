@@ -11,6 +11,7 @@ Usage:
   imsg-send --to <handle> [--service iMessage|SMS|RCS] --text-stdin [--yes]
   imsg-send --chat-id <chat-guid> --text-stdin [--yes]
   imsg-send --new-group-stdin --yes                    # JSON recipients + text
+  imsg-send --as-text <message-guid> [--yes]           # one that has yet to arrive, as a text
   imsg-send --self --text-stdin [--yes]                # your own iMessage
   imsg-send --list-services
   imsg-send --list-self                              # show auto-detected self handles
@@ -357,6 +358,8 @@ def find_service_id(stype: str) -> str:
     services = list_services()
     matches = [s for s in services if s["type"].lower() == stype.lower()]
     if not matches:
+        if stype in ("SMS", "RCS") and not any(s["type"] == "SMS" for s in services):
+            sys.exit("error: the Mac cannot send text messages. " + TURN_ON_TEXTS)
         sys.exit(
             f"No Messages service of type {stype!r} found. "
             f"Available: {[s['type'] for s in services]}"
@@ -731,8 +734,8 @@ PHONE_RE = re.compile(r"\+?[0-9]{3,15}")
 ROW_SECONDS = 5.0       # for Messages to write the message into chat.db
 ANSWER_SECONDS = 8.0    # for Apple to take it or turn it down
 APPLE_EPOCH = 978307200
-NO_TEXTS = ("error: this number is not on iMessage, and the Mac cannot send it a text message. "
-            "Turn on Text Message Forwarding for the Mac on the iPhone.")
+TURN_ON_TEXTS = "Turn on Text Message Forwarding for the Mac on the iPhone."
+NO_TEXTS = "error: this number is not on iMessage, and the Mac cannot send it a text message. " + TURN_ON_TEXTS
 WITH_THEM = """ FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id
                WHERE c.chat_identifier = ? AND m.item_type = 0 """
 
@@ -795,21 +798,47 @@ def refused(handle: str, after: int, text: str = "", name: str = "") -> bool:
     return turned_down(lambda r: True)
 
 
-def text_service_id(handle: str) -> str:
+def text_way(handle: str) -> str:
     """How a text reaches them, by the rule Blip has for a conversation (`decideSendService`): the way they
-    wrote last, else the way our last text went, else SMS. "" when this Mac has no such service."""
-    way = None
+    wrote last, else the way our last text went, else SMS."""
     try:
         with closing(read_chat_db()) as con:
             for which in ("AND m.is_from_me = 0 ", "AND m.is_from_me = 1 AND m.error = 0 AND m.service IN ('SMS', 'RCS') "):
                 last = con.execute("SELECT m.service" + WITH_THEM + which + "ORDER BY m.date DESC LIMIT 1", (handle,)).fetchone()
                 if last and last["service"] in ("SMS", "RCS"):
-                    way = last["service"]
-                    break
+                    return last["service"]
     except sqlite3.Error:
         pass
+    return "SMS"
+
+
+def text_service_id(handle: str) -> str:
+    """The service that goes that way, or SMS. "" when this Mac has neither."""
     ids = {s["type"].lower(): s["id"] for s in reversed(list_services())}   # the first of a kind, as find_service_id
-    return ids.get((way or "SMS").lower()) or ids.get("sms", "")
+    return ids.get(text_way(handle).lower()) or ids.get("sms", "")
+
+
+def as_a_text(guid: str, act: bool) -> tuple[str, str, str]:
+    """A message that has yet to arrive goes as a text (as_text.py). Ends the run, unless Messages could not be made to
+    do it: then the number, the service and the words to send there instead."""
+    from as_text import instead
+    done = instead(guid, act)
+    how, why = done["how"], done.get("why", "")
+    if how in ("sent", "unchanged", "would"):
+        print({"sent": "sent.", "unchanged": "unchanged: it has arrived, or is a text message already."}.get(
+            how, "DRY RUN (pass --yes to actually send it as a text message)"))
+        sys.exit(0)
+    if how == "uncertain":
+        sys.exit("Text delivery unconfirmed. Check Messages before sending again.")
+    if how == "failed":
+        sys.exit(f"send failed: text ({why})")
+    if not done.get("words"):
+        sys.exit("error: " + why)
+    service_id = find_service_id("SMS") if done["was"] == "RCS" else text_service_id(done["to"])
+    if not service_id:
+        sys.exit("error: the Mac cannot send text messages. " + TURN_ON_TEXTS)
+    print(f"note: sending the words as a text message: {why}", file=sys.stderr)
+    return done["to"], service_id, done["words"]
 
 
 def consent_banner(recipient: str, text: str) -> None:
@@ -859,6 +888,9 @@ def main() -> None:
     target.add_argument("--chat-id", action="append", help="Existing chat GUID (alternative to --to)")
     target.add_argument("--self", action="store_true",
                    help="Shortcut: send to your own iMessage address (auto-detected)")
+    target.add_argument("--as-text", metavar="GUID",
+                   help="A message to one person that has yet to arrive: make a text message of it, as Messages "
+                        "does. When that cannot be pressed, send its words as a text")
     p.add_argument("--service", choices=["iMessage", "SMS", "RCS"],
                    help="Messages service to use, and no other. Without it: iMessage, or a text message "
                         "when the number is not on iMessage")
@@ -895,6 +927,9 @@ def main() -> None:
     args.chat_id = args.chat_id[0] if args.chat_id else None
     if args.file_bytes < 0 or args.file_bytes > MAX_FILE_BYTES or (args.file_bytes and not args.file_stdin):
         p.error("invalid attachment length")
+    if args.as_text is not None and (args.service or args.text_stdin or args.file_stdin or args.link_card
+                                     or not re.fullmatch(r"[A-Za-z0-9:/_-]{1,128}", args.as_text)):
+        p.error("--as-text takes one message GUID and no other way to send")
     may_text = args.service is None and bool(PHONE_RE.fullmatch(args.to or ""))
     args.service = args.service or "iMessage"
 
@@ -944,7 +979,7 @@ def main() -> None:
         if not args.file_stdin:
             sys.exit("error: --text-stdin-bytes needs --file-stdin")
         text = read_body(args.text_stdin_bytes, caption=True)
-    if not text and not args.file_stdin:
+    if not text and not args.file_stdin and args.as_text is None:
         sys.exit("error: empty message text")
     if len(text) > MAX_LEN:
         sys.exit(f"error: message too long ({len(text)} > {MAX_LEN} chars)")
@@ -968,7 +1003,10 @@ def main() -> None:
 
     # Resolve the recipient once; text and file sends share it.
     handle = service_id = None
-    if args.chat_id:
+    if args.as_text is not None:
+        handle, service_id, text = as_a_text(args.as_text, args.yes)
+        recipient = f"{handle} as a text message"
+    elif args.chat_id:
         recipient = f"chat {args.chat_id}"
     else:
         if args.self:

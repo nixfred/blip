@@ -58,7 +58,7 @@ class Scheduled(unittest.TestCase):
 
     def test_our_message_that_apple_has_not_answered_is_sending(self) -> None:
         """Written down is not sent: `is_sent` comes a moment later, or an error does."""
-        def flags(columns="is_sent, error, schedule_type, schedule_state", **row):
+        def flags(columns="is_sent, error, schedule_type, schedule_state", room=None, **row):
             con = sqlite3.connect(":memory:")
             self.addCleanup(con.close)
             con.row_factory = sqlite3.Row
@@ -74,22 +74,35 @@ class Scheduled(unittest.TestCase):
                 INSERT INTO chat_message_join VALUES (1, 1);
             """)
             row = {"guid": "M-1", "date": 800_000_000 * 10**9, "text": "on my way", "service": "iMessage", "is_from_me": 1, **row}
+            con.execute("UPDATE chat SET room_name = ?", (room,))
             con.execute(f"INSERT INTO message ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
             for cache in ("_COLS", "_CHAT_COLS", "_BASE_SELECT_CACHE"):
                 setattr(self.imsg, cache, None)
             self.imsg.MESSAGE_SRC = "message"
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.imsg.render(con.execute(self.imsg.base_select(con)).fetchall(), True, with_names=False)
+                self.imsg.render(con.execute(self.imsg.base_select(con)).fetchall(), True, with_names=False, con=con)
             shown = json.loads(out.getvalue())[0]
-            return [f for f in ("sending", "scheduled") if f in shown]
+            return [f for f in ("sending", "scheduled", "undelivered", "as_text", "delivered") if f in shown]
 
         self.assertEqual(flags(is_sent=0, error=0), ["sending"])
-        self.assertEqual(flags(is_sent=1, error=0), [])
+        self.assertEqual(flags(is_sent=1, error=0, is_delivered=1), [])
         self.assertEqual(flags(is_sent=0, error=22), [])                       # refused
         self.assertEqual(flags(is_sent=0, error=0, is_from_me=0), [])          # theirs
         self.assertEqual(flags(is_sent=0, error=0, schedule_type=2, schedule_state=2), ["scheduled"])
-        self.assertEqual(flags("error", error=0), [])                          # a database without the column
+        self.assertEqual(flags("error", error=0, is_delivered=1), [])          # a database without the column
+
+        # gone, and their phone does not have it yet (`undelivered`, in test_as_text.py)
+        self.assertEqual(flags(is_sent=1, error=0), ["undelivered"])
+        self.assertEqual(flags(is_sent=1, error=0, schedule_type=2, schedule_state=2), ["scheduled"])
+        self.assertEqual(flags(room="chat900001", is_sent=1, error=0), [])     # a group never says
+
+        # Messages made a text of it, and then the message it was arrived after all
+        text = {"columns": "is_sent, error, was_downgraded, date_delivered", "service": "SMS", "error": 0, "was_downgraded": 1}
+        self.assertEqual(flags(**text, is_sent=1), ["as_text"])
+        self.assertEqual(flags(**text, is_sent=0), ["sending", "as_text"])
+        self.assertEqual(flags(**text, is_sent=1, date_delivered=5), ["as_text", "delivered"])
+        self.assertEqual(flags(**text, is_sent=1, is_from_me=0), [])
 
 
 if __name__ == "__main__":

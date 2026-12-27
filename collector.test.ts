@@ -2140,10 +2140,10 @@ describe("which service a DM sends on (@lukejmorrison, PR #4)", () => {
   });
 
   /** Six sends one after another to somebody who has left iMessage, each on the service the rows so far say. */
-  const sixSends = (rows: ImsgMessage[], receipts: boolean): string[] => {
+  const sixSends = (rows: ImsgMessage[]): string[] => {
     const all = [...rows];
     return Array.from({ length: 6 }, (_, i) => {
-      const service = sendServiceForMessages(all, undefined, receipts);
+      const service = sendServiceForMessages(all);
       all.push(at(10 + i, { from_me: true, service, error: service === "iMessage" ? 22 : 0 }));
       return service === "iMessage" ? "refused" : service;
     });
@@ -2154,11 +2154,9 @@ describe("which service a DM sends on (@lukejmorrison, PR #4)", () => {
   ];
 
   test("somebody who left iMessage is sent one iMessage at most, not every other one", () => {
-    for (const receipts of [true, false]) {
-      expect(sixSends([...blue, at(2, { from_me: false, service: "RCS" })], receipts)).toEqual(["refused", "RCS", "RCS", "RCS", "RCS", "RCS"]);
-      // they have not written since: their last message is still an iMessage
-      expect(sixSends(blue, receipts)).toEqual(["refused", "SMS", "SMS", "SMS", "SMS", "SMS"]);
-    }
+    expect(sixSends([...blue, at(2, { from_me: false, service: "RCS" })])).toEqual(["refused", "RCS", "RCS", "RCS", "RCS", "RCS"]);
+    // they have not written since: their last message is still an iMessage
+    expect(sixSends(blue)).toEqual(["refused", "SMS", "SMS", "SMS", "SMS", "SMS"]);
     // the way our own last green message went, when they never wrote a green one
     expect(sendServiceForMessages([...blue, at(2, { from_me: true, service: "iMessage", error: 22 }),
       at(3, { from_me: true, service: "RCS", delivered: true })])).toBe("RCS");
@@ -2179,21 +2177,61 @@ describe("which service a DM sends on (@lukejmorrison, PR #4)", () => {
   });
 
   // A phone given up without signing out of iMessage: nothing fails, nothing arrives.
-  test("an iMessage without a receipt, answered by SMS or RCS, did not reach them", () => {
-    const silent = [...blue, at(2, { from_me: true, service: "iMessage", error: 0 })];
-    const answered = [...silent, at(3, { from_me: false, service: "RCS" })];
-    expect(sendServiceForMessages(silent, undefined, true)).toBe("iMessage");       // only just sent, or their phone is off
-    expect(sendServiceForMessages(answered, undefined, true)).toBe("RCS");
-    expect(sendServiceForMessages(answered, undefined, false)).toBe("iMessage");    // these rows cannot tell
-    answered[2] = { ...answered[2]!, delivered: true };
-    expect(sendServiceForMessages(answered, undefined, true)).toBe("iMessage");     // it was only late
+  test("an iMessage that has yet to arrive, and an SMS or RCS since: it does not reach them", () => {
+    const silent = [...blue, at(2, { from_me: true, service: "iMessage", undelivered: true })];
+    expect(sendServiceForMessages(silent)).toBe("iMessage");                                              // only just sent, or their phone is off
+    const answered = at(3, { from_me: false, service: "RCS" });
+    const resent = at(3, { from_me: true, service: "SMS", error: 0 });                                    // its words, once more
+    expect(sendServiceForMessages([...silent, answered])).toBe("RCS");
+    expect(sendServiceForMessages([...silent, resent])).toBe("SMS");
+    expect(sendServiceForMessages([...silent, { ...resent, error: 1 }])).toBe("SMS");                     // the way it is to go, though that one failed
+    expect(sendServiceForMessages([...silent, resent, at(4, { from_me: true, service: "SMS", error: 0 })])).toBe("SMS");
+    for (const since of [answered, resent]) {
+      // it was only late; one of theirs came by iMessage; a newer one of ours arrived
+      expect(sendServiceForMessages([...blue, { ...silent[2]!, undelivered: undefined, delivered: true }, since])).toBe("iMessage");
+      expect(sendServiceForMessages([...silent, since, at(4, { from_me: false, service: "iMessage" })])).toBe("iMessage");
+      expect(sendServiceForMessages([...silent, since, at(4, { from_me: true, service: "iMessage", delivered: true })])).toBe("iMessage");
+      // the Mac's older tools do not say what has yet to arrive
+      expect(sendServiceForMessages([...blue, { ...silent[2]!, undelivered: undefined }, since])).toBe("iMessage");
+      // one that has not left the Mac says nothing about them
+      expect(sendServiceForMessages([...silent, since, at(4, { from_me: true, service: "iMessage", sending: true })])).toBe(since === answered ? "RCS" : "SMS");
+    }
+    // an address gets no text, whatever the rows say
+    const mail = (rows: ImsgMessage[]) => rows.map((m) => ({ ...m, chat: "pat@example.com", handle: "pat@example.com" }));
+    expect(sendServiceForMessages(mail([...silent, resent]))).toBe("iMessage");
+  });
+
+  // Messages' own "Send as Text Message" leaves one row, the message's, which is a text from then on.
+  test("after a message that Messages made a text of the next one is a text too, until something says otherwise", () => {
+    const made = at(3, { from_me: true, service: "SMS", error: 0, as_text: true });
+    expect(sendServiceForMessages([...blue, made])).toBe("SMS");
+    expect(sendServiceForMessages([...blue, { ...made, error: 4 }])).toBe("SMS");
+    expect(sendServiceForMessages([...blue, made, at(4, { from_me: true, service: "SMS", error: 0 })])).toBe("SMS");
+    // the message it was arrived after all; or they write by iMessage; or one of ours gets through
+    expect(sendServiceForMessages([...blue, { ...made, delivered: true }])).toBe("iMessage");
+    expect(sendServiceForMessages([...blue, made, at(4, { from_me: false, service: "iMessage" })])).toBe("iMessage");
+    expect(sendServiceForMessages([...blue, made, at(4, { from_me: true, service: "iMessage", delivered: true })])).toBe("iMessage");
+    // it was an RCS one: RCS again once they write by it
+    const rcs = [at(0, { from_me: false, service: "RCS" }), at(1, { from_me: true, service: "RCS", delivered: true })];
+    expect(sendServiceForMessages(rcs)).toBe("RCS");
+    expect(sendServiceForMessages([...rcs, made])).toBe("SMS");
+    expect(sendServiceForMessages([...rcs, { ...made, delivered: true }])).toBe("RCS");
+    expect(sendServiceForMessages([...rcs, made, at(4, { from_me: false, service: "RCS" })])).toBe("RCS");
+  });
+
+  test("what a message that has yet to arrive can be sent as", () => {
+    const { textInstead } = require("./collector") as typeof import("./collector");
+    const as = (over: Partial<ImsgMessage>) => textInstead(at(1, { from_me: true, undelivered: true, ...over }));
+    expect([as({ service: "iMessage" }), as({ service: "RCS" })]).toEqual(["Text Message", "SMS"]);
+    expect(as({ undelivered: undefined })).toBeUndefined();
+    for (const chat of ["pat@example.com", "chat900001"]) expect(as({ chat, handle: chat })).toBeUndefined();   // those get no texts
   });
 
   test("a refused iMessage and the text that went instead are one message, to look at", () => {
-    const { foldRefused } = require("./collector") as typeof import("./collector");
+    const { foldResent } = require("./collector") as typeof import("./collector");
     const refused = (min: number, over: Partial<ImsgMessage> = {}) => at(min, { id: min, from_me: true, service: "iMessage", error: 22, text: "on my way", ...over });
     const text = (min: number, over: Partial<ImsgMessage> = {}) => at(min, { id: min, from_me: true, service: "SMS", error: 0, text: "on my way", ...over });
-    const shown = (rows: ImsgMessage[]) => foldRefused(rows).map((m) => `${m.id}${m.as_text ? " as a text" : ""}`);
+    const shown = (rows: ImsgMessage[], oneChat = false) => foldResent(rows, oneChat).map((m) => `${m.id}${m.as_text ? " as a text" : ""}`);
 
     expect(shown([at(0, { id: 0 }), refused(1), text(2), at(3, { id: 3 })])).toEqual(["0", "2 as a text", "3"]);
     expect(shown([refused(1), text(2, { service: "RCS", error: 4 })])).toEqual(["2 as a text"]);     // that one failed: still one message
@@ -2211,9 +2249,34 @@ describe("which service a DM sends on (@lukejmorrison, PR #4)", () => {
     const file = (name: string) => ({ text: "￼", attachments: [{ id: "1", name, mime: "image/jpeg" }] as never });
     expect(shown([refused(1, file("a.jpg")), text(2, file("a.jpg"))])).toEqual(["2 as a text"]);
     expect(shown([refused(1, file("a.jpg")), text(2, file("b.jpg"))])).toEqual(["1", "2"]);
-    // the rows that decide the service are the unfolded ones
-    expect(sendServiceForMessages([...blue, refused(2), text(3)])).toBe("SMS");
-    expect(sendServiceForMessages(foldRefused([...blue, refused(2), text(3)]))).toBe("iMessage");
+    // the rows that decide the service are the unfolded ones: they say how the text went
+    const both = [...blue, refused(2), text(3, { service: "RCS" })];
+    expect([sendServiceForMessages(both), sendServiceForMessages(foldResent(both))]).toEqual(["RCS", "SMS"]);
+
+    // so are one that has yet to arrive and the text with its words, days later too
+    const late = refused(1, { error: 0, undelivered: true });
+    const later = (days: number, over: Partial<ImsgMessage> = {}) =>
+      text(2, { ts: new Date(Date.parse(late.ts) + days * 86_400_000).toISOString().slice(0, 19) + "Z", ...over });
+    for (const days of [0, 3, 30]) expect(shown([late, later(days)])).toEqual(["2 as a text"]);
+    expect(shown([late, later(31)])).toEqual(["1", "2"]);                                              // no longer offered by then
+    expect(shown([late, at(2, { id: 7 }), later(1, { error: 4 })])).toEqual(["7", "2 as a text"]);
+    expect(shown([late])).toEqual(["1"]);
+    // it did arrive: they have it twice
+    expect(shown([{ ...late, undelivered: undefined, delivered: true }, later(1)])).toEqual(["1", "2"]);
+    // a message that Messages made a text of stands for itself, and for no other with the same words
+    expect(shown([refused(1), text(2, { as_text: true })])).toEqual(["1", "2 as a text"]);
+    expect(shown([late, text(2, { as_text: true }), text(3)])).toEqual(["2 as a text", "3 as a text"]);
+    expect(shown([refused(1, { service: "SMS", as_text: true })])).toEqual(["1 as a text"]);
+    // sent to their address, and the text to their number: one conversation, but not in a list of many
+    const mail = { ...late, chat: "pat@example.com", handle: "pat@example.com" };
+    expect(shown([mail, text(5)], true)).toEqual(["5 as a text"]);
+    expect(shown([mail, text(5)])).toEqual(["1", "5"]);
+  });
+
+  test("the list says what the open conversation says about one that has yet to arrive", () => {
+    const rows = [...blue, at(2, { from_me: true, service: "iMessage", undelivered: true }), at(3, { from_me: true, service: "SMS", error: 0 })];
+    expect(buildThreads(rows)[0]!.service).toBe("SMS");
+    expect(buildThreads(rows.slice(0, 3))[0]!.service).toBe("iMessage");
   });
 
   test("a group keeps the raw service — it sends by chat-id, not by service", () => {

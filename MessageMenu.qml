@@ -86,6 +86,9 @@ Menu {
   signal eventRequested()
   signal trackRequested()
   signal unsendRequested()
+  /** "Send as Text Message", on a message that has yet to arrive. */
+  property string asText: ""
+  signal textRequested()
   signal editRequested()
   /** Delete: one message from the reader's own devices, and delete=on. */
   property bool canDelete: false
@@ -202,6 +205,14 @@ Menu {
     enabled: visible
     height: visible ? implicitHeight : 0
     onTriggered: menu.saveAttachmentRequested()
+  }
+  MessageRow {
+    text: menu.asText
+    letter: "T"
+    visible: menu.asText !== ""
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.textRequested()
   }
   MessageRow {
     text: "Reply"

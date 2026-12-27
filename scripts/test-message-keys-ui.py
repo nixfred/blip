@@ -79,6 +79,7 @@ Item {
   function trackBubble(b) { act("track", b); return true }
   function copyBubble(b) { act("copy", b) }
   function replyToBubble(b) { act("reply", b); leaveBubbles() }
+  function sendAsText(b) { act("text", b) }
   function startEdit(b) { act("edit", b) }
   function quoteBubble(b) { act("quote", b); leaveBubbles() }
   function canQuoteBubble(b) { return b.text !== "" }
@@ -217,6 +218,8 @@ Item {
     }
     function test_t_replies_and_d_asks_to_delete() {
       keyClick(Qt.Key_PageUp); keyClick("t"); compare(root.did, ["reply:m14"])
+      keyClick(Qt.Key_PageUp); root.did = []; keyClick(Qt.Key_T, Qt.ShiftModifier); compare(root.did, ["text:m14"])
+      keyClick(Qt.Key_Escape)
       keyClick(Qt.Key_PageUp); root.did = []; keyClick("d"); keyClick(Qt.Key_Delete)
       compare(root.did, ["delete:m14", "delete:m14"])
     }

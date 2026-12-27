@@ -1,13 +1,15 @@
-// What was done to a message and is not yet in chat.db: a tapback, an edit, Undo Send, Delete. Each is shown
-// at once and carried out behind that, one at a time, because Messages on the Mac does one thing at a time.
+// What was done to a message and is not yet in chat.db: a tapback, an edit, Undo Send, Delete, Send as Text Message.
+// Each is shown at once and carried out behind that, one at a time, because Messages on the Mac does one thing at a time.
 // What fails is taken back and stays on its message, with the reason, until it is tried again or dismissed.
 // BarWidget holds the list, in memory only. QML reads this as MessageQueue.mjs:
 //   bun build message-queue.ts --target browser --format esm --outfile MessageQueue.mjs
 
-export type ActKind = "delete" | "unsend" | "edit" | "tapback";
+import { UNCONFIRMED } from "./send-state";
+
+export type ActKind = "delete" | "unsend" | "edit" | "tapback" | "text";
 export interface Job {
   chat: string; guid: string; kind: ActKind;
-  /** an edit's new words */
+  /** an edit's new words, or the words of the message that goes as a text */
   text?: string;
   /** a tapback: the one wanted ("" for none), and the one the message had before */
   want?: string; base?: string;
@@ -20,6 +22,7 @@ export interface Act extends Job { id: number; state: "waiting" | "running" | "d
 export interface Shown {
   ts?: string; link?: unknown; guid?: string | null; text?: string | null; html?: string; edited?: boolean; retracted?: boolean; from_me?: boolean;
   name?: string; day?: string; groupStart?: boolean; groupEnd?: boolean; time?: string; receipt?: string;
+  undelivered?: boolean; resending?: boolean;
 }
 
 /** Loads begun after the Mac said it was done that may still show the old state. In the conversation with
@@ -32,9 +35,10 @@ const live = (a: Act) => a.state === "running" || a.state === "done";
 const set = (a: Act, change: Partial<Act>): Act => Object.assign({}, a, change);   // no object spread: QML's engine
 
 /** The list with one more job. What had not started on that message and is overtaken by it is dropped, and so
- *  is an older failure; a tapback given and taken back before the Mac saw either is no job at all. */
+ *  is an older failure; a tapback given and taken back before the Mac saw either is no job at all. A message on its
+ *  way as a text does not go twice. */
 export function enqueue(acts: Act[], job: Job, id: number): Act[] {
-  if (!job.chat || !job.guid || acts.some((a) => same(a, job) && live(a) && ends(a))) return acts;
+  if (!job.chat || !job.guid || acts.some((a) => same(a, job) && live(a) && (ends(a) || (a.kind === "text" && job.kind === "text")))) return acts;
   const over = (a: Act) => same(a, job) && !live(a) && (a.kind === job.kind || ends(job));
   const out = acts.filter((a) => !over(a));
   const act = Object.assign({ id, state: "waiting", reason: "", tries: 0 }, job) as Act;
@@ -104,9 +108,10 @@ export function overlay<B extends Shown>(bubbles: B[], acts: Act[], chat: string
     if (i < 0) continue;
     const b = out[i]!;
     if (a.kind === "delete") { out = without(out, i); continue; }
-    if (a.kind === "unsend" ? b.retracted === true : b.edited === true && b.text === a.text) continue;
+    if (a.kind === "text" ? !b.undelivered : a.kind === "unsend" ? b.retracted === true : b.edited === true && b.text === a.text) continue;
     out = out.slice();
-    out[i] = Object.assign({}, b, a.kind === "unsend" ? { retracted: true, text: "", html: "" } : { text: a.text, html: "", edited: true });
+    out[i] = Object.assign({}, b, a.kind === "text" ? { undelivered: false, resending: true }
+      : a.kind === "unsend" ? { retracted: true, text: "", html: "" } : { text: a.text, html: "", edited: true });
   }
   return out;
 }
@@ -128,6 +133,11 @@ export function tapbackOn(acts: Act[], chat: string, guid: string): Act | null {
   return acts.filter((a) => a.kind === "tapback" && a.state !== "failed" && a.chat === chat && a.guid === guid).pop() ?? null;
 }
 
+/** "SMS" while a message of this conversation is on its way as a text: the next one goes that way too, before chat.db says so. */
+export function textGoing(acts: Act[], chat: string): string {
+  return acts.some((a) => a.kind === "text" && a.state !== "failed" && a.chat === chat) ? "SMS" : "";
+}
+
 /** The list once chat.db has been read (`bubbles` as it came, nothing laid over it). `before` is what had been
  *  done when that load began, so its rows are the answer. `again`: they do not show it yet, look once more. */
 export function afterLoad<B extends Shown>(
@@ -137,7 +147,10 @@ export function afterLoad<B extends Shown>(
   const out: Act[] = [];
   for (const a of acts) {
     const b = a.chat === chat ? bubbles.find((x) => String(x.guid || "") === a.guid) : undefined;
-    const shows = a.kind === "delete" ? !b : !!b && (a.kind === "unsend" ? b.retracted === true
+    const shows = a.kind === "delete" ? !b
+      // it is a text now, or it did arrive; or a text with its words stands for it (`foldResent`) or for its twin above it
+      : a.kind === "text" ? (!!b && !b.undelivered) || (!!a.text && bubbles.slice(b ? bubbles.indexOf(b) : 0).some((x) => x.from_me && !x.undelivered && x.text === a.text))
+      : !!b && (a.kind === "unsend" ? b.retracted === true
       : a.kind === "edit" ? String(b.text || "").trim() === String(a.text || "").trim() : mine(b) === a.want);
     // (a failed delete stays: a message not in this load may only be further up)
     if (a.chat !== chat || a.state === "waiting" || a.state === "running" || (a.state === "failed" && (!shows || a.kind === "delete"))) out.push(a);
@@ -145,14 +158,15 @@ export function afterLoad<B extends Shown>(
     else if (before.indexOf(a.id) < 0) out.push(a);
     else if (a.kind === "edit" && b.edited === true) continue;   // its words, as Messages wrote them
     else if (a.tries + 1 < SETTLE_TRIES) { out.push(set(a, { tries: a.tries + 1 })); again = true; }
+    else if (a.kind === "text") out.push(set(a, { state: "failed", reason: UNCONFIRMED, final: true }));   // it may have gone
     else if (a.kind !== "tapback") out.push(set(a, { state: "failed", reason: "Messages said it was done, but the message is unchanged" }));
   }
   const unchanged = out.length === acts.length && out.every((a, i) => a === acts[i]);
   return { acts: unchanged ? acts : out, again };
 }
 
-const SAID: Record<ActKind, string> = { delete: "Not deleted", unsend: "Not unsent", edit: "Not edited", tapback: "Reaction not sent" };
-export function refusal(a: Act): string { return SAID[a.kind]; }
+const SAID: Record<ActKind, string> = { delete: "Not deleted", unsend: "Not unsent", edit: "Not edited", tapback: "Reaction not sent", text: "Not sent as a text" };
+export function refusal(a: Act): string { return a.reason === UNCONFIRMED ? "Delivery unconfirmed" : SAID[a.kind]; }
 /** What failed in a conversation, by the message it is on (the newest, if two did). */
 export function refusals(acts: Act[], chat: string): Record<string, Act> {
   const out: Record<string, Act> = {};

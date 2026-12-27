@@ -8,8 +8,9 @@ and the column is held to the bottom of its view, as it is for a reader at the n
 
 What is checked: "Delivered" and "Read" arrive on the line that is already there, so they add no height;
 a send moves the list once, when its bubble is drawn, and not again when the row lands, is delivered and
-is read; a failed send gives the receipt back to the message above it; and the line never asks for more
-width than the column has.
+is read; a failed send gives the receipt back to the message above it; an iMessage that has yet to arrive says
+so on that line, with the offer to send its words as a text; what the Mac refused to do stands over it with a
+way to try again; and neither line ever asks for more width than the column has.
 
 Requires Qt 6's qmltestrunner and the QtQuick, QtQuick.Layouts and QtTest QML modules. An optional
 argument runs the same checks against another BlipView.qml.
@@ -49,6 +50,7 @@ import QtQuick.Layouts
 import QtTest
 import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
+import "MessageQueue.mjs" as MessageQueue
 Item {
   id: root
   width: 560; height: 500
@@ -68,8 +70,17 @@ Item {
   property int fontBodySmall: 12
   property string timeFormat: "h:mm AP"
   property var bubbles: []
+  property real lateClock: Date.parse("2026-12-09T15:20:00Z")
+  property var acts: []
+  readonly property var refusals: MessageQueue.refusals(acts, String(active.chat))
+  property var hostWidget: QtObject {
+    function act(job) { root.acts = MessageQueue.enqueue(root.acts, job, root.acts.length + 1) }
+    function retryAct(id) { root.acts = MessageQueue.retried(root.acts, id) }
+    function dismissAct(id) { root.acts = MessageQueue.dismissed(root.acts, id) }
+  }
   @HELD@
   @FUNCTIONS@
+  component LinkText: Text {@LINKTEXT@}
   Rectangle {
     id: view
     width: 520; height: 420
@@ -89,11 +100,13 @@ Item {
           readonly property bool mine: modelData.from_me === true
           readonly property real gutter: 0
           readonly property bool goesOn: modelData.goesOn === true
-          readonly property bool tailed: true
+          readonly property bool tailed: modelData.tailed !== false
           readonly property bool tailInside: false
           @METAIN@
           @RECEIPT@
+          @LATE@
           property alias lineItem: statusLine
+          property alias refusedItem: refusedRow
           Layout.fillWidth: true
           spacing: tokens.space(2)
           // the bubble's own row, with the spacers the shipping one has: they are what
@@ -105,6 +118,7 @@ Item {
             Rectangle { implicitWidth: 60; implicitHeight: 36; radius: 14; color: bubbleRow.mine ? "#0a84ff" : "#33ffffff" }
             Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
           }
+          RowLayout {@REFUSED@}
           RowLayout {
             id: statusLine
             @LINE@
@@ -151,7 +165,7 @@ Item {
     // where a row is in the VIEW, which is what the eye follows
     function at(i) { return Math.round(row(i).mapToItem(view, 0, 0).y) }
     function places() { var out = []; for (var i = 0; i < rows.count; i++) out.push(at(i)); return out.join(",") }
-    function init() { view.width = 520; show([]) }
+    function init() { view.width = 520; root.acts = []; root.lateClock = Date.parse("2026-12-09T15:20:00Z"); show([]) }
 
     function test_a_receipt_arrives_on_the_line_that_is_there() {
       show([them, bubble({ time: "9:42 AM" })])
@@ -261,6 +275,97 @@ Item {
       root.macSignedOut = false
     }
 
+    // A message their phone does not have yet (undelivered, from the Mac), after three minutes.
+    function late(over) { return bubble(Object.assign({ guid: "L", ts: t1, time: "9:42 AM", undelivered: true, textAs: "Text Message" }, over || {})) }
+    function drawn(list) { show(MessageQueue.overlay(list, root.acts, root.active.chat)) }
+    function test_an_imessage_that_has_not_arrived_says_so_and_offers_a_text() {
+      var list = [them, late({ text: "see you there" })]
+      root.lateClock = Date.parse(t1) + 60000
+      show(list)
+      var tall = content.implicitHeight, where = places()
+      compare(meta(1).text, "9:42 AM"); verify(!retry(1).visible)
+      compare(root.asText(list[1]), "Send as Text Message")      // the menu has it from the start
+      // the clock moves on, with nothing loaded: the same line, and nothing else moves
+      root.lateClock = Date.parse(t1) + 180000
+      wait(50)
+      compare(meta(1).text, "9:42 AM · Not Delivered Yet"); verify(meta(1).font.bold)
+      verify(retry(1).visible); compare(retry(1).text, "Send as Text Message")
+      compare(content.implicitHeight, tall); compare(places(), where)
+      compare(meta(1).lineCount, 1); verify(!receipt(1).visible)
+      fuzzyCompare(retry(1).mapToItem(content, retry(1).width, 0).x, content.width - 16, 1)
+
+      mouseClick(retry(1))
+      compare(root.acts.length, 1)
+      compare([root.acts[0].kind, root.acts[0].chat, root.acts[0].guid, root.acts[0].text], ["text", "+15551234567", "L", "see you there"])
+      drawn(list)
+      compare(meta(1).text, "9:42 AM · Sending as Text Message…"); verify(!retry(1).visible)
+      compare(content.implicitHeight, tall); compare(places(), where)
+      // refused: it has yet to arrive as before, and the line above says why, with its own way to try again
+      root.acts = MessageQueue.finished(MessageQueue.started(root.acts, 1), 1, "No Messages service SMS")
+      drawn(list)
+      compare(meta(1).text, "9:42 AM · Not Delivered Yet"); verify(!retry(1).visible)
+      compare(findChild(row(1), "blipRefusedWhy").text, "⚠ Not sent as a text · No Messages service SMS")
+      mouseClick(findChild(row(1), "blipRefusedAgain")); compare(root.acts[0].state, "waiting")
+      root.acts = MessageQueue.finished(MessageQueue.started(root.acts, 1), 1, SendState.UNCONFIRMED, true)
+      drawn(list)
+      compare(findChild(row(1), "blipRefusedWhy").text, "⚠ Delivery unconfirmed · Check Messages before sending again")
+      verify(!findChild(row(1), "blipRefusedAgain").visible); verify(!retry(1).visible)
+      mouseClick(findChild(row(1), "blipRefusedClose"))      // the reader has looked
+      verify(retry(1).visible)
+    }
+    // 2026-12-26: under a message in the middle of a run the row was 2 px wider than the panel, and the conversation with it.
+    function test_a_long_reason_never_stretches_the_conversation() {
+      var why = "the Mac cannot send text messages. Turn on Text Message Forwarding for the Mac on the iPhone."
+      for (var width of [520, 300, 200]) for (var over of [false, true]) {
+        view.width = width
+        root.acts = ["T", "R", "L"].map(function(g, i) { return { id: i + 1, kind: "text", chat: root.active.chat, guid: g, state: "failed", reason: why, final: over } })
+        show([])
+        show([bubble({ guid: "T", ts: t0, from_me: false }), late({ guid: "R", groupEnd: false, tailed: false, time: "" }), late({ ts: t2, groupStart: false })])
+        for (var i = 0; i < 3; i++) {
+          var r = row(i).refusedItem, x = findChild(row(i), "blipRefusedClose")
+          verify(r.visible && r.implicitWidth <= content.width + 0.5, "row " + i + " at " + width + ": " + r.implicitWidth + " of " + content.width)
+          verify(x.mapToItem(content, x.width, 0).x <= content.width + 0.5, "✕ " + i + " at " + width)
+        }
+      }
+    }
+    function test_a_text_is_offered_only_where_one_can_go() {
+      show([them, late()]); verify(retry(1).visible)
+      root.online = false; verify(!retry(1).visible); compare(meta(1).text, "9:42 AM · Not Delivered Yet"); root.online = true
+      show([them, late({ textAs: undefined })])                                           // an address
+      compare(meta(1).text, "9:42 AM · Not Delivered Yet"); verify(!retry(1).visible)
+      show([them, late({ textAs: "SMS" })])                                               // RCS
+      compare(retry(1).text, "Send as SMS")
+      mouseClick(retry(1)); drawn([them, late({ textAs: "SMS" })])
+      compare(meta(1).text, "9:42 AM · Sending as SMS…"); root.acts = []
+      show([them, late({ text: "", attachments: [{ id: "7", mime: "image/png" }] })])     // a picture goes too
+      verify(retry(1).visible); mouseClick(retry(1)); compare(root.acts[0].text, ""); root.acts = []
+      show([them, late({ undelivered: undefined, receipt: "Delivered" })])
+      compare(meta(1).text, "9:42 AM"); verify(!retry(1).visible)
+    }
+    function test_the_offer_fits_every_width_and_the_middle_of_a_run() {
+      for (var width of [520, 300, 279, 200]) {
+        view.width = width
+        show([])
+        show([them, late({ groupEnd: false, tailed: false, time: "" }), late({ guid: "L2", ts: t2, groupStart: false, edited: true, effect: "Invisible Ink" })])
+        compare(meta(1).text, "Not Delivered Yet"); verify(retry(1).visible)              // no time of its own
+        compare(retry(1).text, width < 280 ? "Send as Text" : "Send as Text Message")
+        for (var i of [1, 2]) {
+          var ln = row(i).lineItem
+          verify(ln.implicitWidth <= content.width + 0.5, "line " + i + " at " + width + ": " + ln.implicitWidth)
+          verify(retry(i).mapToItem(content, retry(i).width, 0).x <= content.width + 0.5, "offer " + i + " at " + width)
+          verify(!retry(i).truncated && meta(i).mapToItem(content, 0, 0).x >= 0, "words " + i + " at " + width)
+        }
+      }
+    }
+    function test_a_send_in_flight_does_not_hide_it() {
+      show(root.appendPendingBubble([them, late()], "and another thing", t2, "L9", null))
+      verify(root.receiptHeld)
+      compare(meta(1).text, "Not Delivered Yet"); verify(retry(1).visible)
+      root.hostWidget.act({ kind: "text", chat: root.active.chat, guid: "L", text: "x" })
+      drawn(root.bubbles)
+      compare(meta(1).text, "Sending as Text Message…")
+    }
+
     function test_a_receipt_without_a_time_is_still_shown() {
       // the newest sent message is not the end of its run when a withdrawn one of yours follows it
       show([them, bubble({ groupEnd: false, time: "", receipt: "Delivered" }), bubble({ ts: t2, groupStart: false, time: "9:42 AM", retracted: true })])
@@ -307,12 +412,16 @@ Item {
 qml = qml.replace('@HELD@', line(r'^  readonly property bool receiptHeld: .*$'))
 qml = qml.replace('@METAIN@', line(r'^ +readonly property real metaIn: .*$').replace('Style.', 'tokens.'))
 qml = qml.replace('@RECEIPT@', line(r'^ +readonly property string receipt: .*$'))
-qml = qml.replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['stampMs', 'localDay', 'appendPendingBubble']))
+qml = qml.replace('@REFUSED@', block('                // What the Mac refused to do to this message').replace('Style.', 'tokens.'))
+qml = qml.replace('@LINKTEXT@', block('  component LinkText: Text').replace('Style.', 'tokens.'))
+qml = qml.replace('@LATE@', line(r'^ +readonly property string late: .*\n.*$'))
+qml = qml.replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['stampMs', 'localDay', 'appendPendingBubble', 'asText', 'sendAsText']))
 qml = qml.replace('@LINE@', block('                // timestamp under the last bubble of a run').replace('Style.', 'tokens.'))
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-receipt-line-') as folder:
     shutil.copy2(repo / 'SendState.mjs', Path(folder) / 'SendState.mjs')
     shutil.copy2(repo / 'MessageActions.mjs', folder)
+    shutil.copy2(repo / 'MessageQueue.mjs', folder)
     Path(folder, 'tst_receipt_line.qml').write_text(qml)
     result = subprocess.run([runner, '-input', folder, '-platform', 'offscreen'], env={**os.environ, 'QT_QPA_PLATFORM':'offscreen', 'QT_QPA_PLATFORMTHEME':'generic'})
     raise SystemExit(result.returncode)

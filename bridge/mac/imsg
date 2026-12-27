@@ -1543,6 +1543,33 @@ def enrich(con, rows, with_names: bool, skew_ns=TAPBACK_SKEW_NS):
     return kept, extras
 
 
+def undelivered(con, r) -> bool:
+    """Whether our message to one person has left, and their phone has yet to get it. (A group never says, and a
+    tapback or a sticker on a message is no message.)
+
+    A receipt can also be lost, so what they wrote the same way since says that it did arrive: 18 of the 22 RCS
+    messages without one in two years on one Mac were answered within a quarter of an hour. And some phones give none
+    for RCS, so there one of the five before it must have had one."""
+    if (not r["is_from_me"] or r["service"] not in ("iMessage", "RCS") or r["room_name"] or r["error"] or not r["is_sent"]
+            or (r["assoc_type"] or 0) >= 1000
+            or r["is_delivered"] or r["date_delivered"] or r["date_read"]
+            or _edit_flags(r["date_edited"], r["date_retracted"], r["message_summary_info"]).get("retracted")):
+        return False
+    # By time: a Mac that got its history from iCloud has it in another order. Apple's index has the join's own date.
+    at = "j.message_date" if any(c[1] == "message_date" for c in con.execute("PRAGMA table_info(chat_message_join)")) else "m.date"
+    here = """FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+               WHERE j.chat_id IN (SELECT chat_id FROM chat_message_join WHERE message_id = :id)
+                 AND m.service = :service AND m.item_type = 0 """
+    q = {"id": r["ROWID"], "service": r["service"], "date": r["date"]}
+    if con.execute(f"SELECT 1 {here} AND {at} > :date AND m.is_from_me = 0 LIMIT 1", q).fetchone():
+        return False
+    if r["service"] == "iMessage":
+        return True
+    return any(b["is_delivered"] or b["date_read"] for b in con.execute(
+        f"""SELECT m.is_delivered, m.date_read {here} AND {at} < :date AND m.is_from_me = 1 AND m.error = 0
+             ORDER BY {at} DESC LIMIT 5""", q))
+
+
 def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = False) -> None:
     if as_json:
         extras: dict[int, dict] = {}
@@ -1581,8 +1608,15 @@ def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = 
             }
             if _is_pending_schedule(r["schedule_type"], r["schedule_state"]):
                 row["scheduled"] = True   # ts is the time it WILL send
-            elif r["is_from_me"] and not r["is_sent"] and not r["error"]:
-                row["sending"] = True     # written down, and neither gone nor refused yet
+            elif r["is_from_me"] and not r["error"]:
+                if not r["is_sent"]:
+                    row["sending"] = True     # written down, and neither gone nor refused yet
+                elif con is not None and undelivered(con, r):
+                    row["undelivered"] = True
+            if r["is_from_me"] and r["was_downgraded"]:
+                row["as_text"] = True         # Messages made a text of it
+                if r["date_delivered"]:
+                    row["delivered"] = True   # and the message it was arrived after all
             if rich:
                 row["guid"] = r["guid"]
                 row.update(extras.get(r["ROWID"], {}))
@@ -1855,9 +1889,10 @@ def base_select(con) -> str:
             if _chat_has_col(con, "last_read_message_timestamp")
             else "NULL AS last_read_message_timestamp"
         )
-        sent_col = "m.is_sent" if _has_col(con, "is_sent") else "1 AS is_sent"
+        sent_cols = ", ".join(f"m.{col}" if _has_col(con, col) else f"{none} AS {col}" for col, none in
+                              (("is_sent", 1), ("date_delivered", 0), ("was_downgraded", 0)))
         _BASE_SELECT_CACHE = f"""
-            SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, {sent_col},
+            SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, {sent_cols},
                    m.service, h.id AS handle, c.chat_identifier, c.room_name,
                    m.guid, m.date_read, m.is_delivered, m.is_read, m.error, {edit_cols} {sched_cols}
                    m.associated_message_type AS assoc_type,
@@ -3274,7 +3309,7 @@ def gui_session_alive():
 TOOLSET = ("imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-edit",
            "imsg-delete", "imsg-download", "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js",
            "contact-save", "contact-save.js", "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch",
-           "calling_codes.py", "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py")
+           "calling_codes.py", "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py", "as_text.py")
 
 
 def toolset_digest(folder: str) -> str:

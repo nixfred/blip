@@ -1832,7 +1832,7 @@ describe("a receipt is words on the line under a bubble, never a line of its own
     const row = panel.slice(line, next);
     expect(row.match(/RowLayout \{/g)?.length).toBe(2);   // the line itself, and the sticker row this slice ends in
     expect(row).toContain('objectName: "blipReceipt"');
-    expect(row).toContain('modelData.scheduled === true || bubbleRow.receipt !== ""\n');
+    expect(row).toContain('modelData.scheduled === true || bubbleRow.receipt !== "" || bubbleRow.late !== ""\n');
     expect(row).toContain('text: (metaText.text !== "" ? " · " : "") + bubbleRow.receipt\n');
     // nowhere else
     expect(panel.match(/bubbleRow\.receipt/g)?.length).toBe(3);

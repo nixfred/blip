@@ -38,10 +38,10 @@ Item {
       verify(proc); queue.acts = []; root.said = []
     }
     function ran() { return proc.command.join(" ") }
-    function exit(code, err) {
+    function exit(code, err, crashed) {
       var words = proc.wrote; proc.wrote = ""
       if (err !== undefined) { proc.stderr.text = err; proc.stderr.streamFinished() }
-      proc.running = false; proc.exited(code, 0)
+      proc.running = false; proc.exited(code, crashed ? 1 : 0)
       if (err === undefined) { proc.stderr.text = ""; proc.stderr.streamFinished() }
       wait(20)
       return words
@@ -83,6 +83,30 @@ Item {
       queue.retry(queue.acts[0].id)
       verify(!proc.running)
       queue.dismiss(queue.acts[0].id); compare(queue.acts, [])
+    }
+    function test_a_message_goes_as_a_text() {
+      queue.add(job("text", "A", { text: "see you at 7" }))
+      compare(ran(), "/bin/imsg-send --as-text A --yes")
+      compare(exit(0, ""), "")                           // the Mac has the words
+      compare(root.said, ["did textA"])
+    }
+    function test_a_text_that_was_refused_can_be_tried_again_and_one_that_may_have_gone_cannot() {
+      var text = { text: "see you at 7" }
+      queue.add(job("text", "A", text))
+      exit(1, "warning: no prior SMS chat\nerror: the Mac cannot send text messages. Turn on Text Message Forwarding for the Mac on the iPhone.\n")
+      compare(queue.acts[0].state, "failed"); verify(!queue.acts[0].final)
+      compare(root.said, ["no textA: The Mac cannot send text messages. Turn on Text Message Forwarding for the Mac on the iPhone."])
+      proc.command = []
+      queue.retry(queue.acts[0].id)
+      compare(ran(), "/bin/imsg-send --as-text A --yes")
+      exit(0, "")
+      // the bridge went away, no known reason, the tool died on the way, Messages did not answer, nobody saw what came of it
+      for (var end of [[69, "unreachable"], [1, "Text delivery unconfirmed. Check Messages before sending again."], [1, "something went wrong"], [2, "error: x", true], [1, "osascript error: AppleEvent timed out. (-1712)"]]) {
+        queue.acts = []
+        queue.add(job("text", "A", text)); exit(end[0], end[1], end[2])
+        compare(queue.acts[0].reason, "Check Messages before sending again"); compare(queue.acts[0].final, true)
+        proc.command = []; queue.retry(queue.acts[0].id); compare(proc.command, [])
+      }
     }
     function test_a_reason_that_comes_after_the_exit() {
       queue.add(job("delete", "A"))

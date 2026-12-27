@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIME_EXT } from "./fetch";
 import { messageBytes } from "./send-state";
-import { attachmentActions, bubbleIndexByGuid, canDelete, canEdit, canReply, canUnsend, forwardOf, openableMime, quotedDraft, quoteLabel, quoteText, replyCounts, replyJoined, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime, sentFileName, threadBreak, threadLine } from "./message-actions";
+import { attachmentActions, bubbleIndexByGuid, canDelete, canEdit, canReply, canUnsend, forwardOf, isLate, openableMime, quotedDraft, quoteLabel, quoteText, replyCounts, replyJoined, replyTarget, replyThread, SAFE_ATTACHMENT_MIMES, saveableMime, sentFileName, sendAsText, threadBreak, threadLine } from "./message-actions";
 
 test("quote an older message without replacing or normalizing the draft", () => {
   expect(quotedDraft({ text: "An older\nmessage" }, "My reply\n  in progress"))
@@ -165,6 +165,23 @@ test("a forward takes the words, or a card's address, and every file, or is not 
     { guid: "G", text: "x", attachments: [{ id: "7", mime: "image/svg+xml" }] }, { guid: "G", text: "x", attachments: [{ ...png, sticker: {} }] },
     { guid: "G", attachments: [{ mime: "image/png" }] }]) expect(forwardOf(no as any)).toBeNull();
   expect(["123-orig-a.png", "9-jpg-b.jpg", "2024-orig.png", "notes.txt"].map(sentFileName)).toEqual(["a.png", "b.jpg", "2024-orig.png", "notes.txt"]);
+});
+
+test("a message that has not arrived says so after three minutes, and can go as a text from the start", () => {
+  const sent = Date.parse("2026-12-26T09:00:00Z"), min = 60_000, day = 24 * 60 * min;
+  const m = { guid: "G", from_me: true, text: "see you at 7", ts: "2026-12-26T09:00:00Z", undelivered: true, textAs: "Text Message" };
+  const late = (after: number, more = {}) => isLate({ ...m, ...more }, sent + after);
+  expect([0, 2.9 * min, 3 * min, day, 29 * day, 30 * day, -min].map((t) => late(t))).toEqual([false, false, true, true, true, false, false]);
+  for (const no of [{ undelivered: undefined }, { retracted: true }, { ts: "" }, { ts: undefined }]) expect(late(day, no)).toBe(false);
+  expect(isLate(null, sent)).toBe(false);
+
+  const as = (more = {}, after = 5 * min) => sendAsText({ ...m, ...more } as any, sent + after);
+  expect([as(), as({ textAs: "SMS" })]).toEqual(["Send as Text Message", "Send as SMS"]);
+  // from the moment it has left (the Mac's clock may be a little ahead), for as long as it says so
+  expect([-2 * min, 0, min, 29 * day, 30 * day].map((t) => as({}, t) !== "")).toEqual([true, true, true, true, false]);
+  expect(as({ text: "", attachments: [{ id: "7", mime: "image/png", name: "a.png" }] })).toBe("Send as Text Message");     // a picture goes too
+  for (const no of [{ textAs: undefined }, { undelivered: undefined }, { retracted: true }, { guid: "" }]) expect(as(no)).toBe("");
+  expect(sendAsText(null, sent)).toBe("");
 });
 
 test("the QML runtime's reply rules are the same build", async () => {

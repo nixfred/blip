@@ -102,6 +102,8 @@ export interface ReplyableMessage extends QuotableMessage {
   pending?: boolean;
   failed?: boolean;
   scheduled?: boolean;
+  undelivered?: boolean;
+  textAs?: string;
   ts?: string;
 }
 
@@ -292,6 +294,22 @@ export function forwardOf(message: ReplyableMessage | null | undefined): { text:
   if (files.length > 5 || files.some((f) => !String(f.id ?? "") || !!f.sticker || !saveableMime(f.mime))) return null;
   const text = String(message.text || (message.link && message.link.url) || "").replace(/\uFFFC/g, "").trim();
   return text !== "" || files.length > 0 ? { text, files: files.slice() } : null;
+}
+
+/** A message their phone does not have after this long says so. (Of the iMessages, half arrive within half a second and
+ *  95 % within these three minutes.) A month later nobody waits for it any more. */
+const LATE_AFTER_MS = 3 * 60_000;
+export const LATE_UNTIL_MS = 30 * 86_400_000;
+export function isLate(message: ReplyableMessage | null | undefined, now: number, after = LATE_AFTER_MS): boolean {
+  if (!message || message.undelivered !== true || message.retracted) return false;
+  const age = now - Date.parse(String(message.ts ?? ""));
+  return age >= after && age < LATE_UNTIL_MS;
+}
+
+/** "Send as Text Message" ("Send as SMS" for an RCS one), or "" when it is not offered. From the moment the message has
+ *  left, as in Messages: whoever knows that they have no data need not wait for it to be late. */
+export function sendAsText(message: ReplyableMessage | null | undefined, now: number): string {
+  return message && message.guid && message.textAs && isLate(message, now, -Infinity) ? "Send as " + message.textAs : "";
 }
 
 /** A cached original's name without the cache's own prefix: what the person it is forwarded to sees. */

@@ -797,7 +797,7 @@ FocusScope {
   /** The --service a send to `chat` carries, through SendState.sendServiceArg:
    *  the loaded rows' answer when they belong to `chat`, else the list label. */
   function sendServiceFor(chat) {
-    return SendState.sendServiceArg(String(chat), root.activeIsGroup,
+    return MessageQueue.textGoing(root.acts, String(chat)) || SendState.sendServiceArg(String(chat), root.activeIsGroup,
       String(root.active.service || ""), root.threadSendServiceChat, root.threadSendService)
   }
   function sendTargetFor(t, service) {
@@ -1443,7 +1443,7 @@ FocusScope {
     }
     else if (key === Qt.Key_Home || key === Qt.Key_End) { bubbleCursor = key === Qt.Key_Home ? 0 : bubbles.length - 1; revealBubbleCursor() }
     // as in Slack: r reacts, t answers in the thread
-    else if (key === Qt.Key_T) { if (b && !event.isAutoRepeat) replyToBubble(b) }
+    else if (key === Qt.Key_T) { if (b && !event.isAutoRepeat) { if (event.modifiers & Qt.ShiftModifier) sendAsText(b); else replyToBubble(b) } }
     else if (key === Qt.Key_D || key === Qt.Key_Delete) { if (b && !event.isAutoRepeat) askDelete(b) }
     else if (key === Qt.Key_R) { if (b && !event.isAutoRepeat) openMessageMenuAt(b, bubbleCursorItem) }
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
@@ -1623,6 +1623,24 @@ FocusScope {
   function sendUnsend(message) {
     if (hostWidget && root.canUnsendTo(message))
       hostWidget.act({ kind: "unsend", chat: String(root.active.chat), guid: String(message.guid) })
+  }
+  // ---- a message their phone has yet to get says so after some minutes, and Messages can make a text of it
+  // (`sendAsText`). Only an open conversation looks at the clock, and only while it has one.
+  property real lateClock: Date.now()
+  Timer {
+    interval: 15000; repeat: true; triggeredOnStart: true
+    running: root.surfaceOpen && root.inThread && root.bubbles.some(function(b) { return b.undelivered === true })
+    onTriggered: root.lateClock = Date.now()
+  }
+  /** "Send as Text Message", or "" when it is not offered. */
+  function asText(b) {
+    var refused = b ? root.refusals[String(b.guid || "")] : null     // says why, and offers another try itself
+    return root.online && root.isLiveSendable(root.active) && !(refused && refused.kind === "text")
+      ? MessageActions.sendAsText(b, root.lateClock) : ""
+  }
+  function sendAsText(b) {
+    if (hostWidget && asText(b) !== "")
+      hostWidget.act({ kind: "text", chat: String(root.active.chat), guid: String(b.guid), text: String(b.text || "") })
   }
   // ---- deleting: delete=on, the Mac's imsg-delete. It goes from the reader's own devices, so DeleteMessage.qml
   // asks first.
@@ -6218,6 +6236,8 @@ FocusScope {
                 // with a tapback on its way drawn in (message-queue.ts)
                 readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.active ? MessageQueue.tapbackOn(root.acts, String(root.active.chat), String(modelData.guid || "")) : null)
                 readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
+                readonly property string late: modelData.resending === true ? "Sending as " + modelData.textAs + "…"
+                  : modelData.undelivered === true && MessageActions.isLate(modelData, root.lateClock) ? "Not Delivered Yet" : ""
                 // In a group, whoever wrote a received message is drawn beside it: the room for
                 // that, and the width the message has left.
                 readonly property real gutter: root.activeIsGroup && !mine ? Style.space(28 + 7) : 0
@@ -7295,7 +7315,9 @@ FocusScope {
                   Text {
                     objectName: "blipRefusedWhy"
                     Layout.leftMargin: bubbleRow.mine ? 0 : bubbleRow.gutter + bubbleRow.metaIn
-                    Layout.maximumWidth: Math.max(1, Math.floor(content.width - bubbleRow.gutter - bubbleRow.metaIn * 2 - Style.space(16)
+                    // what the two links, the three gaps and the bubble's own inset leave: a row wider than the
+                    // panel stretches the whole conversation
+                    Layout.maximumWidth: Math.max(1, Math.floor(content.width - bubbleRow.gutter - bubbleRow.metaIn - Style.space(8) * 3
                       - Math.ceil(refusedAgain.implicitWidth) - Math.ceil(refusedClose.implicitWidth)))
                     text: refusedRow.refused ? "⚠ " + MessageQueue.refusal(refusedRow.refused) + " · " + refusedRow.refused.reason : ""
                     textFormat: Text.PlainText
@@ -7324,8 +7346,8 @@ FocusScope {
                 }
 
                 // timestamp under the last bubble of a run, same spacer trick;
-                // carries the "Edited" and "sent with <effect>" tags too, and the
-                // receipt of the newest sent message
+                // carries the "Edited" and "sent with <effect>" tags too, the receipt of
+                // the newest sent message, and that one has yet to arrive
                 RowLayout {
                   Layout.fillWidth: true
                   transform: Translate { y: root.replyTarget ? -bubbleRow.focusGap : 0 }
@@ -7333,7 +7355,7 @@ FocusScope {
                   visible: String(modelData.time || "") !== "" ||
                            modelData.edited === true || String(modelData.effect || "") !== "" ||
                            modelData.failed === true || modelData.pending === true ||
-                           modelData.scheduled === true || bubbleRow.receipt !== ""
+                           modelData.scheduled === true || bubbleRow.receipt !== "" || bubbleRow.late !== ""
                   spacing: 0
                   Item { Layout.fillWidth: true; visible: bubbleRow.mine }
                   Text {
@@ -7355,13 +7377,14 @@ FocusScope {
                              : modelData.pending === true ? "Sending…"
                              : modelData.scheduled === true ? "Scheduled for " + String(modelData.scheduledFor || "")
                              : String(modelData.time || ""),
+                           bubbleRow.late,
                            modelData.edited === true ? "Edited" : "",
                            String(modelData.effect || "") !== "" ? "sent with " + modelData.effect : ""]
                           .filter(function(s) { return s !== "" }).join(" · ")
                     textFormat: Text.PlainText
                     // a failed send is the one thing here that must not be dim
                     color: modelData.failed === true ? Qt.tint(root.urgent, Qt.alpha(root.foreground, 0.22)) : root.dim
-                    font.bold: modelData.failed === true
+                    font.bold: modelData.failed === true || bubbleRow.late !== ""
                     font.family: root.fontFamily
                     font.pixelSize: modelData.failed === true ? root.fontBodySmall : root.fontCaption
                     bottomPadding: Style.space(4)
@@ -7369,25 +7392,27 @@ FocusScope {
                   Text {
                     id: retryText
                     objectName: "blipRetry"
-                    visible: modelData.failed === true && !receiptText.visible && root.online && root.isLiveSendable(root.active)
+                    readonly property string asText: bubbleRow.late !== "" ? root.asText(modelData) : ""
+                    function press() { if (asText !== "") root.sendAsText(modelData); else root.retryFailedBubble(modelData) }
+                    visible: asText !== "" || modelData.failed === true && !receiptText.visible && root.online && root.isLiveSendable(root.active)
                              && SendState.retryCandidate(modelData, String(root.active.chat), root.bubbles, root.pendingSends)
                     Layout.leftMargin: Style.space(6)
                     Layout.rightMargin: bubbleRow.mine ? bubbleRow.metaIn : 0
-                    text: "Try again"
+                    text: asText === "" ? "Try again" : content.width < Style.space(280) ? asText.replace(" Message", "") : asText
                     textFormat: Text.PlainText
                     color: root.accent
                     font.family: root.fontFamily
-                    font.pixelSize: root.fontBodySmall
+                    font.pixelSize: asText === "" ? root.fontBodySmall : root.fontCaption     // no higher than the time beside it
                     font.bold: true
                     font.underline: true
                     Accessible.role: Accessible.Button
                     Accessible.name: text
-                    Accessible.onPressAction: root.retryFailedBubble(modelData)
+                    Accessible.onPressAction: press()
                     bottomPadding: Style.space(4)
                     MouseArea {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: root.retryFailedBubble(modelData)
+                      onClicked: retryText.press()
                     }
                   }
                   // Delivered, then Read, ON this line and never on one of its own. As a
@@ -8477,6 +8502,8 @@ FocusScope {
     canDelete: root.canDeleteThis(root.messageContext)
     onDeleteRequested: if (root.messageContext) { var gone = root.messageContext; Qt.callLater(function() { root.askDelete(gone) }) }
     onUnsendRequested: if (root.messageContext) root.sendUnsend(root.messageContext)
+    asText: root.asText(root.messageContext)
+    onTextRequested: if (root.messageContext) root.sendAsText(root.messageContext)
     onClosed: {
       root.messageContext = null
       root.attachmentContext = null

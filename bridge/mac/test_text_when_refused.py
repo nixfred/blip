@@ -218,6 +218,16 @@ class TextWhenRefusedTests(unittest.TestCase):
         self.assertRegex(code, r"^error: .*not on iMessage.*Text Message Forwarding")
         self.assertEqual(mac.sent, [("iMessage", "hello there")])
 
+    def test_so_does_one_that_is_asked_for_a_text(self):
+        for service, has, why in (("SMS", ("iMessage",), "error: the Mac cannot send text messages. Turn on Text Message Forwarding"),
+                                  ("RCS", ("iMessage",), "error: the Mac cannot send text messages. Turn on Text Message Forwarding"),
+                                  ("RCS", ("iMessage", "SMS"), "No Messages service of type 'RCS' found")):
+            with self.subTest(service=service, has=has), tempfile.TemporaryDirectory() as folder:
+                mac = Messages(Path(folder), services=has)
+                code, out, _ = self.send(mac, "--text-stdin", "--service", service)
+                self.assertTrue(str(code).startswith(why), code)
+                self.assertEqual((out, mac.sent), ("", []))
+
     def test_rcs_that_this_mac_does_not_have_is_sms(self):
         mac = Messages(self.folder, answer=22, services=("iMessage", "SMS"))
         mac.row("RCS", False)
