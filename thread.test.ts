@@ -420,6 +420,14 @@ describe("loadThread", () => {
     expect(r.service).toBe("RCS");
   });
 
+  test("...and can tell an iMessage that never arrived, because its rows carry receipts", () => {
+    const load = (receipt: object) => loadThread("+15551234567", 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: JSON.stringify([
+      msg({ ts: "2026-08-30T12:00:00Z", from_me: true, service: "iMessage", ...receipt }),
+      msg({ ts: "2026-08-30T12:01:00Z", service: "RCS" }),
+    ]) }), true).service;
+    expect([load({}), load({ delivered: true })]).toEqual(["RCS", "iMessage"]);
+  });
+
   // #165 review blocker, through the function loadThread uses: a merged
   // phone + email conversation shows both handles' rows.
   test("only rows under the id we send to decide the service", () => {

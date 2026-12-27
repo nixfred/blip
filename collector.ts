@@ -749,14 +749,15 @@ export function normalizeSendService(raw: string | undefined | null): SendServic
  * iMessage keeps a green thread the client never notices.
  *
  * Order matters:
- *   1. the newest row is a FAILED iMessage of ours to a phone → they are not
- *      on iMessage. Send the way they last texted us when that was RCS or
- *      SMS, otherwise SMS. (AppleScript does not fall back the way the
- *      Messages GUI does — the send just dies with error 22.) An Android
- *      contact on RCS sent plain SMS is often logged error 4, even though the
- *      iPhone delivers it as RCS (2026-11-12).
- *   2. `prefer_imessage=on` in bridge.conf: a successful iMessage anywhere in
- *      the loaded window (in or out) → iMessage. Last-inbound RCS/SMS in a
+ *   1. the newest row is a FAILED iMessage of ours to a phone, or the newest
+ *      iMessage says they are not on it any more (`reachedByImessage`) → send
+ *      the way they last texted us when that was RCS or SMS, otherwise the way
+ *      our last green send went, otherwise SMS. (AppleScript does not fall back
+ *      the way the Messages GUI does — the send just dies with error 22.) An
+ *      Android contact on RCS sent plain SMS is often logged error 4, even
+ *      though the iPhone delivers it as RCS (2026-11-12).
+ *   2. `prefer_imessage=on` in bridge.conf: the newest iMessage in the loaded
+ *      window (in or out) got through → iMessage. Last-inbound RCS/SMS in a
  *      mixed 1:1 otherwise makes the next send green, and the Mac records SMS
  *      error 4 while the iPhone still delivers. Off by default.
  *   3. the newest of our sends that provably reached them (delivered, or
@@ -776,41 +777,67 @@ export function normalizeSendService(raw: string | undefined | null): SendServic
  * phone's SMS once sent SMS to the email (#165 review). An address that is
  * not a phone number never gets SMS. It gets RCS only when that same address
  * reached us on RCS, as a business agent (`name@rbm.goog`) does.
+ *
+ * `receipts`: the rows say what was delivered, as `--rich` ones do.
  */
 export function sendServiceForMessages(
   msgs: ImsgMessage[],
   preferImessage = false,
   target?: string,
+  receipts = false,
 ): SendService {
   const rows = target === undefined ? msgs : msgs.filter((m) => chatKey(m) === target);
   if (!rows.length) return "iMessage";
   const sorted = [...rows].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
   const chat = target ?? chatKey(sorted[sorted.length - 1]);
-  const svc = decideSendService(sorted, preferImessage, chat);
+  const svc = decideSendService(sorted, preferImessage, chat, receipts);
   if (svc === "iMessage" || /^\+?[0-9]{3,15}$/.test(chat)) return svc;
   const theyUseRcs = sorted.some((m) => !m.from_me && chatKey(m) === chat && normalizeSendService(m.service) === "RCS");
   return svc === "RCS" && theyUseRcs ? "RCS" : "iMessage";
 }
 
+/** chat.db's error on an iMessage to an address that is not on iMessage. Any other is about that one send: of 14
+ *  failures on a real Mac the three 22s were never followed by an iMessage that worked, the other 11 always (2026-12-26). */
+const NOT_ON_IMESSAGE = 22;
+
+/**
+ * Whether iMessage reaches them, as the NEWEST iMessage that can tell says. Undefined when none can.
+ *
+ * Never an older one: somebody who leaves iMessage has any number that worked. Those were taken for the answer, so an
+ * iMessage was refused, the next message went out green, and the one after it was an iMessage again.
+ *
+ * A phone given up without signing out of iMessage refuses nothing and delivers nothing. With `receipts` that shows: no
+ * receipt, and they have written by SMS or RCS since. (On the same Mac 99.9 % of the iMessages sent had one.)
+ */
+function reachedByImessage(sorted: ImsgMessage[], receipts: boolean): boolean | undefined {
+  let wroteSince = false;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const m = sorted[i]!;
+    if (normalizeSendService(m.service) !== "iMessage") { wroteSince ||= m.from_me !== true; continue; }
+    if (m.from_me !== true || m.delivered === true || m.read_at) return true;
+    if (m.error === NOT_ON_IMESSAGE) return false;
+    if (sendFailed(m) || m.scheduled === true) continue;
+    return !(receipts && wroteSince);
+  }
+  return undefined;
+}
+
 /** The rules above over one handle's rows, sorted oldest first. */
-function decideSendService(sorted: ImsgMessage[], preferImessage: boolean, chat: string): SendService {
+function decideSendService(sorted: ImsgMessage[], preferImessage: boolean, chat: string, receipts: boolean): SendService {
   let lastInbound: ImsgMessage | undefined;
   for (let i = sorted.length - 1; i >= 0 && !lastInbound; i--) {
     if (!sorted[i]!.from_me) lastInbound = sorted[i];
   }
 
   const newest = sorted[sorted.length - 1]!;
-  if (newest.from_me && sendFailed(newest)
-      && normalizeSendService(newest.service) === "iMessage"
-      && /^\+?[0-9]{3,15}$/.test(chat)) {
-    const theirs = lastInbound ? normalizeSendService(lastInbound.service) : "iMessage";
-    return theirs === "iMessage" ? "SMS" : theirs;
+  const failed = newest.from_me && sendFailed(newest) && normalizeSendService(newest.service) === "iMessage";
+  const reached = reachedByImessage(sorted, receipts);
+  if ((failed || reached === false) && /^\+?[0-9]{3,15}$/.test(chat)) {
+    const green = (m: ImsgMessage | undefined) => m !== undefined && normalizeSendService(m.service) !== "iMessage";
+    const way = green(lastInbound) ? lastInbound : sorted.findLast((m) => m.from_me && green(m) && !sendFailed(m));
+    return way ? normalizeSendService(way.service) : "SMS";
   }
-  if (preferImessage) {
-    for (const m of sorted) {
-      if (!sendFailed(m) && normalizeSendService(m.service) === "iMessage") return "iMessage";
-    }
-  }
+  if (preferImessage && reached) return "iMessage";
   for (let i = sorted.length - 1; i >= 0; i--) {
     const m = sorted[i]!;
     if (lastInbound && m.ts <= lastInbound.ts) break;

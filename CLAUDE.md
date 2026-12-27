@@ -231,6 +231,11 @@ what it is handed. Keep it that way.
   logs error 4 on plain SMS it relays to an RCS contact and the iPhone delivers it anyway. Thread loads
   are `--rich` and carry the receipt. The collector's `recent` rows are not, so its failure toast still
   fires for that SMS.
+  **Whether iMessage reaches them is what the NEWEST iMessage says, never an older one** (`reachedByImessage`, Jon,
+  2026-12-26). Somebody who leaves iMessage has any number that worked; taken for the answer, by `prefer_imessage` or as
+  their last message, they failed every other send for good. Only error 22 says "not on iMessage": 3 of 14 failures on
+  one Mac, never followed by an iMessage that worked, and the other 11 always were, so those turn one message green and
+  no more. An iMessage with no receipt that they answered by SMS or RCS counts as refused, in thread loads only.
 - **An unanswered Mac permission prompt for Messages deadlocks EVERY Messages AppleEvent (`-1712`).**
   `Messages.app`'s `AE.framework` holds its serial `designatedCodeRequirementsCacheQueue` across
   `TCCAccessRequestIndirect`, so any app with an open `UserNotificationCenter` Automation prompt targeting
