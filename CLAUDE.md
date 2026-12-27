@@ -41,6 +41,8 @@ map-window.ts                       the map as a window of its own: the desktop'
                                     Bun only; address on stdin.
 message-queue.ts                    what was done to a message and is not in chat.db yet (tapback, edit, Undo Send, Delete): laid over the
                                     conversation at once, one at a time on the Mac → MessageQueue.mjs. ActionQueue.qml runs it.
+missing-files.ts                    files the Mac does not have on its disk (Messages in iCloud): which one its Messages is asked for next, what is
+                                    clicked first, then what is on screen → MissingFiles.mjs. AttachmentDownloads.qml runs imsg-download.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
@@ -1084,7 +1086,7 @@ what it is handed. Keep it that way.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
-  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`,
+  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`, `icloud_attachments`,
   `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
@@ -1249,6 +1251,19 @@ what it is handed. Keep it that way.
   that held the message's own words. In Blip `EditBubble.qml` stands in the bubble, which a reload builds again, so the
   words, the caret and whether it had the keyboard live on the view (`editWords`, `editCaret`, `editHasKeys`) until it is saved.
   Saved, it is a job in the action queue (above).
+- **A file the Mac does not have is fetched by its Messages, and only when it is looked at** (Jon, 2026-12-26, macOS 27.3;
+  `icloud_attachments=on`, `imsg-download`). With Messages in iCloud most attachments in chat.db are not on the disk.
+  `transfer_state` 0 was never fetched, and its place in the conversation says the file's name. 5 without a file was
+  deleted again by macOS: it is still drawn, without a name, and still offers Quick Look, so neither the state nor that
+  action says the file is there. Only the disk does. Five things to keep. Showing the message fetches nothing; its place
+  has to be pressed, and chat.db is the referee. Without a name the picture nearest the middle of the window is pressed,
+  where the message's own link (`p:<part>/<guid>`) puts it: right 26 times of 26. That press opens a Quick Look window,
+  which can be closed only once it has stopped growing, and closing it does not stop the download. An RCS picture often has
+  a second attachment row the message's body does not name: Messages shows nothing for it, so it is refused before anything
+  is opened. And a link to another conversation sometimes leaves Messages in a loop of its own (a core busy, every
+  Accessibility answer 0.3 s late) until the next link, so reading the window has one second and `calm` asks once more at
+  the end. In Blip `missing-files.ts` decides: one at a time, what was clicked before what is on screen, each file once, and
+  nothing by itself while a conversation with something new in it is only peeked at.
 - **Deleted messages stay in chat.db for 30 days** (`chat_recoverable_message_join`).
   claude-on-mac's `imsg` hides them (1.4.0+); Blip assumes that.
 - **Announcements are not messages.** Joins, leaves, renames and location-sharing
@@ -1598,7 +1613,7 @@ omarchy-restart-shell                      # ALWAYS restart (hot-reload leaves I
 # installed by scripts/blip-setup, so a plugin-only copy leaves them at whatever was last set up. On 2026-11-12
 # gus's were from 12 Oct and vic's from 4 Oct (no IdentityAgent=none, and on vic no argument quoting). After a
 # change under bridge/linux/, on EVERY host: install -m 0755 bridge/linux/blip-shim ~/bin/{imsg,imsg-send,imsg-read,
-# imsg-react,imsg-reply,imsg-unsend,imsg-edit,imsg-delete,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
+# imsg-react,imsg-reply,imsg-unsend,imsg-edit,imsg-delete,imsg-download,contacts,contact-save} and bridge/linux/blip-bridged ~/bin/, then restart the shell once. A shell
 # restart can ORPHAN the old blip-bridged (parent systemd, same socket, old code); it now notices on the next request
 # it accepts — and within 30 s of losing its parent when idle — and exits with its Mac channels, but the fast way is still
 # to find it with

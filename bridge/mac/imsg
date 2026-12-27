@@ -3184,8 +3184,8 @@ def gui_session_alive():
 
 # install.sh's inventory; bridge-tools.test.ts holds the two together.
 TOOLSET = ("imsg", "imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend", "imsg-edit",
-           "imsg-delete", "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js", "contact-save",
-           "contact-save.js", "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch",
+           "imsg-delete", "imsg-download", "imsg-facetime", "imsg-typing", "contacts", "contact-repair.js",
+           "contact-save", "contact-save.js", "link-card", "link-card.js", "tcc-check", "blip-check", "blip-dispatch",
            "calling_codes.py", "read_state.py", "findmy_city.py", "group_compose.py", "link_send.py")
 
 
@@ -3215,7 +3215,8 @@ def cmd_session(con, args):
     # helpers with that interpreter without importing or invoking automation.
     tools = True
     for tool in ("imsg-send", "imsg-read", "imsg-react", "imsg-reply", "imsg-unsend",
-                 "imsg-edit", "imsg-delete", "imsg-facetime", "imsg-typing", "contacts", "contact-save", "link-card"):
+                 "imsg-edit", "imsg-delete", "imsg-download", "imsg-facetime", "imsg-typing", "contacts", "contact-save",
+                 "link-card"):
         path = os.path.join(folder, tool)
         try:
             if not os.access(path, os.X_OK):

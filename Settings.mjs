@@ -45,8 +45,8 @@ var SECTIONS = [
     toggle("unsend", "Undo Send, for two minutes"),
     toggle("edit", "Edit messages, for fifteen minutes"),
     toggle("delete", "Delete messages"),
+    toggle("icloud_attachments", "Get missing files from iCloud"),
     toggle("facetime", "FaceTime links"),
-    toggle("typing", "Show when someone is typing"),
     toggle("prefer_imessage", "Prefer iMessage where it has worked")
   ] },
   { title: "Look & scrolling", rows: [
@@ -79,7 +79,8 @@ var SECTIONS = [
     },
     toggle("smooth_scroll", "Smooth wheel scrolling"),
     { key: "touchpad_scroll_gain", label: "Touchpad speed", kind: "number", fallback: "1", stops: GAINS },
-    toggle("touchpad_momentum", "Touchpad momentum", "A list coasts on after a flick.")
+    toggle("touchpad_momentum", "Touchpad momentum", "A list coasts on after a flick."),
+    toggle("typing", "Show when someone is typing", "Needs Accessibility for Blip on the Mac.")
   ] },
   { title: "Places & links", rows: [
     toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),

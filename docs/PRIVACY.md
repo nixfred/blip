@@ -201,6 +201,10 @@ outcome codes only.
 Delete is opt-in (`delete=on`, default off). Only the message's id goes to the Mac;
 `~/.blip/delete.log` holds outcome codes only.
 
+Getting missing files from iCloud is opt-in (`icloud_attachments=on`, default off). Only the
+attachment's id goes to the Mac, where Messages downloads the file from Apple as it does when you
+click it there. `~/.blip/download.log` holds outcome codes and durations only.
+
 Tapbacks are the opt-in exception (`tapbacks=on`): they are Messages' own
 actions, performed through Accessibility, not a private API.
 

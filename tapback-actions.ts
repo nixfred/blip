@@ -124,6 +124,11 @@ export function deleteOn(conf: string): boolean {
   return confOn(conf, "delete");
 }
 
+/** `icloud_attachments=`, the view's half of the shim's gate on imsg-download. */
+export function icloudAttachmentsOn(conf: string): boolean {
+  return confOn(conf, "icloud_attachments");
+}
+
 /** Last-line-wins value for one `key=value` entry in bridge.conf: `#` comments
  *  and whitespace dropped, one pair of quotes stripped — matching blip-shim's
  *  parser verbatim so later overrides (e.g. `automation=off` after
@@ -316,6 +321,11 @@ export function editFailure(code: number, stderr: string): string {
 /** And for a message the Mac did not delete. */
 export function deleteFailure(code: number, stderr: string): string {
   return actionFailure("delete", code, stderr);
+}
+
+/** And for a file its Messages did not get back from iCloud. */
+export function downloadFailure(code: number, stderr: string): string {
+  return actionFailure("download", code, stderr);
 }
 
 function actionFailure(what: string, code: number, stderr: string): string {

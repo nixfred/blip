@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
-  tapbacksOn, unsendFailure, unsendOn, deleteFailure, deleteOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
+  tapbacksOn, unsendFailure, unsendOn, deleteFailure, deleteOn, downloadFailure, icloudAttachmentsOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
 
@@ -321,4 +321,11 @@ test("edit= is its own key, and its failures name the edit", () => {
   expect(editFailure(75, "")).toBe("edit: imsg-edit exit 75");
   expect([deleteOn(""), deleteOn("edit=on\n"), deleteOn("delete=on\n")]).toEqual([false, false, true]);
   expect(deleteFailure(75, "imsg-delete: another message looks just like that one; nothing was done\n")).toBe("delete: another message looks just like that one; nothing was done");
+});
+
+test("icloud_attachments= is its own key, and its failures say why the file did not come", () => {
+  expect([icloudAttachmentsOn(""), icloudAttachmentsOn("tapbacks=on\n"), icloudAttachmentsOn("icloud_attachments=1\n")]).toEqual([false, false, true]);
+  expect(downloadFailure(-1, "")).toBe("download: imsg-download did not start; re-run blip-setup");
+  expect(downloadFailure(69, "imsg-download: mac.example unreachable — the iMessage bridge is offline.\n")).toBe("download: Mac unreachable");
+  expect(downloadFailure(75, "imsg-download: iCloud did not deliver that file\n")).toBe("download: iCloud did not deliver that file");
 });
