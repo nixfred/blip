@@ -813,8 +813,7 @@ def run_once() -> int:
     if ui.screen_locked():
         emit_json({"ok": False, "error": "locked", "typing": []})
         return 0
-    con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
-    con.row_factory = sqlite3.Row
+    con = imsg.open_db()
     ax = BackgroundMessagesAX()
     try:
         idx = ChatIndex(imsg, con)
@@ -844,8 +843,8 @@ def run_once() -> int:
 def run_stream() -> int:
     imsg = sibling("imsg")
     ui = sibling("imsg-read")
-    con = sqlite3.connect(f"file:{imsg.DB_PATH}?mode=ro", uri=True, timeout=5)
-    con.row_factory = sqlite3.Row
+    start_ppid = os.getppid()
+    con = imsg.open_db()
     ax = BackgroundMessagesAX()
     tracker = TypingTracker()
     idx = ChatIndex(imsg, con)
@@ -915,6 +914,9 @@ def run_stream() -> int:
         read_buf = bytearray()
 
         while not stop_flag["stop"]:
+            if start_ppid != 1 and os.getppid() == 1:
+                log_diag("parent-exited")
+                break
             if log_proc.poll() is not None:
                 log_diag("log-stream-exited", f"rc={log_proc.returncode}")
                 break

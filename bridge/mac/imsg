@@ -688,7 +688,7 @@ def open_db(timeout: float = OPEN_DB_TIMEOUT) -> sqlite3.Connection:
         sys.stderr.write(
             "imsg: timed out opening chat.db — check for an unanswered macOS permission prompt on the Mac\n"
         )
-        sys.exit(69)
+        sys.exit(75)
     finally:
         if armed:
             signal.setitimer(signal.ITIMER_REAL, 0.0)
@@ -3329,30 +3329,61 @@ def cmd_watch(con, args):
     checkpoints touch the db), sampled every 0.4 s — a local stat is
     microseconds, so this is effectively free and needs no fswatch install.
     Exits on SIGPIPE/BrokenPipeError when the consumer (the ssh session)
-    goes away."""
+    goes away, on parent exit (ppid -> 1), or with exit 75 if macOS TCC
+    stalls stat() on chat.db."""
     import time
 
     wal = DB_PATH + "-wal"
+    start_ppid = os.getppid()
 
-    def sig():
+    def sig(timeout: float = OPEN_DB_TIMEOUT):
+        armed = (
+            timeout > 0
+            and hasattr(signal, "SIGALRM")
+            and hasattr(signal, "setitimer")
+            and threading.current_thread() is threading.main_thread()
+        )
+        prev_handler = None
+        prev_timer = (0.0, 0.0)
+        if armed:
+            def _on_alarm(_signum, _frame):
+                raise _DbOpenTimeout()
+            prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+            prev_timer = signal.setitimer(signal.ITIMER_REAL, float(timeout))
         try:
-            st = os.stat(DB_PATH)
-            s = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return None
-        try:
-            wst = os.stat(wal)
-            w = (wst.st_mtime_ns, wst.st_size)
-        except OSError:
-            w = (0, 0)
-        return (s, w)
+            try:
+                st = os.stat(DB_PATH)
+                s = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return None
+            try:
+                wst = os.stat(wal)
+                w = (wst.st_mtime_ns, wst.st_size)
+            except OSError:
+                w = (0, 0)
+            return (s, w)
+        except _DbOpenTimeout:
+            sys.stderr.write(
+                "imsg: timed out stating chat.db — check for an unanswered macOS permission prompt on the Mac\n"
+            )
+            sys.exit(75)
+        finally:
+            if armed:
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
+                signal.signal(signal.SIGALRM, prev_handler)
+                if prev_timer != (0.0, 0.0):
+                    signal.setitimer(signal.ITIMER_REAL, *prev_timer)
 
     last = sig()
     print("ready", flush=True)
     ticks = 0
     try:
         while True:
+            if start_ppid != 1 and os.getppid() == 1:
+                break
             time.sleep(0.4)
+            if start_ppid != 1 and os.getppid() == 1:
+                break
             cur = sig()
             if cur != last:
                 last = cur

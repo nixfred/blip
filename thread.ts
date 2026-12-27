@@ -27,6 +27,7 @@ import {
   dedupeSelfEcho,
   bridgeRun,
   detectSelfChats,
+  explainBridgeError,
   isGroupChat,
   loadState,
   mergeTapbacks,
@@ -742,11 +743,15 @@ export function loadThread(
   const args = ["--json", "--rich", "thread", "--chat", chat, String(limit)];
   const res = bridgeRun(args, runner, {}, chat);
 
-  if (res.error || res.status === null || res.status === 69 || res.status === 255) {
+  const rawStderr = (res.stderr || "").toString();
+  const dbTimeout = /timed out (?:opening|stating) chat\.db/i.test(rawStderr);
+  if (res.error || res.status === null || res.status === 255 || (res.status === 69 && !dbTimeout)) {
     return { ok: false, online: false, error: "Mac unreachable", bubbles: [] };
   }
   if (res.status !== 0) {
-    const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
+    const err = dbTimeout
+      ? explainBridgeError(res.status, rawStderr)
+      : rawStderr.trim().split("\n")[0] || `imsg exit ${res.status}`;
     return { ok: false, online: true, error: err, bubbles: [] };
   }
   try {

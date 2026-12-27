@@ -1887,6 +1887,19 @@ test("the bridge restart restores the leader binding, never a bare true", () => 
   expect(restart).toMatch(/running\s*=\s*Qt\.binding\(function\s*\(\)\s*\{\s*return root\.leader && root\.bridgeConfLoaded\s*\}\)/);
 });
 
+test("recovery wakes watchProc and typingProc out of exponential backoff with Qt.binding", () => {
+  expect(widget).not.toMatch(/watchProc\.running\s*=\s*true\b/);
+  expect(widget).not.toMatch(/typingProc\.running\s*=\s*true\b/);
+  const handler = widget.slice(widget.indexOf("var wasReady = root.online && root.healthy"),
+                               widget.indexOf("root.readSync =", widget.indexOf("var wasReady = root.online && root.healthy")));
+  expect(handler).toContain("watchRestart.stop()");
+  expect(handler).toContain("root.watchFails = 0");
+  expect(handler).toMatch(/watchProc\.running\s*=\s*Qt\.binding\(function\s*\(\)\s*\{\s*return root\.leader && root\.bridgeConfLoaded\s*\}\)/);
+  expect(handler).toContain("typingRestart.stop()");
+  expect(handler).toContain("root.typingFails = 0");
+  expect(handler).toMatch(/typingProc\.running\s*=\s*Qt\.binding\(function\s*\(\)\s*\{\s*return root\.leader && root\.bridgeConfLoaded && root\.typing\s*\}\)/);
+});
+
 // show() refuses a leading "+" (qs ipc reads it as a flag), so the toast click
 // has to hand it the bare digits and fall back to opening the panel; otherwise a
 // click on a phone-number conversation closed the toast having done nothing.

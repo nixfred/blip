@@ -1751,6 +1751,9 @@ export function explainBridgeError(status: number | null, stderr: string): strin
   if (status === 78 || s.includes("no mac configured")) {
     return "Blip is not set up yet — run scripts/blip-setup <your-mac>";
   }
+  if (s.includes("timed out opening chat.db") || s.includes("timed out stating chat.db")) {
+    return "Mac is awake, but chat.db timed out — check for an unanswered macOS permission prompt on the Mac";
+  }
   if (s.includes("unable to open database") || s.includes("authorization denied") ||
       s.includes("operation not permitted") || s.includes("chat.db not found")) {
     return "The Mac denies chat.db: grant Full Disk Access to /usr/libexec/sshd-keygen-wrapper "
@@ -1929,11 +1932,12 @@ export function fetchMessages(limit: number, runner = spawnSync): FetchResult {
     // killed by our timeout — a Mac asleep behind a live ControlMaster looks exactly like this
     return { ok: false, online: false, error: "imsg timed out (Mac asleep?)", msgs: [], fetchedCount: 0 };
   }
-  if (res.status === 69 || res.status === 255) {
+  const rawStderr = (res.stderr || "").toString();
+  if (res.status === 255 || (res.status === 69 && !/timed out (?:opening|stating) chat\.db/i.test(rawStderr))) {
     return { ok: false, online: false, error: "Mac unreachable", msgs: [], fetchedCount: 0 };
   }
   if (res.status !== 0) {
-    const err = explainBridgeError(res.status, (res.stderr || "").toString());
+    const err = explainBridgeError(res.status, rawStderr);
     return { ok: false, online: true, error: err, msgs: [], fetchedCount: 0 };
   }
   try {

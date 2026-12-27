@@ -986,6 +986,19 @@ describe("fetchMessages", () => {
     expect(r.error).toBe("Mac unreachable");
   });
 
+  test("chat.db open timeout (exit 75 or legacy 69 stderr) keeps the Mac online and names the permission prompt", () => {
+    for (const status of [75, 69]) {
+      const r = fetchMessages(10, fake({
+        status,
+        stderr: "imsg: timed out opening chat.db — check for an unanswered macOS permission prompt on the Mac\n",
+      }));
+      expect(r.ok).toBe(false);
+      expect(r.online).toBe(true);
+      expect(r.error).toContain("permission prompt");
+      expect(r.error).not.toBe("Mac unreachable");
+    }
+  });
+
   test("a non-zero exit surfaces the LAST stderr line (Python puts the cause last)", () => {
     const r = fetchMessages(10, fake({ status: 1, stderr: "Traceback (most recent call last):\n  File x\nValueError: bad row 7" }));
     expect(r.ok).toBe(false);
@@ -1759,6 +1772,10 @@ describe("explainBridgeError — a dim icon is not a diagnosis", () => {
   });
   test("missing Mac tools points at blip-setup", () => {
     expect(explainBridgeError(2, "python3: can't open file '/Users/x/.blip/bin/imsg': [Errno 2] No such file or directory")).toContain("blip-setup");
+  });
+  test("chat.db open timeout names the macOS permission prompt", () => {
+    expect(explainBridgeError(75, "imsg: timed out opening chat.db — check for an unanswered macOS permission prompt on the Mac"))
+      .toContain("permission prompt");
   });
   test("unknown errors fall back to the last stderr line", () => {
     expect(explainBridgeError(3, "something odd\nmore")).toBe("more");

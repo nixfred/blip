@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.8.1 - 2026-12-27 - Honest macOS TCC deadlock diagnosis, zero orphan watchers, and instant recovery
+
+Update the plugin and Mac helpers (`imsg`, `imsg-typing`) together, then restart the shell.
+
+- **Never misreport macOS TCC/sandboxd `chat.db` stalls as `"Mac unreachable"`**: `bridge/mac/imsg` now exits `75` (`EX_TEMPFAIL`) instead of `69` when `open_db()` or `cmd_watch()` times out on `chat.db`, and `collector.ts` + `thread.ts` handle both exit `75` and legacy exit `69` with `timed out opening/stating chat.db` stderr by keeping `online: true`, setting `healthy: false`, and showing the real diagnosis (*"Mac is awake, but chat.db timed out — check for an unanswered macOS permission prompt on the Mac"*) in the UI, tooltip, and Bridge health (`Sync error` / `Check permissions`).
+- **No more orphaned `imsg-typing` or frozen `imsg watch` processes on the Mac**: `bridge/mac/imsg-typing` now opens `chat.db` through `imsg.open_db()` (inheriting the 10-second `os.open()` `ITIMER_REAL` guard instead of hanging forever inside `libsqlite3` `robust_open()`), and both `imsg watch` and `imsg-typing` exit immediately if their parent `sshd-session` exits (`ppid -> 1`); `imsg watch` also guards its `os.stat(chat.db)` tick with `ITIMER_REAL` so a mid-session macOS TCC wedge unwinds cleanly instead of freezing.
+- **Instant Live stream recovery after outages (`BarWidget.qml`)**: When `collector` recovers to `online && ok`, Blip immediately resets `watchFails`/`typingFails` and wakes `watchProc` and `typingProc` out of exponential backoff (up to 4+ minutes) using `Qt.binding(...)` so **Updates** returns to **Live** in under a second.
+
 ## 3.8.0 - 2026-12-27 - Automatic SMS/RCS retry on iMessage refusal, sticky notifications, same-second arrivals, and bridge resilience
 
 Update the plugin, Mac helpers (updated `imsg`, `imsg-send`, `imsg-react`, `imsg-reply`), and Linux `blip-shim` together, then restart the shell.

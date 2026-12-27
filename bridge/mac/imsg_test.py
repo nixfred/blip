@@ -63,8 +63,30 @@ class DatabaseLifetimeTests(unittest.TestCase):
                 with patch.object(imsg, "DB_PATH", __file__), patcher, contextlib.redirect_stderr(err):
                     with self.assertRaises(SystemExit) as cm:
                         imsg.open_db(timeout=0.05)
-                self.assertEqual(cm.exception.code, 69)
+                self.assertEqual(cm.exception.code, 75)
                 self.assertIn("timed out opening chat.db", err.getvalue())
+
+    def test_cmd_watch_exits_when_parent_dies_or_stat_hangs(self):
+        import time
+        # Parent exits (reparented to pid 1) -> watch loop exits cleanly after ready
+        out = io.StringIO()
+        ppids = iter([4242, 1])
+        with patch.object(imsg, "DB_PATH", __file__), \
+             patch.object(imsg.os, "getppid", side_effect=lambda: next(ppids, 1)), \
+             contextlib.redirect_stdout(out):
+            imsg.cmd_watch(None, SimpleNamespace())
+        self.assertEqual(out.getvalue().strip(), "ready")
+
+        # Mid-session stat hang (macOS TCC wedge) -> unwinds with exit 75
+        err = io.StringIO()
+        with patch.object(imsg, "DB_PATH", __file__), \
+             patch.object(imsg, "OPEN_DB_TIMEOUT", 0.05), \
+             patch.object(imsg.os, "stat", side_effect=lambda *a, **kw: time.sleep(5)), \
+             contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                imsg.cmd_watch(None, SimpleNamespace())
+        self.assertEqual(cm.exception.code, 75)
+        self.assertIn("timed out stating chat.db", err.getvalue())
 
     def test_main_session_does_not_open_chat_db(self):
         out = io.StringIO()

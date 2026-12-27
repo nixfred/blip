@@ -1528,8 +1528,21 @@ BarWidget {
         // the bar empty — same discipline as larry.status's session collector.
         try {
           var d = JSON.parse(text.trim())
+          var wasReady = root.online && root.healthy
           root.online = d.online === true
           root.lastError = String(d.error || "")
+          if (!wasReady && d.online === true && d.ok === true && root.leader && root.bridgeConfLoaded) {
+            if (!root.watchAlive && !watchProc.running && watchRestart.running) {
+              watchRestart.stop()
+              root.watchFails = 0
+              watchProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded })
+            }
+            if (root.typing && !root.typingAlive && !typingProc.running && typingRestart.running) {
+              typingRestart.stop()
+              root.typingFails = 0
+              typingProc.running = Qt.binding(function() { return root.leader && root.bridgeConfLoaded && root.typing })
+            }
+          }
           root.readSync = (d.ok === true && d.readSync && typeof d.readSync === "object"
             && Number.isInteger(Number(d.readSync.pending)) && Number(d.readSync.pending) > 0
             && (d.readSync.reason === "locked" || d.readSync.reason === "pending")

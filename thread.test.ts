@@ -415,6 +415,18 @@ describe("loadThread", () => {
     expect(r.error).toBe("Mac unreachable");
   });
 
+  test("chat.db open timeout keeps the bridge online and surfaces the permission prompt diagnosis", () => {
+    for (const status of [75, 69]) {
+      const r = loadThread("+1", 10, "2026-08-30", DEFAULT_FORMATS, fake({
+        status,
+        stderr: "imsg: timed out opening chat.db — check for an unanswered macOS permission prompt on the Mac\n",
+      }));
+      expect(r.ok).toBe(false);
+      expect(r.online).toBe(true);
+      expect(r.error).toContain("permission prompt");
+    }
+  });
+
   test("malformed stdout is reported, not thrown", () => {
     const r = loadThread("+1", 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: "junk" }));
     expect(r.ok).toBe(false);

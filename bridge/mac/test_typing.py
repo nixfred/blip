@@ -216,12 +216,14 @@ class SiblingContract(unittest.TestCase):
         src = Path(__file__).with_name("imsg-typing").read_text()
         imsg = load("imsg")
         imsg_read = load("imsg-read")
-        for attr in ("DB_PATH", "MESSAGE_SRC", "pending_schedule_sql",
+        for attr in ("DB_PATH", "MESSAGE_SRC", "open_db", "pending_schedule_sql",
                      "pinned_chat_identifiers", "expand_pins_via_lookup",
                      "_group_cluster_map", "_cluster_pin_candidates", "pin_order_for",
                      "name_for"):
             self.assertTrue(hasattr(imsg, attr), f"imsg missing {attr}")
             self.assertIn(attr, src)
+        self.assertNotIn("sqlite3.connect(", src)
+        self.assertIn("os.getppid() == 1", src)
         self.assertTrue(hasattr(imsg_read, "screen_locked"))
         self.assertIn("screen_locked", src)
 
