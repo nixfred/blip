@@ -21,6 +21,8 @@ Safety:
   * Verifies a prior chat exists before SMS/RCS sends (those need iPhone Continuity)
   * Auto-scrubs em/en dashes from outbound text (--keep-dashes overrides)
   * Loud per-send authorization banner before transmit
+  * Without --service the message is an iMessage, and goes once more as SMS or RCS only when
+    Messages says the number is not on iMessage. With --service it goes that way or not at all
 
 How it works:
   Calls osascript with `tell application "Messages" to send <text> to participant
@@ -36,6 +38,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
 
 CHAT_DB = os.path.expanduser("~/Library/Messages/chat.db")
@@ -471,8 +474,6 @@ def wait_for_copy(staged: str, baseline: int, timeout: float = 20.0, chat_ident:
     Returns (separate_copy_exists, message_error). A zero error requires a
     new outgoing record pointing to a copy or our exact stage. None means no
     confirmation. Leave the stage for hourly GC whenever it may be in use."""
-    import time
-
     base = os.path.basename(staged)
     staged_real = os.path.realpath(staged)
     outbox = os.path.realpath(OUTBOX) + os.sep
@@ -718,6 +719,99 @@ def send_script(script: str, chat_guid: str | None) -> tuple[int, str, str]:
     return rc, out, err
 
 
+# ---------- a number that is not on iMessage ----------
+#
+# Messages' own window sends the message as a text when Apple says the number is not on iMessage.
+# AppleScript does not: the message dies with error 22, never having left. Only that answer sends
+# the same words again. Any other error, or no answer in time, may still have reached them, and
+# nothing goes out twice on a guess.
+
+NOT_ON_IMESSAGE = 22
+PHONE_RE = re.compile(r"\+?[0-9]{3,15}")
+ROW_SECONDS = 5.0       # for Messages to write the message into chat.db
+ANSWER_SECONDS = 8.0    # for Apple to take it or turn it down
+APPLE_EPOCH = 978307200
+NO_TEXTS = ("error: this number is not on iMessage, and the Mac cannot send it a text message. "
+            "Turn on Text Message Forwarding for the Mac on the iPhone.")
+WITH_THEM = """ FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id
+               WHERE c.chat_identifier = ? AND m.item_type = 0 """
+
+
+def read_chat_db() -> sqlite3.Connection:
+    con = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def before_send(handle: str) -> int | None:
+    """The newest row in chat.db, which `own_row` looks behind. None when nobody needs to wait for an
+    answer (the last message with them is an iMessage that got through within the hour) or can (no chat.db)."""
+    try:
+        with closing(read_chat_db()) as con:
+            last = con.execute("SELECT m.service, m.error, m.is_from_me, m.is_delivered, m.date" + WITH_THEM
+                               + "ORDER BY m.date DESC LIMIT 1", (handle,)).fetchone()
+            hour_ago = (time.time() - APPLE_EPOCH - 3600) * 1e9
+            if (last and last["service"] == "iMessage" and not last["error"] and last["date"] > hour_ago
+                    and (last["is_delivered"] or not last["is_from_me"])):
+                return None
+            return con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM message").fetchone()[0]
+    except sqlite3.Error:
+        return None
+
+
+def own_row(handle: str, after: int, text: str, name: str, settled) -> sqlite3.Row | None:
+    """The message just handed to Messages, as chat.db has it: the row behind `after` with these words,
+    or this file. Waits until `settled(row)`, and no longer than the two limits above."""
+    from link_send import bare, tool_module
+    words = tool_module("imsg").message_text
+    row, start = None, time.monotonic()
+    try:
+        with closing(read_chat_db()) as con:
+            while True:
+                rows = con.execute(
+                    """SELECT m.ROWID, m.text, m.attributedBody, m.is_sent, m.error, m.service,
+                              EXISTS (SELECT 1 FROM message_attachment_join f JOIN attachment a ON a.ROWID = f.attachment_id
+                                       WHERE f.message_id = m.ROWID AND a.transfer_name = ?) AS has_file"""
+                    + WITH_THEM + "AND m.is_from_me = 1 AND m.associated_message_type = 0 AND m.ROWID > ? ORDER BY m.ROWID",
+                    (name, handle, after)).fetchall()
+                row = next((r for r in rows if (r["has_file"] if name else bare(words(r)) == bare(text))), None)
+                if (row is not None and settled(row)) or time.monotonic() - start > (ROW_SECONDS if row is None else ANSWER_SECONDS):
+                    return row
+                time.sleep(0.1)
+    except sqlite3.Error:
+        return None
+
+
+def refused(handle: str, after: int, text: str = "", name: str = "") -> bool:
+    """Whether this message never left because the number is not on iMessage. False at once when it has left."""
+    def turned_down(settled):
+        row = own_row(handle, after, text, name, settled)
+        return row is not None and row["error"] == NOT_ON_IMESSAGE and not row["is_sent"] and row["service"] == "iMessage"
+    if not turned_down(lambda r: r["is_sent"] or r["error"]):
+        return False
+    # Messages makes a text of one typed in its window, in the same row. It leaves ours alone (macOS 27), but if it
+    # ever does not, this is where two would go out.
+    time.sleep(1)
+    return turned_down(lambda r: True)
+
+
+def text_service_id(handle: str) -> str:
+    """How a text reaches them, by the rule Blip has for a conversation (`decideSendService`): the way they
+    wrote last, else the way our last text went, else SMS. "" when this Mac has no such service."""
+    way = None
+    try:
+        with closing(read_chat_db()) as con:
+            for which in ("AND m.is_from_me = 0 ", "AND m.is_from_me = 1 AND m.error = 0 AND m.service IN ('SMS', 'RCS') "):
+                last = con.execute("SELECT m.service" + WITH_THEM + which + "ORDER BY m.date DESC LIMIT 1", (handle,)).fetchone()
+                if last and last["service"] in ("SMS", "RCS"):
+                    way = last["service"]
+                    break
+    except sqlite3.Error:
+        pass
+    ids = {s["type"].lower(): s["id"] for s in reversed(list_services())}   # the first of a kind, as find_service_id
+    return ids.get((way or "SMS").lower()) or ids.get("sms", "")
+
+
 def consent_banner(recipient: str, text: str) -> None:
     """Loud reminder printed immediately before any actual send — on a TTY.
     Non-interactive callers (Blip over ssh) would otherwise log every
@@ -765,9 +859,9 @@ def main() -> None:
     target.add_argument("--chat-id", action="append", help="Existing chat GUID (alternative to --to)")
     target.add_argument("--self", action="store_true",
                    help="Shortcut: send to your own iMessage address (auto-detected)")
-    p.add_argument("--service", default="iMessage",
-                   choices=["iMessage", "SMS", "RCS"],
-                   help="Messages service to use (default iMessage)")
+    p.add_argument("--service", choices=["iMessage", "SMS", "RCS"],
+                   help="Messages service to use, and no other. Without it: iMessage, or a text message "
+                        "when the number is not on iMessage")
     p.add_argument("--yes", action="store_true",
                    help="Actually send. Without this, preview the destination and size only.")
     p.add_argument("--keep-dashes", action="store_true",
@@ -801,6 +895,8 @@ def main() -> None:
     args.chat_id = args.chat_id[0] if args.chat_id else None
     if args.file_bytes < 0 or args.file_bytes > MAX_FILE_BYTES or (args.file_bytes and not args.file_stdin):
         p.error("invalid attachment length")
+    may_text = args.service is None and bool(PHONE_RE.fullmatch(args.to or ""))
+    args.service = args.service or "iMessage"
 
     if args.new_group_stdin:
         import json
@@ -919,12 +1015,27 @@ def main() -> None:
     parts_failed = []
     if args.file_stdin:
         staged = stage_stdin_file(args.name, args.file_bytes)
-        baseline = _max_attachment_rowid()
-        if baseline is None:
-            unstage(staged)
-            sys.exit("error: cannot read the Messages attachment database. File not sent.")
         consent_banner(recipient, f"[file: {os.path.basename(staged)}]")
-        rc, _, err = send_script(build("file", staged), args.chat_id)
+        # osascript returning 0 proves NOTHING for files: failures surface later in chat.db.
+        # Wait for Messages' own copy before touching the staged file, and surface a delivery
+        # error loudly.
+        chat_ident = (args.chat_id.split(";+;")[-1].split(";-;")[-1] if args.chat_id else handle) or None
+        while True:
+            baseline = _max_attachment_rowid()
+            if baseline is None:
+                unstage(staged)
+                sys.exit("error: cannot read the Messages attachment database. File not sent.")
+            after = before_send(handle) if may_text else None
+            rc, _, err = send_script(build("file", staged), args.chat_id)
+            copied, msg_err = wait_for_copy(staged, baseline, chat_ident=chat_ident) if rc == 0 else (False, None)
+            if after is None or msg_err not in (0, NOT_ON_IMESSAGE) or not refused(handle, after, name=os.path.basename(staged)):
+                break
+            # The caption goes the way the file does.
+            may_text, service_id = False, text_service_id(handle)
+            if not service_id:
+                unstage(staged)
+                sys.exit(NO_TEXTS)
+            print("note: not on iMessage, sending as a text message.", file=sys.stderr)
         if rc < 0:
             # Messages might still be copying. Leave the stage for GC.
             sys.exit("File delivery unconfirmed. Check Messages before sending again.")
@@ -933,23 +1044,17 @@ def main() -> None:
                 sys.exit(explain_appleevent_timeout())
             unstage(staged)
             parts_failed.append(f"file ({send_diagnostic(err)})")
+        elif msg_err is None:
+            sys.exit("File delivery unconfirmed. Check Messages before sending again.")
+        elif msg_err:
+            unstage(staged)
+            parts_failed.append(f"file (Messages error {msg_err}, not delivered)")
         else:
-            # osascript returning 0 proves NOTHING for files — failures
-            # surface later in chat.db. Wait for Messages' own copy before
-            # touching the staged file, and surface a delivery error loudly.
-            chat_ident = (args.chat_id.split(";+;")[-1].split(";-;")[-1] if args.chat_id else handle) or None
-            copied, msg_err = wait_for_copy(staged, baseline, chat_ident=chat_ident)
-            if msg_err is None:
-                sys.exit("File delivery unconfirmed. Check Messages before sending again.")
-            if msg_err:
-                unstage(staged)
-                parts_failed.append(f"file (Messages error {msg_err}, not delivered)")
-            else:
-                # The Mac has a matching row. If it still references our
-                # outbox path, leave that file for the hourly sweep.
-                if copied:
-                    keep_sent(staged)
-                print("file: sent.", flush=True)
+            # The Mac has a matching row. If it still references our
+            # outbox path, leave that file for the hourly sweep.
+            if copied:
+                keep_sent(staged)
+            print("file: sent.", flush=True)
     # A caption belongs to its file. A rejected file must leave both parts
     # for the sender to retry together.
     if text and not parts_failed:
@@ -962,7 +1067,17 @@ def main() -> None:
                 return
             if how != "no":
                 sys.exit("Text delivery unconfirmed. Check Messages before sending again.")
+        after = before_send(handle) if may_text else None
         rc, _, err = send_script(build("text", text), args.chat_id)
+        if rc == 0 and after is not None and refused(handle, after, text=text):
+            service_id = text_service_id(handle)
+            if not service_id:
+                sys.exit(NO_TEXTS)
+            print("note: not on iMessage, sending as a text message.", file=sys.stderr)
+            after = before_send(handle)
+            rc, _, err = send_script(build("text", text), None)
+            if rc == 0 and after is not None:
+                own_row(handle, after, text, "", lambda r: True)   # Blip looks for the row once this says "sent."
         if rc < 0:
             sys.exit("Text delivery unconfirmed. Check Messages before sending again.")
         if rc != 0:

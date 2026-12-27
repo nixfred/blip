@@ -226,16 +226,28 @@ what it is handed. Keep it that way.
   all of them sent SMS to the email, and iMessage to an Android number after they last wrote from the
   email (#165 review). No own rows means no answer, and the label stands. An address that is not a phone
   number never gets SMS. It gets RCS only after texting us on RCS, as `name@rbm.goog` business agents do.
-  Our iMessage that provably arrived (delivered or read) after their last text keeps a quiet blue DM
-  blue. A read receipt outranks `error` (`sendFailed`) only for SMS and RCS in a 1:1, because the Mac
+  A read receipt outranks `error` (`sendFailed`) only for SMS and RCS in a 1:1, because the Mac
   logs error 4 on plain SMS it relays to an RCS contact and the iPhone delivers it anyway. Thread loads
   are `--rich` and carry the receipt. The collector's `recent` rows are not, so its failure toast still
   fires for that SMS.
   **Whether iMessage reaches them is what the NEWEST iMessage says, never an older one** (`reachedByImessage`, Jon,
-  2026-12-26). Somebody who leaves iMessage has any number that worked; taken for the answer, by `prefer_imessage` or as
-  their last message, they failed every other send for good. Only error 22 says "not on iMessage": 3 of 14 failures on
-  one Mac, never followed by an iMessage that worked, and the other 11 always were, so those turn one message green and
-  no more. An iMessage with no receipt that they answered by SMS or RCS counts as refused, in thread loads only.
+  2026-12-26). Somebody who leaves iMessage has any number that worked; taken for the answer, they failed every other
+  send for good. Only error 22 says "not on iMessage": 3 of 14 failures on one Mac, never followed by an iMessage that
+  worked, and the other 11 always were, so those turn one message green and no more. An iMessage with no receipt that
+  they answered by SMS or RCS counts as refused, in thread loads only.
+  **There is no switch for it** (Jon, 2026-12-26; `prefer_imessage`, off by default, is gone). While that newest iMessage
+  got through, the next one is an iMessage, whatever they wrote on since: in one Mac's history iMessage still worked after
+  83 of 95 such changes to SMS or RCS and was gone after 9. `LEFT_AFTER_MS` is for those 9: a phone that left
+  without signing out takes iMessages nobody will read, and no error ever says so.
+- **A refused iMessage goes once more as a text, and nothing else does** (Jon, 2026-12-26; `imsg-send`). Messages' own
+  window does this. AppleScript does not: the message ends with error 22 and `is_sent` 0, never having left. The tool
+  waits for that answer (8 s at most, and not at all within an hour of an iMessage that got through) and sends the same
+  words as RCS or SMS, by `decideSendService`'s rule. Any other error, and no answer, may still have reached them.
+  **Without `--service` this is what `imsg-send` does; with it, that service or none**, so an older half on either side
+  keeps working. In Blip `foldRefused` makes the two rows one bubble, "Sent as Text Message", for what is SHOWN only: the
+  refused row is what says the next one is a text too, so `threadSendService` reads the rows unfolded. The bubble says
+  "Sending…" until it is over (`sending` from the bridge: written down, neither gone nor refused), and the failure
+  notification waits 30 s for the text.
 - **An unanswered Mac permission prompt for Messages deadlocks EVERY Messages AppleEvent (`-1712`).**
   `Messages.app`'s `AE.framework` holds its serial `designatedCodeRequirementsCacheQueue` across
   `TCCAccessRequestIndirect`, so any app with an open `UserNotificationCenter` Automation prompt targeting
@@ -1091,7 +1103,7 @@ what it is handed. Keep it that way.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
-  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `prefer_imessage`, `tapbacks`, `unsend`, `icloud_attachments`,
+  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `tapbacks`, `unsend`, `icloud_attachments`,
   `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was

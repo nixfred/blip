@@ -1243,6 +1243,7 @@ test("desktop notifications never pass previews, codes or extracted domains to n
   expect(code.args.join(" ")).not.toContain("123456");
   expect(code.remembered).toEqual([]);
   expect(run({...inbound, failureCode:25}).args.at(-1)).toContain("25");
+  expect(run({...inbound, failureCode:22}).args.at(-1)).toBe("Not on iMessage");
   expect(run({...inbound, failureCode:"private fixture"}).args.at(-1)).toBe("New message");
 });
 

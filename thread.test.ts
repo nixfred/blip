@@ -388,6 +388,26 @@ describe("loadThread", () => {
     expect(r.bubbles[0]!.time).toBe("12:00 PM");
   });
 
+  test("a message that went as a text after all is one bubble, and the next one is a text too", () => {
+    const before = msg({ id: 1, ts: "2026-08-30T11:00:00Z", from_me: false });
+    const refused = msg({ id: 2, ts: "2026-08-30T12:00:00Z", from_me: true, text: "on my way", error: 22 });
+    const text = msg({ id: 3, ts: "2026-08-30T12:00:02Z", from_me: true, text: "on my way", service: "SMS", error: 0 });
+    const load = (...rows: ImsgMessage[]) => loadThread("+15551234567", 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: JSON.stringify(rows) }));
+
+    const r = load(before, refused, text);
+    expect(r.bubbles.map((b) => [b.text, b.failed, b.receipt])).toEqual([["hello", false, ""], ["on my way", false, "Sent as Text Message"]]);
+    expect(r.service).toBe("SMS");
+    // RCS says when it arrived, and then that is what it shows
+    expect(load(before, refused, { ...text, service: "RCS", delivered: true }).bubbles.at(-1)!.receipt).toBe("Delivered");
+    // a receipt belongs to the newest message sent
+    expect(load(refused, text, msg({ id: 4, ts: "2026-08-30T12:01:00Z", from_me: true, service: "SMS", error: 0 })).bubbles.map((b) => b.receipt)).toEqual(["", ""]);
+    // nothing followed: it was not delivered, and why
+    const alone = load(before, refused).bubbles.at(-1)!;
+    expect([alone.failed, alone.failureReason, alone.receipt]).toEqual([true, "Not on iMessage", ""]);
+    expect(load(before, { ...refused, error: 39 }).bubbles.at(-1)!.failureReason).toBeUndefined();
+    expect([refused, { ...text, sending: true }].map((m) => decorate([m], "2026-08-30")[0]!.sending)).toEqual([undefined, true]);
+  });
+
   test("exit 69 reports the bridge offline", () => {
     const r = loadThread("+1", 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 69 }));
     expect(r.ok).toBe(false);
@@ -838,6 +858,37 @@ describe("pending sends (the bubble drawn before the Mac writes the row)", () =>
     const r = withPendingSends([real()], [stale], today, DEFAULT_FORMATS, now);
     expect(r.bubbles).toHaveLength(1);
     expect(r.pending).toEqual([]);
+  });
+
+  test("a refused iMessage is not seen while the Mac sends it as a text", () => {
+    const refused = real({ guid: "REFUSED", text: "see you soon", ts: "2026-08-30T12:00:01Z", failed: true, failureReason: "Not on iMessage" });
+    const text = real({ guid: "TEXT", text: "see you soon", ts: "2026-08-30T12:00:03Z" });
+    const sending = send({ inFlight: true, afterGuid: "BEFORE" });
+    const first = real({ guid: "BEFORE" });
+    const look = (rows: Bubble[], p: PendingSend[]) => withPendingSends(rows, p, today, DEFAULT_FORMATS, now).bubbles.map((b) => b.pending ? (b.failed ? "failed" : "sending") : b.guid);
+
+    // written down, and Apple has not answered yet: the time is not shown before there is one
+    const leaving = real({ guid: "LEAVING", text: "see you soon", ts: "2026-08-30T12:00:01Z", sending: true });
+    expect(look([first, leaving], [sending])).toEqual(["BEFORE", "sending"]);
+    expect(look([first, { ...leaving, sending: undefined }], [sending])).toEqual(["BEFORE", "LEAVING"]);
+    expect(look([first, leaving], [send({ inFlight: false, afterGuid: "BEFORE" })])).toEqual(["BEFORE", "LEAVING"]);
+    expect(look([first, refused], [sending])).toEqual(["BEFORE", "sending"]);
+    // the text is in: it is the message (thread.ts folds the refused one before this)
+    expect(look([first, text], [sending])).toEqual(["BEFORE", "TEXT"]);
+    expect(look([first, refused, text], [sending])).toEqual(["BEFORE", "REFUSED", "TEXT"]);
+    // over, and no text followed (an older Mac tool, an address): it says that it failed
+    expect(look([first, refused], [send({ inFlight: false, afterGuid: "BEFORE" })])).toEqual(["BEFORE", "REFUSED"]);
+    // the Mac said why it could not send a text: that bubble stands for both
+    expect(look([first, refused], [send({ failed: true, failureReason: "error: no text messages", afterGuid: "BEFORE" })])).toEqual(["BEFORE", "failed"]);
+    // the connection was cut, and nobody knows what became of it: the row is the one answer there is
+    expect(look([first, refused], [send({ failed: true, failureReason: "Check Messages before sending again", afterGuid: "BEFORE" })])).toEqual(["BEFORE", "REFUSED", "failed"]);
+    // Try again on it: the failed one stays above until the text is in
+    expect(look([first, refused], [send({ inFlight: true, afterGuid: "REFUSED", retryOf: "REFUSED" })])).toEqual(["BEFORE", "REFUSED", "sending"]);
+    // any other failure is shown the moment it is known
+    expect(look([first, real({ guid: "FAILED", text: "see you soon", ts: "2026-08-30T12:00:01Z", failed: true })], [sending])).toEqual(["BEFORE", "FAILED"]);
+    // the same words twice, one after the other
+    const again = send({ inFlight: true, afterGuid: "BEFORE", ts: "2026-08-30T12:00:02Z" });
+    expect(look([first, refused], [sending, again])).toEqual(["BEFORE", "sending", "sending"]);
   });
 
   test("a retracted or already-pending bubble never resolves a send", () => {

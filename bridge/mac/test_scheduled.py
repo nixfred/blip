@@ -6,6 +6,9 @@ became its conversation's newest message, and would have set a read mark a day
 ahead, hiding every reply until then."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import sqlite3
 import sys
 import unittest
@@ -52,6 +55,41 @@ class Scheduled(unittest.TestCase):
         sql = self.imsg.pending_schedule_sql(con)
         rows = [r[0] for r in con.execute(f"SELECT ROWID FROM message m WHERE {sql}")]
         self.assertEqual(rows, [1])
+
+    def test_our_message_that_apple_has_not_answered_is_sending(self) -> None:
+        """Written down is not sent: `is_sent` comes a moment later, or an error does."""
+        def flags(columns="is_sent, error, schedule_type, schedule_state", **row):
+            con = sqlite3.connect(":memory:")
+            self.addCleanup(con.close)
+            con.row_factory = sqlite3.Row
+            con.executescript(f"""
+                CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid, date INTEGER, is_from_me, handle_id, text, attributedBody, service,
+                  date_read, is_delivered, is_read, associated_message_type, associated_message_guid, thread_originator_guid,
+                  thread_originator_part, expressive_send_style_id, is_audio_message, balloon_bundle_id, payload_data, item_type
+                  {"".join(", " + c for c in dict.fromkeys(["error", *columns.split(", ")]))});
+                CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id);
+                CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier, room_name);
+                CREATE TABLE chat_message_join (chat_id, message_id);
+                INSERT INTO chat VALUES (1, '+15550100001', NULL);
+                INSERT INTO chat_message_join VALUES (1, 1);
+            """)
+            row = {"guid": "M-1", "date": 800_000_000 * 10**9, "text": "on my way", "service": "iMessage", "is_from_me": 1, **row}
+            con.execute(f"INSERT INTO message ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+            for cache in ("_COLS", "_CHAT_COLS", "_BASE_SELECT_CACHE"):
+                setattr(self.imsg, cache, None)
+            self.imsg.MESSAGE_SRC = "message"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.imsg.render(con.execute(self.imsg.base_select(con)).fetchall(), True, with_names=False)
+            shown = json.loads(out.getvalue())[0]
+            return [f for f in ("sending", "scheduled") if f in shown]
+
+        self.assertEqual(flags(is_sent=0, error=0), ["sending"])
+        self.assertEqual(flags(is_sent=1, error=0), [])
+        self.assertEqual(flags(is_sent=0, error=22), [])                       # refused
+        self.assertEqual(flags(is_sent=0, error=0, is_from_me=0), [])          # theirs
+        self.assertEqual(flags(is_sent=0, error=0, schedule_type=2, schedule_state=2), ["scheduled"])
+        self.assertEqual(flags("error", error=0), [])                          # a database without the column
 
 
 if __name__ == "__main__":

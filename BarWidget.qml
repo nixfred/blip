@@ -1869,6 +1869,7 @@ BarWidget {
     // Never pass a preview from an older collector to notify-send.
     // Its argv is public and displayed notifications can be saved to disk.
     var body = notifyProc.toastCode !== "" ? "Click to copy"
+             : t.failureCode === 22 ? "Not on iMessage"
              : Number.isSafeInteger(t.failureCode) ? "Messages error " + t.failureCode
              : t.refused === true ? "Open the conversation to see why"
              : t.group ? "New message from " + String(t.name || t.chat || "iMessage") : "New message"

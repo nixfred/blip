@@ -18,7 +18,7 @@ import { dayComesFirst, findWhens } from "./date-find";
 import { eventHref } from "./event-links";
 import { findAddresses } from "./address-find";
 import { mapHref } from "./address-links";
-import { linkAtEdge } from "./send-state";
+import { linkAtEdge, UNCONFIRMED } from "./send-state";
 import { findTracking, trackHref } from "./track-links";
 import { cardWords, escapeHtml, findUrls } from "./message-actions";
 export { escapeHtml };
@@ -31,7 +31,8 @@ import {
   loadState,
   mergeTapbacks,
   normalizeMsgStamps,
-  preferImessagePolicy,
+  foldRefused,
+  refusedByImessage,
   sendFailed,
   sendServiceForMessages,
   type AttachmentMeta,
@@ -68,6 +69,9 @@ export function linkHost(url: string): string {
   const m = /^https?:\/\/([^/?#]+)/i.exec(url);
   return (m ? m[1] : url).replace(/^www\./, "").toLowerCase();
 }
+
+/** Why a refused iMessage was not delivered, on its bubble. `withPendingSends` knows one by it. */
+export const REFUSED_REASON = "Not on iMessage";
 
 /** Messages closer together than this belong to the same visual cluster. */
 export const GROUP_GAP_MINUTES = 15;
@@ -129,6 +133,8 @@ export interface Bubble {
   /** Drawn the moment Enter was pressed, before the Mac has written the row;
    *  "Sending…" replaces the time. Absent on every real bubble. */
   pending?: boolean;
+  /** The Mac's row of a message that has not left yet. */
+  sending?: boolean;
   /** A Send Later message still waiting on the Mac: "Scheduled for Tomorrow
    *  6:00 PM" replaces the time, and it is never counted as seen. */
   scheduled?: boolean;
@@ -374,7 +380,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       groupStart,
       groupEnd,
       time: groupEnd ? clockLabel(m.ts, formats.time) : "",
-      receipt: i === receiptIdx && !failed ? (m.read_at ? receiptLabel(m.read_at, today, formats) : m.delivered ? "Delivered" : "") : "",
+      receipt: i === receiptIdx && !failed ? (m.read_at ? receiptLabel(m.read_at, today, formats) : m.delivered ? "Delivered" : m.as_text ? "Sent as Text Message" : "") : "",
       tapbacks: m.tapbacks ?? [],
       // Belt to imsg 1.5.1's suspenders: link-preview payloads are not files.
       attachments: (m.attachments ?? []).filter(
@@ -391,6 +397,8 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       html: linkify((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
       ...cutOf((m.text ?? "").replace(/￼/g, "").trim(), m.ts),
       failed,
+      ...(refusedByImessage(m) ? { failureReason: REFUSED_REASON } : {}),
+      ...(m.sending === true ? { sending: true } : {}),
       ...(m.scheduled === true
         ? { scheduled: true, scheduledFor: `${dayLabel(m.ts, today, formats)} ${clockLabel(m.ts, formats.time)}` }
         : {}),
@@ -555,6 +563,17 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
   const taken = new Set<number>();
   const open: PendingSend[] = [];
   const held = new Set<number>();
+  // While a send is not over its bubble stands for it: not its iMessage that has yet to leave, nor the refused one, whose
+  // words the Mac is sending again as a text (`imsg-send`). A send that failed says itself why, the refused row does not.
+  // One whose answer never came back knows less than that row: both are shown.
+  const refused = (b: Bubble) => b.failureReason === REFUSED_REASON;
+  const unsettled = (p: PendingSend, b: Bubble) => (refused(b) && p.failureReason !== UNCONFIRMED) || (p.inFlight === true && b.sending === true);
+  const keep = (p: PendingSend, after: number) => {
+    open.push(p);
+    bubbles.forEach((b, i) => {
+      if (i > after && unsettled(p, b) && b.text === p.text.trim() && stampMs(b.ts) >= stampMs(p.ts) - PENDING_SKEW_MS) held.add(i);
+    });
+  };
   for (const p of live) {
     // A repeat or retry may have the exact text and timestamp of an older
     // message. Only a row after the last one visible at Enter can match it.
@@ -571,7 +590,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
         && b.text === want && stampMs(b.ts) > stampMs(p.ts))
         || landedParts(bubbles, want, after, (b) => b.from_me && !b.retracted && !b.pending && !b.failed && !b.scheduled
           && stampMs(b.ts) > stampMs(p.ts)).whole;
-      if (!sent) open.push(p);
+      if (!sent) keep(p, after);
       continue;
     }
     const want = p.text.trim();
@@ -580,6 +599,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
       const b = bubbles[i]!;
       if (taken.has(i) || !b.from_me || b.retracted || b.pending || b.scheduled) continue;
       if (b.text !== want || stampMs(b.ts) < stampMs(p.ts) - PENDING_SKEW_MS) continue;
+      if (p.inFlight === true && unsettled(p, b)) continue;
       hit = i; break;
     }
     if (hit >= 0) { taken.add(hit); continue; }
@@ -587,7 +607,7 @@ export function withPendingSends(bubbles: Bubble[], pending: PendingSend[], toda
       && !b.scheduled && stampMs(b.ts) >= stampMs(p.ts) - PENDING_SKEW_MS);
     for (const i of parts.rows) taken.add(i);
     if (parts.whole && p.inFlight !== true) continue;
-    open.push(p);
+    keep(p, after);
     // Until the send is over its bubble stands for all of it, and changes for the rows once.
     for (const i of parts.rows) held.add(i);
   }
@@ -698,9 +718,9 @@ export function selectThread(
  * review). No rows of its own → undefined. An empty answer must not stand in
  * as "iMessage": the caller keeps the list's label instead.
  */
-export function threadSendService(msgs: ImsgMessage[], chat: string, preferImessage = false): SendService | undefined {
+export function threadSendService(msgs: ImsgMessage[], chat: string): SendService | undefined {
   const own = msgs.filter((m) => chatKey(m) === chat);
-  return own.length ? sendServiceForMessages(own, preferImessage, chat, true) : undefined;
+  return own.length ? sendServiceForMessages(own, chat, true) : undefined;
 }
 
 // ---------------------------------------------------------------- transport
@@ -711,7 +731,6 @@ export function loadThread(
   today: string,
   formats = DEFAULT_FORMATS,
   runner = spawnSync,
-  preferImessage?: boolean,
 ): ThreadOutput {
   // Groups load by EXACT chat id (imsg ≥1.8.0 `thread --chat`). The old
   // recent-window scan cost ~20× the rows and missed anything older than
@@ -740,9 +759,9 @@ export function loadThread(
     const msgs = selectThread(
       rows, chat, group, limit, state.selfChats, state.chatAliases,
     );
-    const service = group ? undefined : threadSendService(msgs, chat, preferImessage ?? preferImessagePolicy());
+    const service = group ? undefined : threadSendService(msgs, chat);
     return {
-      ok: true, online: true, error: "", bubbles: decorate(msgs, today, formats),
+      ok: true, online: true, error: "", bubbles: decorate(foldRefused(msgs), today, formats),
       ...(service ? { service } : {}),
     };
   } catch (e) {

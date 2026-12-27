@@ -557,24 +557,25 @@ so `--hide-spam` / `--hide-unknown` exist on the far side.
 resolves them: the Mac's own region fills in the code. Green-bubble (SMS/RCS)
 conversations send on their own service automatically.
 
-**Prefer iMessage on mixed 1:1s.** A DM that used to be blue and then got an
-RCS inbound (someone in a mixed-platform group, Continuity falling back)
-otherwise sends RCS/SMS next. Opt in:
+**iMessage or text, one to one.** Blip picks, the way Messages does, so there
+is nothing to set:
 
-```
-# ~/.config/blip/bridge.conf — re-read every poll, no restart
-prefer_imessage=on
-```
+- While the newest iMessage in a conversation got through, the next message is
+  an iMessage, also after an SMS or RCS from them. That is mostly an iPhone
+  that had no data for a moment.
+- When Apple says the number is not on iMessage, the Mac sends the same
+  message once more, as RCS or SMS, whichever they last used. It then says
+  **Sent as Text Message**, and the conversation stays green until they write
+  on iMessage or one gets through again.
+- Somebody who has gone on writing by SMS or RCS for more than a month since
+  the last iMessage gets a text at once.
 
-A thread then stays iMessage as long as the newest iMessage in it got
-through. A never-iMessage RCS/SMS thread stays green. A failed iMessage to
-a phone still flips the next send to RCS, if that is how they last texted
-you, or to SMS, so the send does not stick. Groups are unchanged
-(they send by chat id). Default is off. In Settings it is **Stay on
-iMessage after an SMS or RCS**.
-
-With or without it: when the Mac says a number is not on iMessage any more,
-the thread stays green until they write on iMessage or one gets through again.
+Only that one answer is followed by a text. After any other failure the
+message may still have arrived, so it says **Not Delivered** and you decide.
+An SMS is not end-to-end encrypted. The Mac can send texts only while the
+iPhone has it under **Settings → Apps → Messages → Text Message Forwarding**;
+without that the message stays **Not Delivered**. Groups are unchanged: they
+send by chat id. A `prefer_imessage=` line from an earlier version is ignored.
 
 ## Mac actions
 

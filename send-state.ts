@@ -178,7 +178,8 @@ export function textSendFailure(code: number, status: number, detail: string) {
       /(?:^|[^\d])-1712(?:\D|$)|timed out|Messages did not answer/i.test(raw)) {
     return { reason: UNCONFIRMED, restore: false };
   }
-  return { reason: friendlySendError(raw).slice(0, 240), restore: true };
+  // "error: " is the tool's, for a terminal
+  return { reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
 }
 
 /** QProcess CrashExit cannot establish whether Return reached Messages. */
