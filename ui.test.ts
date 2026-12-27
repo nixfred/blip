@@ -1257,7 +1257,18 @@ test("a security code is never put in a notification body", () => {
   const note = widget.slice(widget.indexOf("function noteCode("), widget.indexOf("function noteCode(") + 1400);
   expect(note).not.toContain("pendingCode.code +");
   expect(note).not.toContain("pendingCode.domain");
-  expect(widget).toContain("codeKeys[String(t.chat)");
+});
+
+test("a message with a code has the code's notification alone, first, and one beside it in the same second keeps its own", () => {
+  const start = widget.indexOf("// A security code that just arrived");
+  const block = widget.slice(start, widget.indexOf("// A link that just arrived", start));
+  const fired: string[] = [];
+  new Function("root", "d", block)({ noteCode: (c: { key: string }) => fired.push(c.key),
+    fireToasts: (list: { key: string }[]) => fired.push(...list.map((t) => t.key)) }, {
+    codes: [{ chat: "242733", ts: "2026-12-23T10:00:05Z", key: "code:sha256:aa" }],
+    toast: [{ chat: "242733", ts: "2026-12-23T10:00:05Z", key: "sha256:bb" }, { chat: "242733", ts: "2026-12-23T10:00:05Z", key: "sha256:aa" }],
+  });
+  expect(fired).toEqual(["code:sha256:aa", "sha256:bb"]);
 });
 
 // Clicking a toast copies the code THAT toast showed, not whatever arrived since.
