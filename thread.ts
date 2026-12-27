@@ -32,10 +32,11 @@ import {
   loadState,
   mergeTapbacks,
   normalizeMsgStamps,
-  foldRefused,
+  foldResent,
   refusedByImessage,
   sendFailed,
   sendServiceForMessages,
+  textInstead,
   type AttachmentMeta,
   type ImsgMessage,
   type LinkCard,
@@ -136,6 +137,9 @@ export interface Bubble {
   pending?: boolean;
   /** The Mac's row of a message that has not left yet. */
   sending?: boolean;
+  /** Their phone has yet to get it, and what it can be sent as (`textInstead`). */
+  undelivered?: boolean;
+  textAs?: "Text Message" | "SMS";
   /** A Send Later message still waiting on the Mac: "Scheduled for Tomorrow
    *  6:00 PM" replaces the time, and it is never counted as seen. */
   scheduled?: boolean;
@@ -381,7 +385,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       groupStart,
       groupEnd,
       time: groupEnd ? clockLabel(m.ts, formats.time) : "",
-      receipt: i === receiptIdx && !failed ? (m.read_at ? receiptLabel(m.read_at, today, formats) : m.delivered ? "Delivered" : m.as_text ? "Sent as Text Message" : "") : "",
+      receipt: i === receiptIdx && !failed ? (m.read_at ? receiptLabel(m.read_at, today, formats) : m.delivered ? "Delivered" : m.as_text && !m.sending ? "Sent as Text Message" : "") : "",
       tapbacks: m.tapbacks ?? [],
       // Belt to imsg 1.5.1's suspenders: link-preview payloads are not files.
       attachments: (m.attachments ?? []).filter(
@@ -400,6 +404,7 @@ export function decorate(msgs: ImsgMessage[], today: string, formats = DEFAULT_F
       failed,
       ...(refusedByImessage(m) ? { failureReason: REFUSED_REASON } : {}),
       ...(m.sending === true ? { sending: true } : {}),
+      ...(m.undelivered === true ? { undelivered: true, textAs: textInstead(m) } : {}),
       ...(m.scheduled === true
         ? { scheduled: true, scheduledFor: `${dayLabel(m.ts, today, formats)} ${clockLabel(m.ts, formats.time)}` }
         : {}),
@@ -721,7 +726,7 @@ export function selectThread(
  */
 export function threadSendService(msgs: ImsgMessage[], chat: string): SendService | undefined {
   const own = msgs.filter((m) => chatKey(m) === chat);
-  return own.length ? sendServiceForMessages(own, chat, true) : undefined;
+  return own.length ? sendServiceForMessages(own, chat) : undefined;
 }
 
 // ---------------------------------------------------------------- transport
@@ -766,7 +771,8 @@ export function loadThread(
     );
     const service = group ? undefined : threadSendService(msgs, chat);
     return {
-      ok: true, online: true, error: "", bubbles: decorate(foldRefused(msgs), today, formats),
+      ok: true, online: true, error: "",
+      bubbles: decorate(foldResent(msgs, true), today, formats),
       ...(service ? { service } : {}),
     };
   } catch (e) {

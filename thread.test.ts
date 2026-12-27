@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import type { ImsgMessage } from "./collector";
+import { existsSync, rmSync } from "node:fs";
+import { loadState, saveState, STATE_PATH, type ImsgMessage } from "./collector";
 import type { Formats } from "./thread";
 import {
   clockLabel,
@@ -452,12 +453,41 @@ describe("loadThread", () => {
     expect(r.service).toBe("RCS");
   });
 
-  test("...and can tell an iMessage that never arrived, because its rows carry receipts", () => {
-    const load = (receipt: object) => loadThread("+15551234567", 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: JSON.stringify([
-      msg({ ts: "2026-08-30T12:00:00Z", from_me: true, service: "iMessage", ...receipt }),
-      msg({ ts: "2026-08-30T12:01:00Z", service: "RCS" }),
-    ]) }), true).service;
-    expect([load({}), load({ delivered: true })]).toEqual(["RCS", "iMessage"]);
+  const loaded = (chat: string, rows: ImsgMessage[]) => loadThread(chat, 10, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: JSON.stringify(rows) }));
+  test("...and a message that has yet to arrive says what it can be sent as", () => {
+    const phone = "+15551234567", email = "pat@example.com";
+    const late = msg({ ts: "2026-08-30T12:00:00Z", chat: phone, handle: phone, from_me: true, service: "iMessage", text: "see you at 7", undelivered: true });
+    const theirs = msg({ ts: "2026-08-30T12:01:00Z", chat: phone, handle: phone, service: "RCS" });
+    const says = (chat: string, ...rows: ImsgMessage[]) => { const r = loaded(chat, rows); return [r.service, r.bubbles.map((b) => b.undelivered ? b.textAs ?? "no text" : "-").join()]; };
+    expect(says(phone, late)).toEqual(["iMessage", "Text Message"]);
+    expect(says(phone, late, theirs)).toEqual(["RCS", "Text Message,-"]);
+    expect(says(phone, theirs, { ...late, service: "RCS" })).toEqual(["RCS", "SMS,-"]);
+    expect(says(phone, { ...late, undelivered: undefined, delivered: true }, theirs)).toEqual(["iMessage", "-,-"]);
+    // an address gets no text; the number of the same person does
+    const mail = { ...late, chat: email, handle: email };
+    expect(says(email, mail)).toEqual(["iMessage", "no text"]);
+    expect(threadSendService([mail, theirs], phone)).toBe("RCS");
+  });
+
+  test("...and once it has gone as one, it says so, whether that is one row on the Mac or two", () => {
+    const phone = "+15551234567";
+    const made = msg({ guid: "LATE", ts: "2026-08-30T12:00:00Z", chat: phone, handle: phone, from_me: true, service: "SMS", text: "see you at 7", as_text: true });
+    const got = msg({ guid: "GOT", ts: "2026-08-30T07:00:00Z", chat: phone, handle: phone, from_me: true, service: "iMessage", text: "hi", delivered: true });
+    const last = (over: Partial<ImsgMessage>) => { const r = loaded(phone, [got, { ...made, ...over }]), b = r.bubbles[1]!; return [r.service, b.guid, b.receipt, b.undelivered]; };
+    expect(last({})).toEqual(["SMS", "LATE", "Sent as Text Message", undefined]);
+    expect(last({ delivered: true })).toEqual(["iMessage", "LATE", "Delivered", undefined]);           // the iMessage came too
+    const late = msg({ guid: "LATE", ts: "2026-08-30T08:00:00Z", chat: phone, handle: phone, from_me: true, service: "iMessage", text: "see you at 7", undelivered: true });
+    const text = msg({ guid: "TEXT", ts: "2026-08-30T12:00:00Z", chat: phone, handle: phone, from_me: true, service: "SMS", text: "see you at 7" });
+    const r = loaded(phone, [late, text]);
+    expect([r.service, r.bubbles.map((b) => [b.guid, b.receipt])]).toEqual(["SMS", [["TEXT", "Sent as Text Message"]]]);
+    // it arrived after all: both are there
+    expect(loaded(phone, [{ ...late, undelivered: undefined, delivered: true }, text]).bubbles.map((b) => b.guid)).toEqual(["LATE", "TEXT"]);
+    // a conversation of two handles: the iMessage went to the address, the text to the number
+    const mail = msg({ ...late, chat: "pat@example.com", handle: "pat@example.com" });
+    const had = existsSync(STATE_PATH), was = loadState();
+    expect(saveState({ ...was, chatAliases: { "pat@example.com": phone } })).toBe(true);
+    try { expect(loaded(phone, [mail, text]).bubbles.map((b) => b.guid)).toEqual(["TEXT"]); }
+    finally { if (had) saveState(was); else rmSync(STATE_PATH); }
   });
 
   // #165 review blocker, through the function loadThread uses: a merged

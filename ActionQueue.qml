@@ -28,6 +28,7 @@ Item {
     var tool = a.kind === "tapback" ? "imsg-react" : "imsg-" + a.kind
     var asked = { args: ["--guid", a.guid, "--yes"], stdin: "" }
     if (a.kind === "tapback") asked = TapbackActions.tapbackRequest(a.guid, a.want || a.base, a.base)
+    if (a.kind === "text") { tool = "imsg-send"; asked.args = ["--as-text", a.guid, "--yes"] }
     if (a.kind === "edit") asked = { stdin: a.text,
       args: asked.args.concat(["--text-stdin", "--text-stdin-bytes", String(SendState.messageBytes(a.text))]) }
     return asked && { argv: SourceId.bridgeArgv(a.chat, tool, binDir).concat(asked.args), stdin: asked.stdin }
@@ -57,7 +58,10 @@ Item {
     var a = job
     if (!a) return
     job = null
-    acts = MessageQueue.finished(acts, a.id, code === 0 ? "" : why(a.kind, code), code === 65)   // 65: not a message it can be done to
+    // a text whose end nobody saw may have gone, and is not offered again
+    var text = a.kind === "text" && code !== 0 ? SendState.textSendFailure(code, proc.exitStatus, proc.lastErr.trim().split("\n").pop()) : null
+    acts = MessageQueue.finished(acts, a.id, code === 0 ? "" : text ? text.reason : why(a.kind, code),
+      text ? !text.restore : code === 65)   // 65: not a message it can be done to
     var now = acts.find(function(x) { return x.id === a.id })
     if (code === 0) landed(a)
     else if (now) refused(now)
@@ -71,8 +75,9 @@ Item {
     property bool sawExit: false
     property bool sawStderr: false
     property int exitCode: 0
+    property int exitStatus: 0
     onRunningChanged: {
-      if (running) { sawExit = false; sawStderr = false; return }
+      if (running) { sawExit = false; sawStderr = false; exitStatus = 0; return }
       Qt.callLater(function() {
         // a tool that is not there never exits: nothing else would say so
         if (proc.running) return
@@ -92,6 +97,7 @@ Item {
     onExited: function(code, status) {
       sawExit = true
       exitCode = code
+      exitStatus = status
       if (sawStderr) queue.finish(code)
       else noStderr.restart()
     }

@@ -190,6 +190,15 @@ Message text travels only on stdin and never touches the clipboard or argv. If a
 been sent and `imsg-send` falls back cleanly to AppleScript; once Return is posted, `link_send.py` never retries or
 falls back (unconfirmed deliveries return `"uncertain"`).
 
+## A message that goes as a text (`imsg-send --as-text`)
+
+It takes the GUID of one message and `--yes`, and only for the owner's own message to one phone number that has no
+receipt; anything else is refused or left alone. The words stay on the Mac. It presses Messages' own action on that
+bubble (`as_text.py`) with the guards of a tapback: System Events consent first, `messages-ui.lock`, the conversation
+confirmed as the selected one, the bubble known by its words and minute. `chat.db` says what came of it, and a press it
+does not show is reported as unconfirmed and followed by nothing. Only when nothing was pressed does AppleScript send
+the words, by SMS or RCS and never by iMessage.
+
 ## Optional incoming typing indicators
 
 The confined key can invoke `imsg-typing`. That adds one read-only tool to

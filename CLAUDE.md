@@ -39,8 +39,8 @@ track-links.ts                      parcel numbers in a message, each held to it
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
-message-queue.ts                    what was done to a message and is not in chat.db yet (tapback, edit, Undo Send, Delete): laid over the
-                                    conversation at once, one at a time on the Mac → MessageQueue.mjs. ActionQueue.qml runs it.
+message-queue.ts                    what was done to a message and is not in chat.db yet (tapback, edit, Undo Send, Delete, Send as Text
+                                    Message): laid over the conversation at once, one at a time on the Mac → MessageQueue.mjs. ActionQueue.qml runs it.
 missing-files.ts                    files the Mac does not have on its disk (Messages in iCloud): which one its Messages is asked for next, what is
                                     clicked first, then what is on screen → MissingFiles.mjs. AttachmentDownloads.qml runs imsg-download.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
@@ -240,8 +240,8 @@ what it is handed. Keep it that way.
   **Whether iMessage reaches them is what the NEWEST iMessage says, never an older one** (`reachedByImessage`, Jon,
   2026-12-26). Somebody who leaves iMessage has any number that worked; taken for the answer, they failed every other
   send for good. Only error 22 says "not on iMessage": 3 of 14 failures on one Mac, never followed by an iMessage that
-  worked, and the other 11 always were, so those turn one message green and no more. An iMessage with no receipt that
-  they answered by SMS or RCS counts as refused, in thread loads only.
+  worked, and the other 11 always were, so those turn one message green and no more. An iMessage that has yet
+  to arrive (`undelivered`), with an SMS or RCS of theirs or ours after it, counts as refused.
   **There is no switch for it** (Jon, 2026-12-26; `prefer_imessage`, off by default, is gone). While that newest iMessage
   got through, the next one is an iMessage, whatever they wrote on since: in one Mac's history iMessage still worked after
   83 of 95 such changes to SMS or RCS and was gone after 9. `LEFT_AFTER_MS` is for those 9: a phone that left
@@ -251,10 +251,21 @@ what it is handed. Keep it that way.
   waits for that answer (8 s at most, and not at all within an hour of an iMessage that got through) and sends the same
   words as RCS or SMS, by `decideSendService`'s rule. Any other error, and no answer, may still have reached them.
   **Without `--service` this is what `imsg-send` does; with it, that service or none**, so an older half on either side
-  keeps working. In Blip `foldRefused` makes the two rows one bubble, "Sent as Text Message", for what is SHOWN only: the
+  keeps working. In Blip `foldResent` makes the two rows one bubble, "Sent as Text Message", for what is SHOWN only: the
   refused row is what says the next one is a text too, so `threadSendService` reads the rows unfolded. The bubble says
   "Sending…" until it is over (`sending` from the bridge: written down, neither gone nor refused), and the failure
   notification waits 30 s for the text.
+- **A message that has yet to arrive says so after three minutes, and Messages itself makes a text of it** (Jon, 2026-12-27, macOS
+  27.3). In one Mac's last years 95 % of the iMessages had their receipt within those three minutes. `undelivered` in `imsg` is
+  the one rule: an iMessage or RCS to one person, gone, with no receipt. What they wrote by the same service since counts as one (it
+  was so for 18 of 22 RCS messages without), and RCS needs a phone that gave one lately. `imsg-send --as-text` presses the bubble's own
+  "Send as Text Message" ("Send as SMS" on RCS; `as_text.py`). THE SAME ROW turns into a text, once in 8.5 s for real: `service`
+  SMS, `was_downgraded` 1, and `date` is the time of the press, so it moves to the end. Six things to keep. Pressed once: a
+  press that chat.db does not show is "uncertain", never followed by anything. Only when NOTHING was pressed (a locked screen, an
+  older macOS) do the words go as a second message, which `foldResent` shows as one; a picture is refused then, with the reason.
+  It is offered from the start, and only the line waits. `as_text` from the bridge tells `reachedByImessage` that their
+  iMessage did not reach them, unless `delivered` comes with it: `date_delivered` says it arrived after all (60 of 124 here).
+  `textWay` is SMS after one, until they write. And it is a job of the action queue, so it shows at once and goes once.
 - **An unanswered Mac permission prompt for Messages deadlocks EVERY Messages AppleEvent (`-1712`).**
   `Messages.app`'s `AE.framework` holds its serial `designatedCodeRequirementsCacheQueue` across
   `TCCAccessRequestIndirect`, so any app with an open `UserNotificationCenter` Automation prompt targeting
@@ -1272,7 +1283,7 @@ what it is handed. Keep it that way.
   An unknown name is `not-offered` and nothing is pressed.
 - **What is done to a message shows at once and fails loudly** (Jon, 2026-12-24: it must never "feel slow or like we're
   waiting", but "if something does fail, we need to make it fail loudly"). `message-queue.ts` holds every tapback, edit, Undo
-  Send and Delete; BarWidget's `ActionQueue` runs one at a time, because Messages does one thing at a time, and no gesture
+  Send, Delete and Send as Text Message; BarWidget's `ActionQueue` runs one at a time, because Messages does one thing at a time, and no gesture
   is refused for being busy. Five things to keep. `overlay` is laid over EVERY load until one that began after the tool's exit shows
   the result, or a poll brings the old state back. A refusal takes it back and stays on the message with its reason and
   Try again (not after exit 65, which can never be done), on the status line only when that message is out of sight, and in a notification (fixed words) when that conversation is not being read. An edit's

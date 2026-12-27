@@ -357,6 +357,7 @@ Rectangle {
             return [{ tag: "c", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy" },
                     { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
                     { tag: "t", key: Qt.Key_T, mod: 0, row: "Reply", did: "reply" },
+                    { tag: "T", key: Qt.Key_T, mod: Qt.ShiftModifier, row: "Send as Text Message", did: "text" },
                     { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
                     { tag: "e", key: Qt.Key_E, mod: 0, row: "Add to calendar…", did: "event" },
                     { tag: "E", key: Qt.Key_E, mod: Qt.ShiftModifier, row: "Edit", did: "edit" },
@@ -369,7 +370,7 @@ Rectangle {
             picker.visible = false
             var was = [menu.canReply, menu.canQuote, menu.canCopy, menu.canSaveMessage]
             menu.canReply = menu.canQuote = menu.canCopy = menu.canSaveMessage = menu.canAddEvent = true
-            menu.canEdit = true
+            menu.canEdit = true; menu.asText = "Send as Text Message"
             menu.popup(root, 20, 20)
             tryVerify(function() { return menu.opened })
             var item = shownRows()[row.row] || shownRows()["Bookmark message"]
@@ -378,6 +379,8 @@ Rectangle {
             var event = function() { did.push("event") }
             var edit = function() { did.push("edit") }
             menu.editRequested.connect(edit)
+            var text = function() { did.push("text") }
+            menu.textRequested.connect(text)
             menu.eventRequested.connect(event)
             var copy = function() { did.push("copy") }, quote = function() { did.push("quote") }
             var reply = function() { did.push("reply") }, save = function(action) { did.push(action) }
@@ -386,7 +389,7 @@ Rectangle {
             if (row.down) keyClick(Qt.Key_Up)
             keyClick(row.key, row.mod)
             menu.eventRequested.disconnect(event); menu.canAddEvent = false
-            menu.editRequested.disconnect(edit); menu.canEdit = false
+            menu.editRequested.disconnect(edit); menu.textRequested.disconnect(text); menu.canEdit = false; menu.asText = ""
             menu.copyRequested.disconnect(copy); menu.quoteRequested.disconnect(quote)
             menu.replyRequested.disconnect(reply); menu.saveMessage.disconnect(save)
             compare(did, [row.did])
@@ -417,7 +420,7 @@ Rectangle {
             picker.visible = false
             var on = ["canReply", "canQuote", "canCopy", "canForward", "canSaveMessage", "canAddEvent", "canEdit", "canUnsend", "canDelete"], was = on.map(function(n) { return menu[n] })
             on.forEach(function(n) { menu[n] = true })
-            menu.parcels = 1
+            menu.parcels = 1; menu.asText = "Send as SMS"
             var file = { open: true, copy: true, save: true, saveLabel: "Save image…" }
             for (var c of [["", null], ["https://example.com/a", null], ["", file]]) {
                 menu.linkUrl = c[0]; menu.attachmentRows = c[1]; menu.keyHints = true
@@ -432,7 +435,7 @@ Rectangle {
                 menu.close(); tryCompare(menu, "visible", false)
             }
             on.forEach(function(n, i) { menu[n] = was[i] })
-            menu.parcels = 0; menu.linkUrl = ""; menu.attachmentRows = null; menu.keyHints = false
+            menu.parcels = 0; menu.asText = ""; menu.linkUrl = ""; menu.attachmentRows = null; menu.keyHints = false
         }
         function test_letters_are_typed_in_the_catalogues_search() {
             picker.visible = false

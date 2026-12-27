@@ -572,8 +572,16 @@ is nothing to set:
   on iMessage or one gets through again.
 - Somebody who has gone on writing by SMS or RCS for more than a month since
   the last iMessage gets a text at once.
+- A message that has not arrived after three minutes says **Not Delivered
+  Yet**. Mostly their phone is off or has no data, and it arrives when that is
+  over. **Send as Text Message** beside it (**Send as SMS** for an RCS one)
+  makes a text of it, pictures too, and the conversation stays green until an
+  iMessage gets through again. You need not wait for those three minutes:
+  `Shift` `T` on the selected message, or `T` in its menu, does it at once.
+  If the first one arrives after all, they have it twice.
+  [How it works](docs/delivery.md).
 
-Only that one answer is followed by a text. After any other failure the
+Only a refusal is followed by a text by itself. After any other failure the
 message may still have arrived, so it says **Not Delivered** and you decide.
 An SMS is not end-to-end encrypted. The Mac can send texts only while the
 iPhone has it under **Settings → Apps → Messages → Text Message Forwarding**;
@@ -1072,11 +1080,12 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Ctrl+C` · `Ctrl+Q` · `Ctrl+S` | copy the text, or the picture itself for a picture-only message · quote it in a reply · save it, or unsave it |
 | messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
 | messages | `t` (or `Ctrl+Shift+Q`) | [reply inline](#native-replies) when enabled and available, otherwise quote it |
+| messages | `Shift+T` | [send as a text](docs/delivery.md) a message that has not arrived |
 | messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
 | messages | `d` or `Del` | [delete](#delete) it, with `delete=on`. Blip asks first |
 | messages | `f` | forward it: pick a conversation, or type a name or number, and it is in that draft. Nothing is sent until you press `Enter` there |
 | message menu | `c` · `q` · `s` · `r` · `R` · `t` · `E` · `d` | the same: save and remind, reply, edit, delete. Each row shows its letter. Lowercase `e` adds an event. |
-| message menu | `f` · `u` · `o` · `l` · `L` · `S` | forward · Undo Send · open its link, picture or file · copy the link · share it · save the picture or file |
+| message menu | `f` · `u` · `T` · `o` · `l` · `L` · `S` | forward · Undo Send · send as a text · open its link, picture or file · copy the link · share it · save the picture or file |
 | messages | `r` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |

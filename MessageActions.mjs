@@ -230,6 +230,17 @@ function forwardOf(message) {
   const text = String(message.text || message.link && message.link.url || "").replace(/\uFFFC/g, "").trim();
   return text !== "" || files.length > 0 ? { text, files: files.slice() } : null;
 }
+var LATE_AFTER_MS = 3 * 60000;
+var LATE_UNTIL_MS = 30 * 86400000;
+function isLate(message, now, after = LATE_AFTER_MS) {
+  if (!message || message.undelivered !== true || message.retracted)
+    return false;
+  const age = now - Date.parse(String(message.ts ?? ""));
+  return age >= after && age < LATE_UNTIL_MS;
+}
+function sendAsText(message, now) {
+  return message && message.guid && message.textAs && isLate(message, now, -Infinity) ? "Send as " + message.textAs : "";
+}
 function sentFileName(name) {
   return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
 }
@@ -249,6 +260,7 @@ export {
   threadLine,
   threadBreak,
   sentFileName,
+  sendAsText,
   saveableMime,
   replyThread,
   replyTarget,
@@ -258,6 +270,7 @@ export {
   quoteText,
   quoteLabel,
   openableMime,
+  isLate,
   forwardOf,
   findUrls,
   escapeHtml,
@@ -269,5 +282,6 @@ export {
   canDelete,
   bubbleIndexByGuid,
   attachmentActions,
-  SAFE_ATTACHMENT_MIMES
+  SAFE_ATTACHMENT_MIMES,
+  LATE_UNTIL_MS
 };

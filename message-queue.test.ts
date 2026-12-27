@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { afterLoad, dismissed, doneIds, enqueue, finished, forgetDone, nextAct, overlay, refusals, retried, SETTLE_TRIES, started, tapbackOn, type Act, type Job } from "./message-queue";
+import { afterLoad, dismissed, doneIds, enqueue, finished, forgetDone, nextAct, overlay, refusal, refusals, retried, SETTLE_TRIES, started, tapbackOn, textGoing, type Act, type Job } from "./message-queue";
+import { UNCONFIRMED } from "./send-state";
 
 const C = "+15550100001";
 const job = (kind: Job["kind"], guid = "A", more: Partial<Job> = {}): Job => ({ chat: C, guid, kind, ...more });
@@ -112,4 +113,62 @@ test("what can never be done is not tried again", () => {
   expect(refusals(no, C).A!.final).toBe(true);
   expect(retried(no, 1)).toBe(no);
   expect(dismissed(no, 1)).toEqual([]);
+});
+
+const asText = (guid = "A", text = guid.toLowerCase()) => job("text", guid, { text });
+const late = (guid: string, more = {}) => row(guid, { undelivered: true, ...more });
+
+test("a message on its way as a text says so, and does not go twice", () => {
+  const list = [late("A"), late("B")];
+  const q = queue(asText());
+  expect(overlay(list, q, C)).toEqual([{ ...late("A"), undelivered: false, resending: true }, late("B")]);
+  const seen = overlay(list, q, C);
+  expect(overlay(seen, q, C)).toBe(seen);
+  const came = [row("A")];                                           // it arrived in the meantime
+  expect(overlay(came, q, C)).toBe(came);
+  // asked twice before it starts it goes once, and after that not again
+  expect(enqueue(q, asText(), 2)).toHaveLength(1);
+  const going = started(q, 1);
+  expect(enqueue(going, asText(), 2)).toBe(going);
+  const gone = finished(going, 1, "");
+  expect(enqueue(gone, asText(), 2)).toBe(gone);
+  expect(enqueue(gone, tap("love", ""), 2)).toHaveLength(2);        // a tapback still can
+  // the next message goes the same way before chat.db says why
+  expect([q, going, gone, finished(going, 1, "no")].map((a) => textGoing(a, C))).toEqual(["SMS", "SMS", "SMS", ""]);
+  expect(textGoing(q, "other")).toBe("");
+});
+
+test("it is over when a text of ours says those words, or when the iMessage did arrive", () => {
+  const done = finished(started(queue(asText()), 1), 1, "");
+  const after = (...bubbles: ReturnType<typeof row>[]) => afterLoad(done, C, bubbles, [1], mine);
+  const text = row("T", { text: "a" });
+  expect(after(row("A", { text: "a", receipt: "Sent as Text Message" })).acts).toEqual([]);   // Messages made it one
+  expect(after(text).acts).toEqual([]);                               // the text stands for it
+  expect(after(late("A"), text).acts).toEqual([]);                    // or for its twin above
+  for (const text of ["a", "changed since"]) expect(after(row("A", { text })).acts).toEqual([]);   // it arrived
+  expect(after(row("X")).acts).toEqual([]);                           // not loaded any more
+  // not yet: the same words before it, in somebody else's mouth, or as an iMessage that has not arrived either
+  for (const no of [[text, late("A")], [late("A"), row("T", { text: "a", from_me: false })], [late("A"), late("T", { text: "a" })], [late("A"), row("T")]])
+    expect(after(...no).again).toBe(true);
+  // a picture has no words for another message to have
+  const picture = finished(started(queue(asText("A", "")), 1), 1, "");
+  expect(afterLoad(picture, C, [late("A", { text: "" }), row("T", { text: "" })], [1], mine).again).toBe(true);
+  expect(afterLoad(picture, C, [row("A", { text: "" })], [1], mine).acts).toEqual([]);
+});
+
+test("a text nobody saw land is never offered again by itself", () => {
+  let q = finished(started(queue(asText()), 1), 1, "");
+  for (let i = 1; i < SETTLE_TRIES; i++) q = afterLoad(q, C, [late("A")], [1], mine).acts;
+  q = afterLoad(q, C, [late("A")], [1], mine).acts;
+  expect(q[0]).toMatchObject({ state: "failed", reason: UNCONFIRMED, final: true });
+  expect(retried(q, 1)).toBe(q);
+  expect(refusal(q[0]!)).toBe("Delivery unconfirmed");
+  expect(overlay([late("A")], q, C)[0]).toEqual(late("A"));
+  // it was there after all, a little later; with its message out of the load the reason stays
+  expect(afterLoad(q, C, [row("T", { text: "a" })], [], mine).acts).toEqual([]);
+  expect(afterLoad(q, C, [row("X")], [], mine).acts).toBe(q);
+  // a refusal can be tried again
+  const no = finished(started(queue(asText()), 1), 1, "No Messages service SMS");
+  expect(refusal(no[0]!)).toBe("Not sent as a text");
+  expect(retried(no, 1)[0]).toMatchObject({ state: "waiting", text: "a" });
 });

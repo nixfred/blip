@@ -19,6 +19,7 @@
  */
 
 import { bridgeFor, shimPath } from "./shim-path";
+import { LATE_UNTIL_MS } from "./message-actions";
 import { isGroupChat } from "./send-state";
 export { isGroupChat };
 import { openSync, writeSync, fsyncSync, closeSync } from "node:fs";
@@ -91,7 +92,8 @@ export interface ImsgMessage {
    *  AppleScript reports success for sends that die later — this is where
    *  the truth lands. imsg ≥1.10.0. */
   error?: number;
-  /** Our text that stands for an iMessage they could not get (`foldRefused`). Set here, never by the bridge. */
+  /** Our text that stands for a message they did not get: Messages made it of that message (then `delivered` says that
+   *  it arrived after all), or it is the second of two rows (`foldResent`). */
   as_text?: boolean;
   /** A Send Later message still waiting on the Mac (imsg: schedule_type 2,
    *  state 2). Its ts is the FUTURE send time, so it never becomes a
@@ -102,6 +104,8 @@ export interface ImsgMessage {
   delivered?: boolean | null;
   /** Our message is in chat.db and has not left yet: Apple has neither taken nor refused it. */
   sending?: boolean | null;
+  /** Our message to one person has left, by iMessage or RCS, and their phone has yet to get it. */
+  undelivered?: boolean | null;
   tapbacks?: Tapback[] | null;
   attachments?: AttachmentMeta[] | null;
   stickers?: import("./stickers").StickerOverlay[] | null;
@@ -757,22 +761,28 @@ const SENT_AGAIN_MS = 15 * 60 * 1000;
 /**
  * An iMessage they could not get and the text that went instead, which `imsg-send` sends by itself and Try again by
  * hand, are one message: the text's row stands for both. A refused one that nothing followed stays, and says so.
+ * So are one that has yet to arrive and the text with its words that went instead, when Messages could not be made to
+ * turn the message itself into one (`imsg-send --as-text`). Should it arrive after all, they have both, and both are shown.
  *
- * Only for what is SHOWN. Which service comes next is decided from every row: the refused one is what says that they
- * are not on iMessage (`reachedByImessage`).
+ * Only for what is SHOWN. Which service comes next is decided from every row: the one they did not get is what says
+ * that iMessage does not reach them (`reachedByImessage`).
+ *
+ * `oneChat`: the rows are one conversation's, so a text to somebody's number stands for an iMessage to their address.
  */
-export function foldRefused(msgs: ImsgMessage[]): ImsgMessage[] {
+export function foldResent(msgs: ImsgMessage[], oneChat = false): ImsgMessage[] {
   const said = (m: ImsgMessage) => JSON.stringify([(m.text ?? "").replace(/￼/g, "").trim(), (m.attachments ?? []).map((a) => a.name)]);
   const gone = new Set<ImsgMessage>();
   const texts = new Set<ImsgMessage>();
   for (const m of msgs) {
-    if (!refusedByImessage(m)) continue;
-    const text = msgs.find((t) => t.from_me && !texts.has(t) && normalizeSendService(t.service) !== "iMessage" && chatKey(t) === chatKey(m)
-      && t.ts >= m.ts && Date.parse(t.ts) - Date.parse(m.ts) <= SENT_AGAIN_MS && said(t) === said(m));
+    if (!m.undelivered && !refusedByImessage(m)) continue;
+    const text = msgs.find((t) => t.from_me && !t.as_text && !texts.has(t) && normalizeSendService(t.service) !== "iMessage" && t !== m && (oneChat || chatKey(t) === chatKey(m))
+      && t.ts >= m.ts && Date.parse(t.ts) - Date.parse(m.ts) <= (m.undelivered ? LATE_UNTIL_MS : SENT_AGAIN_MS) && said(t) === said(m));
     if (text) { gone.add(m); texts.add(text); }
   }
   return gone.size ? msgs.filter((m) => !gone.has(m)).map((m) => (texts.has(m) ? { ...m, as_text: true } : m)) : msgs;
 }
+
+const oldestFirst = (a: ImsgMessage, b: ImsgMessage) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : Number(a.id ?? 0) - Number(b.id ?? 0));
 
 /** Map a chat.db service string onto what `imsg-send --service` accepts. */
 export function normalizeSendService(raw: string | undefined | null): SendService {
@@ -811,19 +821,16 @@ export function normalizeSendService(raw: string | undefined | null): SendServic
  * phone's SMS once sent SMS to the email (#165 review). An address that is
  * not a phone number never gets SMS. It gets RCS only when that same address
  * reached us on RCS, as a business agent (`name@rbm.goog`) does.
- *
- * `receipts`: the rows say what was delivered, as `--rich` ones do.
  */
 export function sendServiceForMessages(
   msgs: ImsgMessage[],
   target?: string,
-  receipts = false,
 ): SendService {
   const rows = target === undefined ? msgs : msgs.filter((m) => chatKey(m) === target);
   if (!rows.length) return "iMessage";
-  const sorted = [...rows].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
+  const sorted = [...rows].sort(oldestFirst);
   const chat = target ?? chatKey(sorted[sorted.length - 1]);
-  const svc = decideSendService(sorted, chat, receipts);
+  const svc = decideSendService(sorted, chat);
   if (svc === "iMessage" || /^\+?[0-9]{3,15}$/.test(chat)) return svc;
   const theyUseRcs = sorted.some((m) => !m.from_me && chatKey(m) === chat && normalizeSendService(m.service) === "RCS");
   return svc === "RCS" && theyUseRcs ? "RCS" : "iMessage";
@@ -840,26 +847,46 @@ const LEFT_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
  * Never an older one: somebody who leaves iMessage has any number that worked. Those were taken for the answer, so an
  * iMessage was refused, the next message went out green, and the one after it was an iMessage again.
  *
- * A phone given up without signing out of iMessage refuses nothing and delivers nothing. With `receipts` that shows: no
- * receipt, and they have written by SMS or RCS since. (On the same Mac 99.9 % of the iMessages sent had one.)
+ * A phone given up without signing out of iMessage refuses nothing and delivers nothing. What shows is an iMessage that
+ * has yet to arrive and an SMS or RCS since, theirs or ours: they answered by it, or the words went again as a text. Or
+ * Messages made a text of it. (On the same Mac 99.9 % of the iMessages sent did arrive.)
  */
-function reachedByImessage(sorted: ImsgMessage[], receipts: boolean): boolean | undefined {
+function reachedByImessage(sorted: ImsgMessage[]): boolean | undefined {
   let wroteGreen = "";   // when they last did, if no iMessage is newer
+  let green = false;     // anybody
   for (let i = sorted.length - 1; i >= 0; i--) {
     const m = sorted[i]!;
-    if (normalizeSendService(m.service) !== "iMessage") { if (m.from_me !== true) wroteGreen ||= m.ts; continue; }
+    if (m.as_text === true) { if (m.delivered === true) continue; return false; }
+    if (normalizeSendService(m.service) !== "iMessage") { green = true; if (m.from_me !== true) wroteGreen ||= m.ts; continue; }
     if (m.from_me === true && m.delivered !== true && !m.read_at) {
       if (m.error === NOT_ON_IMESSAGE) return false;
-      if (sendFailed(m) || m.scheduled === true) continue;
-      if (receipts && wroteGreen !== "") return false;
+      if (sendFailed(m) || m.scheduled === true || m.sending === true) continue;
+      if (m.undelivered === true && green) return false;
     }
     return wroteGreen === "" || Date.parse(wroteGreen) - Date.parse(m.ts) <= LEFT_AFTER_MS ? true : undefined;
   }
   return undefined;
 }
 
+/** How a text reaches them: the way they last wrote, if by SMS or RCS, else the way our last text went, else SMS. And by
+ *  SMS after a message that Messages had to make a text of, which may have been an RCS one, until they write again. */
+function textWay(sorted: ImsgMessage[]): "SMS" | "RCS" {
+  const green = (m: ImsgMessage | undefined) => m !== undefined && normalizeSendService(m.service) !== "iMessage";
+  const theirs = sorted.findLast((m) => !m.from_me);
+  const made = sorted.findLast((m) => m.as_text === true && m.delivered !== true);
+  if (made && !(theirs && theirs.ts > made.ts)) return "SMS";
+  const way = green(theirs) ? theirs : sorted.findLast((m) => m.from_me && green(m) && !sendFailed(m));
+  return way && normalizeSendService(way.service) === "RCS" ? "RCS" : "SMS";
+}
+
+/** What a message of ours that has yet to arrive can be sent as, in Messages' words. Undefined: an address gets no texts. */
+export function textInstead(m: ImsgMessage): "Text Message" | "SMS" | undefined {
+  if (m.undelivered !== true || !/^\+?[0-9]{3,15}$/.test(chatKey(m))) return undefined;
+  return normalizeSendService(m.service) === "RCS" ? "SMS" : "Text Message";
+}
+
 /** The rules above over one handle's rows, sorted oldest first. */
-function decideSendService(sorted: ImsgMessage[], chat: string, receipts: boolean): SendService {
+function decideSendService(sorted: ImsgMessage[], chat: string): SendService {
   let lastInbound: ImsgMessage | undefined;
   for (let i = sorted.length - 1; i >= 0 && !lastInbound; i--) {
     if (!sorted[i]!.from_me) lastInbound = sorted[i];
@@ -867,12 +894,8 @@ function decideSendService(sorted: ImsgMessage[], chat: string, receipts: boolea
 
   const newest = sorted[sorted.length - 1]!;
   const failed = newest.from_me && sendFailed(newest) && normalizeSendService(newest.service) === "iMessage";
-  const reached = reachedByImessage(sorted, receipts);
-  if ((failed || reached === false) && /^\+?[0-9]{3,15}$/.test(chat)) {
-    const green = (m: ImsgMessage | undefined) => m !== undefined && normalizeSendService(m.service) !== "iMessage";
-    const way = green(lastInbound) ? lastInbound : sorted.findLast((m) => m.from_me && green(m) && !sendFailed(m));
-    return way ? normalizeSendService(way.service) : "SMS";
-  }
+  const reached = reachedByImessage(sorted);
+  if ((failed || reached === false) && /^\+?[0-9]{3,15}$/.test(chat)) return textWay(sorted);
   if (reached) return "iMessage";
   if (lastInbound) return normalizeSendService(lastInbound.service);
   for (let i = sorted.length - 1; i >= 0; i--) {
@@ -918,7 +941,7 @@ export function buildThreads(
 
   const threads: Thread[] = [];
   for (const [chat, list] of byChat) {
-    const sorted = [...list].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (Number(a.id ?? 0) - Number(b.id ?? 0))));
+    const sorted = [...list].sort(oldestFirst);
     const sent = sorted.filter((m) => m.scheduled !== true);
     const last = sent.length ? sent[sent.length - 1]! : sorted[sorted.length - 1]!;
     let activityTs = last.ts;
@@ -1693,7 +1716,7 @@ export function selectFailures(
   const out: Toast[] = [];
   const cutoff = nowTs(new Date(Date.parse(now) - FAILURE_TOAST_WINDOW_MS));
   const settled = nowTs(new Date(Date.parse(now) - REFUSED_GRACE_MS));
-  for (const m of foldRefused(msgs)) {
+  for (const m of foldResent(msgs)) {
     // A read receipt clears a relayed SMS (`sendFailed`), but these rows come
     // from a plain `recent` fetch, which carries no `read_at`. So this toast
     // still fires for an SMS the iPhone delivered anyway.

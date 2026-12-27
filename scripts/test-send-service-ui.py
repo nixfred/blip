@@ -33,8 +33,10 @@ import "SendState.mjs" as SendState
 import "MessageActions.mjs" as MessageActions
 import "NewConversation.mjs" as NewConversation
 import "SourceId.mjs" as SourceId
+import "MessageQueue.mjs" as MessageQueue
 Item {
     id: root
+    property var acts: []
     property var active: ({chat: "", service: ""})
     property bool activeIsGroup: false
     property bool inThread: true
@@ -102,6 +104,7 @@ Item {
         name: "BlipSendService"
         function init() {
             root.active = {chat: "+15551234567", service: "iMessage"}
+            root.acts = []
             root.online = true
             root.macSignedOut = false
             root.note = ""
@@ -125,6 +128,16 @@ Item {
         function test_loaded_rows_beat_the_label() {
             root.noteThreadService("+15551234567", "RCS")
             compare(root.sendServiceFor("+15551234567"), "RCS")
+        }
+        // "Send as Text Message" on one message: the next one does not wait for chat.db to say why.
+        function test_while_one_goes_as_a_text_the_next_one_does_too() {
+            root.noteThreadService("+15551234567", "iMessage")
+            compare(root.sendServiceFor("+15551234567"), "")
+            root.acts = MessageQueue.enqueue([], {kind: "text", chat: "+15551234567", guid: "L", text: "x"}, 1)
+            compare(root.sendServiceFor("+15551234567"), "SMS")
+            compare(root.sendServiceFor("+15550000000"), "")
+            root.acts = MessageQueue.finished(MessageQueue.started(root.acts, 1), 1, "no")
+            compare(root.sendServiceFor("+15551234567"), "")
         }
         function test_rows_loaded_for_another_chat_never_decide() {
             root.noteThreadService("+15550000000", "RCS")
@@ -352,7 +365,7 @@ def main():
         sys.exit("Qt 6 qmltestrunner not found; set QMLTESTRUNNER to its path")
     with tempfile.TemporaryDirectory(prefix="blip-send-service-ui-") as directory:
         dest = Path(directory)
-        for name in ("SendState.mjs", "NewConversation.mjs", "SourceId.mjs", "MessageActions.mjs"):
+        for name in ("SendState.mjs", "NewConversation.mjs", "SourceId.mjs", "MessageActions.mjs", "MessageQueue.mjs"):
             shutil.copyfile(repo / name, dest / name)
         (dest / "tst_send_service.qml").write_text(harness(source.read_text()))
         result = subprocess.run(
