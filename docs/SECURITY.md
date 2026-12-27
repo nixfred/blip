@@ -250,3 +250,19 @@ Field labels are hints supplied by applications, not an authentication boundary.
 Manual browser fallback cannot distinguish a code field from another editor:
 the user's click authorizes insertion into the field they selected. A website
 may submit its own form when the last digit arrives; Blip sends no Enter key.
+
+## Searchable GIF picker
+
+`gif-search.ts` runs entirely on the Linux machine with no new Mac bridge tool.
+Search queries, media URLs, and API keys travel only over stdin JSON (never
+argv), and keys are stored atomically `0600` in `~/.config/blip/gif.conf` and
+never echoed to stdout or error strings. Online searches are disabled until the
+user supplies a KLIPY or GIPHY key (or uses **Local** `~/Pictures/GIFs`). Every
+online API and download hop enforces HTTPS, a strict provider host allowlist
+(`*.klipy.com` / `*.giphy.com`), public-IP DNS pinning via `resolveSafeUrl()`,
+a 3-redirect cap, a 15 MB download ceiling (falling back to a smaller variant),
+and `GIF87a`/`GIF89a` magic-byte verification before staging `0600` into
+`$XDG_RUNTIME_DIR/blip/draft-*.gif`. Local GIF scans require regular files
+contained inside configured GIF folders with valid GIF headers, refusing
+symlinks and arbitrary paths. Picking a GIF stages it in the compose draft and
+never sends automatically.

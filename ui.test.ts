@@ -442,7 +442,7 @@ describe("QML safety invariants", () => {
     // Popups, menus, every field (the draft included, so a caption for a queued file too), a
     // selected bubble and the share sheet are never hijacked: editorActive is the popout's own gate.
     const editor = panel.slice(panel.indexOf("readonly property bool editorActive:"), panel.indexOf("property var focusedAudio"));
-    for (const held of ["emojiPopup.visible", "messageMenu.visible", "contactMenu.visible", "moreMenu.visible", "composerMenu.visible", "composeField.activeFocus",
+    for (const held of ["emojiPopup.visible", "gifPopup.visible", "messageMenu.visible", "contactMenu.visible", "moreMenu.visible", "composerMenu.visible", "composeField.activeFocus",
                         "searchField.activeFocus", "newField.activeFocus", "bubbleFocused"])
       expect(editor).toContain(held);
     expect(catcher).toContain("editorActive");
@@ -1281,7 +1281,7 @@ test("a security code never rides the environment", () => {
 test("a long draft scrolls with the wheel, a short one passes it on", () => {
   const slot = panel.slice(panel.indexOf("id: composeSlot"), panel.indexOf("id: composeFlick"));
   expect(slot).toContain("Math.min(Style.space(300), root.height * 0.43)");
-  expect(panel.match(/Layout\.preferredHeight: composeSlot\.oneLine\b/g)).toHaveLength(2);   // both buttons, as tall as one line
+  expect(panel.match(/Layout\.preferredHeight: composeSlot\.oneLine\b/g)).toHaveLength(3);   // attach, GIF, and emoji buttons, as tall as one line
   expect(slot).toContain("onWheel: function(wheel)");
   expect(slot).toContain("cursorShape: Qt.IBeamCursor");   // or the draft shows an arrow
   expect(slot).toContain("acceptedButtons: Qt.NoButton");
@@ -2213,5 +2213,33 @@ describe("opening images never stalls behind auto-fetches or opens behind Blip",
     expect(panel).toContain('TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openLink(String(linkCard.link.url || "")) }');
     expect(qmlFunction("openLink")).toContain("root.hostWidget.close()");
     expect(inbox).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: view.openAttachment(attachment.modelData) }");
+  });
+
+  test("searchable GIF picker stays in-window, zero-page-scroll, stdin-only, and stages animated drafts", () => {
+    const picker = readFileSync(new URL("./GifPicker.qml", import.meta.url), "utf8");
+    const shortcuts = readFileSync(new URL("./ShortcutsPanel.qml", import.meta.url), "utf8");
+    expect(panel).toContain("id: gifBtn");
+    expect(panel).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openGifPicker() }");
+    expect(panel).toContain("if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier))");
+    expect(shortcuts).toContain('["Search GIFs", "Ctrl G"]');
+    expect(panel).toContain("id: gifPopup");
+    expect(panel).toContain("gifPopup.close()");
+    expect(qmlFunction("unwind")).toContain("if (gifPopup.visible) { gifPopup.close(); return true }");
+    expect(qmlFunction("dismissTransients")).toContain("gifPopup.close()");
+    // Staged GIFs animate in the compose draft chip with friendly labels
+    expect(panel).toContain("id: stagedGifThumb");
+    expect(qmlFunction("addAttachment")).toContain("function addAttachment(path, label)");
+    // Sensitive inputs (search queries, URLs, API keys) cross stdin JSON, never argv
+    expect(panel).toContain('gifSearchProc.command = ["bun", root.gifSearchScript, "search"]');
+    expect(panel).toContain('gifDownloadProc.command = ["bun", root.gifSearchScript, "download"]');
+    expect(panel).toContain('gifSaveKeyProc.command = ["bun", root.gifSearchScript, "save-key"]');
+    expect(panel).toContain("gifSearchProc.write(");
+    expect(panel).toContain("gifDownloadProc.write(");
+    expect(panel).toContain("gifSaveKeyProc.write(");
+    // Law 17: GifPicker never uses a page-level ScrollView or Flickable; only gifGrid scrolls in place
+    expect(picker).not.toContain("ScrollView");
+    expect(picker).not.toMatch(/\bFlickable\s*\{/);
+    expect(picker).toContain("GridView {");
+    expect(picker).toContain('objectName: "gifGrid"');
   });
 });

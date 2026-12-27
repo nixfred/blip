@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Blip version 3.6.1" src="https://img.shields.io/badge/version-3.6.1-0a84ff?style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Blip version 3.7.0" src="https://img.shields.io/badge/version-3.7.0-0a84ff?style=flat-square"></a>
   <a href="https://github.com/nixfred/blip/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/nixfred/blip/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square">
 </p>
 
-# Blip 3.6.1
+# Blip 3.7.0
 
 Read and send iMessages from the **Omarchy bar** or a **two-pane window** on
 Linux. Click the speech bubble for a quick reply. Double-click it to keep your
@@ -1051,6 +1051,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | panel or window | `Ctrl+1` … `Ctrl+9` | open the corresponding pinned conversation, left to right then top to bottom; works while typing; unused numbers do nothing |
 | thread | `Enter` | send (text, or the queued file with the text as caption) |
 | thread | `:name:` | emoji as Slack types them: `:tada:` becomes 🎉 on the closing colon. The colon alone opens the emoji popup above the draft, the ones you use first, and each letter narrows it: arrows move, `Tab` or `Enter` inserts the selected one, `Esc` leaves the text as typed. The same emoji lead the tapback picker ([details](docs/emoji-picker.md)) |
+| thread | `Ctrl+G` | open the searchable GIF picker (KLIPY, GIPHY BYOK, Recent, and local `~/Pictures/GIFs`) |
 | thread | `Ctrl+V` | paste — an image on the clipboard becomes a queued file, text pastes normally |
 | thread | `/attach <path>` + `Enter` | queue any file on this machine; drag-and-drop works too |
 | thread | `↑` / `↓` | move through draft lines; on the first / last visual line, jump to the beginning / end of the draft |

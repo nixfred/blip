@@ -158,7 +158,7 @@ FocusScope {
   readonly property color dim: appearance.muted
   /** An editor owns the keyboard — the host's key catcher must stand down. */
   readonly property bool editorActive:
-    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || deleteCard.visible || quickLook.visible || emojiPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
+    editOpen && editHasKeys || root.historyOpen || eventCard.visible || renameCard.visible || deleteCard.visible || quickLook.visible || emojiPopup.visible || gifPopup.visible || messageMenu.visible || trackMenu.visible || contactMenu.visible || moreMenu.visible || composerMenu.visible || contactReview.opened || blockConfirmTarget !== null || blockedDrawerOpen || composeField.activeFocus || historyKeys.activeFocus || searchField.activeFocus || newField.activeFocus || bubbleFocused || focusedAudio !== null
   property var focusedAudio: null
   readonly property alias composeEditor: composeField
   readonly property real contentHeightHint: listContent.implicitHeight
@@ -211,6 +211,8 @@ FocusScope {
     decodeURIComponent(Qt.resolvedUrl("fetch.ts").toString().replace(/^file:\/\//, ""))
   readonly property string pasteScript:
     decodeURIComponent(Qt.resolvedUrl("paste.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string gifSearchScript:
+    decodeURIComponent(Qt.resolvedUrl("gif-search.ts").toString().replace(/^file:\/\//, ""))
   readonly property string previewScript:
     decodeURIComponent(Qt.resolvedUrl("linkpreview.ts").toString().replace(/^file:\/\//, ""))
   readonly property string sendFileScript:
@@ -411,6 +413,7 @@ FocusScope {
     trackMenu.close()
     renameCard.close()
     deleteCard.close()
+    gifPopup.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -2671,7 +2674,7 @@ FocusScope {
   // ------------------------------------------------------ compose attachment
 
   /** Queue one more file on the draft. The same path twice is one attachment. */
-  function addAttachment(path) {
+  function addAttachment(path, label) {
     if (root.inThread && NewConversation.isDraftChat(root.active.chat)) {
       root.note = "Send the first message before adding attachments"
       return
@@ -2684,7 +2687,10 @@ FocusScope {
       return
     }
     var parts = p.split("/")
-    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: MessageActions.sentFileName(parts[parts.length - 1]) || "file" }])
+    var shown = label && String(label).trim() !== ""
+      ? MessageActions.sentFileName(String(label))
+      : MessageActions.sentFileName(parts[parts.length - 1])
+    root.attachDrafts = root.attachDrafts.concat([{ path: p, label: shown || "file" }])
     Qt.callLater(function() { composeField.forceActiveFocus() })
   }
 
@@ -4411,6 +4417,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
+    if (gifPopup.visible) { gifPopup.close(); return true }
     if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
     if (blockedDrawerOpen) { closeBlockedDrawer(); return true }
@@ -7600,6 +7607,7 @@ FocusScope {
               required property var modelData
               readonly property string draftPath: String(modelData.path || "")
               readonly property bool isImg: /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(draftPath)
+              readonly property bool isGif: /\.gif$/i.test(draftPath)
               Layout.fillWidth: true
               spacing: 0
               Rectangle {
@@ -7623,11 +7631,20 @@ FocusScope {
                       id: stagedThumb
                       anchors.fill: parent
                       visible: false
-                      source: isImg ? ("file://" + draftPath) : ""
+                      source: isImg && !isGif ? ("file://" + draftPath) : ""
                       asynchronous: true
                       fillMode: Image.PreserveAspectCrop
                       autoTransform: true
                       sourceSize.width: 96; sourceSize.height: 96
+                    }
+                    AnimatedImage {
+                      id: stagedGifThumb
+                      anchors.fill: parent
+                      visible: false
+                      source: isGif ? ("file://" + draftPath) : ""
+                      asynchronous: true
+                      fillMode: Image.PreserveAspectCrop
+                      playing: isGif && root.surfaceOpen && root.inThread
                     }
                     Item {
                       id: stagedThumbMask
@@ -7638,8 +7655,8 @@ FocusScope {
                     }
                     MultiEffect {
                       anchors.fill: parent
-                      source: stagedThumb
-                      visible: stagedThumb.status === Image.Ready
+                      source: isGif ? stagedGifThumb : stagedThumb
+                      visible: (isGif ? stagedGifThumb.status : stagedThumb.status) === Image.Ready
                       maskEnabled: true
                       maskSource: stagedThumbMask
                     }
@@ -7885,6 +7902,11 @@ FocusScope {
                     root.startThreadSearch()
                     return
                   }
+                  if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
+                    event.accepted = true
+                    if (typeof root.openGifPicker === "function") root.openGifPicker()
+                    return
+                  }
                   if (event.matches(StandardKey.Paste)) {
                     event.accepted = true
                     root.startPaste()
@@ -7923,6 +7945,32 @@ FocusScope {
                 }
               }
             }
+          }
+
+          Rectangle {
+            id: gifBtn
+            Layout.preferredWidth: Math.max(composeSlot.oneLine, Math.ceil(gifBtnLabel.implicitWidth) + Style.space(14))
+            Layout.preferredHeight: composeSlot.oneLine
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.online && root.inThread && root.isSendable(root.active) && !NewConversation.isDraftChat(root.active ? root.active.chat : "")
+            opacity: enabled ? 1 : 0.4
+            radius: height / 2
+            color: Qt.alpha(root.foreground, gifHover.hovered || gifPopup.visible ? 0.24 : 0.15)
+            Accessible.role: Accessible.Button
+            Accessible.name: "Search GIFs"
+            Accessible.onPressAction: root.openGifPicker()
+            Text {
+              id: gifBtnLabel
+              anchors.centerIn: parent
+              text: "GIF"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: root.fontBodySmall
+              font.bold: true
+            }
+            HoverHandler { id: gifHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openGifPicker() }
           }
 
           // As Messages draws it: a plain smiley in the circle the + has, always there. Nothing
@@ -8055,9 +8103,16 @@ FocusScope {
     return act ? act.want : TapbackActions.myTapback(message)
   }
   function openEmojiPicker() {
+    if (typeof gifPopup !== "undefined" && gifPopup.visible) gifPopup.close()
     if (emojiPopup.visible) { emojiPopup.close(); return }
     root.emojiSuggesting = false
     emojiPopup.open()
+  }
+  function openGifPicker() {
+    if (!root.online || !root.inThread || !root.isSendable(root.active) || NewConversation.isDraftChat(root.active ? root.active.chat : "")) return
+    if (gifPopup.visible) { gifPopup.close(); return }
+    if (emojiPopup.visible) emojiPopup.close()
+    gifPopup.open()
   }
   // ---- `:name:` emoji in the draft, as Slack types them. ComposerInput finds
   // the name at the caret and converts an exact `:name:` on its closing colon;
@@ -8171,6 +8226,151 @@ FocusScope {
       onEmojiChosen: function(emoji) {
         root.insertComposerEmoji(emoji)
       }
+    }
+  }
+  property int gifSearchSeq: 0
+  property int gifDownloadSeq: 0
+  property var gifSearchPending: null
+  function runGifSearch(tab, query, cursor, provider, append) {
+    root.gifSearchSeq += 1
+    if (gifSearchProc.running) {
+      root.gifSearchPending = { tab: tab, query: query, cursor: cursor, provider: provider, append: append === true }
+      return
+    }
+    gifSearchProc.seq = root.gifSearchSeq
+    gifSearchProc.appendMode = append === true
+    gifSearchProc.command = ["bun", root.gifSearchScript, "search"]
+    gifSearchProc.stdinEnabled = true
+    gifSearchProc.running = true
+    gifSearchProc.write(JSON.stringify({ tab: tab, query: query, cursor: cursor, provider: provider }))
+    gifSearchProc.stdinEnabled = false
+  }
+  Process {
+    id: gifStatusProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!gifPopup.visible) return
+        try { gifPicker.applyStatus(JSON.parse(text.trim())) } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: gifSearchProc
+    property int seq: 0
+    property bool appendMode: false
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!gifPopup.visible || gifSearchProc.seq !== root.gifSearchSeq) return
+        try { gifPicker.applySearch(JSON.parse(text.trim()), gifSearchProc.appendMode) }
+        catch (e) { gifPicker.applySearch({ ok: false, error: "Could not read GIF search output" }, gifSearchProc.appendMode) }
+      }
+    }
+    onExited: {
+      if (root.gifSearchPending !== null) {
+        var req = root.gifSearchPending
+        root.gifSearchPending = null
+        if (gifPopup.visible) Qt.callLater(function() { root.runGifSearch(req.tab, req.query, req.cursor, req.provider, req.append) })
+      }
+    }
+  }
+  Process {
+    id: gifDownloadProc
+    property int seq: 0
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!gifPopup.visible || gifDownloadProc.seq !== root.gifDownloadSeq) return
+        try {
+          var d = JSON.parse(text.trim())
+          if (gifPicker.applyDownload(d)) {
+            root.addAttachment(String(d.path || ""), String(d.label || "animation.gif"))
+            gifPopup.close()
+            composeField.forceActiveFocus()
+          }
+        } catch (e) {
+          gifPicker.applyDownload({ ok: false, error: "Could not stage GIF" })
+        }
+      }
+    }
+  }
+  Process {
+    id: gifSaveKeyProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!gifPopup.visible) return
+        try { gifPicker.applySaveKey(JSON.parse(text.trim())) }
+        catch (e) { gifPicker.applySaveKey({ ok: false, error: "Could not save GIF API key" }) }
+      }
+    }
+  }
+  Popup {
+    id: gifPopup
+    parent: root
+    popupType: Popup.Item
+    width: Math.min(Style.space(360), root.width - Style.space(16))
+    height: Math.min(Style.space(384), root.height - Style.space(16))
+    property int placed: 0
+    readonly property point draftCorner: {
+      placed; root.width; root.height; composeSlot.width; composeSlot.height
+      return composeSlot.mapToItem(root, 0, 0)
+    }
+    onAboutToShow: placed++
+    x: Math.max(Style.space(8), Math.min(draftCorner.x, root.width - width - Style.space(8)))
+    y: Math.max(Style.space(8), draftCorner.y - height - Style.space(8))
+    padding: Style.space(8)
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    onOpened: gifPicker.openFresh()
+    onClosed: {
+      root.gifSearchSeq += 1
+      root.gifDownloadSeq += 1
+      root.gifSearchPending = null
+      gifPicker.resetTransient()
+      if (typeof root.keysHome === "function") root.keysHome()
+      else if (root.inThread) composeField.forceActiveFocus()
+    }
+    background: Rectangle {
+      color: appearance.background
+      border.color: Qt.alpha(root.foreground, 0.18)
+      border.width: 1
+      radius: Style.space(16)
+    }
+    contentItem: GifPicker {
+      id: gifPicker
+      font.family: root.fontFamily
+      font.pixelSize: root.fontBodySmall
+      palette.text: root.foreground
+      palette.windowText: root.foreground
+      palette.base: appearance.background
+      palette.window: appearance.background
+      palette.highlight: root.accent
+      animationsActive: gifPopup.visible && root.surfaceOpen
+      onStatusRequested: {
+        if (gifStatusProc.running) return
+        gifStatusProc.command = ["bun", root.gifSearchScript, "status"]
+        gifStatusProc.running = true
+      }
+      onSearchRequested: function(tab, query, cursor, provider, append) {
+        root.runGifSearch(tab, query, cursor, provider, append)
+      }
+      onDownloadRequested: function(item) {
+        if (gifDownloadProc.running) return
+        root.gifDownloadSeq += 1
+        gifDownloadProc.seq = root.gifDownloadSeq
+        gifDownloadProc.command = ["bun", root.gifSearchScript, "download"]
+        gifDownloadProc.stdinEnabled = true
+        gifDownloadProc.running = true
+        gifDownloadProc.write(JSON.stringify({ item: item }))
+        gifDownloadProc.stdinEnabled = false
+      }
+      onSaveKeyRequested: function(provider, key) {
+        if (gifSaveKeyProc.running) return
+        gifSaveKeyProc.command = ["bun", root.gifSearchScript, "save-key"]
+        gifSaveKeyProc.stdinEnabled = true
+        gifSaveKeyProc.running = true
+        gifSaveKeyProc.write(JSON.stringify({ provider: provider, key: key }))
+        gifSaveKeyProc.stdinEnabled = false
+      }
+      onClosedRequested: gifPopup.close()
     }
   }
   EventCard {

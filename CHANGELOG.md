@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.7.0 - 2026-12-26 - Searchable GIF picker (KLIPY, GIPHY, Recent, and Local)
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **Searchable GIF picker (`GifPicker.qml`, `gif-search.ts`)**: Click **GIF** beside the emoji button or press `Ctrl+G` in a conversation to search and preview animated GIFs across **Online** (KLIPY v2 and GIPHY v1 via bring-your-own free API key, configured inline with one paste or via `KLIPY_API_KEY` / `GIPHY_API_KEY` / `~/.config/blip/gif.conf`), **Recent** (last 24 staged GIFs in `~/.local/state/blip/gif-recents.json`), and **Local** (`~/Pictures/GIFs` and `~/.local/share/blip/gifs`, searchable offline with zero API key).
+- **Stage-first compose workflow & security hardening**: Picking a GIF stages it as an animated draft attachment (`addAttachment(path, label)`) so you can preview, add a caption, or cancel before pressing Enter. Queries, URLs, and API keys travel strictly over stdin JSON (never argv), keys are stored atomically `0600` and never echoed, every online API and CDN hop enforces HTTPS + `*.klipy.com` / `*.giphy.com` host allowlists + public-IP DNS pinning, and downloads verify `GIF87a`/`GIF89a` magic bytes with a 15 MB ceiling and automatic smaller-variant fallback into auto-GC'd `$XDG_RUNTIME_DIR/blip/draft-*.gif` (`0600`).
+
 ## 3.6.1 - 2026-12-26 - Reliable image opening and viewer always opens in front of Blip
 
 Update the plugin and restart the shell (no Mac helper or shim changes).

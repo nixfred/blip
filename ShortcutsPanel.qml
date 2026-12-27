@@ -27,6 +27,7 @@ Popup {
       ["Send", "Enter"],
       ["New line", "Shift Enter"],
       ["Emoji by name", ":"],
+      ["Search GIFs", "Ctrl G"],
       ["Paste text or a picture", "Ctrl V"],
       ["Find in this conversation", "Ctrl F"],
       ["Go to the messages", "PgUp", "↑ at the start"],
