@@ -456,6 +456,12 @@ shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `p
 `bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
 `automation`, which lets any program you run read and send your messages.
 
+### Voice message transcripts
+
+`transcripts=on` offers **Transcribe** under a voice message. [Voxtype](https://github.com/peteonrails/voxtype)
+writes the words down on this computer, with no network, and only when you ask.
+It has to be installed with a Whisper model; see [docs/AUDIO.md](docs/AUDIO.md#transcripts).
+
 ### Notifications
 
 **Toasts** — desktop notifications fire only for allowed handles; everything

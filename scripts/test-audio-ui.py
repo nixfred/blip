@@ -49,7 +49,9 @@ def main():
 import QtTest
 Item {
   id: root
-  width: 350; height: 190
+  width: 350; height: 330
+  property int asked: 0
+  property int copied: 0
   property int ended: 0
   property int failures: 0
   property var rows: [1]
@@ -70,6 +72,12 @@ Item {
   AudioMessage {
     x: 90; y: 112; width: 230; mine: true; muted: true
     waveform: @WAVEFORM@; durationMs: 37000
+  }
+  AudioMessage {
+    id: worded; x: 30; y: 196; width: 288; height: 64 + wordsHeight; muted: true; wordsFontSize: 13
+    waveform: @WAVEFORM@; durationMs: 9000
+    onTranscriptRequested: root.asked++
+    onCopyRequested: root.copied++
   }
   TestCase {
     name: "AudioMessagePlayback"
@@ -136,6 +144,26 @@ Item {
       verify(card.totalDurationMs > 0)
       card.width = 288
       card.waveform = @WAVEFORM@
+    }
+    function test_06_transcript() {
+      var button = findChild(worded, "blipTranscribe"), words = findChild(worded, "blipTranscript")
+      verify(!button.visible); compare(worded.wordsHeight, 0)
+      worded.transcriptOffered = true
+      verify(button.visible); compare(button.text, "Transcribe")
+      mouseClick(button); compare(root.asked, 1)
+      worded.transcriptState = "busy"
+      mouseClick(button); compare(root.asked, 1); compare(worded.height, 64)
+      worded.transcriptState = "failed"; worded.transcript = "it took too long"
+      compare(words.text, "No transcript: it took too long"); compare(button.text, "Try again")
+      button.forceActiveFocus(); verify(worded.controlsFocused)
+      keyClick(Qt.Key_Return); compare(root.asked, 2)
+      worded.transcriptState = "done"; worded.transcript = ""
+      compare(words.text, "No speech heard"); verify(!button.visible)
+      worded.transcript = "<b>Synthetic</b> words, long enough to need a second line under the waveform of this message."
+      verify(words.lineCount > 1); compare(words.textFormat, Text.PlainText)
+      verify(words.y >= button.y + button.height); verify(words.y + words.height <= worded.height)
+      mouseClick(button); compare(root.copied, 1); compare(root.asked, 2)
+      worded.transcript = "Synthetic words, long enough to need a second line under the waveform of this message."
     }
     function cleanupTestCase() {
       card.playing = false

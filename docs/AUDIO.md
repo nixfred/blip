@@ -27,6 +27,26 @@ partial waveform. Decoding failures likewise retain playable media when the
 container and audio stream were verified. The verified mono PCM is wrapped in a generated WAV for Qt playback, cached privately and counted in LRU eviction;
 only the existing private media cache contains the attachment itself.
 
+## Transcripts
+
+`transcripts=on` in `~/.config/blip/bridge.conf` puts **Transcribe** under a voice message's waveform. The words
+appear in its bubble, and **Copy text** copies them. Nothing is transcribed
+until you ask. It needs [Voxtype](https://github.com/peteonrails/voxtype), the
+dictation tool Omarchy offers, with a Whisper model installed, and `ffmpeg`. Without them
+the button is not there, and `status` says `transcripts=unavailable`.
+
+The model and language are the ones in your Voxtype config. A model ending in
+`.en` knows only English. Names are often misheard, and a recording longer than ten minutes is refused.
+
+The recording stays on this computer. `voxtype --engine whisper` alone does not
+promise that: a Voxtype config with `mode = "remote"` uploads the sound. Blip
+gives Voxtype a config of its own (`$XDG_RUNTIME_DIR/blip/voxtype.toml`: the
+model's name and the language), drops its environment variables, and runs it in
+a network namespace with no connection (`unshare --net`). Where that is not
+allowed, Blip says so and does not transcribe. The sound goes in on stdin and
+the words stay in memory, for both views, until the shell restarts or the
+setting is turned off.
+
 Tests use generated WAV tones and play muted. The Qt runtime checks actual
 pause/resume, seek, completion, replay, and focus behavior, while TypeScript
 tests cover envelope math, malformed metadata, and decoder bounds:

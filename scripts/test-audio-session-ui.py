@@ -51,6 +51,10 @@ Item {
   Sheet { id: inbox }
   QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
   property string fetchingId: ""
+  property bool transcriptsOffered: true
+  property var transcriptFetches: ({})
+  property var asked: []
+  property QtObject transcriptStore: QtObject { function add(id, url) { root.asked = root.asked.concat([id + " " + url]) } }
   property string fetchJobAction: ""
   property var requests: []
   function enqueueFetch(att, action, auto) { if (fetchingId === att.id) return; requests = requests.concat([{id:att.id,action:action,auto:auto}]) }
@@ -70,6 +74,18 @@ Item {
       verify(!root.audioPlaying); complete("a",true); verify(root.audioPlaying); compare(root.playingAudio,"a");
       root.toggleAudio({id:"a"}); verify(!root.audioPlaying);
       root.toggleAudio({id:"a"}); verify(root.audioPlaying); compare(root.requests.length,1);
+    }
+    function test_a_transcript_fetches_once_then_asks_and_never_plays() {
+      root.asked=[]; root.transcriptsOffered=false; root.askTranscript({id:"a"}); compare(root.requests.length,0);
+      root.transcriptsOffered=true; root.askTranscript({id:"a"}); root.askTranscript({id:"a"});
+      compare(root.requests.length,1); compare(root.requests[0].action,"transcribe"); compare(root.requests[0].auto,false);
+      complete("b",true); compare(root.asked.length,0);
+      complete("a",true); compare(root.asked,["a file:///synthetic/voice.ogg"]); verify(!root.audioPlaying);
+      root.askTranscript({id:"a"}); complete("a",false); compare(root.asked.length,1); verify(!root.transcriptFetches.a);
+    }
+    function test_a_transcript_and_a_play_share_one_fetch() {
+      root.asked=[]; root.toggleAudio({id:"a"}); root.askTranscript({id:"a"}); complete("a",true);
+      verify(root.audioPlaying); compare(root.asked.length,1);
     }
     function test_switching_chat_drops_late_completion() {
       root.toggleAudio({id:"a"}); root.active=({chat:"synthetic-b"}); complete("a",true);
@@ -133,7 +149,7 @@ Item {
     }
   }
 }
-'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['toggleAudio','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
+'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['toggleAudio','askTranscript','settleTranscriptFetch','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
 runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-audio-session-') as tmp:
     path=Path(tmp); (path/'tst_audio.qml').write_text(qml)
