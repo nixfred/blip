@@ -49,6 +49,9 @@ Item {
     property string note: ""
     property string timeFormat: "hh:mm"
     property var replyTarget: null
+    QtObject { id: flick; property real contentHeight: 2000 }
+    property var scrolls: []
+    function scrollConversation(dy) { scrolls = scrolls.concat([dy]) }
     readonly property int attachCount: attachDrafts.length
     property string threadSendService: ""
     property string threadSendServiceChat: ""
@@ -286,6 +289,7 @@ Item {
                 root.sendDraftPath = ""
                 root.attachDrafts = [{path:"one.gif"}]
                 root.fileQueue = ["one.gif"]
+                root.scrolls = []
                 root.pumpFileSend()
                 compare(fileSendProc.command.slice(-2), ["--reply-guid", "AB-12"])
                 fileSendProc.running = false
@@ -293,6 +297,7 @@ Item {
                 fileSendProc.output = went ? '{"ok":true,"fileSent":true}' : '{"ok":false,"fileSent":false,"error":"draft"}'
                 root.finishFileSend(fileSendProc.part)
                 compare(root.replyTarget === null, went)
+                compare(root.scrolls, went ? [2000] : [])   // sent, the reader is taken to where it lands
                 compare(root.attachDrafts.length, went ? 0 : 1)
                 compare(root.fileReplyGuid, "")
             }

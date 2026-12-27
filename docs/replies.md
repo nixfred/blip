@@ -11,8 +11,8 @@ message while the reply is open; `imsg-reply --file-stdin` sends both with one R
 
 **It looks as it does in Messages.** The conversation goes out of focus, the message
 being answered stays sharp with its whole thread gathered around it, and the draft says
-`Reply`. "2 Replies" under a message opens the same view. Esc, or a click on the conversation, gives the reply up. When that message is not
-among those loaded, a line over the draft names it instead.
+`Reply`. "2 Replies" under a message opens the same view. Esc, or a click on the conversation, gives the reply up, and the
+messages are where they were. When that message is not among those loaded, a line over the draft names it instead.
 
 Update the Mac bridge alongside the plugin. The reply process now sends
 `--text-stdin-bytes N` with `--text-stdin` so a cut connection cannot turn
