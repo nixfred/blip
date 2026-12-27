@@ -1569,18 +1569,20 @@ BarWidget {
             root.healthy = d.persisted !== false && root.lastError === ""
             collector.synced = d.ok === true && d.online === true && d.persisted !== false
             root.clearTypingOnInbound(list)
-            // A code gets a single notification with the copy action.
+            // A security code that just arrived: hold the newest, toast it. Before the others: they show one at a
+            // time, and a code is waited for.
+            if (Array.isArray(d.codes) && d.codes.length > 0) root.noteCode(d.codes[d.codes.length - 1])
+            // A code gets a single notification with the copy action. The message is what they are paired by: another
+            // one from the same sender in the same second keeps its own.
             var codeKeys = {}
-            if (Array.isArray(d.codes)) d.codes.forEach(function(c) { codeKeys[String(c.chat) + "\u0000" + String(c.ts)] = true })
-            if (Array.isArray(d.toast)) root.fireToasts(d.toast.filter(function(t) { return !codeKeys[String(t.chat) + "\u0000" + String(t.ts)] }))
+            if (Array.isArray(d.codes)) d.codes.forEach(function(c) { codeKeys[String(c.key)] = true })
+            if (Array.isArray(d.toast)) root.fireToasts(d.toast.filter(function(t) { return !codeKeys["code:" + String(t.key)] }))
             // A link that just arrived opens the share sheet (Fred, 2.3.0).
             // Only onto a surface that is ALREADY open: Omarchy runs
             // focus_on_activate=false and Blip never steals focus, so a bank
             // alert must not throw a panel over full-screen work. When Blip is
             // closed the desktop toast is still the notification.
             if (Array.isArray(d.links) && d.links.length > 0) root.shareArrivingLink(d.links[d.links.length - 1])
-            // A security code that just arrived: hold the newest, toast it.
-            if (Array.isArray(d.codes) && d.codes.length > 0) root.noteCode(d.codes[d.codes.length - 1])
             // A send of YOURS that died — not allowlist-gated, interrupts once.
             if (Array.isArray(d.failures) && d.failures.length > 0)
               root.fireToasts(d.failures.map(function(f) {

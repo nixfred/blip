@@ -125,6 +125,13 @@ what it is handed. Keep it that way.
 - **Two read marks.** `watermark` = what the collector has seen (drives toasts).
   `readMark` / `readMarks[chat]` = what the user has looked at (drives the badge
   and the blue dots). Collapsing them makes the badge flash and reset.
+- **What just arrived is asked of the row's number, not only of its time** (Jon, 2026-12-26, macOS 27.3). A message's
+  time is when it was SENT, in whole seconds, so `ts > watermark` alone misses one that lands in the second of the newest
+  one seen (4 of 210 landed so in five days) and one that lands after a message sent later: unread, and nothing says so.
+  `arrivedSince` (collector.ts) is the one rule for notifications, security codes, the share sheet and a new group's
+  lookup, by the highest row number the last poll had (`seenRow`). Three things to keep. At most ten minutes behind the
+  mark, because iCloud copies history in under new numbers. The self-thread goes by time alone: its echo lands a moment
+  later in the same second. And `seenRow` is that poll's own highest, never the highest ever: another Mac counts from elsewhere.
 - **Unread = BOTH sides agree** (1.3.2): Apple-side `is_read`=0 (imsg ≥1.9.0
   `read`; phone-synced via Messages in iCloud) AND newer than the local mark.
   Phone-read clears Blip within a poll; Blip-read also reaches the Mac when
@@ -687,8 +694,8 @@ what it is handed. Keep it that way.
   `modal` Popup darkened every other window and the bar. `InboxPanel` has `dim: false` and the view draws
   `inboxScrim`; every scrim reaches `cardInset` past the view, to the card's or the window's edge.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
-  timestamps, counts, opaque SHA-256 toast keys, self-chat ids, and group
-  metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION
+  timestamps, counts, the newest row number seen, opaque SHA-256 toast keys, self-chat ids,
+  and group metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION
   (Fred, 2026-08-31): fetched MEDIA caches as plain files in
   `~/.cache/blip/att` (0700/0600, 500 MB LRU) — the Linux box's disk is LUKS-encrypted
   at rest. Message text still never lands on disk — unsent drafts included:

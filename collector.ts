@@ -201,6 +201,9 @@ export interface GroupInfo {
 export interface BlipState {
   pendingReads?: ReadIntents;
   watermark: string;
+  /** The highest chat.db row number the last poll had: what arrived after it is new even when its
+   *  time is not (`arrivedSince`). Absent with a bridge that gives no row numbers. */
+  seenRow?: number;
   readMark: string;
   /** Exact unread ledger, independent of the bounded preview window. */
   unreadCounts: Record<string, number>;
@@ -352,6 +355,7 @@ export function loadState(path = STATE_PATH): BlipState {
     return {
       ...(s.pendingReads ? { pendingReads: parseReadIntents(s.pendingReads) } : {}),
       watermark,
+      ...(Number.isSafeInteger(s.seenRow) ? { seenRow: s.seenRow } : {}),
       // Pre-two-mark state files have no readMark. Inheriting the watermark is
       // the safe migration: it reports zero unread rather than a fake backlog.
       readMark: toUtcStamp(typeof s.readMark === "string" ? s.readMark : watermark),
@@ -1000,11 +1004,44 @@ export function wholeConversations(ids: string[], chatAliases: Record<string, st
   return [...out];
 }
 
+/** A message's time is when it was SENT, and it can land later. This far behind the newest one seen it is still
+ *  news: on macOS 27.3, 3 of 32 photos landed 10 seconds to 6 minutes after their own time (2026-12-26). The
+ *  history that Messages in iCloud copies in was 14 hours old and more, and that must not ring. */
+export const LATE_ARRIVAL_MS = 10 * 60 * 1000;
+
+/** The highest row number among these messages; undefined when the bridge gives none. */
+export function newestRow(msgs: ImsgMessage[]): number | undefined {
+  let hi: number | undefined;
+  for (const m of msgs) if (typeof m.id === "number" && Number.isSafeInteger(m.id) && (hi === undefined || m.id > hi)) hi = m.id;
+  return hi;
+}
+
+/**
+ * Whether a message arrived since the last poll. Notifications, security codes, the share sheet and the lookup of a
+ * new group are all about those and no others.
+ *
+ * "Later than the newest time seen" is most of the answer and misses two kinds: a message that lands in that very second,
+ * after the poll that saw the first one (times are whole seconds), and one that lands after a message sent later than
+ * itself. Both showed as unread and nothing had said so. chat.db numbers its rows in the order they
+ * arrive and never gives a number twice, so a row above the highest the last poll had is new whatever its time says.
+ *
+ * The time alone decides, as it always did, without row numbers (an older bridge, a state file from before this) and in
+ * the conversation with oneself, where whatever is sent comes back a moment later as a second row of the same second.
+ */
+export function arrivedSince(watermark: string, seenRow?: number, selfChats: string[] = []): (m: ImsgMessage) => boolean {
+  const mark = Date.parse(watermark);
+  if (seenRow === undefined || !Number.isFinite(mark)) return (m) => m.ts > watermark;
+  const earliest = nowTs(new Date(mark - LATE_ARRIVAL_MS));
+  const self = new Set(selfChats);
+  return (m) => m.ts > watermark
+    || (typeof m.id === "number" && m.id > seenRow && m.ts >= earliest && !self.has(chatKey(m)));
+}
+
 /**
  * Pick the messages that earn a desktop notification.
  *
  * Gated four ways, because chat.db is mostly bank alerts and 2FA codes:
- *   1. inbound only, and strictly newer than the watermark
+ *   1. inbound only, and arrived since the last poll (`arrivedSince`)
  *   2. sender (chat OR handle) is on the allowlist, or `policy.all` (`notify=all`).
  *      The latter leaves out the self-thread and reactions, which nobody asked for
  *      by name. `policy.deny` wins over both, and is about a CONVERSATION: a person
@@ -1029,8 +1066,10 @@ export function selectToasts(
   toasted: string[],
   reading: string[] = [],
   policy: { all?: boolean; deny?: string[]; self?: string[] } = {},
+  seenRow?: number,
 ): Toast[] {
   if (!watermark) return [];          // never toast the backlog on first run
+  const isNew = arrivedSince(watermark, seenRow, policy.self);
   const allowed = new Set(allow);
   const denied = new Set(policy.deny ?? []);
   const self = new Set(policy.self ?? []);
@@ -1040,7 +1079,7 @@ export function selectToasts(
 
   for (const m of msgs) {
     if (m.from_me) continue;
-    if (m.ts <= watermark) continue;
+    if (!isNew(m)) continue;
     // Already read on the iPhone. The badge ignores these (isUnread), so a
     // toast would announce something with nothing behind it to click -- and
     // after a suspend the watermark is hours old, so it is a whole night of
@@ -1252,8 +1291,8 @@ export interface IncomingLink {
 /**
  * Links that JUST arrived — Blip opens the share sheet on them (Fred, 2.3.0).
  *
- * Same gate as a toast, deliberately: inbound only, strictly newer than the
- * watermark (never the first-run backlog), never the self-thread, and each
+ * Same gate as a toast, deliberately: inbound only, arrived since the last
+ * poll (never the first-run backlog), never the self-thread, and each
  * message fires exactly once through the persisted `link:` ring. A batch
  * after sleep returns in order and the caller shows only the newest — the
  * ring still records every key, so yesterday's links never pop tomorrow.
@@ -1263,14 +1302,16 @@ export function selectIncomingLinks(
   watermark: string,
   toasted: string[],
   selfChats: string[] = [],
+  seenRow?: number,
 ): IncomingLink[] {
   if (!watermark) return [];
+  const isNew = arrivedSince(watermark, seenRow, selfChats);
   const seen = new Set(toasted);
   const self = new Set(selfChats);
   const out: IncomingLink[] = [];
   for (const m of msgs) {
     if (m.from_me) continue;
-    if (m.ts <= watermark) continue;
+    if (!isNew(m)) continue;
     // Read on the iPhone already (see selectToasts, #89): after a suspend the
     // watermark is hours old, and a read link must not open the share sheet on wake.
     if (m.read === true) continue;
@@ -1357,8 +1398,8 @@ function isSenderIdChat(m: ImsgMessage, chat: string): boolean {
 }
 
 /**
- * Codes that JUST arrived. Same gate as links: inbound, strictly newer than
- * the watermark, never the self-thread, once per message through the
+ * Codes that JUST arrived. Same gate as links: inbound, arrived since the
+ * last poll, never the self-thread, once per message through the
  * persisted `code:` ring. Never a group — nobody's 2FA arrives in one, and a
  * friend quoting a code must not be typed into your login form.
  */
@@ -1373,26 +1414,30 @@ export function selectCodes(
   toasted: string[],
   selfChats: string[] = [],
   now: number = Date.now(),
+  seenRow?: number,
 ): SecurityCode[] {
   if (!watermark) return [];
+  const isNew = arrivedSince(watermark, seenRow, selfChats);
   const seen = new Set(toasted);
   const self = new Set(selfChats);
   const out: SecurityCode[] = [];
+  let offered = "";                   // the newest code an earlier poll had
   for (const m of msgs) {
     if (m.from_me || m.tapback === true) continue;
-    if (m.ts <= watermark) continue;
     const sent = Date.parse(m.ts);
     if (Number.isFinite(sent) && now - sent > CODE_MAX_AGE_MS) continue;
     const chat = chatKey(m);
     if (self.has(chat) || (isGroupChat(chat) && !isSenderIdChat(m, chat))) continue;
     const found = extractCode(m.text);
     if (!found) continue;
+    if (!isNew(m)) { if (m.ts > offered) offered = m.ts; continue; }
     const key = "code:" + toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ chat, name: m.name ?? m.handle, code: found.code, domain: found.domain, ts: m.ts, key });
   }
-  return out.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  // One code is held at a time. A code that lands late must not take the place of one sent after it.
+  return out.filter((c) => c.ts >= offered).sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 }
 
 // ------------------------------------------------- pushing reads to the Mac
@@ -2596,14 +2641,15 @@ export function fetchGroups(runner = spawnSync): Record<string, GroupInfo> | nul
 /**
  * Whether something just arrived in a group nobody has told us about. Without its people the
  * notification bore the sender's name alone and a stranger's silhouette, for as long as Blip stayed
- * closed. Only a message past the watermark asks, so a group the Mac never lists costs one lookup per
+ * closed. Only a message that just arrived asks, so a group the Mac never lists costs one lookup per
  * message and not one per poll.
  */
 export function newGroupWrote(msgs: ImsgMessage[], watermark: string, groups: Record<string, GroupInfo>,
-  aliases: Record<string, string> = {}): boolean {
+  aliases: Record<string, string> = {}, seenRow?: number): boolean {
+  const isNew = arrivedSince(watermark, seenRow);
   return msgs.some((m) => {
     const chat = chatKey(m);
-    return m.ts > watermark && isGroupChat(chat) && !groups[chat] && !groups[aliases[chat] ?? chat];
+    return isNew(m) && isGroupChat(chat) && !groups[chat] && !groups[aliases[chat] ?? chat];
   });
 }
 
@@ -3111,7 +3157,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   }
   // Group metadata is ~1000 rows; refresh it only on a deep (panel) fetch, or for a group made
   // since the last one, and keep the last good copy if the lookup fails.
-  const groups = (deep || newGroupWrote(fetched.msgs, state.watermark, state.groups, chatAliases) ? fetchGroups() : null)
+  const groups = (deep || newGroupWrote(fetched.msgs, state.watermark, state.groups, chatAliases, state.seenRow) ? fetchGroups() : null)
     ?? state.groups;
   // persist only on two independent twins; one may be a coincidence (#6)
   const selfChats = [...new Set([...state.selfChats, ...detectSelfChats(fetched.msgs, 2)])];
@@ -3303,11 +3349,11 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const quiet = new Set(wholeConversations(alertsOff, chatAliases));
   const previews = notifyPreview();
   const toast = labelToasts(selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
-    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats })
+    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats }, state.seenRow)
     .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep");
   const failures = selectFailures(dropBlockedMessages(fetched.msgs, blocked, chatAliases), state.toasted, now);
-  const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats);
-  const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats);
+  const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow);
+  const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
   // Two chats with two unread messages each used to say "4 UNREAD".
   const unread = Object.values(exactCounts).filter((count) => count > 0).length;
@@ -3320,6 +3366,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const nextState: BlipState = {
     pendingReads,
     watermark: highestNow,
+    // This poll's own highest, never the highest ever: another Mac's database counts from somewhere else.
+    seenRow: newestRow(fetched.msgs) ?? state.seenRow,
     // First ever run: adopt the current high-water rather than reporting the
     // whole preview window as unread the moment the plugin is installed.
     readMark: !markRead && state.readMark === "" ? highestNow : readMark,
