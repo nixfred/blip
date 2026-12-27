@@ -578,8 +578,8 @@ is nothing to set:
   makes a text of it, pictures too, and the conversation stays green until an
   iMessage gets through again. You need not wait for those three minutes:
   `Shift` `T` on the selected message, or `T` in its menu, does it at once.
-  If the first one arrives after all, they have it twice.
-  [How it works](docs/delivery.md).
+  If the first one arrives after all, they have it twice. After an hour a
+  notification says it too. [How it works](docs/delivery.md).
 
 Only a refusal is followed by a text by itself. After any other failure the
 message may still have arrived, so it says **Not Delivered** and you decide.

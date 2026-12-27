@@ -14,6 +14,8 @@ Pressing it runs Messages’ own action of that name on the Mac. It is still one
 
 It is pressed once. When the Mac does not show what became of it, the message says `Delivery unconfirmed`, and Blip does not offer it again until you put that away.
 
+After an hour without a receipt a notification says **Not delivered yet to** and the name. It is one for all the messages that wait in a conversation, it holds none of their words, and a click opens the conversation, where the button is. An hour, because nearly every message has arrived by then, also when a phone was off or without data for a while: 153 of 154 on one Mac. There is none for a message that is more than a day old. There is also none in the first five minutes after the Mac was away, asleep or signed out, because it then still gets the receipts it missed. Blip never makes a text of a message by itself at that point: most of those messages do arrive, and they would have it twice.
+
 The Mac’s tools have to be as new as the app for this: older ones do not say which messages are still waiting.
 
 ## What is left out

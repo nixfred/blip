@@ -1196,18 +1196,21 @@ test("manifest, README badge and CHANGELOG agree on the released version", () =>
   expect(released?.[1]).toBe(manifest);
 });
 
-test("what became of a message of mine: failed or refused, each up for as long as notify_stay says", () => {
+test("what became of a message of mine: failed, not delivered yet, or refused, each up for as long as notify_stay says", () => {
   const fired: any[] = [];
   const start = widget.indexOf("root.fireToasts(d.failures.map(");
-  const root: any = { fireToasts: (l: any[]) => fired.push(...l), readingSurface: () => null };
+  const root: any = { fireToasts: (l: any[]) => fired.push(...l), readingSurface: () => null, confText: "notify_stay=on" };
   new Function("root", "d", widget.slice(start, widget.indexOf("}))", start) + 3))(root, { failures: [
-    { chat: "+15551234567", name: "Pat", text: "private fixture", failureCode: 25, ts: "t", key: "a", stay: true }] });
-  expect(fired.map((t) => [t.chat, t.name, t.stay])).toEqual([["+15551234567", "⚠ Not delivered to Pat", true]]);
+    { chat: "+15551234567", name: "Pat", text: "private fixture", failureCode: 25, ts: "t", key: "a", stay: true },
+    { chat: "+15551234568", name: "Sam", text: "private fixture", late: true, ts: "t", key: "b" }] });
+  expect(fired.map((t) => [t.chat, t.name, t.stay, t.late])).toEqual([
+    ["+15551234567", "⚠ Not delivered to Pat", true, undefined], ["+15551234568", "Not delivered yet to Sam", undefined, true]]);
   expect(JSON.stringify(fired)).not.toContain("private fixture");
+  expect(widget).toContain('root.notePoll(d.online === true && d.macSession !== "signed-out")');
   const at = widget.indexOf("root.fireToasts([{ chat: a.chat");
   const refuse = new Function("root", "a", "MessageQueue", "Settings", widget.slice(at, widget.indexOf("}])", at) + 3));
   for (const conf of ["notify_stay=on", ""]) refuse({ ...root, confText: conf }, { chat: "+15551234567" }, { refusal: () => "Not edited" }, { settingValue });
-  expect(fired.slice(1).map((t) => [t.name, t.refused, t.stay])).toEqual([["⚠ Not edited", true, true], ["⚠ Not edited", true, false]]);
+  expect(fired.slice(2).map((t) => [t.name, t.refused, t.stay])).toEqual([["⚠ Not edited", true, true], ["⚠ Not edited", true, false]]);
 });
 
 test("desktop notifications never pass previews, codes or extracted domains to notify-send", () => {
@@ -1272,6 +1275,7 @@ test("desktop notifications never pass previews, codes or extracted domains to n
   expect(code.remembered).toEqual([]);
   expect(run({...inbound, failureCode:25}).args.at(-1)).toContain("25");
   expect(run({...inbound, failureCode:22}).args.at(-1)).toBe("Not on iMessage");
+  expect(run({...inbound, late:true}).args.at(-1)).toBe("Sent over an hour ago");
   expect(run({...inbound, failureCode:"private fixture"}).args.at(-1)).toBe("New message");
 });
 

@@ -1333,6 +1333,45 @@ describe("failed-delivery detection", () => {
   });
 });
 
+describe("a message that has yet to arrive", () => {
+  const { selectLate } = require("./collector") as typeof import("./collector");
+  const now = "2026-08-31T20:30:00Z", PAT = "+15551234567", SAM = "+15551234568";
+  const mine = (id: number, time: string, over: Record<string, unknown> = {}) => ({
+    id, ts: time.length > 8 ? time : `2026-08-31T${time}Z`, from_me: true, handle: PAT, name: "Pat",
+    service: "iMessage", chat: PAT, text: "photo", undelivered: true, ...over,
+  }) as never;
+  const told = (...msgs: never[]) => selectLate(msgs, [], now).notices.map((n) => n.chat);
+
+  test("is told after an hour, and no more after a day", () => {
+    expect(told(mine(1, "19:30:01"))).toEqual([]);
+    expect(told(mine(1, "19:30:00"))).toEqual([PAT]);
+    expect(told(mine(1, "2026-08-30T20:30:01Z"))).toEqual([PAT]);
+    expect(told(mine(1, "2026-08-30T20:30:00Z"))).toEqual([]);
+    expect(told(mine(1, "not a time at all"))).toEqual([]);
+  });
+
+  test("is not told once it arrived, was taken back or went as a text", () => {
+    expect(told(mine(1, "19:00:00", { undelivered: undefined }))).toEqual([]);
+    expect(told(mine(1, "19:00:00", { retracted: true }))).toEqual([]);
+    expect(told(mine(1, "19:00:00"), mine(2, "20:10:00", { service: "SMS", undelivered: undefined }))).toEqual([]);
+    expect(told(mine(1, "19:00:00", { service: "SMS", as_text: true, undelivered: undefined }))).toEqual([]);
+  });
+
+  test("brings one notification for all that wait in its conversation, and none for the next one there", () => {
+    const first = selectLate([mine(1, "19:00:00"), mine(2, "19:10:00"), mine(3, "19:20:00", { chat: SAM, handle: SAM, name: "Sam" })], [], now);
+    expect(first.notices.map((n) => [n.name, n.late])).toEqual([["Pat", true], ["Sam", true]]);
+    expect(first.keys).toHaveLength(3);
+    const next = selectLate([mine(1, "19:00:00"), mine(2, "19:10:00"), mine(4, "19:25:00")], first.keys, now);
+    expect([next.notices, next.keys.length]).toEqual([[], 3]);
+    // those have arrived since: the one after them is news again
+    expect(selectLate([mine(5, "19:28:00")], next.keys, now).notices).toHaveLength(1);
+  });
+
+  test("leaves the words out", () => {
+    expect(JSON.stringify(selectLate([mine(1, "19:00:00")], [], now))).not.toContain("photo");
+  });
+});
+
 describe("a link that just arrived opens the share sheet", () => {
   const { firstUrl, selectIncomingLinks } = require("./collector") as typeof import("./collector");
   const WM = "2026-09-02T12:00:00Z";
