@@ -79,6 +79,10 @@ Item {
   property var hostWidget: null
 @RECENTS@
   function noteEmojiUse(emoji) { @NOTE@ }
+  QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
+  property bool voiceOn: false
+  property int recordings: 0
+  function toggleRecording() { recordings++ }
   QtObject {
     id: fakeHost
     property var emojiRecents: []
@@ -680,6 +684,17 @@ Item {
       compare(sizingSpy.count, 0)
       sized("ppp")
       root.fontEmoji = 19
+    }
+    function test_the_recording_keys() {
+      composeField.forceActiveFocus()
+      keyClick(Qt.Key_M, Qt.ControlModifier); compare(root.recordings, 0)   // voice_messages is off
+      root.voiceOn = true
+      keyClick(Qt.Key_M, Qt.ControlModifier); compare(root.recordings, 1)
+      root.voiceOn = false
+      var before = root.backs
+      voiceRecorder.active = true
+      keyClick(Qt.Key_Escape)
+      verify(!voiceRecorder.active); compare(root.backs, before)            // the recording, not the conversation
     }
     function test_escape_puts_the_matches_away_and_keeps_the_text() {
       draft("see :smi")

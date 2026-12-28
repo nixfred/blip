@@ -118,6 +118,12 @@ quote the message.
 
 Threat model and the audit findings behind these notes: [SECURITY.md](SECURITY.md).
 
+### Recording a voice message
+
+With `voice_messages=on`, the microphone opens when you press its button or `Ctrl+M` and closes when you stop,
+cancel, leave the conversation or close Blip. A kept recording is a `0600` draft in `$XDG_RUNTIME_DIR/blip`
+(memory, not disk), swept like a pasted picture. A cancelled one was never a file. Nothing is sent until Enter.
+
 ### Voice message transcripts
 
 With `transcripts=on`, a voice message you ask about is transcribed on this

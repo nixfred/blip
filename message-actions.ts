@@ -312,8 +312,10 @@ export function sendAsText(message: ReplyableMessage | null | undefined, now: nu
   return message && message.guid && message.textAs && isLate(message, now, -Infinity) ? "Send as " + message.textAs : "";
 }
 
-/** A cached original's name without the cache's own prefix: what the person it is forwarded to sees. */
+/** A cached original's name without the cache's own prefix: what the person it is forwarded to sees. A
+ *  recording (voice-record.ts, the one draft that is an M4A) goes out under the name Messages gives one. */
 export function sentFileName(name: string): string {
+  if (/^draft-\d+-\d+-[0-9a-f]+\.m4a$/.test(name)) return "Audio Message.m4a";
   return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
 }
 

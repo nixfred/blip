@@ -47,6 +47,9 @@ missing-files.ts                    files the Mac does not have on its disk (Mes
 transcribe.ts                       a voice message's words (`transcripts=on`), by Voxtype's Whisper on this machine. `--engine whisper` alone can
                                     upload (its `mode = "remote"`, measured on 1.4.1): keep our own config AND `unshare --net`. Sound on
                                     stdin, words on stdout, never a file. Transcripts.qml runs it, on BarWidget, one at a time, only when asked.
+voice-record.ts                     a voice message for the draft (`voice_messages=on`): pw-record's sound in memory → an M4A draft, by ffmpeg. It is sent as a
+                                    file: Messages did not mark one sent by script (CAF and M4A, macOS 27.3). VoiceRecorder.qml is the strip
+                                    over the draft. The microphone lives as long as the helper's stdin, so no view can leave it open.
 emoji-text.ts                       which parts of a message are emoji → EmojiText.mjs. A bubble draws one to three
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
@@ -1139,7 +1142,7 @@ what it is handed. Keep it that way.
 - **Configuration is `bridge.conf` keys, not a settings system.** Blip has one
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
-  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `tapbacks`, `unsend`, `icloud_attachments`, `transcripts`,
+  `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `tapbacks`, `unsend`, `icloud_attachments`, `transcripts`, `voice_messages`,
   `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was

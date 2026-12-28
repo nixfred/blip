@@ -121,6 +121,7 @@ Item {
     property bool loading: false
     QtObject { id: contactReview; property bool opened: false; property var selectedCard: null; property string savingHandle: "" }
     QtObject { id: contactMenu; function close() {} }
+    QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
     QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
     QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
     QtObject { id: moreMenu; function close() {} }

@@ -165,6 +165,8 @@ test("a forward takes the words, or a card's address, and every file, or is not 
     { guid: "G", text: "x", attachments: [{ id: "7", mime: "image/svg+xml" }] }, { guid: "G", text: "x", attachments: [{ ...png, sticker: {} }] },
     { guid: "G", attachments: [{ mime: "image/png" }] }]) expect(forwardOf(no as any)).toBeNull();
   expect(["123-orig-a.png", "9-jpg-b.jpg", "2024-orig.png", "notes.txt"].map(sentFileName)).toEqual(["a.png", "b.jpg", "2024-orig.png", "notes.txt"]);
+  expect(["draft-1798000000000-42-0a1b2c3d.m4a", "draft-1-2-ab.png", "my draft-1-2-ab.m4a"].map(sentFileName))
+    .toEqual(["Audio Message.m4a", "draft-1-2-ab.png", "my draft-1-2-ab.m4a"]);
 });
 
 test("a message that has not arrived says so after three minutes, and can go as a text from the start", () => {

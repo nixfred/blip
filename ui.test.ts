@@ -293,7 +293,7 @@ describe("QML safety invariants", () => {
     for (const fn of ["resetToList", "back"]) expect(qmlFunction(fn)).toContain("clearThread()");
     expect(qmlFunction("openThread")).toContain("closeShare()");
     // Esc still closes the sheet BEFORE it unwinds the view (Astra A#7)
-    expect(panel).toContain('if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0)');
+    expect(panel).toContain('if (root.shareUrl !== "") root.closeShare(); else if (voiceRecorder.active) voiceRecorder.cancel(); else if (root.bubbleCursor >= 0)');
   });
 
   test("IPC goto refuses an id that is not one, instead of opening a blank thread", () => {
@@ -1325,7 +1325,7 @@ test("a security code never rides the environment", () => {
 test("a long draft scrolls with the wheel, a short one passes it on", () => {
   const slot = panel.slice(panel.indexOf("id: composeSlot"), panel.indexOf("id: composeFlick"));
   expect(slot).toContain("Math.min(Style.space(300), root.height * 0.43)");
-  expect(panel.match(/Layout\.preferredHeight: composeSlot\.oneLine\b/g)).toHaveLength(3);   // attach, GIF, and emoji buttons, as tall as one line
+  expect(panel.match(/Layout\.preferredHeight: composeSlot\.oneLine\b/g)).toHaveLength(4);   // attach, GIF, microphone and emoji buttons, as tall as one line
   expect(slot).toContain("onWheel: function(wheel)");
   expect(slot).toContain("cursorShape: Qt.IBeamCursor");   // or the draft shows an arrow
   expect(slot).toContain("acceptedButtons: Qt.NoButton");
@@ -1422,7 +1422,7 @@ test("idle remaps do not adopt the focused workspace", () => {
 test("share-sheet Escape, search generations, bounded sender labels", () => {
   // Astra A#7: the share sheet must close before back() (which would clear the
   // draft under it). #39 adds the bubble selection as a middle step.
-  expect(panel).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()');
+  expect(panel).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (voiceRecorder.active) voiceRecorder.cancel(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()');
   expect(panel).toContain("if (q !== newQueryRan) { newResults = []; newCursor = 0 }");
   expect(panel.split("Layout.maximumWidth: Math.max(1, bubbleRow.lane - Style.space(40))").length - 1).toBe(2);
   expect(widget).toContain('return "code expired"');
@@ -1511,7 +1511,7 @@ test("a selected link opens the share sheet, and the sheet has keys", () => {
   expect(qmlFunction("shareLink")).toContain("openShare(u, true)");
   const compose = panel.slice(panel.indexOf("id: composeField"));
   expect(compose.indexOf("if (root.shareKey(event.key)) { event.accepted = true; return }")).toBeLessThan(compose.indexOf("root.send()"));
-  expect(compose).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0)');
+  expect(compose).toContain('Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (voiceRecorder.active) voiceRecorder.cancel(); else if (root.bubbleCursor >= 0)');
 });
 
 // A message with several links: Enter offers them all in the sheet, ←/→ step,
@@ -2272,6 +2272,16 @@ describe("opening images never stalls behind auto-fetches or opens behind Blip",
     expect(panel).toContain('TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openLink(String(linkCard.link.url || "")) }');
     expect(qmlFunction("openLink")).toContain("root.hostWidget.close()");
     expect(inbox).toContain("TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: view.openAttachment(attachment.modelData) }");
+  });
+
+  test("a recording ends in the draft, and the microphone never outlives the conversation or the view", () => {
+    expect(qmlFunction("send")).toMatch(/if \(!root\.inThread\) return\n\s*if \(voiceRecorder\.active\) \{ voiceRecorder\.finish\(\); return \}/);
+    expect(panel).toContain("if (!surfaceOpen) voiceRecorder.finish()");
+    expect(panel).toContain('chat: root.inThread && !root.peeking ? String(root.active.chat) : ""');
+    expect(panel).toContain("onRecorded: function(path, label) { root.addAttachment(path, label) }");
+    expect(qmlFunction("unwind")).toContain("if (voiceRecorder.active) { voiceRecorder.cancel(); return true }");
+    expect(panel).toContain("readonly property bool canRecord: voiceOn && online && inThread && isLiveSendable(active)");
+    expect(readFileSync(new URL("./BarWidget.qml", import.meta.url), "utf8")).toContain("property bool voiceMessages: false");
   });
 
   test("searchable GIF picker stays in-window, zero-page-scroll, stdin-only, and stages animated drafts", () => {

@@ -172,6 +172,7 @@ def harness(source, window):
         QtObject { id: contactReview; property bool opened: false; function back() {} function forceActiveFocus() {} }
         QtObject { id: emojiPopup; property bool visible: false }
         QtObject { id: gifPopup; property bool visible: false; function close() { visible = false } }
+        QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
         QtObject { id: quickLook; property bool visible: false; function close() { visible = false } }
         QtObject { id: renameCard; property bool visible: false; function close() { visible = false } }
         QtObject { id: deleteCard; property bool visible: false; function close() { visible = false } }
