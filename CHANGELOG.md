@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.11.0 - 2026-12-29 - Voice message recording, shared-media photo grid & pagination, and Messages / Unknown Senders / Spam lists
+
+Update the plugin and Mac `imsg` helper together, then restart the shell.
+
+- **Record a voice message into the draft (`#281`, opt-in `voice_messages=on`)**: Adds a microphone button and `Ctrl+M` shortcut beside the composer (`VoiceRecorder.qml`, `voice-record.ts`, `icons/mic.svg`). Captures PCM in memory via `pw-record` and encodes an M4A draft (`0600` in `$XDG_RUNTIME_DIR/blip`, swept like pasted pictures) with `ffmpeg` only when kept; stopping with `Enter`, `Ctrl+M`, or ✓ stages a playable grey draft chip with its own send button and never auto-sends. Closing Blip stops and keeps the draft, switching chats or pressing `Esc` cancels without creating a file, muted mics warn after 2 seconds, and recordings cap at 10 minutes.
+- **Paginated photo/video grid gallery (`#282`, `InboxPanel.qml`, `search.ts --page`)**: Turns the conversation gallery's **Photos** tab into a responsive grid of photos and videos (excluding stickers) with keyboard navigation, click-to-open media, and caption clicks to jump to message context; **Photos**, **Files**, and **Links** now paginate on scroll using timestamp cursors (`olderThan`) and fetch only visible thumbnails in bounded batches without requiring a Mac tool update.
+- **Messages, Unknown Senders, and Spam lists (`#283`, `bridge/mac/imsg`, `collector.ts`, `inbox.ts`, `Inbox.mjs`, `BlipView.qml`, `BarWidget.qml`)**: Surfaces `chat.is_filtered` (`1` Unknown Senders, `2` Spam) as three lists with measured title-line chips that automatically overflow into the `⋯` menu at narrow widths and rail mode. The bar badge and desktop notifications count the Messages inbox while each list shows its own unread count, 2FA verification codes still surface from any list, and search spans all three; `hide_spam` and `hide_unknown` remain opt-in hard filters (with updated Settings hints) and older bridges without `filtered` stay a single list.
+- **Review hardening folded into 3.11.0**: `BlipView.qml` `openThread()` now switches `folder` back to Messages when opening an inbox conversation from Search, Contacts, Forward, Pinned shortcuts, or IPC while viewing Unknown Senders or Spam; `forwardChoices()` excludes Spam and searches `allThreads`, `threadRecencyJson()` reads `allThreads`, `collector.ts` filters `selectIncomingLinks()` through `!inOtherFolder()` so Spam/Unknown URLs cannot trigger the arriving Share Link sheet, and `settings.ts` / `Settings.mjs` fold the `hide_spam` / `hide_unknown` wording into single-line labels so the **Notifications** tab stays on one non-scrolling page at 500x560 on Omarchy fonts.
+
 ## 3.10.0 - 2026-12-29 - Show who gave each tapback
 
 Update the plugin and restart the shell (no Mac helper or shim changes).

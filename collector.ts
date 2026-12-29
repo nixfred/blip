@@ -3716,7 +3716,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const mine = dropBlockedMessages(fetched.msgs, blocked, chatAliases);
   const failures = selectFailures(mine, state.toasted, now);
   const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
-  const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow);
+  const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow)
+    .filter((l) => !inOtherFolder(l.chat, folderMap, chatAliases));
   const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
   // Two chats with two unread messages each used to say "4 UNREAD".

@@ -1152,7 +1152,8 @@ FocusScope {
     root.stopAudio() // another conversation: the last one's voice message stops
 
     if (!t) return
-    if (t.folder === "unknown" || t.folder === "spam") root.folder = t.folder
+    var wantFolder = (t.folder === "unknown" || t.folder === "spam") ? t.folder : ""
+    if (typeof root.folder === "string" && root.folder !== wantFolder) root.folder = wantFolder
     endLanding()
     if (searching && searchFieldQuery() === "" && !searchShowing) searching = false
     // A click or direct open must move the sidebar highlight too. Do not use
@@ -2917,8 +2918,9 @@ FocusScope {
   /** The conversations a forward can go to: the latest, or with words typed the groups of that name (people come from Contacts). */
   function forwardChoices(q) {
     var words = q.toLowerCase()
-    return threads.filter(function(t) {
-      return isSendable(t) && (words === "" || !isDmChat(t) && String(t.name || "").toLowerCase().indexOf(words) >= 0)
+    var list = typeof allThreads !== "undefined" ? allThreads : threads
+    return list.filter(function(t) {
+      return t.folder !== "spam" && isSendable(t) && (words === "" || !isDmChat(t) && String(t.name || "").toLowerCase().indexOf(words) >= 0)
     }).slice(0, 8).map(function(t) {
       return { name: String(t.name || t.chat), handle: isDmChat(t) ? String(t.handle || t.chat) : "group", kind: "conversation", thread: t }
     })
@@ -2965,8 +2967,8 @@ FocusScope {
   property string contactPending: ""
   function threadRecencyJson() {
     var rec = {}
-    for (var i = 0; i < threads.length; i++) {
-      var t = threads[i]
+    for (var i = 0; i < allThreads.length; i++) {
+      var t = allThreads[i]
       var ts = String(t.last_ts || "")
       if (ts === "") continue
       if (t.handle) rec[String(t.handle)] = ts

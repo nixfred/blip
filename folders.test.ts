@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyFolders, buildThreads, fetchChats, folderFromFlags, folderName, foldersFromChats,
   foldThreadAliases, inOtherFolder, inboxUnread, mergeChats, mergeFolder, normalizeMsgStamps,
-  rememberFolders, selectCodes, validFolders, validInbox, type ChatInfo, type ImsgMessage, type Thread,
+  rememberFolders, selectCodes, selectIncomingLinks, validFolders, validInbox, type ChatInfo, type ImsgMessage, type Thread,
 } from "./collector";
 import { filterThreads, folderStats } from "./inbox";
 
@@ -205,6 +205,16 @@ describe("what crosses the bridge", () => {
     });
     const out = selectCodes([m], "2026-09-02T12:00:00Z", [], [], Date.parse("2026-09-02T12:35:00Z"));
     expect(out.map((c) => c.code)).toEqual(["483920"]);
+  });
+
+  test("arriving links from Unknown Senders or Spam stay filtered out of auto-share", () => {
+    const inbox = msg({ ts: "2026-09-02T12:30:00Z", chat: "+15550100001", handle: "+15550100001", text: "https://example.com/inbox" });
+    const spam = msg({ ts: "2026-09-02T12:31:00Z", chat: "+15550100002", handle: "+15550100002", text: "https://example.com/spam", filtered: 2 });
+    const unknown = msg({ ts: "2026-09-02T12:32:00Z", chat: "+15550100003", handle: "+15550100003", text: "https://example.com/unknown", filtered: 1 });
+    const folderMap = { "+15550100002": "spam" as const, "+15550100003": "unknown" as const };
+    const links = selectIncomingLinks([inbox, spam, unknown], "2026-09-02T12:00:00Z", [])
+      .filter((l) => !inOtherFolder(l.chat, folderMap));
+    expect(links.map((l) => l.chat)).toEqual(["+15550100001"]);
   });
 
   test("fetchChats stamps a folder only for 1 and 2", () => {
