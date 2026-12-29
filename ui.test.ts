@@ -1148,6 +1148,7 @@ test("no source file carries a merge conflict marker", () => {
 // dot the list rows do.
 test("the header unread count is conversations with a blue dot, not inbound rows", () => {
   expect(widget).toContain("function unreadChatCount");
+  expect(widget).toContain('if (folder === "unknown" || folder === "spam") continue');
   expect(widget).toContain("if ((Number(list[i].unread) || 0) > 0) n++");
   expect(widget).toContain("root.unread = root.unreadChatCount(root.threads)");
 });

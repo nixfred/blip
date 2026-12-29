@@ -21,8 +21,8 @@ var SECTIONS = [
     },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
-    toggle("hide_spam", "Hide spam"),
-    toggle("hide_unknown", "Hide unknown senders"),
+    toggle("hide_spam", "Hide spam", "Off, spam has its own list. On, those chats are not fetched."),
+    toggle("hide_unknown", "Hide unknown senders", "Off, unknown senders have their own list. On, those chats are not fetched."),
     {
       key: "bar_clicks",
       label: "Bar icon's other buttons",

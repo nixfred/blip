@@ -65,8 +65,35 @@ function matches(rows, index, direction) {
   }
   return -1;
 }
-function filterThreads(rows, unreadOnly) {
-  return unreadOnly ? rows.filter((r) => r.unread > 0) : rows;
+function filterThreads(rows, unreadOnly, folder = "") {
+  const unread = unreadOnly ? rows.filter((r) => r.unread > 0) : rows;
+  if (folder === "*")
+    return unread;
+  if (folder === "unknown" || folder === "spam")
+    return unread.filter((r) => r.folder === folder);
+  return unread.filter((r) => r.folder !== "unknown" && r.folder !== "spam");
+}
+function folderStats(rows) {
+  const stats = { unknown: 0, unknownUnread: 0, spam: 0, spamUnread: 0, inboxUnread: 0 };
+  if (!Array.isArray(rows))
+    return stats;
+  for (let i = 0;i < rows.length; i++) {
+    const row = rows[i];
+    if (!row)
+      continue;
+    const unread = Number(row.unread) > 0;
+    if (row.folder === "unknown") {
+      stats.unknown++;
+      if (unread)
+        stats.unknownUnread++;
+    } else if (row.folder === "spam") {
+      stats.spam++;
+      if (unread)
+        stats.spamUnread++;
+    } else if (unread)
+      stats.inboxUnread++;
+  }
+  return stats;
 }
 function syncSample(previous, start, now, ok) {
   return {
@@ -123,16 +150,17 @@ function healthRows(app, info, online, healthy, live, sample, read, now, uncerta
   ];
 }
 export {
-  validId,
-  syncSample,
-  sectionQuery,
-  savedRows,
-  recoveries,
-  readStatus,
-  matches,
-  markDue,
-  healthRows,
-  filterThreads,
+  bridgeInfo,
   changeSaved,
-  bridgeInfo
+  filterThreads,
+  folderStats,
+  healthRows,
+  markDue,
+  matches,
+  readStatus,
+  recoveries,
+  savedRows,
+  sectionQuery,
+  syncSample,
+  validId
 };

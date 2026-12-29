@@ -279,8 +279,23 @@ FocusScope {
   property string pasteChat: ""
 
   property bool unreadOnly: false
+  // "" is Messages. "unknown" and "spam" are the other two lists Messages keeps.
+  property string folder: ""
   readonly property var allThreads: hostWidget ? hostWidget.threads : []
-  readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching)
+  readonly property var folderStats: Inbox.folderStats(allThreads)
+  readonly property int unknownCount: folderStats.unknown
+  readonly property int spamCount: folderStats.spam
+  readonly property int unknownUnread: folderStats.unknownUnread
+  readonly property int spamUnread: folderStats.spamUnread
+  readonly property int folderUnread: folder === "unknown" ? unknownUnread : folder === "spam" ? spamUnread : unread
+  readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching, searching ? "*" : folder)
+  onFolderChanged: {
+    endLanding()
+    unreadOnly = false
+    cursor = -1
+    threadFlick.contentY = 0
+    peekTimer.stop()
+  }
   readonly property bool historyOpen: inbox.visible || settingsSheet.visible || shortcutSheet.visible
   /** bridge.conf, drawn (SettingsPanel.qml): from the ⋯ menu, the bar icon's menu, or Ctrl+comma. */
   function showSettings() {
@@ -354,6 +369,7 @@ FocusScope {
   readonly property int unread: hostWidget ? hostWidget.unread : 0
   // The unread filter is over when there is nothing left for it to show: the whole list comes back.
   onUnreadChanged: if (unread === 0) unreadOnly = false
+  onFolderUnreadChanged: if (folderUnread === 0) unreadOnly = false
   readonly property var toastAllowlist: hostWidget ? hostWidget.toastAllowlist : []
   readonly property var toastDenylist: hostWidget && hostWidget.toastDenylist ? hostWidget.toastDenylist : []
   readonly property bool toastEveryone: hostWidget ? hostWidget.toastEveryone === true : false
@@ -1134,6 +1150,7 @@ FocusScope {
     root.stopAudio() // another conversation: the last one's voice message stops
 
     if (!t) return
+    if (t.folder === "unknown" || t.folder === "spam") root.folder = t.folder
     endLanding()
     if (searching && searchFieldQuery() === "" && !searchShowing) searching = false
     // A click or direct open must move the sidebar highlight too. Do not use
@@ -3012,8 +3029,8 @@ FocusScope {
    *  because DMs only need --to <handle>. */
   function openContact(hit) {
     newMode = false
-    for (var i = 0; i < threads.length; i++) {
-      if (String(threads[i].chat) === String(hit.handle)) { openThread(threads[i]); return }
+    for (var i = 0; i < allThreads.length; i++) {
+      if (String(allThreads[i].chat) === String(hit.handle)) { openThread(allThreads[i]); return }
     }
     openThread({ chat: hit.handle, guid: "", name: hit.name, handle: hit.handle,
                  service: "iMessage", last_ts: "", last_text: "",
@@ -3232,8 +3249,8 @@ FocusScope {
       if (index >= 0) { searchCursor = index; inbox.showMatches(searchResults, index); return }
     }
     searching = false
-    for (var i = 0; i < threads.length; i++) {
-      if (String(threads[i].chat) === String(hit.chat)) { openThread(threads[i]); return }
+    for (var i = 0; i < allThreads.length; i++) {
+      if (String(allThreads[i].chat) === String(hit.chat)) { openThread(allThreads[i]); return }
     }
     openThread({ chat: hit.chat, guid: "", name: hit.name, handle: hit.handle,
                  service: hit.service, last_ts: hit.ts, last_text: "",
@@ -4550,7 +4567,7 @@ FocusScope {
   // them. Searching and New Message need a field, the unread filter its button and an offline Mac
   // its words, so each has the list back at its narrowest for as long as it lasts.
   readonly property bool railed: splitView && SidebarWidth.isRail(settledSidebarWidth, sidebarUnit)
-    && online && !searching && !searchShowing && !newMode && !unreadOnly
+    && online && !searching && !searchShowing && !newMode && !unreadOnly && folder === ""
   readonly property real effectiveSidebarWidth: railed ? settledSidebarWidth
     : Math.max(settledSidebarWidth, Style.space(SidebarWidth.LEAST))
   readonly property bool listShowing: splitView || !inThread
@@ -4620,20 +4637,41 @@ FocusScope {
             readonly property bool wantsMark: root.canMarkAllRead && !root.searchShowing && !root.newMode
             readonly property bool wantsSync: root.readSync !== null && !root.newMode && !root.searchShowing
             readonly property real lead: unreadPill.visible ? unreadPill.implicitWidth : Math.ceil(stateText.implicitWidth)
-            readonly property bool markFits: lead + gap + markAllBtn.implicitWidth <= width
-            readonly property real used: lead + (wantsMark && markFits ? gap + markAllBtn.implicitWidth : 0) + gap
+            // The current list's unread. Messages uses the bar badge; the other two use their own counts.
+            readonly property int shownUnread: root.folder === "unknown" ? root.unknownUnread : root.folder === "spam" ? root.spamUnread : root.unread
+            // Mark and the sync mark keep their room first. A folder chip that does not fit is a menu row.
+            readonly property real markReserve: wantsMark ? gap + markAllBtn.implicitWidth : 0
+            readonly property real syncReserve: wantsSync ? gap + syncRow.shortWidth : 0
+            readonly property real chipBudget: width - lead - markReserve - syncReserve
+            readonly property bool wantUnknown: root.online && !root.newMode && !root.searchShowing && root.folder === "" && root.unknownCount > 0
+            readonly property bool wantSpam: root.online && !root.newMode && !root.searchShowing && root.folder === "" && root.spamCount > 0
+            readonly property bool wantBack: root.folder === "unknown" || root.folder === "spam"
+            readonly property bool unknownShown: !root.railed && wantUnknown && gap + unknownWidth <= chipBudget
+            readonly property bool spamShown: !root.railed && wantSpam && gap + spamWidth <= chipBudget - (unknownShown ? gap + unknownWidth : 0)
+            readonly property bool backShown: !root.railed && wantBack && gap + backWidth <= chipBudget
+            readonly property real chipsShown: (unknownShown ? gap + unknownWidth : 0) + (spamShown ? gap + spamWidth : 0) + (backShown ? gap + backWidth : 0)
+            readonly property bool markFits: lead + chipsShown + gap + markAllBtn.implicitWidth <= width
+            readonly property real used: lead + chipsShown + (wantsMark && markFits ? gap + markAllBtn.implicitWidth : 0) + gap
             readonly property bool syncFits: used + syncRow.shortWidth <= width
             readonly property bool syncWordFits: used + syncRow.shortWidth + Style.space(4) + syncWord.implicitWidth <= width
             // the words' own height, not the text's: the ✕ can come from a taller font
             FontMetrics { id: pillFont; font: unreadPillText.font }
-            TextMetrics { id: pillFull; font: unreadPillText.font; text: root.unread + " UNREAD" + (root.unreadOnly ? "  ✕" : "") }
+            TextMetrics { id: pillFull; font: unreadPillText.font; text: titleState.shownUnread + " UNREAD" + (root.unreadOnly ? "  ✕" : "") }
+            // Measured apart from the chip: hiding one must not change the width the fit just used.
+            FontMetrics { id: chipFont; font: unreadPillText.font }
+            TextMetrics { id: unknownMeasure; font: chipFont.font; text: "Unknown" + (root.unknownUnread > 0 ? " " + root.unknownUnread : "") }
+            TextMetrics { id: spamMeasure; font: chipFont.font; text: "Spam" + (root.spamUnread > 0 ? " " + root.spamUnread : "") }
+            TextMetrics { id: backMeasure; font: chipFont.font; text: (root.folder === "spam" ? "Spam" : "Unknown") + " \u2715" }
+            readonly property real unknownWidth: Math.ceil(Math.max(unknownMeasure.width, unknownMeasure.advanceWidth)) + Style.space(16)
+            readonly property real spamWidth: Math.ceil(Math.max(spamMeasure.width, spamMeasure.advanceWidth)) + Style.space(16)
+            readonly property real backWidth: Math.ceil(Math.max(backMeasure.width, backMeasure.advanceWidth)) + Style.space(16)
             // The count is the filter: click it for the unread conversations alone, again for all.
             Rectangle {
               id: unreadPill
               objectName: "blipUnreadFilter"
               readonly property bool on: root.unreadOnly
               readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
-              visible: root.online && !root.newMode && (root.unread > 0 || on)
+              visible: root.online && !root.newMode && (titleState.shownUnread > 0 || on)
               anchors.verticalCenter: parent.verticalCenter
               width: Math.min(implicitWidth, titleState.width)
               height: implicitHeight
@@ -4659,7 +4697,7 @@ FocusScope {
                 width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(6)))
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: root.unread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
+                text: titleState.shownUnread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
                 textFormat: Text.PlainText
                 color: unreadPill.on ? root.mineText : root.foreground
                 font.family: root.fontFamily
@@ -4689,10 +4727,80 @@ FocusScope {
               font.letterSpacing: 1.2
               elide: Text.ElideRight
             }
+            component FolderChip: Rectangle {
+              id: chip
+              property string label: ""
+              property string tip: ""
+              property bool filled: false
+              property bool shown: false
+              property string folderId: ""
+              property real measured: 0
+              visible: shown
+              anchors.verticalCenter: parent.verticalCenter
+              width: implicitWidth
+              height: implicitHeight
+              implicitWidth: measured
+              implicitHeight: unreadPill.implicitHeight
+              radius: height / 2
+              color: filled ? root.mineFill : Qt.alpha(root.mineFill, chipHover.hovered ? 0.42 : 0.26)
+              Accessible.role: Accessible.Button
+              Accessible.name: label
+              Accessible.onPressAction: press()
+              activeFocusOnTab: shown
+              onVisibleChanged: if (!visible && focus) root.buttonGone()
+              border.width: activeFocus ? 2 : 0
+              border.color: filled ? root.foreground : root.accent
+              function press() {
+                if (root.searching) root.exitSearch()
+                root.folder = folderId
+              }
+              Text {
+                id: chipText
+                anchors.centerIn: parent
+                text: chip.label
+                textFormat: Text.PlainText
+                color: chip.filled ? root.mineText : root.foreground
+                font: unreadPillText.font
+              }
+              HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
+              TapHandler { onTapped: chip.press() }
+              PanelToolTip { visible: chipHover.hovered; text: chip.tip; fontFamily: root.fontFamily }
+            }
+            FolderChip {
+              id: unknownChip
+              objectName: "blipUnknownChip"
+              x: titleState.lead + titleState.gap
+              measured: titleState.unknownWidth
+              label: "Unknown" + (root.unknownUnread > 0 ? " " + root.unknownUnread : "")
+              tip: "Unknown senders"
+              shown: titleState.unknownShown
+              folderId: "unknown"
+            }
+            FolderChip {
+              id: spamChip
+              objectName: "blipSpamChip"
+              x: titleState.lead + titleState.gap + (titleState.unknownShown ? titleState.gap + titleState.unknownWidth : 0)
+              measured: titleState.spamWidth
+              label: "Spam" + (root.spamUnread > 0 ? " " + root.spamUnread : "")
+              tip: "Spam"
+              shown: titleState.spamShown
+              folderId: "spam"
+            }
+            FolderChip {
+              id: backChip
+              objectName: "blipFolderBack"
+              x: titleState.lead + titleState.gap
+              measured: titleState.backWidth
+              label: (root.folder === "spam" ? "Spam" : "Unknown") + " \u2715"
+              tip: "Messages"
+              filled: true
+              shown: titleState.backShown
+              folderId: ""
+            }
             Text {
               id: markAllBtn
               visible: titleState.wantsMark && titleState.markFits
-              x: titleState.lead + titleState.gap
+              x: titleState.lead + titleState.chipsShown + titleState.gap
               anchors.verticalCenter: parent.verticalCenter
               text: "Mark all read"
               textFormat: Text.PlainText
@@ -8667,6 +8775,10 @@ FocusScope {
     // the wrong height with its rows in the wrong places.
     readonly property bool offersMark: titleState.wantsMark && !titleState.markFits
     readonly property bool offersBlocked: root.blockedList.length > 0
+    readonly property bool offersUnknown: titleState.wantUnknown && !titleState.unknownShown
+    readonly property bool offersSpam: titleState.wantSpam && !titleState.spamShown
+    readonly property bool offersMessages: titleState.wantBack && !titleState.backShown
+    readonly property bool offersFolders: offersUnknown || offersSpam || offersMessages
     onAboutToShow: contentItem.forceLayout()
     // the health row's note is drawn over the row, so the row's own width does not count it
     width: Math.min(root.width, Math.max(Style.space(210), implicitWidth,
@@ -8757,6 +8869,31 @@ FocusScope {
         font.family: root.fontFamily
         font.pixelSize: root.fontBodySmall
       }
+    }
+    MenuSeparator { visible: moreMenu.offersFolders; height: moreMenu.offersFolders ? implicitHeight : 0 }
+    MenuItem {
+      objectName: "blipUnknownFolder"
+      visible: moreMenu.offersUnknown
+      activeFocusOnTab: moreMenu.offersUnknown
+      height: moreMenu.offersUnknown ? implicitHeight : 0
+      text: "Unknown senders (" + root.unknownCount + ")"
+      onTriggered: root.folder = "unknown"
+    }
+    MenuItem {
+      objectName: "blipSpamFolder"
+      visible: moreMenu.offersSpam
+      activeFocusOnTab: moreMenu.offersSpam
+      height: moreMenu.offersSpam ? implicitHeight : 0
+      text: "Spam (" + root.spamCount + ")"
+      onTriggered: root.folder = "spam"
+    }
+    MenuItem {
+      objectName: "blipMessagesFolder"
+      visible: moreMenu.offersMessages
+      activeFocusOnTab: moreMenu.offersMessages
+      height: moreMenu.offersMessages ? implicitHeight : 0
+      text: "Messages"
+      onTriggered: root.folder = ""
     }
     MenuSeparator {}
     Item {
@@ -8982,7 +9119,7 @@ FocusScope {
     id: contactReview
     objectName: "blipContactReview"
     anchors.fill: parent
-    threads: root.threads
+    threads: root.allThreads
     foreground: root.foreground
     accent: root.accent
     fontFamily: root.fontFamily

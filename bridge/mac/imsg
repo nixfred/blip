@@ -1606,6 +1606,15 @@ def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = 
                 # place the truth lands (e.g. 25 = attachment not readable).
                 "error": int(r["error"] or 0) if r["is_from_me"] else 0,
             }
+            # 1 Unknown Senders, 2 Spam. Omitted for Messages and for a bridge
+            # whose chat table has no is_filtered, so an older Mac stays one list.
+            if "is_filtered" in r.keys():
+                try:
+                    flag = int(r["is_filtered"]) if r["is_filtered"] is not None else None
+                except (TypeError, ValueError):
+                    flag = None
+                if flag in (1, 2):
+                    row["filtered"] = flag
             if _is_pending_schedule(r["schedule_type"], r["schedule_state"]):
                 row["scheduled"] = True   # ts is the time it WILL send
             elif r["is_from_me"] and not r["error"]:
@@ -1656,6 +1665,40 @@ def _chat_has_col(con, name: str) -> bool:
     if _CHAT_COLS is None:
         _CHAT_COLS = {r[1] for r in con.execute("PRAGMA table_info(chat)")}
     return name in _CHAT_COLS
+
+
+def conversation_folder(values) -> int | None:
+    """Which list a conversation belongs in, from each chat row's `is_filtered`.
+
+    1 is Unknown Senders, 2 is Spam, and None is Messages. Any inbox row wins
+    (0, NULL, or a value this build does not know), then any unknown row, and
+    only a conversation whose every row is spam is Spam. An empty set is
+    Messages: a bridge without the column must keep today's one list.
+    """
+    unknown = False
+    spam = False
+    seen = False
+    for value in values:
+        seen = True
+        if value is None:
+            return None
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+        if number == 1:
+            unknown = True
+        elif number == 2:
+            spam = True
+        else:
+            return None
+    if not seen:
+        return None
+    if unknown:
+        return 1
+    if spam:
+        return 2
+    return None
 
 
 def filtered_chat_predicate(hide_spam: bool, hide_unknown: bool, has_is_filtered: bool) -> str:
@@ -1891,6 +1934,11 @@ def base_select(con) -> str:
         )
         sent_cols = ", ".join(f"m.{col}" if _has_col(con, col) else f"{none} AS {col}" for col, none in
                               (("is_sent", 1), ("date_delivered", 0), ("was_downgraded", 0)))
+        filtered_col = (
+            "c.is_filtered AS is_filtered"
+            if _chat_has_col(con, "is_filtered")
+            else "NULL AS is_filtered"
+        )
         _BASE_SELECT_CACHE = f"""
             SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, {sent_cols},
                    m.service, h.id AS handle, c.chat_identifier, c.room_name,
@@ -1902,6 +1950,7 @@ def base_select(con) -> str:
                    m.expressive_send_style_id AS style_id,
                    m.is_audio_message,
                    m.balloon_bundle_id, m.payload_data,
+                   {filtered_col},
                    {last_read_col}
             FROM {MESSAGE_SRC} m
             LEFT JOIN handle h ON h.ROWID = m.handle_id
@@ -2272,12 +2321,14 @@ def cmd_chats(con, args):
     # original_group_id is absent on older chat.db schemas; probe once.
     chat_cols = {row[1] for row in con.execute("PRAGMA table_info(chat)")}
     orig_col = "c.original_group_id" if "original_group_id" in chat_cols else "NULL"
+    filtered_col = "c.is_filtered" if "is_filtered" in chat_cols else "NULL"
     filt = chat_filter_sql(con, args, already_where=False)
     pending = pending_schedule_sql(con)
     rows = con.execute(
         f"""
         SELECT c.ROWID AS cid, c.chat_identifier, c.guid, c.group_id,
-               {orig_col} AS original_group_id, c.display_name, c.room_name, c.style,
+               {orig_col} AS original_group_id, {filtered_col} AS is_filtered,
+               c.display_name, c.room_name, c.style,
                c.service_name,
                COALESCE(MAX(CASE WHEN {pending} THEN NULL ELSE m.date END), MAX(m.date)) AS last_date,
                COUNT(m.ROWID) AS n
@@ -2329,6 +2380,15 @@ def cmd_chats(con, args):
                                   *pin_candidates.get(chat_id, ()))
             if order is not None and (canon not in pin_orders or order < pin_orders[canon]):
                 pin_orders[canon] = order
+
+        # Every surviving row of the cluster, not only the one that is listed.
+        # A phone row in Messages and an email row in Spam is one inbox conversation.
+        flags_by_canon: dict[str, list] = {}
+        for r in rows:
+            cid = r["chat_identifier"]
+            raw_canon = clusters.get(cid, cid)
+            canon = effective_canon.get(raw_canon, raw_canon)
+            flags_by_canon.setdefault(canon, []).append(r["is_filtered"])
 
         selected = []
         seen_ids = set()
@@ -2437,7 +2497,7 @@ def cmd_chats(con, args):
                 else:
                     pin_name = contact_names.get(chat_id, {}).get("short") or ""
 
-            out.append({
+            item = {
                 "id": chat_id,
                 "name": explicit_name or None,
                 "service": r["service_name"],
@@ -2457,7 +2517,11 @@ def cmd_chats(con, args):
                 # any thread carrying one of these onto this id.
                 "aliases": [c for c, k in clusters.items()
                             if k == chat_id and c != chat_id][:15],
-            })
+            }
+            folder = conversation_folder(flags_by_canon.get(chat_id, [r["is_filtered"]]))
+            if folder:
+                item["filtered"] = folder   # 1 unknown, 2 spam; Messages omits it
+            out.append(item)
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return
     for r in rows:

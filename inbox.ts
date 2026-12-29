@@ -54,8 +54,31 @@ export function matches(rows: any[], index: number, direction: number): number {
   return -1;
 }
 
-export function filterThreads(rows: any[], unreadOnly: boolean): any[] {
-  return unreadOnly ? rows.filter(r => r.unread > 0) : rows;
+/** "" is Messages. "*" is every list, which search uses. */
+export function filterThreads(rows: any[], unreadOnly: boolean, folder: string = ""): any[] {
+  const unread = unreadOnly ? rows.filter(r => r.unread > 0) : rows;
+  if (folder === "*") return unread;
+  if (folder === "unknown" || folder === "spam") return unread.filter(r => r.folder === folder);
+  return unread.filter(r => r.folder !== "unknown" && r.folder !== "spam");
+}
+
+/** How many conversations each of Messages' other lists holds, and how many of them are unread. */
+export function folderStats(rows: any[]) {
+  const stats = { unknown: 0, unknownUnread: 0, spam: 0, spamUnread: 0, inboxUnread: 0 };
+  if (!Array.isArray(rows)) return stats;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const unread = Number(row.unread) > 0;
+    if (row.folder === "unknown") {
+      stats.unknown++;
+      if (unread) stats.unknownUnread++;
+    } else if (row.folder === "spam") {
+      stats.spam++;
+      if (unread) stats.spamUnread++;
+    } else if (unread) stats.inboxUnread++;
+  }
+  return stats;
 }
 
 export type Sync = {last: number; elapsed: number; interrupted: number; recovery: number};
