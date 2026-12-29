@@ -4210,6 +4210,28 @@ function shownTapbacks(message, act) {
   const others = list.filter((t) => !t.from_me || t.kind === "sticker");
   return emoji ? [...others, Object.assign({ emoji, from_me: true }, act.want.startsWith("emoji:") ? { kind: "emoji" } : {})] : others;
 }
+function tapbackPeople(tapbacks, members) {
+  const known = members ?? [];
+  return (tapbacks ?? []).map((t) => {
+    if (t.from_me)
+      return { emoji: t.emoji, name: "You", handle: "", mine: true };
+    const by = String(t.by || "");
+    const hits = known.filter((m) => by !== "" && (m.handle === by || m.name === by));
+    const who = hits.length === 1 ? hits[0] : hits.length === 0 && known.length === 1 ? known[0] : undefined;
+    return { emoji: t.emoji, name: by || String(who?.name || "Someone"), handle: String(who?.handle || ""), mine: false };
+  });
+}
+function tapbackSentence(people) {
+  return people.map((p) => p.emoji + " " + p.name).join(", ");
+}
+function besidePill(pill, card, view, gap) {
+  const within = (at, size, room) => Math.round(Math.max(gap, Math.min(at, room - size - gap)));
+  const over = pill.y - gap - card.height;
+  return {
+    x: within(pill.x + (pill.width - card.width) / 2, card.width, view.width),
+    y: within(over >= gap ? over : pill.y + pill.height + gap, card.height, view.height)
+  };
+}
 var TAPBACK_NOT_STARTED = "tapback: imsg-react did not start; re-run blip-setup";
 var SHIM_UNREACHABLE = "unreachable — the iMessage bridge is offline";
 function tapbackFailure(code, stderr) {
@@ -4252,7 +4274,9 @@ export {
   unsendOn,
   unsendFailure,
   tapbacksOn,
+  tapbackSentence,
   tapbackRequest,
+  tapbackPeople,
   tapbackKind,
   tapbackForKey,
   tapbackFailure,
@@ -4278,6 +4302,7 @@ export {
   confOn,
   clampTapbackCursor,
   canTapback,
+  besidePill,
   UNSEND_NOT_STARTED,
   TAPBACK_STRIP,
   TAPBACK_NOT_STARTED,

@@ -37,6 +37,7 @@ Popup {
       ["Move up or down", "↑ ↓", "k j"],
       ["A screen at a time", "PgUp PgDn"],
       ["React, and everything else", "r"],
+      ["See who reacted", "w"],
       ["Open its link or picture", "Space", "o"],
       ["Add its day or time to a calendar", "e"],
       ["Track its package", "p"],
@@ -52,6 +53,7 @@ Popup {
     { title: "In a message’s menu", rows: [
       ["React", "1 – 6"],
       ["Every emoji", "0"],
+      ["See who reacted", "w"],
       ["Copy, quote, forward, save", "c q f s"],
       ["Remind, calendar, track", "r R e p"],
       ["Reply, edit, Undo Send, delete", "t E u d"],

@@ -305,7 +305,7 @@ describe("message menu: tapbacks", () => {
     expect(settled).toBeGreaterThan(0);
     expect(settled).toBeLessThan(loader.indexOf("list = MessageQueue.overlay(list, left.acts, root.threadRunningChat)"));
     expect(loader.indexOf("list = MessageQueue.overlay(")).toBeLessThan(loader.indexOf("var j = JSON.stringify(list)"));
-    expect(view).toContain("TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }");
+    expect(view).toContain("TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }");
     expect(view).toContain("+ (bubbleRow.shownTapbacks.length === 0 ? 0");
   });
   test("a refusal is loud: on the message, on the status line, and as a notification elsewhere", () => {

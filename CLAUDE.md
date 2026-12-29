@@ -39,6 +39,7 @@ track-links.ts                      parcel numbers in a message, each held to it
 map-window.ts                       the map as a window of its own: the desktop's web map in a browser app window, placed by a
                                     Hyprland rule (floating, a quarter of the display, centred or beside the popout's card).
                                     Bun only; address on stdin.
+TapbackPeople.qml                   whose tapback is whose: the card over a message's pill, on hover, a click, `w` or from its menu.
 message-queue.ts                    what was done to a message and is not in chat.db yet (tapback, edit, Undo Send, Delete, Send as Text
                                     Message): laid over the conversation at once, one at a time on the Mac → MessageQueue.mjs. ActionQueue.qml runs it.
 missing-files.ts                    files the Mac does not have on its disk (Messages in iCloud): which one its Messages is asked for next, what is
@@ -1526,6 +1527,16 @@ what it is handed. Keep it that way.
   numbers live inside the component, because the harnesses cut the component out alone. And
   `scripts/test-emoji-size-ui.py` measures the shipping pill on the shipping bubble: over it by a corner's worth, the
   words' corner outside its outline, six tapbacks inside the row and above the first line.
+
+- **Whose tapback is whose is a card beside the pill, and it never has the keyboard** (Jon, 2026-12-28; `TapbackPeople.qml`).
+  Resting on a pill shows it, a click or `w` keeps it (`held`). The draft goes on being typed in under it, so a kept card
+  takes Esc with a `Shortcut`, which comes before the draft's own Esc, the one that leaves the conversation. Six things to keep. The lines are in the
+  pill's order: the third name is the third emoji. The bridge says who by NAME, so the photo is the one member of that name (171 of 174 in
+  fifteen real groups, never two); anybody else gets initials (`tapbackPeople`, tapback-actions.ts). The pill's press is a MouseArea: under a TapHandler the
+  picture it lies on opened too. Qt can say "entered" for the next pill, or for the card, before "left" for the last one, so what is open is
+  decided by where the pointer IS (`under`, `over.hovered`) and never by which of the two came last. A second press on the pill is outside the card, which
+  has closed itself by then (`justClosed`). And a reload destroys the pill: the card finds the new one by the message's guid (`pillOf`), a
+  moment later (`settling`), because rows not laid out yet are all at 0. A harness moves the pointer onto a pill before it presses it.
 
 - **Latency is startup, not work — measure before tuning.** Every bridge call
   pays a fixed tax while the SQL underneath is ~1 ms: ssh round trip 16 ms,

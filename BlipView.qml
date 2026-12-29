@@ -414,6 +414,7 @@ FocusScope {
     renameCard.close()
     deleteCard.close()
     gifPopup.close()
+    tapbackCard.close()
   }
   /** Whether the Mac still counts something unread: its own number, from the complete
    *  read-state snapshot each poll takes. True as well when there is no saying (no snapshot,
@@ -1418,6 +1419,12 @@ FocusScope {
   function historyKey(event) {
     if (shareKey(event.key)) return true
     var key = event.key, b = selectedBubble()
+    // whose tapbacks they are is up: the next key puts that away, and then does what it always does
+    if (tapbackCard.visible && tapbackCard.held && [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_AltGr, Qt.Key_Meta].indexOf(key) < 0) {
+      if (key === Qt.Key_W && event.isAutoRepeat) return true
+      tapbackCard.close()
+      if (key === Qt.Key_W || key === Qt.Key_Escape || key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter) return true
+    }
     if (event.matches(StandardKey.Copy)) { if (b) copyBubble(b); return true }
     if (event.modifiers & Qt.ControlModifier) {
       if (key === Qt.Key_F) { startThreadSearch(); return true }
@@ -1449,6 +1456,7 @@ FocusScope {
     else if (key === Qt.Key_E) { if (hasEvent(b) && !event.isAutoRepeat) openEvent("", b) }
     else if (key === Qt.Key_P) { if (b && !event.isAutoRepeat) trackBubble(b) }
     else if (key === Qt.Key_F) { if (b && !event.isAutoRepeat) forwardBubble(b) }
+    else if (key === Qt.Key_W) { if (b && !event.isAutoRepeat) showTapbacksOf(b) }
     else if (key === Qt.Key_Space || key === Qt.Key_O) { if (b && !event.isAutoRepeat) openBubble(b) }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape
              || key === Qt.Key_Tab || key === Qt.Key_Backtab) leaveBubbles()
@@ -1791,6 +1799,28 @@ FocusScope {
     for (var i = 0; i < (list || []).length; i++) s += list[i].emoji
     return s
   }
+  // ---- whose tapback is whose (TapbackPeople.qml)
+  function tapbackPeople(list) {
+    var a = root.active
+    return TapbackActions.tapbackPeople(list, !a ? [] : root.activeIsGroup ? a.participants : [{ handle: String(a.handle || a.chat || ""), name: String(a.name || "") }])
+  }
+  function tapbackNames(list) { return TapbackActions.tapbackSentence(root.tapbackPeople(list)) }
+  function pillEntered(pill) { if (!messageMenu.visible && !root.replyTarget) tapbackCard.rest(pill) }
+  function pillLeft(pill) { tapbackCard.leave(pill) }
+  function pillPressed(pill) { tapbackCard.press(pill) }
+  function pillOf(guid) {
+    var i = MessageActions.bubbleIndexByGuid(root.bubbles, guid), row = i < 0 ? null : bubbleRepeater.itemAt(i)
+    return row ? row.pill : null
+  }
+  /** w on the selected message, or its menu. The end of the message the pill is on comes into view first. */
+  function showTapbacksOf(b) {
+    var pill = b ? root.pillOf(String(b.guid || "")) : null
+    if (!pill) return
+    var y = pill.mapToItem(content, 0, 0).y, margin = Style.space(6)
+    if (y < flick.contentY + flick.headRoom + margin) scrollConversation(y - margin - flick.headRoom - flick.contentY)
+    else if (y + pill.height > flick.contentY + flick.height - margin) scrollConversation(y + pill.height + margin - flick.height - flick.contentY)
+    tapbackCard.show(pill, true)
+  }
   /** "2 Replies", under a message that was answered and under the quotation of one. */
   component ReplyCount: Text {
     id: replyLabel
@@ -1845,6 +1875,11 @@ FocusScope {
     id: pill
     property bool mine: false
     property var tapbacks: []
+    property Item row: null       // its message's row, which knows the pill it shows by this
+    readonly property string guid: row ? String(row.modelData.guid || "") : ""
+    function noteRow() { if (row && visible) row.pill = pill; else if (row && row.pill === pill) row.pill = null }
+    onVisibleChanged: noteRow()
+    Component.onCompleted: noteRow()
     readonly property real overX: Style.space(16)
     readonly property real reach: Style.space(84)
     // how much of its width lies over what carries it, and how far down
@@ -1886,6 +1921,22 @@ FocusScope {
       text: root.tapbackRow(pill.tapbacks)
       textFormat: Text.PlainText
       font.pixelSize: root.fontEmoji
+    }
+    // Whose they are (TapbackPeople.qml): resting on it, or a click. A MouseArea, because it takes its press:
+    // under a TapHandler the picture this lies on would open as well. A right-click is still the message's.
+    MouseArea {
+      objectName: "blipTapbackPress"
+      anchors.fill: parent
+      enabled: pill.guid !== ""
+      acceptedButtons: Qt.LeftButton
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onEntered: root.pillEntered(pill)
+      onExited: root.pillLeft(pill)
+      onPressed: root.pillPressed(pill)
+      Accessible.role: Accessible.Button
+      Accessible.name: "Tapbacks: " + root.tapbackNames(pill.tapbacks)
+      Accessible.onPressAction: root.pillPressed(pill)
     }
   }
   // The room a row leaves above itself for its pill is the most a pill stands
@@ -6233,6 +6284,7 @@ FocusScope {
                 required property int index
                 readonly property bool mine: modelData.from_me === true
                 readonly property bool hasCursor: root.bubbleCursor === index
+                property Item pill: null      // its tapbacks' pill, on whichever piece of the message has it
                 // with a tapback on its way drawn in (message-queue.ts)
                 readonly property var shownTapbacks: TapbackActions.shownTapbacks(modelData, root.active ? MessageQueue.tapbackOn(root.acts, String(root.active.chat), String(modelData.guid || "")) : null)
                 readonly property string receipt: root.receiptHeld ? "" : String(modelData.receipt || "")
@@ -6611,7 +6663,7 @@ FocusScope {
                         onOpenRequested: function(att) { root.activateSticker(att) }
                         onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
                       }
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                       visible: chipRow.showImage
                       readonly property bool animated: root.isAnimatedMime(chipRow.modelData.mime)
                       readonly property var view: animated ? attAnimated : attStill
@@ -6803,7 +6855,7 @@ FocusScope {
                         onOpenRequested: function(att) { root.activateSticker(att) }
                         onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
                       }
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                     }
                     Loader {
                       id: audioCardLoader
@@ -6854,10 +6906,10 @@ FocusScope {
                         active: chipRow.tailed
                         sourceComponent: BubbleShape { objectName: "blipAudioTail"; mine: bubbleRow.mine; color: chipRow.fill; corner: Style.space(18); unit: Style.space(100) / 100 }
                       }
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                     } } }
                     Rectangle {
-                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                      TapbackPill { visible: chipRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                       visible: !chipRow.showImage && !chipRow.isSticker && (!chipRow.isAudio || audioPlayback.status === Loader.Error)
                       Layout.preferredWidth: Math.min(Math.ceil(chipText.implicitWidth) + Style.space(18), Math.round(content.width * 0.78))
                       Layout.preferredHeight: Math.ceil(chipText.implicitHeight) + Style.space(12)
@@ -7063,7 +7115,7 @@ FocusScope {
                       onOpenRequested: function(att) { root.activateSticker(att) }
                       onContextRequested: function(att) { root.openAttachmentMenu(bubbleRow.modelData, att) }
                     }
-                    TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                    TapbackPill { mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                   }
 
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
@@ -7256,7 +7308,7 @@ FocusScope {
                       TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openLink(String(linkCard.link.url || "")) }
                       TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.openMessageMenu(modelData, String(linkCard.link.url || "")) }
                     }
-                    TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks }
+                    TapbackPill { visible: linkRow.pillHere; mine: bubbleRow.mine; tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }
                   }
                   Item { Layout.fillWidth: true; visible: !bubbleRow.mine }
                 }
@@ -8452,8 +8504,17 @@ FocusScope {
     onChosen: function(link) { root.openLink(link) }
     onClosed: root.leaveCard()
   }
+  TapbackPeople {
+    id: tapbackCard
+    view: root
+    list: flick
+    unit: Style.space(100) / 100
+    palette.window: Commons.Color.background
+  }
   MessageMenu {
     id: messageMenu
+    canSeeWho: !!root.messageContext && (root.messageContext.tapbacks || []).length > 0
+    onWhoRequested: if (root.messageContext) Qt.callLater(root.showTapbacksOf, root.messageContext)
     canSaveMessage: root.canSaveBubble(root.messageContext)
     messageSaved: !!root.selectedSave && root.selectedSave.starred
     reminderSet: !!root.selectedSave && root.selectedSave.due > 0

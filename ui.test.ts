@@ -1693,6 +1693,8 @@ test("tapbacks render on every bubble shape (text, link card, picture, sticker, 
   expect(panel).toContain("id: linkCardWrap");
   expect(panel).toContain("+ (pillHere ? root.pillRise : 0)");
   expect(panel).toContain("+ (linkRow.pillHere ? root.pillRise : 0)");
+  // each of the six tells its message's row, which is how the card with their names finds the one on show
+  expect(panel.split("tapbacks: bubbleRow.shownTapbacks; row: bubbleRow }").length - 1).toBe(6);
   // Live reaction activity reloads the open thread even when last_ts did not advance
   expect(panel).toContain("property string activeActivityTs:");
   expect(panel).toContain("String(t.last_ts) !== activeLastTs || curActivity !== activeActivityTs");

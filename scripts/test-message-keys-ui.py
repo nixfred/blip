@@ -73,6 +73,9 @@ Item {
   function showShortcuts() { act("sheet") }
   function openBubble(b) { act("open", b) }
   function askDelete(b) { act("delete", b) }
+  // (the card itself: test-tapback-people-ui.py)
+  QtObject { id: tapbackCard; property bool visible: false; property bool held: false; function close() { visible = false } }
+  function showTapbacksOf(b) { act("who", b) }
   function forwardBubble(b) { act("forward", b) }
   function hasEvent(b) { return !!b && b.dated === true }
   function openEvent(u, b) { act("event" + u, b) }
@@ -199,6 +202,10 @@ Item {
       var one = { id: "7", mime: "image/png" }
       root.openMessageMenuAt({ text: "", attachments: [one] }, null); compare(root.attachmentContext, one); messageMenu.close()
       root.openMessageMenuAt({ text: "", attachments: [one, one] }, null); compare(root.attachmentContext, null); messageMenu.close()
+    }
+    function test_w_says_who_reacted_once_for_a_held_key() {
+      keyClick(Qt.Key_PageUp); root.did = []; keyClick("w"); compare(root.did, ["who:m14"])
+      compare(composeField.text, "hello there"); compare(root.bubbleCursor, 14)
     }
     function test_f_forwards_the_message() {
       keyClick(Qt.Key_PageUp); root.did = []; keyClick("f")

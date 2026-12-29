@@ -128,6 +128,7 @@ Item {
     QtObject { id: deleteCard; property bool visible: false; function close() { visible = false } }
     QtObject { id: gifPopup; property bool visible: false; function close() { visible = false } }
     QtObject { id: messageMenu; function close() {} }
+    QtObject { id: tapbackCard; function close() {} }
     QtObject { id: trackMenu; property bool visible: false; function close() { visible = false } }
     property var blockConfirmTarget: null
     property bool blockedDrawerOpen: false

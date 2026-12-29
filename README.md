@@ -621,6 +621,10 @@ arrow keys and `Enter`. Pick your current reaction again to remove it.
 Press `↓` for recent emoji or choose **+** to search the catalogue. `↑` from
 the reactions goes round to the last row of the menu.
 
+To see whose they are, rest the pointer on a message's tapbacks: a card names each person, with
+their photo, in the order the emoji have on the bubble. Click the tapbacks to keep it open, or press `w` on
+the selected message. `Esc` or a click elsewhere puts it away. This needs no setting.
+
 The menu offers reactions on delivered messages with a message identifier,
 including photos, attachments, voice messages, links and app cards. Pending,
 failed, scheduled and withdrawn messages are excluded. The Mac helper checks
@@ -1089,9 +1093,10 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Shift+T` | [send as a text](docs/delivery.md) a message that has not arrived |
 | messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
 | messages | `d` or `Del` | [delete](#delete) it, with `delete=on`. Blip asks first |
+| messages | `w` | [who reacted](#tapbacks), and with what. The same key or `Esc` puts it away |
 | messages | `f` | forward it: pick a conversation, or type a name or number, and it is in that draft. Nothing is sent until you press `Enter` there |
 | message menu | `c` · `q` · `s` · `r` · `R` · `t` · `E` · `d` | the same: save and remind, reply, edit, delete. Each row shows its letter. Lowercase `e` adds an event. |
-| message menu | `f` · `u` · `T` · `o` · `l` · `L` · `S` | forward · Undo Send · send as a text · open its link, picture or file · copy the link · share it · save the picture or file |
+| message menu | `f` · `u` · `T` · `o` · `l` · `L` · `S` · `w` | forward · Undo Send · send as a text · open its link, picture or file · copy the link · share it · save the picture or file · see who reacted |
 | messages | `r` (or `Ctrl+E`) · `1`–`6` or `←`/`→` + `Enter` · `0` · `↓` | the message menu under the bubble · with `tapbacks=on`, the tapback with that number, or the one the arrows marked (the one you have takes it back) · every emoji, with a search field · the row of emoji you used lately, then the menu's rows · with `unsend=on`, Undo Send on a message you sent in the last two minutes |
 | thread | `Home` / `End` · `Ctrl+Home` / `Ctrl+End` | start / end of the current line · start / end of the whole draft |
 | thread | `Esc` | back to list (or clear a text selection first) |

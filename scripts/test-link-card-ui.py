@@ -82,7 +82,7 @@ Item {
   function openLink(u) {}
   function openMessageMenu(m, l) {}
   @FUNCTIONS@
-  component TapbackPill: Item { property bool mine; property var tapbacks }
+  component TapbackPill: Item { property bool mine; property var tapbacks; property Item row }
   Item { id: flick; property bool stick: true; property real contentY: 0 }
   Item { id: convGlide; function shift(d) {} }
   readonly property string post: "https://x.com/avabrooks/status/2134000000000000001"

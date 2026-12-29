@@ -66,6 +66,8 @@ Item {
   function openAttachmentMenu(m, a) {}
   function tapbackRow(list) {@TAPBACKROW@}
   function richMessageHtml(html, linkColor) {@RICH@}
+  function pillEntered(pill) {} function pillLeft(pill) {} function pillPressed(pill) {}   // (test-tapback-people-ui.py)
+  function tapbackNames(list) { return "" }
   component TapbackPill: Rectangle {@PILL@}
   Item { id: composeField }
   Item { id: flick; property real contentY: 0; anchors.fill: parent }

@@ -109,6 +109,9 @@ Menu {
    *  lead the grid behind the strip's last button. */
   property var reactionFirst: []
   signal tapbackRequested(string kind)
+  /** Somebody reacted: whose tapback is whose. Also with tapbacks=off, which is about giving them. */
+  property bool canSeeWho: false
+  signal whoRequested()
   // a click and a key go the same way
   function pickTapback(kind) {
     menu.tapbackRequested(kind)
@@ -182,6 +185,14 @@ Menu {
     height: visible ? implicitHeight : 0
   }
 
+  MessageRow {
+    text: "See who reacted"
+    letter: "w"
+    visible: menu.canSeeWho
+    height: visible ? implicitHeight : 0
+    enabled: visible
+    onTriggered: menu.whoRequested()
+  }
   MessageRow {
     text: "Open"
     letter: "o"

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  canTapback, clampTapbackCursor, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
+  besidePill, canTapback, clampTapbackCursor, tapbackPeople, tapbackSentence, confOn, confValue, initialTapbackCursor, moveTapbackCursor, moveTapbackCursorRows, stepTapbackRow, TAPBACK_STRIP, myTapback, tapbackForKey, shownTapbacks, TAPBACKS, tapbackArgs, tapbackFailure, tapbackKind, TAPBACK_NOT_STARTED,
   tapbacksOn, unsendFailure, unsendOn, deleteFailure, deleteOn, downloadFailure, icloudAttachmentsOn, editFailure, editOn, UNSEND_NOT_STARTED, validReactionEmoji, emojiKind, reactionEmoji, tapbackRequest, searchReactionEmoji,
 } from "./tapback-actions";
 import { EMOJI_CATALOGUE } from "./emoji-catalogue";
@@ -328,4 +328,50 @@ test("icloud_attachments= is its own key, and its failures say why the file did 
   expect(downloadFailure(-1, "")).toBe("download: imsg-download did not start; re-run blip-setup");
   expect(downloadFailure(69, "imsg-download: mac.example unreachable — the iMessage bridge is offline.\n")).toBe("download: Mac unreachable");
   expect(downloadFailure(75, "imsg-download: iCloud did not deliver that file\n")).toBe("download: iCloud did not deliver that file");
+});
+
+describe("whose tapback is whose", () => {
+  const crew = [{ handle: "+15550100001", name: "Ava Brooks" }, { handle: "+15550100002", name: "Dev Shah" }, { handle: "+15550100003", name: "+15550100003" }];
+
+  test("one line for each emoji of the pill, in the pill's order, with the member's handle for the photo", () => {
+    expect(tapbackPeople([
+      { emoji: "👍", from_me: false, by: "Dev Shah" }, { emoji: "👍", from_me: true, by: null }, { emoji: "❤️", from_me: false, by: "Ava Brooks" },
+    ], crew)).toEqual([
+      { emoji: "👍", name: "Dev Shah", handle: "+15550100002", mine: false },
+      { emoji: "👍", name: "You", handle: "", mine: true },
+      { emoji: "❤️", name: "Ava Brooks", handle: "+15550100001", mine: false },
+    ]);
+  });
+  test("somebody without a contact is their number, and found by it", () => {
+    expect(tapbackPeople([{ emoji: "😂", from_me: false, by: "+15550100003" }], crew))
+      .toEqual([{ emoji: "😂", name: "+15550100003", handle: "+15550100003", mine: false }]);
+  });
+  test("nobody gets another person's photo: two of one name, or one who has left", () => {
+    const twins = [{ handle: "+15550100004", name: "Sam Lee" }, { handle: "+15550100005", name: "Sam Lee" }];
+    expect(tapbackPeople([{ emoji: "👍", from_me: false, by: "Sam Lee" }], twins)[0]).toEqual({ emoji: "👍", name: "Sam Lee", handle: "", mine: false });
+    expect(tapbackPeople([{ emoji: "👍", from_me: false, by: "Gone Away" }], crew)[0]).toEqual({ emoji: "👍", name: "Gone Away", handle: "", mine: false });
+  });
+  test("with one person it is them, whichever address they reacted from", () => {
+    const one = [{ handle: "+15550100001", name: "Ava Brooks" }];
+    expect(tapbackPeople([{ emoji: "👍", from_me: false, by: "ava@example.com" }], one)[0]!.handle).toBe("+15550100001");
+    expect(tapbackPeople([{ emoji: "👍", from_me: false, by: null }], one)[0]!.name).toBe("Ava Brooks");
+  });
+  test("what the bridge does not say is not made up", () => {
+    expect(tapbackPeople([{ emoji: "👍", from_me: false, by: null }], crew)).toEqual([{ emoji: "👍", name: "Someone", handle: "", mine: false }]);
+    expect(tapbackPeople(null, null)).toEqual([]);
+    // yours, drawn while it is on its way to the Mac
+    expect(tapbackPeople(shownTapbacks({ ...text, tapbacks: [] }, { want: "love" }), crew)).toEqual([{ emoji: "❤️", name: "You", handle: "", mine: true }]);
+  });
+  test("read out in one line", () => {
+    expect(tapbackSentence(tapbackPeople([{ emoji: "👍", from_me: false, by: "Dev Shah" }, { emoji: "❤️", from_me: true }], crew))).toBe("👍 Dev Shah, ❤️ You");
+  });
+  test("the card stands over its pill, under it at the top of the view, and always inside", () => {
+    const view = { width: 400, height: 600 }, card = { width: 200, height: 100 };
+    expect(besidePill({ x: 180, y: 300, width: 40, height: 28 }, card, view, 6)).toEqual({ x: 100, y: 194 });
+    expect(besidePill({ x: 180, y: 60, width: 40, height: 28 }, card, view, 6)).toEqual({ x: 100, y: 94 });
+    expect(besidePill({ x: 370, y: 300, width: 40, height: 28 }, card, view, 6).x).toBe(194);
+    expect(besidePill({ x: -10, y: 300, width: 40, height: 28 }, card, view, 6).x).toBe(6);
+    // no room on either side: inside the view all the same
+    expect(besidePill({ x: 180, y: 300, width: 40, height: 28 }, { width: 200, height: 580 }, view, 6).y).toBe(14);
+  });
 });
