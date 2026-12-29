@@ -49,6 +49,7 @@ Item {
   Sheet { id: shortcutSheet }
   Sheet { id: settingsSheet }
   Sheet { id: inbox }
+  QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
   QtObject { id: eventCard; property bool visible: false; function close() { visible = false } }
   property string fetchingId: ""
   property bool transcriptsOffered: true
@@ -149,7 +150,7 @@ Item {
     }
   }
 }
-'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['toggleAudio','askTranscript','settleTranscriptFetch','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
+'''.replace('@SURFACE@', source[source.index('  onSurfaceOpenChanged: {'):source.index('  function pumpAvatar()', source.index('  onSurfaceOpenChanged: {'))]).replace('@FUNCTIONS@', '\n'.join(function(name) for name in ['draftVoice','toggleAudio','askTranscript','settleTranscriptFetch','settleAudioFetch','failAudio','stopAudio','openAttachment','playExternalAudio']))
 runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-audio-session-') as tmp:
     path=Path(tmp); (path/'tst_audio.qml').write_text(qml)

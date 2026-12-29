@@ -77,6 +77,7 @@ Item {
     property var fileQueue: []
     property var drafts: ({})
     QtObject { id: reloadTimer; function restart() {} }
+    QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
     QtObject { id: composeField; property string text: ""; function forceActiveFocus() {} }
     QtObject {
         id: fileSendProc
@@ -198,6 +199,14 @@ Item {
             compare(root.sendChat, second.chat)
             compare(sendProc.writes, ["synthetic 🧩", "synthetic two"])
             compare(sendProc.command.slice(1), ["--to", "611", "--service", "SMS", "--yes", "--text-stdin", "--text-stdin-bytes", "13", "--keep-dashes"])
+        }
+        function test_enter_while_recording_stops_it_and_sends_nothing() {
+            composeField.text = "a caption"
+            voiceRecorder.active = true
+            root.send()
+            compare(voiceRecorder.stops, 1)
+            compare(composeField.text, "a caption")
+            compare(sendProc.writes, [])
         }
         function test_offline_enter_keeps_the_draft_and_a_cached_logout_cannot_block_recovery() {
             root.online = false

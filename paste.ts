@@ -104,6 +104,13 @@ export function gcDrafts(dir = DRAFT_DIR, now = Date.now()): void {
   } catch { /* no dir yet */ }
 }
 
+/** The drafts' folder is there, is this user's and is closed to everybody else. */
+export function ownDraftDir(dir = DRAFT_DIR): boolean {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  return st.isDirectory() && (typeof process.getuid !== "function" || st.uid === process.getuid()) && (st.mode & 0o077) === 0;
+}
+
 export function snapshotClipboard(runner = spawnSync): Record<string, string> {
   const types = runner("wl-paste", ["--list-types"], { encoding: "utf8", timeout: 4000 });
   if (types.status !== 0) return { kind: "none" };
@@ -132,11 +139,7 @@ export function snapshotClipboard(runner = spawnSync): Record<string, string> {
       // are separate wl-paste calls — an inherent, tiny race). Fall through
       // to the text read rather than swallowing the paste.
     } else {
-      mkdirSync(DRAFT_DIR, { recursive: true, mode: 0o700 });
-      const dirSt = lstatSync(DRAFT_DIR);
-      if (!dirSt.isDirectory() || (typeof process.getuid === "function" && dirSt.uid !== process.getuid()) || (dirSt.mode & 0o077) !== 0) {
-        return { kind: "none" };
-      }
+      if (!ownDraftDir()) return { kind: "none" };
       gcDrafts();
       const path = join(DRAFT_DIR, `draft-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}.${extFor(imageMime)}`);
       writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });

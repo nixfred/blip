@@ -32,7 +32,7 @@ Popup {
       ["Find in this conversation", "Ctrl F"],
       ["Go to the messages", "PgUp", "↑ at the start"],
       ["Back to the conversations", "Esc"]
-    ] },
+    ].concat(view.voiceOn ? [["Record a voice message, and stop", "Ctrl M"]] : []) },
     { title: "On a message", rows: [
       ["Move up or down", "↑ ↓", "k j"],
       ["A screen at a time", "PgUp PgDn"],

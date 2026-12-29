@@ -5,7 +5,7 @@ import os, shutil, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = (root / 'BlipView.qml').read_text()
 a = s.index('        Rectangle {\n          id: replyBanner')
-b = s.index('        // queued attachments', a)
+b = s.index('        VoiceRecorder {', a)
 banner = s[a:b].replace('Style.', 'style.')
 qml = '''import QtQuick
 import QtQuick.Controls

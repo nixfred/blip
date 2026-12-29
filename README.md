@@ -456,6 +456,12 @@ shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `p
 `bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
 `automation`, which lets any program you run read and send your messages.
 
+### Recording a voice message
+
+`voice_messages=on` puts a microphone beside the draft. Click it or press `Ctrl+M`, talk, and press it again:
+the recording waits in the draft, where a click plays it, and the blue arrow or Enter sends it. It arrives as an audio file to tap
+and play, not as Messages' own voice bubble; see [docs/AUDIO.md](docs/AUDIO.md#recording).
+
 ### Voice message transcripts
 
 `transcripts=on` offers **Transcribe** under a voice message. [Voxtype](https://github.com/peteonrails/voxtype)

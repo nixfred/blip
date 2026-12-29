@@ -49,6 +49,8 @@ jobs:
         run: python3 scripts/test-popout-resize-ui.py
       - name: Composer emoji keyboard regression
         run: python3 scripts/test-composer-emoji-ui.py
+      - name: Recording a voice message (synthetic QtTest, the shipping strip, no microphone)
+        run: python3 scripts/test-voice-record-ui.py
       - name: Searchable GIF picker (synthetic QtTest, real GifPicker.qml)
         run: python3 scripts/test-gif-picker-ui.py
       - name: The draft's menu and its spelling suggestions (synthetic QtTest, the shipping field and menu)

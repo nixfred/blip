@@ -211,6 +211,8 @@ FocusScope {
     decodeURIComponent(Qt.resolvedUrl("fetch.ts").toString().replace(/^file:\/\//, ""))
   readonly property string pasteScript:
     decodeURIComponent(Qt.resolvedUrl("paste.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string voiceRecordScript:
+    decodeURIComponent(Qt.resolvedUrl("voice-record.ts").toString().replace(/^file:\/\//, ""))
   readonly property string gifSearchScript:
     decodeURIComponent(Qt.resolvedUrl("gif-search.ts").toString().replace(/^file:\/\//, ""))
   readonly property string previewScript:
@@ -2277,6 +2279,8 @@ FocusScope {
       root.requestThreadLoad(String(root.active.chat))
     // (and a landing nobody acted on: a closed list has no cursor to keep)
     if (!surfaceOpen) root.endLanding()
+    // One being recorded stops too, and waits in the draft: a microphone never stays open out of sight.
+    if (!surfaceOpen) voiceRecorder.finish()
     // Closing the surface stops a voice message (Fred, 2026-09-26: it kept
     // talking after he clicked away) and dismisses transient sheets/menus.
     if (!surfaceOpen) root.stopAudio()
@@ -2349,11 +2353,15 @@ FocusScope {
         var id = root.playingAudio
         var metadata = (root.attMetrics[id] || {}).audio
         if (metadata && metadata.externalDemuxer) root.playExternalAudio(metadata.externalDemuxer, String(root.attFiles[id] || ""))
-        else { root.stopAudio(); root.note = "Audio preview unavailable — right-click to save" }
+        else {
+          var mine = root.draftVoice(id) !== ""
+          root.stopAudio()
+          root.note = mine ? "Playing it here needs Qt Multimedia. It can still be sent" : "Audio preview unavailable — right-click to save"
+        }
       }
     }
     onLoaded: {
-      item.source = Qt.binding(function() { return ((root.attMetrics[root.playingAudio] || {}).audio || {}).playbackUrl || "" })
+      item.source = Qt.binding(function() { return root.draftVoice(root.playingAudio) || ((root.attMetrics[root.playingAudio] || {}).audio || {}).playbackUrl || "" })
       item.playing = Qt.binding(function() { return root.audioPlaying })
       item.muted = Qt.binding(function() { return root.audioMuted })
       item.resetToken = Qt.binding(function() { return root.audioResetToken })
@@ -2497,7 +2505,7 @@ FocusScope {
     var files = Object.assign({}, root.attFiles)
     files[id] = ""
     root.attFiles = files
-    if (requested) root.note = "Could not play this audio message — try again or save the file"
+    if (requested) root.note = root.draftVoice(id) !== "" ? "Could not play the recording" : "Could not play this audio message — try again or save the file"
   }
   function playExternalAudio(format, path) {
     root.stopAudio()
@@ -2807,6 +2815,35 @@ FocusScope {
     // Between parts the process is idle but the batch still owns its queue.
     if (root.fileSendChat === "") root.fileQueue = []
   }
+
+  // ---- a voice message for the draft (voice_messages=on): Ctrl+M or the microphone starts and stops it, Esc
+  // drops it, and Enter while it records stops it. The next Enter sends, as with any file.
+  readonly property bool voiceOn: hostWidget ? hostWidget.voiceMessages === true : false
+  readonly property bool canRecord: voiceOn && online && inThread && isLiveSendable(active)
+  function toggleRecording() {
+    if (voiceRecorder.active) { voiceRecorder.finish(); return }
+    if (!canRecord) return
+    if (attachCount >= attachMax) { note = "at most " + attachMax + " files per message"; return }
+    stopAudio()   // or the microphone hears it
+    composeField.forceActiveFocus()
+    voiceRecorder.start()
+  }
+
+  /** The address of a recording that waits in the draft, or "": only a file voice-record.ts made is played from there. */
+  function draftVoice(path) {
+    var p = String(path || "")
+    return /^\/.*\/draft-\d+-\d+-[0-9a-f]+\.m4a$/.test(p) ? "file://" + p : ""
+  }
+  /** Listen before sending. The one player has it, under its path, so whatever stops a voice message stops this. */
+  function toggleDraftVoice(path) {
+    if (draftVoice(path) === "" || !inThread || !surfaceOpen || voiceRecorder.active) return
+    if (playingAudio === path) { audioPlaying = !audioPlaying; return }
+    stopAudio()
+    playingAudio = path
+    audioPlaying = true
+  }
+  // sent or taken off: it is not heard any more
+  onAttachDraftsChanged: if (draftVoice(playingAudio) !== "" && !attachDrafts.some(function(d) { return d.path === playingAudio })) stopAudio()
 
   function startPaste() {
     if (pasteProc.running || !inThread) return
@@ -3257,6 +3294,7 @@ FocusScope {
   function send() {
     var text = composeField.text
     if (!root.inThread) return
+    if (voiceRecorder.active) { voiceRecorder.finish(); return }
     if (!root.online) {
       note = "Mac offline. Your draft is still here."
       return
@@ -4512,6 +4550,7 @@ FocusScope {
   /** Esc semantics for a host without a PanelKeyCatcher (the window): true if
    *  something was unwound, false if the host should close. */
   function unwind() {
+    if (voiceRecorder.active) { voiceRecorder.cancel(); return true }
     if (gifPopup.visible) { gifPopup.close(); return true }
     if (root.historyOpen) { root.closeSheets(); return true }
     if (blockConfirmTarget !== null) { closeBlockConfirm(); return true }
@@ -7706,6 +7745,20 @@ FocusScope {
             }
           }
         }
+        VoiceRecorder {
+          id: voiceRecorder
+          objectName: "blipVoiceRecorder"
+          Layout.fillWidth: true
+          script: root.voiceRecordScript
+          chat: root.inThread && !root.peeking ? String(root.active.chat) : ""
+          unit: Style.space(100) / 100
+          textColor: root.foreground
+          dimColor: root.dim
+          fontFamily: root.fontFamily
+          fontSize: root.fontBodySmall
+          onRecorded: function(path, label) { root.addAttachment(path, label) }
+          onFailed: function(why) { root.note = why }
+        }
         // queued attachments — ✕ removes one. ONE CHIP PER ROW, never a
         // RowLayout of N: summed implicit widths stretch the whole column
         // past the panel and take every right-aligned element off-screen
@@ -7719,24 +7772,57 @@ FocusScope {
             model: root.attachDrafts
             delegate: RowLayout {
               required property var modelData
+              required property int index
               readonly property string draftPath: String(modelData.path || "")
               readonly property bool isImg: /\.(?:png|jpe?g|webp|gif|heic|heif)$/i.test(draftPath)
               readonly property bool isGif: /\.gif$/i.test(draftPath)
+              readonly property bool isVoice: root.draftVoice(draftPath) !== ""
+              // Blue, a recording read as one already sent. It is grey, as the strip it came from, with its own send button.
+              readonly property color ink: isVoice ? root.foreground : root.mineText
               Layout.fillWidth: true
               spacing: 0
               Rectangle {
                 clip: true
                 Layout.preferredWidth: Math.min(
-                  (isImg ? Style.space(42) : 0) + Math.ceil(attachChipText.implicitWidth) + Style.space(46),
+                  (isImg ? Style.space(42) : isVoice ? Style.space(36) : 0) + Math.ceil(attachChipText.implicitWidth) + Style.space(46) + (draftSend.visible ? Style.space(36) : 0),
                   attachList.width)
-                Layout.preferredHeight: Math.max(isImg ? Style.space(42) : 0, Math.ceil(attachChipText.implicitHeight) + Style.space(12))
+                Layout.preferredHeight: Math.max(isImg ? Style.space(42) : isVoice ? Style.space(36) : 0, Math.ceil(attachChipText.implicitHeight) + Style.space(12))
                 radius: Style.space(12)
-                color: Qt.alpha(root.mineFill, 0.9)
+                color: isVoice ? Qt.alpha(root.foreground, 0.08) : Qt.alpha(root.mineFill, 0.9)
                 RowLayout {
                   anchors.fill: parent
-                  anchors.leftMargin: isImg ? Style.space(4) : Style.space(10)
+                  anchors.leftMargin: isImg || isVoice ? Style.space(4) : Style.space(10)
                   anchors.rightMargin: Style.space(6)
                   spacing: Style.space(8)
+                  Rectangle {
+                    id: draftPlay
+                    objectName: "draftPlay"
+                    readonly property bool playing: root.audioPlaying && root.playingAudio === draftPath
+                    visible: isVoice
+                    Layout.preferredWidth: Style.space(28)
+                    Layout.preferredHeight: Style.space(28)
+                    radius: width / 2
+                    color: Qt.alpha(ink, draftPlayHover.hovered ? 0.3 : 0.18)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: playing ? "Pause the recording" : "Play the recording"
+                    Accessible.onPressAction: root.toggleDraftVoice(draftPath)
+                    Canvas {
+                      anchors.centerIn: parent
+                      width: Style.space(12); height: width
+                      readonly property color sign: ink
+                      readonly property bool bars: draftPlay.playing
+                      onSignChanged: requestPaint()
+                      onBarsChanged: requestPaint()
+                      onPaint: {
+                        var c = getContext("2d")
+                        c.reset(); c.fillStyle = sign
+                        if (bars) { c.fillRect(width * 0.12, 0, width * 0.28, height); c.fillRect(width * 0.6, 0, width * 0.28, height) }
+                        else { c.moveTo(width * 0.15, 0); c.lineTo(width, height / 2); c.lineTo(width * 0.15, height); c.closePath(); c.fill() }
+                      }
+                    }
+                    HoverHandler { id: draftPlayHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: root.toggleDraftVoice(draftPath) }
+                  }
                   Item {
                     visible: isImg
                     Layout.preferredWidth: Style.space(34)
@@ -7779,14 +7865,18 @@ FocusScope {
                     id: attachChipText
                     Layout.fillWidth: true
                     readonly property string label: String(modelData.label || "file")
-                    text: (isImg ? "" : "📎 ") + label
+                    // and it says that it is not sent
+                    text: (isImg || isVoice ? "" : "📎 ") + label + (isVoice && root.fileSendChat === "" ? " · Enter to send" : "")
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
-                    color: root.mineText
+                    color: ink
                     font.family: root.fontFamily
                     font.pixelSize: root.fontBodySmall
+                    HoverHandler { enabled: isVoice; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { enabled: isVoice; onTapped: root.toggleDraftVoice(draftPath) }
                   }
                   Rectangle {
+                    objectName: "draftRemove"
                     Layout.preferredWidth: Style.space(20)
                     Layout.preferredHeight: Style.space(20)
                     radius: Style.space(10)
@@ -7797,12 +7887,42 @@ FocusScope {
                       anchors.centerIn: parent
                       text: "✕"
                       textFormat: Text.PlainText
-                      color: root.mineText
+                      color: ink
                       font.family: root.fontFamily
                       font.pixelSize: root.fontBodySmall
                     }
                     HoverHandler { id: attachRemHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: root.removeAttachment(modelData.path) }
+                  }
+                  // Sends the draft as Enter does, all of it, so only the last one has it.
+                  Rectangle {
+                    id: draftSend
+                    objectName: "draftSend"
+                    visible: isVoice && index === root.attachCount - 1
+                    enabled: root.fileSendChat === ""
+                    opacity: enabled ? 1 : 0.4
+                    Layout.preferredWidth: Style.space(28)
+                    Layout.preferredHeight: Style.space(28)
+                    radius: width / 2
+                    color: draftSendHover.hovered ? Qt.lighter(root.mineFill, 1.15) : root.mineFill
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Send"
+                    Accessible.onPressAction: root.send()
+                    Canvas {
+                      anchors.centerIn: parent
+                      width: Style.space(12); height: width
+                      readonly property color sign: root.mineText
+                      onSignChanged: requestPaint()
+                      onPaint: {
+                        var c = getContext("2d")
+                        c.reset(); c.strokeStyle = sign; c.lineWidth = width / 6; c.lineCap = "round"; c.lineJoin = "round"
+                        c.moveTo(width / 2, height * 0.92); c.lineTo(width / 2, height * 0.1)
+                        c.moveTo(width * 0.14, height * 0.46); c.lineTo(width / 2, height * 0.1); c.lineTo(width * 0.86, height * 0.46)
+                        c.stroke()
+                      }
+                    }
+                    HoverHandler { id: draftSendHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: root.send() }
                   }
                 }
               }
@@ -7995,7 +8115,7 @@ FocusScope {
                 Keys.forwardTo: [emojiPicker]
                 // Esc drops a bubble selection first (back to the bottom), then
                 // leaves the thread — the two-step Esc a text selection gets.
-                Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()
+                Keys.onEscapePressed: if (root.shareUrl !== "") root.closeShare(); else if (voiceRecorder.active) voiceRecorder.cancel(); else if (root.bubbleCursor >= 0) root.leaveBubbles(); else if (root.replyTarget) root.replyTarget = null; else root.back()
                 // Left from the START of the text (or an empty field) hands focus
                 // back to the sidebar (split view); anywhere else it moves the
                 // caret as usual — the arrows' edge rule. Not while the share
@@ -8019,6 +8139,11 @@ FocusScope {
                   if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
                     event.accepted = true
                     if (typeof root.openGifPicker === "function") root.openGifPicker()
+                    return
+                  }
+                  if (event.key === Qt.Key_M && event.modifiers === Qt.ControlModifier && root.voiceOn) {
+                    event.accepted = true
+                    if (!event.isAutoRepeat) root.toggleRecording()
                     return
                   }
                   if (event.matches(StandardKey.Paste)) {
@@ -8085,6 +8210,35 @@ FocusScope {
             }
             HoverHandler { id: gifHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openGifPicker() }
+          }
+
+          Rectangle {
+            id: voiceBtn
+            visible: root.voiceOn
+            Layout.preferredWidth: composeSlot.oneLine
+            Layout.preferredHeight: composeSlot.oneLine
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.canRecord
+            opacity: enabled ? 1 : 0.4
+            radius: height / 2
+            color: voiceRecorder.active ? "#ff453a" : Qt.alpha(root.foreground, voiceHover.hovered ? 0.24 : 0.15)
+            Accessible.role: Accessible.Button
+            Accessible.name: voiceRecorder.active ? "Stop recording" : "Record a voice message"
+            Accessible.onPressAction: root.toggleRecording()
+            Image {
+              anchors.centerIn: parent
+              width: 2 * Math.round(voiceBtn.width * 0.27)
+              height: width
+              source: root.menuIcon("mic")
+              sourceSize: Qt.size(width * 4, height * 4)
+              smooth: true
+              mipmap: true
+              layer.enabled: true
+              layer.smooth: true
+              layer.effect: MultiEffect { colorization: 1; colorizationColor: voiceRecorder.active ? "#ffffff" : root.foreground }
+            }
+            HoverHandler { id: voiceHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.toggleRecording() }
           }
 
           // As Messages draws it: a plain smiley in the circle the + has, always there. Nothing

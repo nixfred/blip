@@ -242,6 +242,8 @@ function sendAsText(message, now) {
   return message && message.guid && message.textAs && isLate(message, now, -Infinity) ? "Send as " + message.textAs : "";
 }
 function sentFileName(name) {
+  if (/^draft-\d+-\d+-[0-9a-f]+\.m4a$/.test(name))
+    return "Audio Message.m4a";
   return name.replace(/^\d+-(?:orig|jpg|png)-(?=.)/, "");
 }
 function replyThread(bubbles, guid) {
@@ -257,31 +259,31 @@ function replyThread(bubbles, guid) {
   return rows;
 }
 export {
-  threadLine,
-  threadBreak,
-  sentFileName,
-  sendAsText,
-  saveableMime,
-  replyThread,
-  replyTarget,
-  replyJoined,
-  replyCounts,
-  quotedDraft,
-  quoteText,
-  quoteLabel,
-  openableMime,
-  isLate,
-  forwardOf,
-  findUrls,
-  escapeHtml,
-  distinctUrls,
-  cardWords,
-  canUnsend,
-  canReply,
-  canEdit,
-  canDelete,
-  bubbleIndexByGuid,
-  attachmentActions,
+  LATE_UNTIL_MS,
   SAFE_ATTACHMENT_MIMES,
-  LATE_UNTIL_MS
+  attachmentActions,
+  bubbleIndexByGuid,
+  canDelete,
+  canEdit,
+  canReply,
+  canUnsend,
+  cardWords,
+  distinctUrls,
+  escapeHtml,
+  findUrls,
+  forwardOf,
+  isLate,
+  openableMime,
+  quoteLabel,
+  quoteText,
+  quotedDraft,
+  replyCounts,
+  replyJoined,
+  replyTarget,
+  replyThread,
+  saveableMime,
+  sendAsText,
+  sentFileName,
+  threadBreak,
+  threadLine
 };

@@ -27,6 +27,22 @@ partial waveform. Decoding failures likewise retain playable media when the
 container and audio stream were verified. The verified mono PCM is wrapped in a generated WAV for Qt playback, cached privately and counted in LRU eviction;
 only the existing private media cache contains the attachment itself.
 
+## Recording
+
+`voice_messages=on` in `~/.config/blip/bridge.conf` puts a microphone beside the draft. Click it or press
+`Ctrl+M` to start, and again (or `Enter`) to stop. `Esc` drops the recording. What was kept is attached to the
+draft, where a click plays it, ✕ removes it and the blue arrow or `Enter` sends it, with whatever is typed as its caption. Nothing is sent by
+stopping. It needs `pw-record` (PipeWire) and `ffmpeg`, and stops by itself after ten minutes.
+
+It is sent as `Audio Message.m4a`, an audio file. An iPhone shows a file to open and play, not a voice bubble
+with a waveform: Messages marks only what its own recorder made (`is_audio_message`), and the same sound sent
+from a script as CAF or M4A arrived unmarked (measured on macOS 27.3).
+
+The microphone is open only while the strip over the draft is showing. Closing Blip stops the recording and
+keeps it in the draft; going to another conversation drops it. The sound is in memory until it is kept, and
+then a private file in `$XDG_RUNTIME_DIR/blip`, which goes when you log out, or an hour later at the next
+paste or recording.
+
 ## Transcripts
 
 `transcripts=on` in `~/.config/blip/bridge.conf` puts **Transcribe** under a voice message's waveform. The words
