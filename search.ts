@@ -41,6 +41,8 @@ export interface SearchOutput {
   online: boolean;
   error: string;
   results: SearchHit[];
+  /** A gallery page: where the next one ends (ms), 0 at the beginning of the conversation. */
+  older?: number;
 }
 
 /** Trim a long body to ~96 chars CENTERED on the first match so the reason
@@ -244,6 +246,7 @@ export function runSearch(
   blockedEntries?: string[],
   chat = "",
   around = "", saved?: Saved[],
+  page?: { section: string; until: number },
 ): SearchOutput {
   const fail = (error: string, online = true): SearchOutput =>
     ({ ok: false, online, error, results: [] });
@@ -253,6 +256,10 @@ export function runSearch(
   if (around) {
     if (!validId(around) || !chat) return fail("Invalid message location");
     filters.around = around;
+  }
+  if (page) {
+    if (!chat) return fail("Invalid message location");
+    if (page.until > 0) filters.until = page.until;
   }
   if (filters.ids && !filters.ids.length) return {ok:true, online:true, error:"", results:[]};
   const advanced = Object.keys(filters).length > 0;
@@ -267,7 +274,7 @@ export function runSearch(
   const baseArgs = ["--json", "--rich", "search", "--stdin"];
   if (advanced) baseArgs.push("--filters");
   const args = scopedChat !== ""
-    ? [...baseArgs, "--chat", scopedChat, String(limit * 2)]
+    ? [...baseArgs, "--chat", scopedChat, String(page ? limit : limit * 2)]
     : [...baseArgs, String(limit * 2)];
   let res = runner(shimPath("imsg"), args, {
     encoding: "utf8",
@@ -321,6 +328,7 @@ export function runSearch(
         })
       : threads;
     const messages = shapeResults(visibleMsgs, q, limit, around);
+    if (page) return { ok: true, online: true, error: "", results: ofSection(page.section, messages), older: olderThan(parsed, page.until, limit) };
     if (filters.has === "photo" || filters.has === "file") {
       for (const m of messages) {
         m.attachments = (m.attachments || []).filter(a => String(a.mime || "").startsWith("image/") === (filters.has === "photo"));
@@ -334,6 +342,35 @@ export function runSearch(
   } catch (e) {
     return fail(`bad JSON from imsg: ${e}`);
   }
+}
+
+/** What a gallery section shows of these messages. A video belongs with the photos, and a sticker is neither. */
+export function ofSection(section: string, hits: SearchHit[]): SearchHit[] {
+  if (section === "Links") return hits;
+  const out: SearchHit[] = [];
+  for (const hit of hits) {
+    const files = (hit.attachments || []).filter((a) => !a.sticker && /^(image|video)\//i.test(String(a.mime || "")) === (section === "Photos"));
+    if (files.length) out.push({ ...hit, attachments: files, text: files.some((a) => a.name === hit.text) ? "" : hit.text });
+  }
+  return out;
+}
+
+/** Where the page before this one ends. A stamp is cut to its second, so that second is read again (the panel
+ *  leaves out what it has), unless a page held nothing else: then it is stepped over, or it would come for ever. */
+export function olderThan(rows: ImsgMessage[], until: number, limit: number): number {
+  let oldest = Infinity;
+  for (const m of rows) { const at = Date.parse(m.ts); if (at < oldest) oldest = at; }
+  if (!Number.isFinite(oldest)) return 0;
+  if (!until || oldest + 1000 < until) return oldest + 1000;
+  return rows.length < limit ? 0 : oldest;
+}
+
+/** One page of a conversation's photos, files or links, newest first. Attachments are asked for whole and sorted
+ *  out here: the Mac's own `has:photo` knows no videos, and an older one would answer a new word with everything. */
+export function runGallery(section: string, chat: string, until: number, limit: number, runner = spawnSync, blockedEntries?: string[]): SearchOutput {
+  const query = section === "Links" ? "has:link" : section === "Photos" || section === "Files" ? "has:attachment" : "";
+  if (!query) return { ok: false, online: true, error: "unknown section", results: [] };
+  return runSearch(query, limit, runner, [], blockedEntries, chat, "", undefined, { section, until: Number.isSafeInteger(until) && until > 0 ? until : 0 });
 }
 
 /** ONE stdin payload: either the legacy array of sidebar identities, or
@@ -368,6 +405,15 @@ if (import.meta.main) {
   }
   const limit = Number(process.argv[3] ?? 40) || 40;
   const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8");
+  if (arg === "--page") {
+    let out: SearchOutput;
+    try {
+      const { section, chat, until } = JSON.parse(input);
+      out = runGallery(String(section), String(chat || ""), Number(until) || 0, limit);
+    } catch (e) { out = { ok: false, online: true, error: String(e), results: [] }; }
+    console.log(JSON.stringify(out));
+    process.exit(0);
+  }
   const payload = parseStdinPayload(input, arg === "--stdin");
   const query = arg === "--stdin" ? payload.query : arg;
   try {

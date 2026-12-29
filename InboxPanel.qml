@@ -26,11 +26,62 @@ Popup {
   readonly property var emptyWords: ({
     "Saved": ["bookmark", "Nothing saved yet", "Right-click a message and choose Save message to keep it here."],
     "Reminders": ["reminder", "No reminders yet", "Right-click a message and choose Remind me to bring it back in 1 or 24 hours."],
-    "Photos": ["photo", "No photos yet", "Photos shared in this conversation show up here."],
+    "Photos": ["photo", "No photos yet", "Photos and videos shared in this conversation show up here."],
     "Files": ["file", "No files yet", "Files shared in this conversation show up here."],
     "Links": ["link", "No links yet", "Links shared in this conversation show up here."],
     "Find": ["find", "No matches", "Try fewer words, or one of the filters above."]
   })[section] || ["find", "Nothing here yet", ""]
+  // ---- a gallery section comes a page at a time (search.ts --page), the next one as the end comes near.
+  /** Where the next page ends, 0 when there is none. */
+  property double older: 0
+  property bool loadingMore: false
+  /** A page could not be had: only scrolling asks again. */
+  property bool stalled: false
+  /** The photos and videos of `results`, one by one: {att, hit}. The grid's model is their number alone,
+   *  added to and never replaced, so what is on screen stays where it is. */
+  property var shots: []
+  readonly property bool grid: section === "Photos" && !context
+  ListModel { id: cells }
+  function clearResults() { results = []; shots = []; cells.clear(); older = 0; stalled = false }
+  function takePage(list, next) {
+    var have = {}, fresh = [], more = []
+    results.forEach(function(hit) { have[hit.guid] = true })
+    list.forEach(function(hit) { if (!hit.guid || !have[hit.guid]) fresh.push(hit) })
+    if (section === "Photos")
+      fresh.forEach(function(hit, i) { (hit.attachments || []).forEach(function(att) { more.push({ att: att, hit: results.length + i }) }) })
+    var top = rows.contentY - rows.originY
+    results = results.concat(fresh)
+    if (section !== "Photos") { rows.forceLayout(); rows.contentY = rows.originY + top }
+    shots = shots.concat(more)
+    more.forEach(function() { cells.append({}) })
+    older = next
+    nothing = results.length === 0 && next === 0
+    fill.restart()
+  }
+  function loadMore() {
+    if (!gallery || context || !visible || loadingMore || stalled || older <= 0 || query.running || queued) return
+    var list = grid ? photos : rows
+    if (list.contentHeight - (list.contentY - list.originY) > list.height * 2.5) return
+    loadingMore = true
+    generation++
+    queued = { section: section, chat: chat, until: older }
+    pump()
+  }
+  // A page can hold little of what is asked for (a conversation of PDFs has no photos), so one can lead to the next.
+  Timer { id: fill; interval: 60; onTriggered: { panel.loadMore(); panel.feed() } }
+  /** Asks for the pictures on screen, a few at a time. What is only scrolled past is never asked for. */
+  function feed() {
+    if (!grid || !visible) return
+    var across = Math.max(1, Math.floor(photos.width / photos.cellWidth))
+    var from = Math.max(0, Math.floor((photos.contentY - photos.originY) / photos.cellHeight) * across)
+    var to = Math.min(shots.length, from + (Math.ceil(photos.height / photos.cellHeight) + 1) * across)
+    for (var i = from; i < to && view.fetchQueue.length < 4; i++) {
+      var att = shots[i].att
+      if (view.isVideoMime(att.mime)) view.enqueuePoster(att)
+      else if (view.isImageMime(att.mime) && att.bytes > 0 && att.bytes <= view.autoFetchMaxSource) view.enqueueFetch(att, "", true)
+    }
+  }
+  Connections { target: panel.view; ignoreUnknownSignals: true; function onFetchingIdChanged() { if (panel.grid && panel.visible) fill.restart() } }
   property double now: Date.now()
   readonly property bool health: section === "Bridge health"
   readonly property bool context: selected >= 0
@@ -69,8 +120,9 @@ Popup {
     nothing = false
     around = []
     selected = -1
+    loadingMore = false
   }
-  onClosed: { reset(); results = []; field.clear(); section = ""; chat = "" }
+  onClosed: { reset(); clearResults(); field.clear(); section = ""; chat = "" }
   Connections {
     target: panel.host
     ignoreUnknownSignals: true
@@ -80,7 +132,8 @@ Popup {
     reset()
     section = name
     chat = scope || ""
-    results = []
+    clearResults()
+    if (section === "Photos") Qt.callLater(function() { if (panel.grid) photos.forceActiveFocus() })
     open()
     if (health) { now = Date.now(); host.checkBridge(); return }
     if (section === "Find") {
@@ -92,6 +145,7 @@ Popup {
   }
   onSavedChanged: if (visible && !context && (section === "Saved" || section === "Reminders")) refreshList()
   function refreshList() {
+    if (gallery) { clearResults(); request({ section: section, chat: chat, until: 0 }); return }
     var q = Inbox.sectionQuery(section, field.text)
     if (!q) { reset(); results = []; return }
     request({query:q, chat:chat})
@@ -116,6 +170,7 @@ Popup {
     if (section === "Matches") close()
     else {
       if (section === "Saved" || section === "Reminders") refreshList()
+      else if (section === "Photos") { fill.restart(); photos.forceActiveFocus() }
       else Qt.callLater(function() { rows.positionViewAtIndex(index, ListView.Contain) })
     }
   }
@@ -131,7 +186,7 @@ Popup {
     var data = queued
     queued = null
     query.requestId = generation
-    query.command = ["bun", view.searchScript, data.guid ? "--context" : "--stdin", "120"]
+    query.command = ["bun", view.searchScript, data.guid ? "--context" : data.section ? "--page" : "--stdin", "120"]
     query.stdinEnabled = true
     query.running = true
     query.write(JSON.stringify(data))
@@ -144,10 +199,13 @@ Popup {
     stdout: StdioCollector {
       onStreamFinished: {
         if (query.requestId !== panel.generation || !panel.visible) return
+        panel.loadingMore = false
+        panel.stalled = panel.gallery && !panel.context
         try {
           var reply = JSON.parse(text)
           if (!reply.ok) { panel.status = reply.online ? (reply.error === "Use YYYY-MM-DD for dates" ? reply.error : "Search unavailable. Check Bridge health.") : "Mac offline"; return }
           var list = reply.results
+          if (!panel.context && panel.gallery) { panel.status = ""; panel.stalled = false; panel.takePage(list, Number(reply.older) || 0); return }
           if (!panel.context) {
             panel.results = list
             panel.status = ""
@@ -170,8 +228,11 @@ Popup {
       }
     }
     onRunningChanged: if (!running) Qt.callLater(function() {
-      if (!query.running && query.requestId === panel.generation && panel.status === "Loading…")
-        panel.status = "Could not load messages"
+      if (!query.running && query.requestId === panel.generation) {
+        if (panel.status === "Loading…") panel.status = "Could not load messages"
+        if (panel.loadingMore) panel.stalled = true
+        panel.loadingMore = false
+      }
       panel.pump()
     })
     onExited: function(code) {
@@ -345,14 +406,134 @@ Popup {
         }
       }
     }
+    GridView {
+      id: photos
+      objectName: "blipPhotoGrid"
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      visible: panel.grid && !panel.nothing
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      readonly property int across: Math.max(2, Math.floor(width / (view.fontBody * 11)))
+      cellWidth: Math.floor(width / across)
+      cellHeight: cellWidth
+      cacheBuffer: cellHeight
+      model: cells
+      ScrollBar.vertical: ScrollBar {}
+      onContentYChanged: { panel.stalled = false; if (!fill.running) fill.start() }
+      onHeightChanged: fill.restart()
+      Keys.onReturnPressed: if (currentItem) currentItem.press()
+      Keys.onEnterPressed: if (currentItem) currentItem.press()
+      Keys.onSpacePressed: if (currentItem) currentItem.press()
+      delegate: Item {
+        id: cell
+        required property int index
+        readonly property var shot: panel.shots[index] || null
+        readonly property var att: shot ? shot.att : ({})
+        readonly property var hit: shot && panel.results[shot.hit] || ({})
+        readonly property bool video: !view.isImageMime(att.mime)
+        readonly property string picture: view.pictureOf(att)
+        readonly property bool marked: photos.activeFocus && photos.currentIndex === index
+        function press() { photos.currentIndex = index; view.openAttachment(att) }
+        width: photos.cellWidth
+        height: photos.cellHeight
+        Rectangle {
+          anchors.fill: parent
+          anchors.margins: 2
+          color: Qt.alpha(view.foreground, 0.06)
+          clip: true
+          Accessible.role: Accessible.Button
+          Accessible.name: (cell.video ? "Video, " : "Photo, ") + caption.text
+          Accessible.onPressAction: cell.press()
+          Image {
+            id: thumb
+            anchors.fill: parent
+            source: cell.picture
+            sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
+            fillMode: Image.PreserveAspectCrop
+            autoTransform: true
+            asynchronous: true
+          }
+          // Until there is a picture, or when there is none to be had, its name. A click still opens it.
+          LabelText {
+            anchors.fill: parent
+            anchors.margins: 8
+            visible: thumb.status !== Image.Ready
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 3
+            color: view.dim
+            text: cell.att.name || (cell.video ? "Video" : "Photo")
+          }
+          Rectangle {
+            objectName: "blipPhotoPlay"
+            visible: cell.video
+            x: Math.round((parent.width - width) / 2)
+            y: thumb.status === Image.Ready ? Math.round((parent.height - height) / 2) : 8   // over its name
+            width: Math.round(cell.width * 0.26)
+            height: width
+            radius: width / 2
+            color: Qt.alpha("#000000", 0.5)
+            Canvas {
+              anchors.fill: parent
+              onPaint: {
+                var c = getContext("2d")
+                c.reset(); c.fillStyle = "#ffffff"
+                c.moveTo(width * 0.39, height * 0.29); c.lineTo(width * 0.73, height / 2); c.lineTo(width * 0.39, height * 0.71); c.closePath(); c.fill()
+              }
+            }
+          }
+          MouseArea {
+            id: cellArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: { photos.forceActiveFocus(); cell.press() }
+          }
+          // Whose it is and when. A click here shows the message it came with.
+          Rectangle {
+            objectName: "blipPhotoCaption"
+            visible: cellArea.containsMouse || captionArea.containsMouse || cell.marked
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+            height: caption.implicitHeight + 10
+            color: Qt.alpha("#000000", captionArea.containsMouse ? 0.82 : 0.62)
+            LabelText {
+              id: caption
+              anchors.left: parent.left; anchors.right: parent.right
+              anchors.margins: 7
+              anchors.verticalCenter: parent.verticalCenter
+              color: "#ffffff"
+              font.underline: captionArea.containsMouse
+              text: (cell.hit.from_me ? "You" : cell.hit.name || "") + " · " + Qt.formatDateTime(new Date(cell.hit.ts), "MMM d, yyyy")
+            }
+            MouseArea {
+              id: captionArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: panel.selectHit(cell.shot.hit)
+            }
+          }
+          Rectangle {
+            visible: cell.marked
+            anchors.fill: parent
+            color: "transparent"
+            border.color: view.accent
+            border.width: 3
+          }
+        }
+      }
+    }
     ListView {
       id: rows
       Layout.fillWidth: true
       Layout.fillHeight: true
-      visible: !panel.health && !panel.nothing
+      visible: !panel.health && !panel.nothing && !panel.grid
+      onContentYChanged: if (panel.gallery) { panel.stalled = false; if (!fill.running) fill.start() }
       clip: true
       spacing: 6
-      model: panel.context ? panel.around : panel.results
+      model: panel.context ? panel.around : panel.grid ? [] : panel.results   // unseen rows fetch their pictures too
       ScrollBar.vertical: ScrollBar {}
       delegate: Rectangle {
         id: row
