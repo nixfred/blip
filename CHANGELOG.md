@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.10.0 - 2026-12-29 - Show who gave each tapback
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **See who reacted (`#280`, `TapbackPeople.qml`, `tapback-actions.ts`)**: Hover over a message's tapback pill to see a popover card listing each person's avatar (or initials when a group has duplicate names or departed members), name, and emoji in pill order. Click the pill, press `w` on a selected message, or choose **See who reacted** (`w`) in the message menu to keep the card open without stealing keyboard focus; `Esc`, `w`, or clicking elsewhere dismisses it. Works with `tapbacks=off` and needs no Mac bridge change or setting.
+
 ## 3.9.0 - 2026-12-27 - Offline voice message transcripts, Send as Text Message, and 1-hour late-delivery notifications
 
 Update the plugin and Mac helpers (including new `as_text.py` and updated `imsg`, `imsg-send`, `install.sh`) together, then restart the shell.
