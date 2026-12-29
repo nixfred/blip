@@ -24,7 +24,8 @@ treating a Mac as the gateway. Read this before touching anything.
                                     source and every id resolves to the shim above, byte-identical (#70).
 contact-review.ts                   bounded read-only contact broker, view models, fingerprint cache.
 ContactReview.qml                   compact review and scan, opened from conversations.
-collector.ts                        poll → {threads, unread, toast}. Pure functions + one spawn.
+collector.ts                        poll → {threads, unread, toast, folders}. Pure functions + one spawn.
+inbox.ts                            which list a conversation is on: Messages, Unknown or Spam → Inbox.mjs.
 thread.ts                           one conversation → decorated bubbles. Pure + one spawn.
 address-find.ts                     where a street address is in a message: three North American shapes, guessed narrowly. Bun only
                                     (its patterns use \p{L}, which QML's engine refuses). linkify() anchors each one as a link.
@@ -718,16 +719,33 @@ what it is handed. Keep it that way.
   and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
   (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
   health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
-  of that menu, not a button. Five things to keep. What comes and goes is drawn in `titleState`, an Item
+  of that menu, not a button. Unknown and Spam are chips on this same line when they fit (the next bullet).
+  Five things to keep. What comes and goes is drawn in `titleState`, an Item
   with no implicit width and the pill's height, so it can neither push the line taller nor wider than its
   column: a RowLayout holding the same texts pushed the whole list out of the window's sidebar. Short of
   room, the sync mark loses its word, then goes (a dot on `⋯` and the health row's note say it instead),
   and "mark all read" becomes a row of the menu, so it is always in exactly one of the two places. The
   pill's height is its FONT's, not its text's: the ✕ can come from a taller font, and the line grew 2 px
   when the filter went on. The filter ends by itself with the last unread. And a menu row that comes and
-  goes takes its height from `offersMark` or `offersBlocked`, never from its own `visible` (the composer's
+  goes takes its height from `offersMark`, `offersBlocked` or a folder offer, never from its own `visible` (the composer's
   menu has the reason). The rule under the line is the list's own top edge, shown once something has slid
   under it. `scripts/test-title-line-ui.py` runs the shipping line and menu at every width.
+- **Messages, Unknown Senders and Spam are three lists.** `chat.is_filtered` is 0, 1 or 2, and `imsg chats`
+  emits `filtered` only for 1 or 2. A cluster is Messages when any alias is 0, null, or a value this build
+  does not know, Unknown when any remaining alias is 1, and Spam only when every alias is 2
+  (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge and ordinary notifications
+  count Messages (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on
+  the other two is the number on that list's filter. A verification code still surfaces from any list:
+  `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays across all
+  three, and opening a row by id, a code included, switches the list to that conversation's folder.
+  `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older
+  bridge that omits `filtered` keeps today's one list. Spam stays unselectable (the read-sync bullet on a
+  Spam conversation); Unknown selects. The chips live in `titleState` and are measured, never from their own
+  width. What does not fit, and the way back while the list is a rail, is a row of `moreMenu` after Keyboard
+  shortcuts, so a chip and its row are one place. The rail hides the title only while the list is Messages.
+  `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, Mark as Known and Not Spam
+  are not this. `folders` and `inboxIds` in state.json are chat ids and the list name, written only when
+  they are not empty.
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
   the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,
@@ -746,7 +764,9 @@ what it is handed. Keep it that way.
   `inboxScrim`; every scrim reaches `cardInset` past the view, to the card's or the window's edge.
 - **No message content in state.json.** `~/.local/state/blip/state.json` holds
   timestamps, counts, the newest row number seen, opaque SHA-256 toast keys, self-chat ids,
-  and group metadata. It is atomic and `0600`; no message bodies are allowed. EXCEPTION
+  group metadata, and which list a chat is on (`folders`, `inboxIds`: chat ids and
+  `unknown` or `spam`, written only when they are not empty). It is atomic and
+  `0600`; no message bodies are allowed. EXCEPTION
   (Fred, 2026-08-31): fetched MEDIA caches as plain files in
   `~/.cache/blip/att` (0700/0600, 500 MB LRU) — the Linux box's disk is LUKS-encrypted
   at rest. Message text still never lands on disk — unsent drafts included:

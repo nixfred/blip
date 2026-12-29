@@ -118,6 +118,8 @@ export interface ImsgMessage {
   /** Rich-link card from a URL balloon (imsg ≥1.12): the preview image is a
    *  regular attachment id (a .pluginPayloadAttachment PNG). */
   link?: LinkCard | null;
+  /** 1 Unknown Senders, 2 Spam. Absent means Messages, including an older bridge. */
+  filtered?: 1 | 2;
 }
 
 export interface LinkCard {
@@ -130,8 +132,13 @@ export interface LinkCard {
   post?: boolean;
 }
 
+/** Unknown Senders or Spam. Absent means Messages. */
+export type FolderName = "unknown" | "spam";
+
 export interface Thread {
   chat: string;
+  /** Which of Messages' other lists this conversation is in. Absent means Messages. */
+  folder?: FolderName;
   /** Historical chat identifiers coalesced into this logical conversation. */
   aliases?: string[];
   /** Full AppleScript chat GUID for groups (""), empty for DMs. Sending to a
@@ -258,6 +265,10 @@ export interface BlipState {
    *  (`spam`), with their aliases. Ids only. No link selects them on the Mac, so a
    *  read stays a local mark for them, as for a service id (`macCanSelect`). */
   unselectable?: string[];
+  /** Chat ids outside Messages. Ids only, each "unknown" or "spam". */
+  folders?: Record<string, FolderName>;
+  /** Chat ids the last complete list put in Messages, aliases included. Ids only. */
+  inboxIds?: string[];
   toasted: string[];   // recent opaque sha256 keys; never message content
 }
 
@@ -269,6 +280,9 @@ export interface BlipOutput {
   unread: number;
   unreadCounts?: Record<string, number>;
   threads: Thread[];
+  /** Ids outside Messages, and the ids the last list put in Messages. Ids only. */
+  folders?: Record<string, FolderName>;
+  inbox?: string[];
   toast: Toast[];
   /** Your own recent sends that died (chat.db error≠0) or have yet to arrive after an hour (`late`); toasted once each. */
   failures: Toast[];
@@ -365,6 +379,8 @@ export function loadState(path = STATE_PATH): BlipState {
     // reconciled for deletions. Reseed it from readMark on the next poll.
     const ledgerComplete = Object.entries(unreadCounts)
       .every(([chat, count]) => count === 0 || unreadOldest[chat]);
+    const folders = validFolders(s.folders);
+    const inboxIds = validInbox(s.inboxIds);
     return {
       ...(s.pendingReads ? { pendingReads: parseReadIntents(s.pendingReads) } : {}),
       watermark,
@@ -415,6 +431,8 @@ export function loadState(path = STATE_PATH): BlipState {
       toasted: Array.isArray(s.toasted)
         ? s.toasted.filter((k): k is string => typeof k === "string").slice(-200).map(normalizeToastKey)
         : [],
+      ...(Object.keys(folders).length > 0 ? { folders } : {}),
+      ...(inboxIds.length > 0 ? { inboxIds } : {}),
     };
   } catch {
     return {
@@ -962,6 +980,7 @@ export function buildThreads(
         if (!mark && m.read !== false && !unreadSince[chat]) return false;
         return isUnread(m, mark, Boolean(unreadSince[chat]));
       }).length;
+    const folder = folderFromFlags(sorted.map((m) => m.filtered));
     threads.push({
       chat,
       guid: isGroupChat(chat) ? groups[chat]?.guid ?? "" : "",
@@ -982,6 +1001,7 @@ export function buildThreads(
         participants: groupParticipants(groups[chat], byHandle),
         ...(groups[chat]?.speakers ? { speakers: groups[chat]!.speakers } : {}),
       } : {}),
+      ...(folder ? { folder } : {}),
     });
   }
 
@@ -2232,6 +2252,14 @@ export function normalizeMsgStamps<T extends ImsgMessage>(m: T): T {
   if (typeof m.ts === "string" && !m.ts.includes("T")) m = { ...m, ts: toUtcStamp(m.ts) };
   if (typeof m.activity_ts === "string") m = { ...m, activity_ts: toUtcStamp(m.activity_ts) };
   if (typeof m.read_at === "string" && !m.read_at.includes("T")) m = { ...m, read_at: toUtcStamp(m.read_at) };
+  // 1 and 2 are Unknown Senders and Spam. Anything else, including 0, is Messages:
+  // an older bridge omits the field, and a stray value must not file the chat away.
+  const flag = (m as { filtered?: unknown }).filtered;
+  if (flag !== 1 && flag !== 2 && Object.prototype.hasOwnProperty.call(m, "filtered")) {
+    const copy = { ...m };
+    delete (copy as { filtered?: unknown }).filtered;
+    m = copy;
+  }
   return m;
 }
 
@@ -2369,6 +2397,224 @@ export function unreadOldest(
 }
 
 /** `imsg --json groups` — claude-on-mac ≥ 1.4.0. */
+
+/** Ids only. A folder map never carries message text. */
+const FOLDER_CAP = 4000;
+
+function folderChatId(id: unknown): id is string {
+  return typeof id === "string" && id.length >= 1 && id.length <= 512
+    && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(id);
+}
+
+/** 1 and "unknown" are Unknown Senders. 2 and "spam" are Spam. Anything else is Messages. */
+export function folderName(value: unknown): FolderName | undefined {
+  if (value === 1 || value === "unknown") return "unknown";
+  if (value === 2 || value === "spam") return "spam";
+  return undefined;
+}
+
+/**
+ * Which list a conversation belongs in, from each row's `filtered` flag.
+ * Any Messages row wins (missing, 0, or a value this build does not know),
+ * then any Unknown Senders row, and only a conversation whose every row is
+ * spam is Spam. An empty set is Messages: a bridge without the column keeps
+ * today's one list.
+ */
+export function folderFromFlags(values: readonly unknown[]): FolderName | undefined {
+  let unknown = false;
+  let spam = false;
+  let seen = false;
+  for (const value of values) {
+    seen = true;
+    if (value !== 1 && value !== 2) return undefined;
+    if (value === 1) unknown = true;
+    else spam = true;
+  }
+  if (!seen) return undefined;
+  if (unknown) return "unknown";
+  if (spam) return "spam";
+  return undefined;
+}
+
+/** Folding two rows: a Messages row wins, then Unknown Senders, else Spam. */
+export function mergeFolder(a?: FolderName, b?: FolderName): FolderName | undefined {
+  if (a !== "unknown" && a !== "spam") return undefined;
+  if (b !== "unknown" && b !== "spam") return undefined;
+  if (a === "unknown" || b === "unknown") return "unknown";
+  return "spam";
+}
+
+export function validFolders(raw: unknown): Record<string, FolderName> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, FolderName> = {};
+  for (const [chat, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= FOLDER_CAP) break;
+    if (!folderChatId(chat)) continue;
+    const name = folderName(value);
+    if (name) out[chat] = name;
+  }
+  return out;
+}
+
+export function validInbox(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw) {
+    if (out.length >= FOLDER_CAP) break;
+    if (!folderChatId(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function clusterIds(thread: { chat: string; aliases?: string[] }, aliases: Record<string, string>): string[] {
+  const canon = aliases[thread.chat] ?? thread.chat;
+  const ids = new Set<string>();
+  const add = (id: string) => { if (folderChatId(id)) ids.add(id); };
+  add(thread.chat);
+  add(canon);
+  for (const alias of thread.aliases ?? []) add(alias);
+  for (const [alias, target] of Object.entries(aliases)) if (target === canon) add(alias);
+  return [...ids];
+}
+
+/** The complete chat list, authoritative. Inbox ids are removed from the folder map. */
+export function foldersFromChats(chats: readonly { id: string; aliases?: string[]; folder?: FolderName }[]): { folders: Record<string, FolderName>; inbox: string[] } {
+  const folders: Record<string, FolderName> = {};
+  const inbox: string[] = [];
+  const inboxSet = new Set<string>();
+  const rememberFolder = (id: string, folder: FolderName) => {
+    if (!folderChatId(id)) return;
+    if (!(id in folders) && Object.keys(folders).length >= FOLDER_CAP) return;
+    folders[id] = folder;
+  };
+  const rememberInbox = (id: string) => {
+    if (!folderChatId(id) || inboxSet.has(id) || inbox.length >= FOLDER_CAP) return;
+    inboxSet.add(id);
+    inbox.push(id);
+  };
+  for (const chat of chats) {
+    const ids = [chat.id, ...(chat.aliases ?? [])];
+    if (chat.folder === "unknown" || chat.folder === "spam") {
+      for (const id of ids) rememberFolder(id, chat.folder);
+    } else {
+      for (const id of ids) rememberInbox(id);
+    }
+  }
+  for (const id of inbox) delete folders[id];
+  return { folders, inbox };
+}
+
+/**
+ * What a shallow poll may change. A chat already filed in Messages stays there
+ * even when an alias's rows say otherwise (a merged phone + email). A row the
+ * window calls Messages clears a cached folder once this Mac has been classified.
+ * The first poll, with nothing remembered, leaves a row that says nothing alone:
+ * a missing flag is not "hide everyone".
+ */
+export function rememberFolders(
+  previous: unknown,
+  previousInbox: unknown,
+  threads: readonly { chat: string; aliases?: string[]; folder?: FolderName }[],
+  aliases: Record<string, string>,
+): { folders: Record<string, FolderName>; inbox: string[] } {
+  const folders = validFolders(previous);
+  const inbox = validInbox(previousInbox);
+  const prior = new Set(inbox);
+  const classified = Object.keys(folders).length > 0 || prior.size > 0;
+  const inboxSet = new Set(inbox);
+  const rememberCap = (id: string, folder: FolderName) => {
+    if (!folderChatId(id)) return;
+    if (!(id in folders) && Object.keys(folders).length >= FOLDER_CAP) return;
+    folders[id] = folder;
+  };
+  const dropInbox = (id: string) => {
+    if (!inboxSet.delete(id)) return;
+    const at = inbox.indexOf(id);
+    if (at >= 0) inbox.splice(at, 1);
+  };
+  const takeInbox = (ids: string[]) => {
+    for (const id of ids) {
+      if (!folderChatId(id)) continue;
+      if (!inboxSet.has(id)) {
+        if (inbox.length >= FOLDER_CAP) continue;
+        inboxSet.add(id);
+        inbox.push(id);
+      }
+      delete folders[id];
+    }
+  };
+  for (const thread of threads) {
+    const canon = aliases[thread.chat] ?? thread.chat;
+    const ids = clusterIds(thread, aliases);
+    if (prior.has(thread.chat) || prior.has(canon)) {
+      takeInbox(ids);
+      continue;
+    }
+    if (thread.folder === "unknown" || thread.folder === "spam") {
+      for (const id of ids) {
+        if (!folderChatId(id)) continue;
+        if (!(id in folders) && Object.keys(folders).length >= FOLDER_CAP) continue;
+        dropInbox(id);
+        rememberCap(id, thread.folder);
+      }
+      continue;
+    }
+    if (classified) takeInbox(ids);
+  }
+  for (const id of inbox) delete folders[id];
+  return { folders, inbox };
+}
+
+/** A shallow window. A known Messages id loses its folder. A folder the messages
+ *  already set is kept. The cache only fills a row that has none. */
+export function applyFolders(
+  threads: Thread[],
+  folders: Record<string, FolderName>,
+  inbox: readonly string[],
+): Thread[] {
+  const known = new Set(inbox);
+  return threads.map((t) => stampFolder(t, known.has(t.chat) ? undefined : (t.folder ?? folders[t.chat])));
+}
+
+/** Conversations with a blue dot that live in Messages. Counts are already folded onto the canonical id. */
+export function inboxUnread(
+  counts: Record<string, number>,
+  folders: Record<string, FolderName>,
+  aliases: Record<string, string> = {},
+): number {
+  let n = 0;
+  for (const [chat, count] of Object.entries(counts)) {
+    if (!(Number(count) > 0)) continue;
+    const canon = aliases[chat] ?? chat;
+    const folder = folders[chat] ?? folders[canon];
+    if (folder === "unknown" || folder === "spam") continue;
+    n++;
+  }
+  return n;
+}
+
+/** True when the folded map files this chat, or the conversation it belongs to, outside Messages. */
+export function inOtherFolder(
+  chat: string,
+  folders: Record<string, FolderName>,
+  aliases: Record<string, string> = {},
+): boolean {
+  const folder = folders[chat] ?? folders[aliases[chat] ?? chat];
+  return folder === "unknown" || folder === "spam";
+}
+
+/** The chat list's folder replaces the window's. Absent means Messages, so a folder the window set is removed. */
+export function stampFolder<T extends { folder?: FolderName }>(thread: T, folder?: FolderName): T {
+  if (folder === "unknown" || folder === "spam") return thread.folder === folder ? thread : { ...thread, folder };
+  if (!thread.folder) return thread;
+  const copy = { ...thread };
+  delete copy.folder;
+  return copy;
+}
+
 /** One row of `imsg --json chats`: a conversation with preview + pin metadata. */
 export interface ChatInfo {
   id: string;
@@ -2387,6 +2633,8 @@ export interface ChatInfo {
   last_attachment?: { name: string; mime: string; sticker?: boolean } | null;
   pin_name: string | null;
   muted: boolean;
+  /** Unknown Senders or Spam. Absent means Messages, including an older bridge. */
+  folder?: FolderName;
 }
 
 /** Ids Messages has set Hide Alerts on. A shallow poll keeps the previous set. */
@@ -2433,6 +2681,7 @@ export function fetchChats(runner = spawnSync): ChatInfo[] | null {
         const pinOrder = Number.isInteger(r.pin_order) ? Number(r.pin_order) : legacyPinOrder;
         const boundedPinOrder = pinOrder !== null && pinOrder >= 0 && pinOrder < 16 ? pinOrder : null;
         const rawPinName = typeof r.pin_name === "string" ? r.pin_name : r.pinned_name;
+        const folder = folderName(r.filtered);
         return {
           id,
           aliases,
@@ -2457,6 +2706,7 @@ export function fetchChats(runner = spawnSync): ChatInfo[] | null {
           pin_name: typeof rawPinName === "string" && rawPinName.trim() !== ""
             ? rawPinName.trim().slice(0, 160) : null,
           muted: r.muted === true,
+          ...(folder ? { folder } : {}),
         };
       });
   } catch {
@@ -2549,7 +2799,10 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
     const bestAct = nextAct > prevAct ? nextAct : prevAct;
     // the newest received message of the whole conversation, whichever row it is under
     const lastIn = (prev.last_in_ts ?? "") > (t.last_in_ts ?? "") ? prev.last_in_ts : t.last_in_ts;
-    out[seen] = {
+    // A Messages row wins over Unknown Senders, which wins over Spam. The spread
+    // would otherwise keep whichever row was newer.
+    const folder = mergeFolder(prev.folder, t.folder);
+    const merged: Thread = {
       ...newer,
       chat: canon,
       guid: ownGuid.get(canon) || prev.guid || t.guid,
@@ -2558,6 +2811,9 @@ export function foldThreadAliases(threads: Thread[], aliases: Record<string, str
       unread: prev.unread + t.unread,
       ...(bestAct > newer.last_ts ? { activity_ts: bestAct } : {}),
     };
+    if (folder) merged.folder = folder;
+    else delete merged.folder;
+    out[seen] = merged;
   }
   return out.map((t) => {
     if (isGroupChat(t.chat)) return t;
@@ -2638,7 +2894,7 @@ export function mergeChats(
     // replaces even that with the opened conversation's own rows (thread.ts
     // `service`). A group sends by chat id, so the label stays its name.
     const listService = info.service || thread.service;
-    return {
+    return stampFolder({
       ...thread,
       aliases,
       guid: group ? groupInfo?.guid ?? thread.guid : "",
@@ -2663,7 +2919,7 @@ export function mergeChats(
           : thread.participants ?? [],
         ...(groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
       } : {}),
-    };
+    }, info.folder);
   };
   const have = new Set(threads.map((t) => t.chat));
   const out = threads.map(applyPin);
@@ -2678,7 +2934,7 @@ export function mergeChats(
         ? (namedGroup(groupInfo?.name, c.id, aliases) || namedGroup(c.name, c.id, aliases)
           || groupName(c.id, groupInfo, participantNames))
       : (c.last_name || c.name || c.id);
-    out.push({
+    out.push(stampFolder({
       chat: c.id,
       aliases,
       guid: group ? groupInfo?.guid ?? "" : "",
@@ -2697,7 +2953,7 @@ export function mergeChats(
       ...(group && (namedGroup(groupInfo?.name, c.id, aliases) || namedGroup(c.name, c.id, aliases)) ? { named: true } : {}),
       ...(group ? { participants: groupParticipants(groupInfo) } : {}),
       ...(group && groupInfo?.speakers ? { speakers: groupInfo.speakers } : {}),
-    });
+    }, c.folder));
   }
   return out.sort(compareThreads);
 }
@@ -3434,11 +3690,19 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const foldedWindow = foldThreadAliases(windowThreads, chatAliases)
     .filter((t) => !isBlockedChatId(t.chat, blocked, chatAliases))
     .map(t => ({ ...t, unread: exactCounts[t.chat] ?? 0 }));
+  // A deep list replaces both maps. A shallow poll only moves chats it can see,
+  // and a chat already filed in Messages stays there.
+  const priorFolders = validFolders(state.folders);
+  const priorInbox = validInbox(state.inboxIds);
+  const listedFolders = chats ? foldersFromChats(chats) : null;
+  const remembered = listedFolders ?? rememberFolders(priorFolders, priorInbox, foldedWindow, chatAliases);
+  const folderMap = remembered.folders;
+  const inboxIds = remembered.inbox;
   const alertsOff = messagesMutedIds(listed, state.alertsOff ?? [])
     .filter((c) => !isBlockedChatId(c, blocked, chatAliases));
   const threads = chats
     ? mergeChats(foldedWindow, chats, groups, exactCounts)
-    : applyAlertsOff(applyPins(foldedWindow, pins), alertsOff);
+    : applyAlertsOff(applyPins(applyFolders(foldedWindow, folderMap, inboxIds), pins), alertsOff);
   // The conversation on screen covers its alias rows, exactly as the read
   // marks above do: a message arriving under a retired chat row is the same
   // conversation you are looking at.
@@ -3447,7 +3711,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const previews = notifyPreview();
   const toast = labelToasts(selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
     { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats }, state.seenRow)
-    .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep");
+    .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep")
+    .filter((t) => !inOtherFolder(t.chat, folderMap, chatAliases));
   const mine = dropBlockedMessages(fetched.msgs, blocked, chatAliases);
   const failures = selectFailures(mine, state.toasted, now);
   const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
@@ -3455,7 +3720,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
   // Two chats with two unread messages each used to say "4 UNREAD".
-  const unread = Object.values(exactCounts).filter((count) => count > 0).length;
+  const unread = inboxUnread(exactCounts, folderMap, chatAliases);
 
   // Both marks advance only on a good fetch, so an outage cannot silently
   // swallow the messages that arrived during it.
@@ -3483,6 +3748,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     mutedChats: muted.slice(0, 4000),
     muteKey,
     unselectable: [...unselectable],
+    ...(Object.keys(folderMap).length > 0 ? { folders: folderMap } : {}),
+    ...(inboxIds.length > 0 ? { inboxIds } : {}),
     toasted: [...state.toasted.filter((k) => !late.keys.includes(k)), ...toast.map((t) => t.key), ...failures.map((f) => f.key),
       ...links.map((l) => l.key), ...codes.map((c) => c.key), ...late.keys],
   };
@@ -3545,6 +3812,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     unread,
     unreadCounts: remoteReads ? exactCounts : undefined,
     threads,
+    folders: folderMap,
+    inbox: inboxIds,
     // Never emit notifications that could not be committed to the dedupe ring.
     toast: persisted ? staying(toast) : [],
     failures: persisted ? staying([...failures, ...late.notices]) : [],

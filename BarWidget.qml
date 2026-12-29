@@ -1262,7 +1262,11 @@ BarWidget {
   property var deepThreads: []
   function unreadChatCount(list) {
     var n = 0
-    for (var i = 0; i < list.length; i++) if ((Number(list[i].unread) || 0) > 0) n++
+    for (var i = 0; i < list.length; i++) {
+      var folder = list[i].folder
+      if (folder === "unknown" || folder === "spam") continue
+      if ((Number(list[i].unread) || 0) > 0) n++
+    }
     return n
   }
   function overlayThreads(deep, shallow) {
@@ -1280,6 +1284,27 @@ BarWidget {
     for (var k in byChat) out.push(byChat[k])
     out.sort(root.compareThreads)   // mirrors collector.ts compareThreads
     return out
+  }
+  // The poll says which list each conversation is in. An older collector has no
+  // map, and then nothing here changes. A shallow row replaces the deep one
+  // whole, so this runs after that overlay: inbox ids lose a folder the window
+  // had stamped, and a chat the deep list put in Spam stays there.
+  function applyPollFolders(list, d) {
+    if (!d.folders || typeof d.folders !== "object" || Array.isArray(d.folders)) return list
+    var folders = d.folders
+    var inboxSet = {}
+    var inbox = Array.isArray(d.inbox) ? d.inbox : []
+    for (var i = 0; i < inbox.length; i++) inboxSet[String(inbox[i])] = true
+    return list.map(function(t) {
+      var id = String(t.chat || "")
+      var folder = folders[id]
+      if (folder === "unknown" || folder === "spam")
+        return t.folder === folder ? t : Object.assign({}, t, { folder: folder })
+      if (!inboxSet[id] || !t.folder) return t
+      var copy = Object.assign({}, t)
+      delete copy.folder
+      return copy
+    })
   }
   function compareThreads(a, b) {
     var ap = a.pinned === true, bp = b.pinned === true
@@ -1593,8 +1618,9 @@ BarWidget {
             // A shallow poll carries only the message window's rows. Overlay
             // it on the last complete list so the panel never opens onto a
             // dozen rows that grow (and re-pin) a deep run later.
+            if (d.deep !== true && root.deepThreads.length > 0) list = root.overlayThreads(root.deepThreads, list)
+            list = root.applyPollFolders(list, d)
             if (d.deep === true) root.deepThreads = list
-            else if (root.deepThreads.length > 0) list = root.overlayThreads(root.deepThreads, list)
             if (d.unreadCounts) list = list.map(function(t) {
               return Object.assign({}, t, { unread: Number(d.unreadCounts[String(t.chat)]) || 0 })
             })

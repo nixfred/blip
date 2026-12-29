@@ -548,11 +548,14 @@ Messages, Blip simply stops showing them.
 > opt-out footers are safe because nobody types them at you; a common word is
 > not.
 
-**Spam and unknown senders** — iPhone Messages keeps a Spam folder (and,
-when Filter Unknown Senders is on, a separate unknown-senders list). Those
-chats are still unread rows in `chat.db` (`is_filtered = 2` and `1`), so
-Blip's badge used to disagree with the phone. Hide them the way the phone
-does:
+**Spam and unknown senders** — Messages keeps three lists: Messages, Unknown
+Senders, and Spam. Blip shows the same three. The bar badge and ordinary
+notifications count the Messages list. Unread on the other two is a number on
+that list's filter. A verification code still surfaces from any list. A
+fundraising blast that Messages left in the inbox still needs the mute list.
+
+To leave a list out entirely, the way the phone does, turn its key on. Blip
+does not fetch those chats, and that filter stays empty:
 
 ```
 # ~/.config/blip/bridge.conf — the shim re-reads this every call
@@ -560,10 +563,9 @@ hide_spam=on
 hide_unknown=on
 ```
 
-Either key, or both. Default is off. This is the folder, not a phrase: a
-fundraising blast that Messages left in the inbox still needs the mute list.
-Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg` to the Mac)
-so `--hide-spam` / `--hide-unknown` exist on the far side.
+Either key, or both. Default is off, which fetches the chats and shows them
+on their own list. Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg`
+to the Mac) so `--hide-spam` / `--hide-unknown` exist on the far side.
 
 
 **Outside North America:** set `country_code=44` (etc.) in

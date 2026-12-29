@@ -9,6 +9,8 @@ the title and the buttons leave, and that room is never made larger for them: a
 line wider than its column pushes the list out of the window's sidebar. Short
 of room, the sync mark loses its word and then goes (a dot on the menu's button
 and the menu's own words say it instead), and "mark all read" moves into the menu.
+Unknown Senders and Spam are chips on that same line, and the same rule: what
+does not fit, and the way back while the list is a rail, is a row of the menu.
 
 What runs here is cut out of BlipView.qml: the title line, the sentence a click
 on the sync mark opens under it, the menu with the functions it asks, the
@@ -102,6 +104,12 @@ Rectangle {
   function refocusSearch() { searchField.forceActiveFocus() }
   property int unread: 0
   property bool unreadOnly: false
+  property string folder: ""
+  property int unknownCount: 0
+  property int spamCount: 0
+  property int unknownUnread: 0
+  property int spamUnread: 0
+  property bool railed: false
   property bool canMarkAllRead: false
   property var readSync: null
   property bool readSyncExpanded: false
@@ -190,6 +198,8 @@ Rectangle {
       root.online = true; root.splitView = false; root.newMode = false
       root.searching = false; root.searchShowing = false; root.searchTyped = false
       root.unread = 0; root.unreadOnly = false; root.canMarkAllRead = false
+      root.folder = ""; root.unknownCount = 0; root.spamCount = 0
+      root.unknownUnread = 0; root.spamUnread = 0; root.railed = false
       root.readSync = null; root.readSyncExpanded = false
       root.blockedList = []; root.blockedDrawerOpen = false
       root.hostWidget = {bridgeHealth: {compatibility: "Compatible"}, savedRows: []}
@@ -261,7 +271,7 @@ Rectangle {
             var at = w + "px, " + counts[c] + (on ? ", filtered" : "")
             verify(titleLine.implicitWidth <= w, at)
             verify(moreBtn.mapToItem(column, moreBtn.width, 0).x <= w - 28, at)
-            var parts = [unreadPill, stateText, markAllBtn, syncRow], end = 0
+            var parts = [unreadPill, stateText, unknownChip, spamChip, backChip, markAllBtn, syncRow], end = 0
             for (var i = 0; i < parts.length; i++) {
               if (!parts[i].visible) continue
               verify(parts[i].x >= end, at + ": part " + i + " lies on the one before it")
@@ -300,6 +310,62 @@ Rectangle {
       settle()
       compare(unreadPill.visible, false)
       compare(stateText.text, "ALL CAUGHT UP")
+    }
+    function test_a_folder_chip_and_its_menu_row_are_one_place() {
+      var y = below.y
+      root.unknownCount = 4
+      root.unknownUnread = 2
+      root.spamCount = 1
+      // No room beside the status words: both counts are rows, and the line does not move.
+      column.width = 220
+      settle()
+      compare(below.y, y)
+      compare(unknownChip.visible, false)
+      compare(spamChip.visible, false)
+      compare(backChip.visible, false)
+      openMenu()
+      verify(row("Unknown senders (4)") !== null)
+      verify(row("Spam (1)") !== null)
+      compare(row("Messages"), null)
+      moreMenu.close()
+      tryVerify(function() { return !moreMenu.visible })
+      // Room enough: the chips take the line and leave the menu.
+      column.width = 1100
+      settle()
+      compare(below.y, y)
+      verify(unknownChip.visible)
+      verify(spamChip.visible)
+      compare(unknownChip.label, "Unknown 2")
+      compare(spamChip.label, "Spam")
+      compare(backChip.visible, false)
+      openMenu()
+      compare(row("Unknown senders (4)"), null)
+      compare(row("Spam (1)"), null)
+      moreMenu.close()
+      tryVerify(function() { return !moreMenu.visible })
+      mouseClick(unknownChip)
+      compare(root.folder, "unknown")
+      settle()
+      compare(below.y, y)
+      compare(unknownChip.visible, false)
+      compare(spamChip.visible, false)
+      verify(backChip.visible)
+      compare(backChip.label, "Unknown \u2715")
+      openMenu()
+      compare(row("Messages"), null)
+      compare(row("Unknown senders (4)"), null)
+      moreMenu.close()
+      tryVerify(function() { return !moreMenu.visible })
+      // A rail has no title line, so the way back is the menu's row.
+      root.railed = true
+      settle()
+      compare(backChip.visible, false)
+      root.openMore(false)
+      tryVerify(function() { return moreMenu.opened })
+      verify(row("Messages") !== null)
+      compare(row("Unknown senders (4)"), null)
+      mouseClick(row("Messages"))
+      compare(root.folder, "")
     }
     function test_mark_all_read_from_the_line_and_from_the_menu() {
       messages(3); settle()

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """chat.is_filtered: 0 inbox, 1 unknown senders, 2 Spam.
 
-The iPhone badge ignores 1 and 2. Blip counted them until --hide-spam /
---hide-unknown. The predicate is the whole feature; the queries AND it in.
+The iPhone badge ignores 1 and 2. --hide-spam / --hide-unknown still keep
+those chats out of the query. With the flags off, chats and messages say
+which list a conversation belongs in: any inbox row wins, then any unknown
+row, and only a conversation whose every row is spam is Spam.
 """
 from __future__ import annotations
 
@@ -123,6 +125,146 @@ class ReadStateSpam(unittest.TestCase):
         )
         self.assertNotIn("spam", got["+15550100002"])
         self.assertIs(got["Pat@example.com"]["spam"], True)
+
+
+class ConversationFolder(unittest.TestCase):
+    def test_inbox_wins_and_spam_needs_every_row(self) -> None:
+        fold = load_imsg().conversation_folder
+        self.assertIsNone(fold([]))
+        self.assertIsNone(fold([None]))
+        self.assertIsNone(fold([0]))
+        self.assertIsNone(fold([0, 2]))
+        self.assertIsNone(fold([2, None]))
+        self.assertIsNone(fold(["nope"]))
+        self.assertIsNone(fold([9]))
+        self.assertEqual(fold([1]), 1)
+        self.assertEqual(fold([2, 1]), 1)
+        self.assertEqual(fold([1, 2, 2]), 1)
+        self.assertEqual(fold([2]), 2)
+        self.assertEqual(fold([2, 2]), 2)
+
+
+class RenderFiltered(unittest.TestCase):
+    def row(self, **over):
+        base = {
+            "ROWID": 1, "date": 0, "is_from_me": 0, "handle": "+15550100001",
+            "chat_identifier": "+15550100001", "room_name": None, "service": "iMessage",
+            "text": "hello", "is_read": 1, "date_edited": 0, "date_retracted": 0,
+            "message_summary_info": None, "assoc_type": 0, "error": 0,
+            "schedule_type": 0, "schedule_state": 0,
+        }
+        base.update(over)
+        return base
+
+    def rendered(self, **over):
+        mod = load_imsg()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mod.render([self.row(**over)], True, with_names=False)
+        return json.loads(out.getvalue())[0]
+
+    def test_only_unknown_and_spam_are_named(self) -> None:
+        self.assertNotIn("filtered", self.rendered())
+        self.assertNotIn("filtered", self.rendered(is_filtered=0))
+        self.assertNotIn("filtered", self.rendered(is_filtered=None))
+        self.assertNotIn("filtered", self.rendered(is_filtered="nope"))
+        self.assertEqual(self.rendered(is_filtered=1)["filtered"], 1)
+        self.assertEqual(self.rendered(is_filtered=2)["filtered"], 2)
+
+
+class ChatsFolder(unittest.TestCase):
+    """cmd_chats reports one folder for a cluster. Stubs keep the test off the
+    pinning plist and the address book."""
+
+    def run_chats(self, rows, *, column=True):
+        mod = load_imsg()
+        mod.pinned_chat_identifiers = lambda: []
+        mod.dnd_list = lambda: set()
+        mod.name_for = lambda _handle: None
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.row_factory = sqlite3.Row
+        filtered = ", is_filtered INTEGER" if column else ""
+        con.executescript(f"""
+            CREATE TABLE chat (
+              ROWID INTEGER PRIMARY KEY,
+              chat_identifier TEXT,
+              guid TEXT,
+              display_name TEXT,
+              room_name TEXT,
+              style INTEGER,
+              group_id TEXT,
+              service_name TEXT
+              {filtered}
+            );
+            CREATE TABLE message (
+              ROWID INTEGER PRIMARY KEY,
+              text TEXT,
+              attributedBody BLOB,
+              is_from_me INTEGER,
+              handle_id INTEGER,
+              balloon_bundle_id TEXT,
+              payload_data BLOB,
+              date INTEGER,
+              item_type INTEGER,
+              is_read INTEGER
+            );
+            CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+            CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+            CREATE TABLE chat_recoverable_message_join (message_id INTEGER);
+            CREATE TABLE attachment (
+              ROWID INTEGER PRIMARY KEY,
+              mime_type TEXT,
+              transfer_name TEXT,
+              is_sticker INTEGER
+            );
+            CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+        """)
+        for i, row in enumerate(rows, start=1):
+            if column:
+                con.execute(
+                    "INSERT INTO chat (ROWID, chat_identifier, guid, display_name, room_name, style, group_id, service_name, is_filtered)"
+                    " VALUES (?, ?, ?, '', '', ?, ?, 'iMessage', ?)",
+                    (i, row["id"], "any;+;" + row["id"], row.get("style", 45), row.get("group"), row.get("filtered")),
+                )
+            else:
+                con.execute(
+                    "INSERT INTO chat (ROWID, chat_identifier, guid, display_name, room_name, style, group_id, service_name)"
+                    " VALUES (?, ?, ?, '', '', ?, ?, 'iMessage')",
+                    (i, row["id"], "any;+;" + row["id"], row.get("style", 45), row.get("group")),
+                )
+            con.execute(
+                "INSERT INTO message (ROWID, text, is_from_me, date, item_type, is_read) VALUES (?, 'hi', 0, ?, 0, 1)",
+                (i, row.get("date", 100)),
+            )
+            con.execute("INSERT INTO chat_message_join (chat_id, message_id) VALUES (?, ?)", (i, i))
+        args = SimpleNamespace(n=50, json=True, no_names=True, hide_spam=False, hide_unknown=False, include_blocked=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mod.cmd_chats(con, args)
+        return {item["id"]: item for item in json.loads(out.getvalue())}
+
+    def test_a_mixed_cluster_is_messages_and_spam_needs_every_row(self) -> None:
+        got = self.run_chats([
+            {"id": "+15550100001", "group": "G1", "filtered": 0, "date": 300},
+            {"id": "pat@example.com", "group": "G1", "filtered": 2, "date": 100},
+            {"id": "+15550100002", "group": "G2", "filtered": 2, "date": 300},
+            {"id": "spam@example.com", "group": "G2", "filtered": 2, "date": 100},
+            {"id": "+15550100003", "filtered": 1, "date": 200},
+            {"id": "+15550100004", "filtered": 0, "date": 200},
+        ])
+        self.assertNotIn("filtered", got["+15550100001"])
+        self.assertEqual(got["+15550100001"]["aliases"], ["pat@example.com"])
+        self.assertNotIn("pat@example.com", got)
+        self.assertEqual(got["+15550100002"]["filtered"], 2)
+        self.assertEqual(got["+15550100002"]["aliases"], ["spam@example.com"])
+        self.assertEqual(got["+15550100003"]["filtered"], 1)
+        self.assertNotIn("filtered", got["+15550100004"])
+
+    def test_an_older_schema_omits_the_field(self) -> None:
+        got = self.run_chats([{"id": "+15550100004", "date": 200}], column=False)
+        self.assertNotIn("filtered", got["+15550100004"])
 
 
 if __name__ == "__main__":
