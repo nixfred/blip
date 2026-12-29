@@ -19,6 +19,17 @@ Font and receiving-device support can lag that catalogue. The data's Unicode
 License v3 is included in [UNICODE-LICENSE.txt](UNICODE-LICENSE.txt).
 
 
+## Whose tapback is whose
+
+Rest the pointer on a message's tapbacks, click them, press `w` on the selected message, or choose
+**See who reacted** in its menu. The card has one line for each emoji on the bubble, in the same order.
+The names come with the messages, so nothing is asked of the Mac for it but a photo Blip does not have
+yet, and it works with `tapbacks=off`. Somebody who has left the group, and two members of one name, are shown
+with initials and not with a guess at whose photo it is.
+
+`python3 scripts/test-tapback-people-ui.py` runs the shipping card, pill and menu under a real pointer and
+real keys. Add `--screenshot PATH` for a picture, or the names of single tests to run only those.
+
 ## What the bridge does
 
 Sending still requires `tapbacks=on` and the Mac's existing Accessibility and

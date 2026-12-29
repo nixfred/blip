@@ -271,6 +271,46 @@ export function shownTapbacks(
   return emoji ? [...others, Object.assign({ emoji, from_me: true }, act.want!.startsWith("emoji:") ? { kind: "emoji" } : {})] : others;
 }
 
+export interface TapbackPerson { emoji: string; name: string; handle: string; mine: boolean }
+
+/** Who gave each tapback on a pill, in the pill's own order, so the third face on the card is the third emoji on the
+ *  bubble. The bridge names them (`by`: the contact's name, or the bare handle); the photo needs the handle, which is
+ *  the conversation's one member of that name. Two of one name, or somebody who has left the group, get initials and
+ *  never another person's photo. */
+export function tapbackPeople(
+  tapbacks: { emoji: string; from_me: boolean; by?: string | null }[] | null | undefined,
+  members: { handle?: string; name?: string }[] | null | undefined,
+): TapbackPerson[] {
+  const known = members ?? [];
+  return (tapbacks ?? []).map((t) => {
+    if (t.from_me) return { emoji: t.emoji, name: "You", handle: "", mine: true };
+    const by = String(t.by || "");
+    const hits = known.filter((m) => by !== "" && (m.handle === by || m.name === by));
+    // a conversation with one person: whoever it is, it is them, also under another of their addresses
+    const who = hits.length === 1 ? hits[0] : hits.length === 0 && known.length === 1 ? known[0] : undefined;
+    return { emoji: t.emoji, name: by || String(who?.name || "Someone"), handle: String(who?.handle || ""), mine: false };
+  });
+}
+
+/** The same, read out: "👍 Ava Brooks, ❤️ You". */
+export function tapbackSentence(people: TapbackPerson[]): string {
+  return people.map((p) => p.emoji + " " + p.name).join(", ");
+}
+
+/** Where the card with their names goes: over the pill, or under it when there is no room over it, with its middle
+ *  on the pill's and no part of it outside the view. */
+export function besidePill(
+  pill: { x: number; y: number; width: number; height: number }, card: { width: number; height: number },
+  view: { width: number; height: number }, gap: number,
+): { x: number; y: number } {
+  const within = (at: number, size: number, room: number) => Math.round(Math.max(gap, Math.min(at, room - size - gap)));
+  const over = pill.y - gap - card.height;
+  return {
+    x: within(pill.x + (pill.width - card.width) / 2, card.width, view.width),
+    y: within(over >= gap ? over : pill.y + pill.height + gap, card.height, view.height),
+  };
+}
+
 /** The status line when imsg-react could not be started at all: the shim is
  *  missing from binDir, which blip-setup installs. */
 export const TAPBACK_NOT_STARTED = "tapback: imsg-react did not start; re-run blip-setup";
