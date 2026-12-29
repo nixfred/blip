@@ -482,7 +482,7 @@ notify=all
 Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
 person, a group or a business. It is kept under `deny` in the file below. A
 person you quiet is still heard in a group. Conversations with **Hide Alerts**
-on, blocked and muted ones, your own thread and reactions stay quiet.
+on, blocked and muted ones, Spam, your own thread and reactions stay quiet.
 
 A notification says **New message**, under the sender's name or the group's.
 `notify_preview=on` shows what the message says instead. Such a notification
@@ -549,9 +549,11 @@ Messages, Blip simply stops showing them.
 > not.
 
 **Spam and unknown senders** — Messages keeps three lists: Messages, Unknown
-Senders, and Spam. Blip shows the same three. The bar badge and ordinary
-notifications count the Messages list. Unread on the other two is a number on
-that list's filter. A verification code still surfaces from any list. A
+Senders, and Spam. Blip shows the same three. The bar badge counts the
+Messages list. Unread on the other two is a number on that list's filter.
+Notifications follow what you chose above: with `notify=all` an unknown sender
+is heard and Spam is not, and somebody you allowed is heard from any list. A
+verification code still surfaces from any list. A
 fundraising blast that Messages left in the inbox still needs the mute list.
 
 To leave a list out entirely, the way the phone does, turn its key on. Blip

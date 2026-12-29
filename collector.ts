@@ -1155,6 +1155,8 @@ export function arrivedSince(watermark: string, seenRow?: number, selfChats: str
  *      The latter leaves out the self-thread and reactions, which nobody asked for
  *      by name. `policy.deny` wins over both, and is about a CONVERSATION: a person
  *      told to be quiet is still heard in a group, as with Messages' Hide Alerts.
+ *      `policy.all` is everyone but Spam: Unknown Senders are on a list of their own,
+ *      and still heard. Somebody on the allowlist is heard from any list.
  *   3. not already toasted — this is what stops the self-thread echo storm,
  *      where the user's own sent replies come back as from_me=false
  *   4. not the conversation being READ right now. A toast for the thread
@@ -1174,7 +1176,7 @@ export function selectToasts(
   allow: string[],
   toasted: string[],
   reading: string[] = [],
-  policy: { all?: boolean; deny?: string[]; self?: string[] } = {},
+  policy: { all?: boolean; deny?: string[]; self?: string[]; folder?: (chat: string) => FolderName | undefined } = {},
   seenRow?: number,
 ): Toast[] {
   if (!watermark) return [];          // never toast the backlog on first run
@@ -1199,7 +1201,7 @@ export function selectToasts(
     const chat = chatKey(m);
     if (denied.has(chat) || (!isGroupChat(prettyHandle(chat)) && denied.has(m.handle))) continue;
     if (!allowed.has(chat) && !allowed.has(m.handle)
-      && !(policy.all === true && !self.has(chat) && m.tapback !== true)) continue;
+      && !(policy.all === true && !self.has(chat) && m.tapback !== true && policy.folder?.(chat) !== "spam")) continue;
     const key = toastKey(m);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -2596,14 +2598,22 @@ export function inboxUnread(
   return n;
 }
 
-/** True when the folded map files this chat, or the conversation it belongs to, outside Messages. */
+/** Where the folded map files this chat, or the conversation it belongs to. Nothing means Messages. */
+export function folderOf(
+  chat: string,
+  folders: Record<string, FolderName>,
+  aliases: Record<string, string> = {},
+): FolderName | undefined {
+  return folderName(folders[chat] ?? folders[aliases[chat] ?? chat]);
+}
+
+/** True when that is outside Messages. */
 export function inOtherFolder(
   chat: string,
   folders: Record<string, FolderName>,
   aliases: Record<string, string> = {},
 ): boolean {
-  const folder = folders[chat] ?? folders[aliases[chat] ?? chat];
-  return folder === "unknown" || folder === "spam";
+  return folderOf(chat, folders, aliases) !== undefined;
 }
 
 /** The chat list's folder replaces the window's. Absent means Messages, so a folder the window set is removed. */
@@ -3710,9 +3720,9 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const quiet = new Set(wholeConversations(alertsOff, chatAliases));
   const previews = notifyPreview();
   const toast = labelToasts(selectToasts(msgs, state.watermark, loadAllowlist(), state.toasted, readingNow,
-    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats }, state.seenRow)
-    .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep")
-    .filter((t) => !inOtherFolder(t.chat, folderMap, chatAliases));
+    { all: notifyAll(), deny: wholeConversations(loadDenylist(), chatAliases), self: selfChats,
+      folder: (chat) => folderOf(chat, folderMap, chatAliases) }, state.seenRow)
+    .filter((t) => !quiet.has(t.chat)), threads, chatAliases, previews !== "off" ? msgs : [], previews === "keep");
   const mine = dropBlockedMessages(fetched.msgs, blocked, chatAliases);
   const failures = selectFailures(mine, state.toasted, now);
   const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
