@@ -888,6 +888,10 @@ time its idle timer fires, so nothing needs restarting. The trade-off is
 plain: that Mac's screen stays unlocked for as long as it is a gateway. Undo
 with `defaults -currentHost delete com.apple.screensaver idleTime`.
 
+**A Mac that has to lock,** because your employer manages it, say, can still be
+the gateway with a macOS VM on it: the VM has a login session of its own, which
+stays unlocked. See [A macOS VM as the gateway](docs/MACOS-VM.md).
+
 Check it from Linux without touching the Mac's screen (no permission prompt;
 `ioreg` is not gated):
 
