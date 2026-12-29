@@ -51,6 +51,8 @@ emoji-text.ts                       which parts of a message are emoji → Emoji
                                     emoji alone large and bare, and emoji among words larger than the words.
 QuickLook.qml                       a picture opened from a conversation, in Blip's own window: Esc, Space, q or a click puts it
                                     away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
+InboxPanel.qml                      saved messages, search in a conversation, and its photos (a grid, videos too), files and links. A gallery section comes a page
+                                    at a time (`search.ts --page`, by time, so no Mac tool changed), and only the pictures on screen are fetched, a few at a time.
 rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
 RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).

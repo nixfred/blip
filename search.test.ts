@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type ImsgMessage } from "./collector";
-import { parseFilters, parseStdinPayload, shapeResults, runSearch } from "./search";
+import { ofSection, olderThan, parseFilters, parseStdinPayload, runGallery, shapeResults, runSearch } from "./search";
 
 import { bridgeInfo, changeSaved, filterThreads, healthRows, markDue, matches, readStatus, recoveries,
   savedRows, sectionQuery, syncSample } from "./inbox";
@@ -252,5 +252,64 @@ describe("service interruptions", () => {
     expect(settled.pending).toEqual([]);
     expect(recoveries(saved,[sent],settled.pending,UNCONFIRMED)).toEqual([other]);
     expect(recoveries(saved,[],[sent],UNCONFIRMED)).toEqual(saved);
+  });
+});
+
+describe("a gallery section, a page at a time", () => {
+  const row = (id: number, ts: string, ...files: [string, string | null][]) => ({ id, guid: "g" + id, chat: "chat123", handle: "+15550100011", name: "Jamie",
+    text: "", ts, from_me: false, service: "iMessage", attachments: files.map(([name, mime], i) => ({ id: `${id}${i}`, name, mime, bytes: 10 })) }) as never;
+  const answer = (rows: unknown[], calls: { args: string[]; input: any }[] = []) => ((_c: string, args: string[], o: { input: string }) => {
+    calls.push({ args, input: JSON.parse(o.input) });
+    return { status: 0, stdout: JSON.stringify(rows) };
+  }) as never;
+
+  test("photos are pictures and videos, files are the rest, and a message of both is in both", () => {
+    const rows = [row(3, "2026-12-03T10:00:00Z", ["a.jpg", "image/jpeg"], ["b.pdf", "application/pdf"]),
+      row(2, "2026-12-02T10:00:00Z", ["c.mov", "video/quicktime"]), row(1, "2026-12-01T10:00:00Z", ["d", null])];
+    const names = (s: string) => runGallery(s, "chat123", 0, 120, answer(rows), []).results.map((h) => h.attachments!.map((a) => a.name).join());
+    expect(names("Photos")).toEqual(["a.jpg", "c.mov"]);
+    expect(names("Files")).toEqual(["b.pdf", "d"]);
+    const sticker = [{ guid: "s", attachments: [{ id: "1", name: "s.heic", mime: "image/heic", bytes: 1, sticker: {} }] }] as never;
+    expect(ofSection("Photos", sticker)).toEqual([]);
+  });
+
+  test("it asks for that conversation alone, up to where the last page ended", () => {
+    const calls: { args: string[]; input: any }[] = [];
+    runGallery("Photos", "chat123", 0, 120, answer([], calls), []);
+    runGallery("Links", "chat123", 5000, 120, answer([], calls), []);
+    expect(calls[0]!.args.slice(-3)).toEqual(["--chat", "chat123", "120"]);
+    expect(calls[0]!.input).toEqual({ query: "", has: "attachment" });
+    expect(calls[1]!.input).toEqual({ query: "", has: "link", until: 5000 });
+    expect(runGallery("Photos", "", 0, 120, answer([], calls), []).ok).toBe(false);
+    expect(runGallery("Saved", "chat123", 0, 120, answer([], calls), []).ok).toBe(false);
+    expect(calls.length).toBe(2);
+  });
+
+  test("page after page reaches every message once or more, and ends, however many share a second", () => {
+    // as many as a page holds share one second, among others
+    const all = Array.from({ length: 100 }, (_, i) => ({ id: 100 - i, at: Date.parse("2026-12-01T00:00:00Z") + (i < 30 ? 90_000 - i * 1000 : i < 40 ? 50_400 : 40_000 - i * 300) }));
+    const mac = ((_c: string, _a: string[], o: { input: string }) => {
+      const { until } = JSON.parse(o.input);
+      const rows = all.filter((m) => !until || m.at < until).slice(0, 10);
+      return { status: 0, stdout: JSON.stringify(rows.map((m) => row(m.id, new Date(m.at).toISOString().slice(0, 19) + "Z", ["p.jpg", "image/jpeg"]))) };
+    }) as never;
+    const seen = new Set<string>();
+    let until = 0, calls = 0;
+    do {
+      const page = runGallery("Photos", "chat123", until, 10, mac, []);
+      page.results.forEach((h) => seen.add(h.guid!));
+      expect(until === 0 || page.older! < until).toBe(true);
+      until = page.older!;
+    } while (until && ++calls < 100);
+    expect(calls).toBeLessThan(40);
+    expect(seen.size).toBe(100);
+  });
+
+  test("the end is an empty page, or a short one that gives nothing older", () => {
+    expect(olderThan([], 9000, 10)).toBe(0);
+    const one = [row(1, "1970-01-01T00:00:08Z")];
+    expect(olderThan(one, 0, 10)).toBe(9000);
+    expect(olderThan(one, 9000, 10)).toBe(0);
+    expect(olderThan(one, 9000, 1)).toBe(8000);
   });
 });
