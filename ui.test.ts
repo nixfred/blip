@@ -338,9 +338,9 @@ describe("QML safety invariants", () => {
 
   test("the conversation menu matches Messages: pin, read/unread, alerts, delete", () => {
     expect(panel).toContain('text: root.contactContext && root.contactContext.pinned ? "Unpin" : "Pin"');
-    expect(panel).toContain('text: "Mark as Unread"');
-    expect(panel).toContain('text: "Mark as Read"');
-    expect(panel).toContain('text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"');
+    expect(panel).toContain('text: "Mark as unread"');
+    expect(panel).toContain('text: "Mark as read"');
+    expect(panel).toContain('text: root.contactContext && root.contactContext.muted ? "Show alerts" : "Hide alerts"');
     expect(panel).not.toContain("Open in New Window");
     expect(widget).toContain("function conversationAct");
     expect(widget).toContain("--act");
@@ -381,7 +381,7 @@ describe("QML safety invariants", () => {
     const at = panel.indexOf("id: contactMenu");
     const menu = panel.slice(at, panel.indexOf("ContactReview {", at));
     expect(menu.match(/enabled: root\.macAddressable\(root\.contactContext\)/g)!.length).toBe(3);
-    for (const label of ['? "Unpin" : "Pin"', 'text: "Mark as Unread"', '? "Show Alerts" : "Hide Alerts"']) {
+    for (const label of ['? "Unpin" : "Pin"', 'text: "Mark as unread"', '? "Show alerts" : "Hide alerts"']) {
       const row = menu.slice(menu.indexOf(label));
       expect(row.slice(0, row.indexOf("onTriggered"))).toContain("enabled: root.macAddressable(root.contactContext)");
     }
@@ -397,7 +397,7 @@ describe("QML safety invariants", () => {
 
   test("mark as unread is a list action, not a compose jump that eats the letter u", () => {
     expect(panel).toContain('text: "Review contact"');
-    expect(panel).toContain('text: "Mark as Unread"');
+    expect(panel).toContain('text: "Mark as unread"');
     expect(qmlFunction("markUnread")).toContain("hostWidget.markThreadUnread");
     expect(widget).toContain("function markThreadUnread");
     expect(widget).toContain('--mark-unread');
@@ -1338,13 +1338,51 @@ test("a long draft scrolls with the wheel, a short one passes it on", () => {
 test("follower bars ask the leader for what their clicks and menu do", () => {
   const press = widget.slice(widget.indexOf("onPressed: function(code) {"), widget.indexOf("id: content", widget.indexOf("onPressed: function(code) {")));
   expect(press).not.toMatch(/root\.(refresh|markAllRead|showApp)\(/);
-  expect(press).toContain("code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }");
-  expect(press).toContain("code === Qt.RightButton && root.barMenus && barMenu.item)");   // else it marks all read, as it always has
-  expect(widget).toContain('readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"');
+  expect(press).toContain('if (code === Qt.MiddleButton) root.barPress(root.barMiddle, "refresh")');
+  expect(press).toContain('else if (code === Qt.RightButton) root.barPress(root.barRight, "read")');
+  for (const [button, key] of [["Right", "right"], ["Middle", "middle"]]) expect(widget).toContain(`readonly property string bar${button}: Settings.settingValue(confText, "bar_${key}_click")`);
   const menu = widget.slice(widget.indexOf("function barMenuPick("), widget.indexOf("id: barMenu"));
   expect(menu).toContain("var w = root.leaderWidget(); if (w.leader) w.markAllRead()");
   expect(menu).toContain("if (root.leader) root.showApp()");
   expect(menu).toContain("if (root.leader) root.refresh(");
+});
+
+test("the sheet asks which app opens sms: links, and the switch's own reply outranks an older answer", () => {
+  expect(readFileSync(new URL("./SettingsPanel.qml", import.meta.url), "utf8")).toContain('if (typeof host.checkSmsHandler === "function") host.checkSmsHandler()');
+  expect(widget).toContain('if (key === "sms_links") { root.smsHandler = ""; root.smsHandlerChanges++ }');
+  expect(widget).toContain('if (key === "sms_links") root.smsHandler = said && said.handler ? String(said.handler) : ""');
+  expect(widget).toContain("if (smsHandlerProc.asked !== root.smsHandlerChanges) return");
+});
+
+test("a menu row capitalizes its first word and names, says no I, me or you, and lines up with the rows around it", () => {
+  const file = (name: string) => readFileSync(new URL("./" + name, import.meta.url), "utf8");
+  const view = file("BlipView.qml");
+  const cut = (id: string) => { const at = view.lastIndexOf("\n  Menu {", view.indexOf("    id: " + id)); return view.slice(at, view.indexOf("\n  }\n", at)); };
+  const more = cut("moreMenu"), contact = cut("contactMenu");
+  const rows = [more, contact, file("MessageMenu.qml"), file("ComposerMenu.qml"), widget.slice(widget.indexOf("function barMenuEntries("), widget.indexOf("function barMenuPick("))]
+    .flatMap((menu) => menu.split("\n").filter((line) => /\btext: |^\s+[?:] /.test(line) && !/^\s*\/\//.test(line)).flatMap((line) => line.match(/"[A-Z][^"]+"/g) ?? [])).map((s) => s.slice(1, -1));
+  for (const known of ["Mark as unread", "Hide alerts", "Silence Blip notifications", "Undo send", "Remind in 1 hour", "Select all", "Mac connection", "Open app window"]) expect(rows).toContain(known);
+  // the one name of Messages' own that the row rewrites
+  const wrong = rows.filter((row) => row !== "Text Message" && (/ [A-Z]/.test(row.replace(/\b(Blip|Maps|Mac)\b/g, "x")) || /\b(I|me|my|you|your)\b/.test(row)));
+  expect(wrong).toEqual([]);
+  for (const item of contact.split("\n    MenuItem {").slice(1)) expect([item.match(/text: .*/)?.[0], item.includes("icon.source: root.menuIcon(")]).toEqual([expect.anything(), true]);
+  for (const name of view.match(/menuIcon\("[a-z-]+"\)/g) ?? []) expect(existsSync(new URL(`./icons/${name.slice(10, -2)}.svg`, import.meta.url))).toBe(true);
+});
+
+test("each button of the bar icon does what its own setting says", () => {
+  const at = widget.indexOf("function barPress("), body = widget.slice(at, widget.indexOf("\n  }\n", at) + 4);
+  const press = (does: string, before: string, item: unknown = null) => {
+    const did: string[] = [];
+    const menu = item === "shut" || item === "open" ? { open: item === "open", show: () => did.push("show"), close: () => did.push("close") } : null;
+    new Function("root", "barMenu", body + "\nbarPress(arguments[2], arguments[3])")({ barMenuPick: (p: string) => did.push(p) }, { item: menu }, does, before);
+    return did;
+  };
+  for (const does of ["read", "refresh", "app"]) expect(press(does, "read", "shut")).toEqual([does]);
+  expect(press("off", "read", "shut")).toEqual([]);
+  expect(press("menu", "refresh", "shut")).toEqual(["show"]);
+  expect(press("menu", "refresh", "open")).toEqual(["close"]);
+  expect(press("menu", "refresh")).toEqual(["refresh"]);      // an Omarchy that has no menu for it
+  expect(press("menu", "read")).toEqual(["read"]);
 });
 
 // QsWindow.window is null while a freshly built bar completes its widgets, so
@@ -1582,11 +1620,12 @@ test("an address opens the map in a window of its own, and the desktop's way is 
   expect(open).toContain('var query = windowQuery(u)');
   expect(qmlFunction("windowQuery")).toContain('TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u)');
   expect(open).toContain('if (query === "") return');
-  expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
+  expect(open).toContain("if (!(root.hostWidget && (TrackLinks.isTrackLink(u) ? root.hostWidget.trackWindow : root.hostWidget.mapWindow) === true)) { openMapDesktop(u); return }");
+  expect(widget).toContain('root.trackWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "track_window"))');
   expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');
   expect(widget).toContain("property bool mapWindow: true");
   // a bridge.conf that cannot be read is the default again (and the line it shares still ends each statement)
-  expect(widget).toContain("root.bridgeConfLoaded = true; root.mapWindow = true }");
+  expect(widget).toContain("root.bridgeConfLoaded = true; root.trackWindow = true; root.mapWindow = true }");
   // the address is the helper's stdin, never its argv
   expect(open).toContain('mapWindowProc.command = ["bun", root.mapWindowScript]');
   // and after it, from the popout, where its card is: one line the popout made in one tested place

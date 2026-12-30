@@ -43,11 +43,11 @@ Your Mac sends the messages. Blip runs on Linux. SIP stays on.
   **Photos**, **Files** and **Links**. Open an attachment or choose the row
   to see its context. Photos is a grid of pictures and
   videos, where the caption leads to the message, and all three go on as you scroll.
-- **Save message** or **Remind me** in a message's menu. Choose one
-  hour or 24 hours. Open them from the `⋯` menu on that desktop.
+- **Save message**, **Remind in 1 hour** or **Remind in 24 hours** in a
+  message's menu. Open them from the `⋯` menu on that desktop.
   Blip checks due reminders every 30 seconds while running and catches up
   on startup. A generic notification keeps the message off the lock screen.
-- **Bridge health** in the `⋯` menu shows the last good sync, poll duration, recovery time,
+- **Mac connection** in the `⋯` menu shows the last good sync, poll duration, recovery time,
   live updates, read issues and whether the Mac tools match this app. **Update**
   shows when they do not and runs `blip-setup` in a terminal. **Check** makes
   a read-only connection check. **Reconnect** refreshes the watch and list.
@@ -87,11 +87,11 @@ Blip keeps a thumbnail above your draft so you can check what you're answering.
   and group chats, including photos, PDFs, voice messages, links and app cards.
   Pick a classic reaction, reuse a recent emoji or search for one with **+**.
 - **[Native replies](docs/replies.md)** now include captioned attachments in
-  one-to-one chats. **Quote and reply** and **Copy message** are also available
+  one-to-one chats. **Quote in draft** and **Copy message** are also available
   when the attachment has text.
 - **[Spelling suggestions](#spelling)** appear when you right-click an
   underlined word. Choose from up to five local Hunspell suggestions, or use
-  Cut, Copy, Paste and Select All anywhere in the draft.
+  Cut, Copy, Paste and Select all anywhere in the draft.
 - **[FaceTime Web Links](#facetime-web-links)** wait for your Mac to join the
   call before Blip sends the invite or opens the Linux browser. If the Mac
   can't join, nobody gets a dead link.
@@ -115,7 +115,7 @@ unless you set `notify_preview=on`.
 ## Update Blip
 
 **Update both sides together.** Search filters, message context and bridge
-diagnostics need Mac tools from the same version. Bridge health says when they do not match and offers to update them.
+diagnostics need Mac tools from the same version. **Mac connection** says when they do not match and offers to update them.
 For an existing Omarchy plugin installation, run these on Linux in order.
 
 ```sh
@@ -141,8 +141,9 @@ accepted. See the [migration notes](CHANGELOG.md).
 </p>
 
 **In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click to mark everything read. With `bar_clicks=menu` a right-click opens a menu with those two and
-**Settings**, and a middle-click the app window. Open the panel and your Mac's pinned
+right-click to mark everything read. **Settings ▸ Notifications** gives each of the two buttons something else to do:
+mark all as read, refresh, open a menu with all of it, open the app window, or nothing (`bar_right_click=` and
+`bar_middle_click=` with `read`, `refresh`, `menu`, `app` or `off`). Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
@@ -189,7 +190,7 @@ link to the carrier's own page, in the same small window as the map. With a
 message selected, `p` opens it; when there are several, pick one by number.
 FedEx's and DHL's plain numbers are recognised only when the message names the
 carrier or says it is a tracking number. The number goes to the carrier only
-when you open it. `map_window=off` opens these in a tab too.
+when you open it. `track_window=off` opens these in a tab in your browser.
 
 **Days and times.** "Wednesday 12/30", "tomorrow at 7" or "from 5-5:50" is
 underlined too. Click it for a small card with the event filled in: a title
@@ -378,7 +379,7 @@ Blip ships no fonts. If neither SF Pro nor Inter is available, `blip-setup`
 offers to install Inter. Set `ui_font=theme` to always use the Omarchy font.
 Set `ui_font_size=14` to override the desktop text size. Values from 9 to 24
 set bubble text in pixels. Set `avatar_size=56` (32 to 88, default 56) to
-customize contact picture size, or adjust **Photo size** (`-` / `+`) directly
+customize contact picture size, or adjust **Contact photo size** (`-` / `+`) directly
 inside the `⋯` menu.
 
 ### Clock and dates
@@ -441,14 +442,14 @@ only what comes after the lift is animated. `status` reports it as
 
 ### Name a group
 
-Right-click an iMessage group, or open its `⋯` menu, and choose **Rename…**. Messages
+Right-click an iMessage group, or open its `⋯` menu, and choose **Rename group…**. Messages
 on the Mac makes the change, so everyone in the group sees it, and it takes about ten
 seconds. An empty name goes back to listing the members. Messages keeps no name for an
 SMS or RCS group, and a person's name comes from Contacts.
 
 ### Settings
 
-Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
+Open **Settings** from the **⋯** menu over the list, from the bar icon's menu (`bar_right_click=menu`), or with
 `Ctrl+,`. A change takes effect at once; there is no Save button.
 
 The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. One row is only half in that file:
@@ -480,7 +481,7 @@ else still counts and still shows. To hear about everyone instead, put this in
 notify=all
 ```
 
-Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
+Then **Silence Blip notifications**, in a conversation's menu, quiets that one: a
 person, a group or a business. It is kept under `deny` in the file below. A
 person you quiet is still heard in a group. Conversations with **Hide Alerts**
 on, blocked and muted ones, Spam, your own thread and reactions stay quiet.
@@ -497,7 +498,7 @@ go away by themselves.
 
 Without `notify=all` you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
-**Allow Blip Notifications**. The same menu offers **Stop Blip Notifications**
+**Allow Blip notifications**. The same menu offers **Silence Blip notifications**
 when that conversation's phone number or email is already allowed.
 These are local desktop toasts, separate from Messages' **Hide Alerts** on the
 Mac. Without `notify=all` the control is available for direct phone/email conversations,
@@ -580,8 +581,9 @@ Messages comes to the front there for a few seconds. There is no way to put a
 conversation back. Spam has no such row yet. Needs the current `imsg-read` on
 the Mac (`blip-setup`).
 
-**Keep spam out of Blip** beside it (`hide_spam=on`) does the same for Spam. As
-lines of the file:
+**Keep spam out of Blip** beside it (`hide_spam=on`) leaves out what Messages has
+put in its own Spam list, security codes included. Blip does not decide what is
+spam. As lines of the file:
 
 ```
 # ~/.config/blip/bridge.conf — the shim re-reads this every call
@@ -1107,7 +1109,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | list | `PgUp` / `PgDn` · `Home` / `End` | select the row at the edge of the view, then a screen further each press · first / last row — in the thread list, the search hits and the new-message picker alike |
 | list | `r` | refresh |
 | list | `Shift+U` or `a` · *Mark all read* link | clear every badge and dot — and tell the Mac, so your iPhone catches up too |
-| list | `m` | open the `⋯` menu: saved messages, reminders, bridge health. Arrows and `Enter` choose, `Esc` closes |
+| list | `m` | open the `⋯` menu: saved messages, reminders, Mac connection. Arrows and `Enter` choose, `Esc` closes |
 | list | `o` | open the app window, from the popout |
 | list | `Tab` / `Shift+Tab` | walk the buttons on the title line and the search field; `Enter` or `Space` presses one, an arrow or `Esc` returns to the list. In the popout, `Tab` past the search field (or `Shift+Tab` from the list) goes to the bar's next panel, as in Omarchy's own |
 | list | `u` | mark the cursor row as unread, or as read when it is unread: one key for both, as Messages' ⇧⌘U |
@@ -1128,7 +1130,7 @@ o.bind("SUPER + M", "Blip messages", [[sh -c '
 | messages | `Enter` · `Esc` · `Tab` | back to the draft, with the caret where you left it |
 | messages | `Space` or `o` | open the attachment or link sheet |
 | messages | `Ctrl+C` · `Ctrl+Q` · `Ctrl+S` | copy the text, or the picture itself for a picture-only message · quote it in a reply · save it, or unsave it |
-| messages | `Ctrl+R` · `Ctrl+Shift+R` | remind me in 1 hour, or cancel the reminder it has · in 24 hours |
+| messages | `Ctrl+R` · `Ctrl+Shift+R` | remind in 1 hour, or cancel the reminder it has · in 24 hours |
 | messages | `t` (or `Ctrl+Shift+Q`) | [reply inline](#native-replies) when enabled and available, otherwise quote it |
 | messages | `Shift+T` | [send as a text](docs/delivery.md) a message that has not arrived |
 | messages | `Ctrl+Shift+E` | [edit](#edit) your own message, with `edit=on` |
@@ -1169,7 +1171,7 @@ leave the draft usable without underlines. Draft text travels only over stdin;
 only character ranges return to the UI, and nothing is saved or sent remotely.
 
 Right-click the draft (or press the Menu key) for its menu, in Blip's colours
-like the message and conversation menus: Cut, Copy, Paste and Select All. On an
+like the message and conversation menus: Cut, Copy, Paste and Select all. On an
 underlined word the menu leads with up to five Hunspell suggestions, and picking
 one replaces the word. It opens beside the line, not over the word. That one word
 travels to the local helper over stdin when you right-click it, and only the
@@ -1235,7 +1237,7 @@ in `~/.config/blip/bridge.conf` (re-read live). `status`, `open`, `close`,
 
 ### sms: links
 
-Set `sms_links=on` in `~/.config/blip/bridge.conf` and re-run `blip-setup`, and
+Turn on **Settings ▸ Places & links ▸ Open text-message links in Blip**, and
 Blip becomes the desktop's handler for `sms:` and `smsto:` links. Clicking one in
 a browser, a contact card or a QR-code reader, or running
 `xdg-open sms:+15551234567`, opens the panel on that conversation, or on a new
@@ -1247,9 +1249,10 @@ link has to name one phone number or short code. A national number gets
 `country_code=` the way a number typed into New Conversation does. A link to
 several people is refused, as is one with an extension; a notification says why.
 
-`blip-setup` writes `~/.local/share/applications/blip-sms.desktop` and makes it
-the default with `xdg-mime`. Remove the key and re-run it to take the entry out
-again. The key also gates the IPC behind the handler, `smslink`, which needs no
+The switch writes `sms_links=on`, adds `~/.local/share/applications/blip-sms.desktop`
+and makes it the default with `xdg-mime`; turned off, it takes the entry out again.
+Should another app take these links over later, the setting says so and offers to
+set it up again. If you write the key by hand, `blip-setup` does the same. The key also gates the IPC behind the handler, `smslink`, which needs no
 `automation=on`: with the key on, any local process can make Blip show a
 conversation, and showing one marks it read.
 

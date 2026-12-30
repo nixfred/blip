@@ -5,9 +5,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { acceptSetting, settingValue, withSetting } from "./settings";
+import { setSmsHandler, smsHandler, type Handler } from "./sms-handler";
 
 export const MAX_SETTING_BYTES = 1024;
-export interface SettingReply { ok: boolean; error?: string }
+export interface SettingReply { ok: boolean; error?: string; handler?: Handler }
 
 export function saveSetting(request: unknown, path = join(homedir(), ".config/blip/bridge.conf")): SettingReply {
   const { key, value } = (request && typeof request === "object" ? request : {}) as { key?: string; value?: unknown };
@@ -48,7 +49,13 @@ if (import.meta.main) {
         if (size > MAX_SETTING_BYTES) throw new Error("too large");
         chunks.push(Buffer.from(chunk));
       }
-      reply = saveSetting(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      reply = saveSetting(request);
+      // This one is also the desktop's to know: which app opens the links. Asked for again, it is set up again.
+      if (reply.ok && request.key === "sms_links") {
+        const wrong = setSmsHandler(request.value.trim() === "on");
+        reply = { ...(wrong ? { ok: false, error: wrong } : reply), handler: smsHandler() };
+      }
     } catch { /* the reply says so */ }
     process.stdout.write(JSON.stringify(reply) + "\n");
     if (!reply.ok) process.exitCode = 1;

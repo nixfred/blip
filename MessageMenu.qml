@@ -118,7 +118,7 @@ Menu {
     menu.close()
   }
   // The row has the keys when the menu opens, whether by click or Ctrl+E, and
-  // is the menu's first item: Down leaves it, Up from "Quote and reply" comes
+  // is the menu's first item: Down leaves it, Up from "Quote in draft" comes
   // back. Menu gives focus only to a MenuItem it moves to, so the row takes it.
   onOpened: {
     tapbackStrip.reset(menu.keyHints)
@@ -218,7 +218,7 @@ Menu {
     onTriggered: menu.saveAttachmentRequested()
   }
   MessageRow {
-    text: menu.asText
+    text: menu.asText.replace("Text Message", "text message")      // Messages' own capitals stay on the line under a bubble
     letter: "T"
     visible: menu.asText !== ""
     height: visible ? implicitHeight : 0
@@ -235,7 +235,7 @@ Menu {
   }
   // (a row shown but not offered is dimmed, icon and all: the palette's text colour is the disabled rows' too)
   MessageRow {
-    text: "Quote and reply"
+    text: "Quote in draft"
     letter: "q"
     visible: menu.textRowsShown || menu.canQuote
     height: visible ? implicitHeight : 0
@@ -285,7 +285,7 @@ Menu {
     onTriggered: menu.trackRequested()
   }
   MessageRow {
-    text: "Undo Send"
+    text: "Undo send"
     letter: "u"
     visible: menu.canUnsend && menu.textRowsShown
     height: visible ? implicitHeight : 0
@@ -326,7 +326,7 @@ Menu {
     onTriggered: menu.saveMessage("star")
   }
   MessageRow {
-    text: menu.reminderSet ? "Cancel reminder" : "Remind me in 1 hour"
+    text: menu.reminderSet ? "Cancel reminder" : "Remind in 1 hour"
     letter: "r"
     visible: menu.canSaveMessage
     height: visible ? implicitHeight : 0
@@ -334,7 +334,7 @@ Menu {
     onTriggered: menu.saveMessage(menu.reminderSet ? "clear" : "hour")
   }
   MessageRow {
-    text: "Remind me in 24 hours"
+    text: "Remind in 24 hours"
     letter: "R"
     visible: menu.canSaveMessage && !menu.reminderSet
     height: visible ? implicitHeight : 0

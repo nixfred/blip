@@ -66,7 +66,7 @@ See [shared city setup and limits](SHARED-CITY.md).
 | `~/bin/imsg`, `~/bin/imsg-send`, `~/bin/imsg-read`, `~/bin/imsg-react`, `~/bin/contacts`, `~/bin/contact-save` (or `bin_dir=` in `bridge.conf`) | the bridge shim (a bash script) | — |
 
 **Desktop-toast controls are local.** A conversation's **Allow Blip
-Notifications / Stop Blip Notifications** menu changes only the existing
+notifications / Silence Blip notifications** menu changes only the existing
 allowlist. It writes no message bodies, calls no Mac tool, and changes neither
 read state nor Messages' Hide Alerts setting. Other entries and object metadata
 are preserved; malformed configuration is reported and left untouched.

@@ -25,7 +25,7 @@ Popup {
   property bool nothing: false
   readonly property var emptyWords: ({
     "Saved": ["bookmark", "Nothing saved yet", "Right-click a message and choose Save message to keep it here."],
-    "Reminders": ["reminder", "No reminders yet", "Right-click a message and choose Remind me to bring it back in 1 or 24 hours."],
+    "Reminders": ["reminder", "No reminders yet", "Right-click a message and choose Remind in 1 hour or Remind in 24 hours."],
     "Photos": ["photo", "No photos yet", "Photos and videos shared in this conversation show up here."],
     "Files": ["file", "No files yet", "Files shared in this conversation show up here."],
     "Links": ["link", "No links yet", "Links shared in this conversation show up here."],
@@ -83,7 +83,7 @@ Popup {
   }
   Connections { target: panel.view; ignoreUnknownSignals: true; function onFetchingIdChanged() { if (panel.grid && panel.visible) fill.restart() } }
   property double now: Date.now()
-  readonly property bool health: section === "Bridge health"
+  readonly property bool health: section === "Mac connection"
   readonly property bool context: selected >= 0
   readonly property bool gallery: ["Photos", "Files", "Links"].indexOf(section) !== -1
   readonly property var current: context && results[selected] || null
@@ -203,7 +203,7 @@ Popup {
         panel.stalled = panel.gallery && !panel.context
         try {
           var reply = JSON.parse(text)
-          if (!reply.ok) { panel.status = reply.online ? (reply.error === "Use YYYY-MM-DD for dates" ? reply.error : "Search unavailable. Check Bridge health.") : "Mac offline"; return }
+          if (!reply.ok) { panel.status = reply.online ? (reply.error === "Use YYYY-MM-DD for dates" ? reply.error : "Search unavailable. Check Mac connection in the ⋯ menu.") : "Mac offline"; return }
           var list = reply.results
           if (!panel.context && panel.gallery) { panel.status = ""; panel.stalled = false; panel.takePage(list, Number(reply.older) || 0); return }
           if (!panel.context) {

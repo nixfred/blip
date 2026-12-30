@@ -22,6 +22,8 @@ Popup {
   }
   /** With no word from the Mac, or older tools on it, there is no switch to turn. Letting them back in is a line of the file. */
   function can(key, value) { return key !== "unknown_senders" || value === "out" || screening !== "" || panel.value("hide_unknown") === "on" }
+  /** On in the file, and yet the desktop opens these links with something else, or nothing. */
+  function unset(key) { return key === "sms_links" && !!host && (host.smsHandler === "other" || host.smsHandler === "none") && value(key) === "on" }
   function put(key, value) {
     if (key === "unknown_senders") {
       var ask = Settings.askUnknownSenders(value)
@@ -41,14 +43,16 @@ Popup {
   property int page: 0
   property var pageOf: []
   readonly property int pages: pageOf.length ? pageOf[pageOf.length - 1] + 1 : 1
-  readonly property real roomHigh: list.height
+  readonly property real roomHigh: frame.height      // of the rows and the arrows under them
   onRoomHighChanged: deal()
   function deal() {
-    var at = [], p = 0, used = 0
+    var at = [], p = 0, used = 0, all = 0
+    for (var n = 0; n < rows.count; n++) { if (!rows.itemAt(n)) return; all += rows.itemAt(n).height }
+    // The arrows take room themselves, and only a tab that needs them gives it.
+    var room = all <= roomHigh || tabs.narrow ? roomHigh : roomHigh - pager.takes
     for (var i = 0; i < rows.count; i++) {
       var entry = rows.itemAt(i)
-      if (!entry) return
-      if (used > 0 && used + entry.height > roomHigh) { p++; used = 0 }
+      if (used > 0 && used + entry.height > room) { p++; used = 0 }
       entry.place = used
       used += entry.height
       at.push(p)
@@ -61,7 +65,7 @@ Popup {
     if (page + by >= 0 && page + by < pages) { page += by; return }
     go((tab + by + Settings.SECTIONS.length) % Settings.SECTIONS.length, by < 0)
   }
-  function show() { go(0, false); if (host) host.confError = ""; open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
+  function show() { go(0, false); if (host) { host.confError = ""; if (typeof host.checkSmsHandler === "function") host.checkSmsHandler() } open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
   function step(item, forward) {
     var next = item.nextItemInFocusChain(forward)
     if (next) next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
@@ -70,7 +74,10 @@ Popup {
   readonly property real unit: view.fontBody / 12       // the desktop's text size, as the type has it
   parent: view
   width: Math.min(view.width, 520 * unit)
-  height: Math.min(view.height, 540 * unit)
+  height: Math.min(view.height, 640 * unit)
+  /** Too narrow for the answers of a choice side by side with its words: one button that opens them, as on a Mac. */
+  readonly property bool folds: width < 440 * unit
+  readonly property bool tight: width < 320 * unit
   readonly property real edge: (height < 400 * unit ? 10 : 16) * unit
   x: Math.round((view.width - width) / 2)
   y: Math.round((view.height - height) / 2)
@@ -106,13 +113,15 @@ Popup {
     Keys.onReturnPressed: click()
     Keys.onEnterPressed: click()
     Accessible.name: text
-    HoverHandler { cursorShape: Qt.PointingHandCursor }
+    readonly property alias pointed: pointer.hovered
+    HoverHandler { id: pointer; cursorShape: Qt.PointingHandCursor }
     contentItem: Words {
       text: pill.text
       font.pixelSize: panel.view.fontBodySmall
       color: pill.on ? panel.view.mineText : panel.view.foreground
       horizontalAlignment: Text.AlignHCenter
       verticalAlignment: Text.AlignVCenter
+      elide: Text.ElideRight
     }
     background: Rectangle {
       radius: height / 2
@@ -157,12 +166,15 @@ Popup {
   }
   component OnOff: AbstractButton {
     id: sw
+    /** It slides for the hand that turns it, and only then: a tab brought up shows how things are. */
+    property bool turned: false
+    onPressed: turned = true
     implicitWidth: 40 * panel.unit
     implicitHeight: 24 * panel.unit
     activeFocusOnTab: enabled
     focusPolicy: Qt.StrongFocus
-    Keys.onReturnPressed: click()
-    Keys.onEnterPressed: click()
+    Keys.onReturnPressed: { turned = true; click() }
+    Keys.onEnterPressed: { turned = true; click() }
     Accessible.role: Accessible.CheckBox
     Accessible.checked: checked
     HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -171,14 +183,15 @@ Popup {
       color: sw.checked ? panel.view.accent : Qt.alpha(panel.view.foreground, 0.2)
       border.width: sw.visualFocus ? 2 : 0
       border.color: sw.checked ? panel.view.foreground : panel.view.accent
-      Behavior on color { ColorAnimation { duration: 120 } }
+      Behavior on color { enabled: sw.turned; ColorAnimation { duration: 120 } }
       Rectangle {
+        objectName: "blipSettingKnob"
         readonly property real gap: 2 * panel.unit
         width: parent.height - gap * 2; height: width; radius: width / 2
         y: gap
         x: sw.checked ? parent.width - width - gap : gap
         color: "#ffffff"
-        Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on x { enabled: sw.turned; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
       }
     }
   }
@@ -194,33 +207,108 @@ Popup {
       onClicked: panel.put(row.key, checked ? "off" : "on")
     }
   }
+  /** One answer of a choice. Pointed at, or reached by key, it says what it means before it is taken. */
+  component Answer: Pill {
+    id: answer
+    required property var modelData
+    required property var row
+    signal lookedAt(string value, bool now)
+    readonly property bool looked: visible && (pointed || visualFocus)
+    text: modelData.label
+    rest: "transparent"
+    on: panel.value(row.key) === modelData.value
+    enabled: panel.can(row.key, modelData.value)
+    Accessible.name: row.label + ": " + text
+    Accessible.description: modelData.hint || ""
+    onLookedChanged: lookedAt(modelData.value, looked)
+    onClicked: panel.put(row.key, modelData.value)
+  }
   Component {
     id: choiceControl
-    Grid {
+    Item {
       id: choice
       required property var row
-      // side by side, or under each other where the answers are longer than the sheet is wide
-      readonly property real room: list.width - 24 * panel.unit
-      readonly property bool tall: { var w = padding * 2; for (var i = 0; i < answers.count; i++) { var a = answers.itemAt(i); w += a ? a.implicitWidth : 0 } return w > room }
+      // more than three are never side by side: they would leave their words no room
+      readonly property bool folded: panel.folds || row.choices.length > 3
+      property string looked: ""
+      function look(value, now) { if (now) looked = value; else if (looked === value) looked = "" }
       objectName: "blipSetting-" + row.key
-      padding: 2 * panel.unit
-      columns: tall ? 1 : row.choices.length
+      width: choice.folded ? now.width : side.width
+      height: choice.folded ? now.height : side.height
       // one control with the answer filled in, not buttons beside each other
-      Rectangle { parent: choice.parent; z: -1; width: choice.width; height: choice.height; radius: choice.tall ? 15 * panel.unit : height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
-      Repeater {
+      Rectangle { visible: side.visible; anchors.fill: side; radius: height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
+      Row {
+        id: side
+        visible: !choice.folded
+        padding: 2 * panel.unit
+        Repeater {
+          model: choice.row.choices
+          Answer { row: choice.row; objectName: "blipSetting-" + row.key + "-" + modelData.value; onLookedAt: function(value, now) { choice.look(value, now) } }
+        }
+      }
+      Pill {
+        id: now
+        readonly property real mark: 8 * panel.unit
+        objectName: choice.objectName + "-now"
+        visible: choice.folded
+        text: { var v = panel.value(choice.row.key), c = choice.row.choices.filter(function(a) { return a.value === v })[0]; return c ? c.label : "Choose" }
+        rightPadding: mark + 14 * panel.unit
+        leftPadding: 11 * panel.unit
+        // as wide as its longest answer, so the words beside it keep their lines and the answers open over the button alone
+        width: { var w = 0; for (var i = 0; i < choices.count; i++) { var c = choices.itemAt(i); if (c) w = Math.max(w, c.implicitWidth - c.pad * 2) } return Math.min(w + leftPadding + rightPadding, list.width * 0.45) }
+        Accessible.name: choice.row.label + ": " + text
+        onClicked: answers.open()
+        // two strokes, as the emoji category's box has
+        Repeater {
+          model: [45, -45]
+          Rectangle {
+            required property int modelData
+            required property int index
+            width: now.mark * 0.7; height: 1.5; radius: height / 2
+            x: now.width - 10 * panel.unit - now.mark / 2 - width / 2 + (index === 0 ? -1 : 1) * width * 0.35
+            y: now.height / 2 - height / 2
+            rotation: modelData
+            antialiasing: true
+            color: Qt.alpha(panel.view.foreground, 0.7)
+          }
+        }
+      }
+      Popup {
         id: answers
-        model: choice.row.choices
-        Pill {
-          required property var modelData
-          objectName: "blipSetting-" + choice.row.key + "-" + modelData.value
-          text: modelData.label
-          rest: "transparent"
-          pad: (panel.width < 320 * panel.unit ? 6 : 11) * panel.unit   // three side by side in the smallest popout
-          width: choice.tall ? choice.room - choice.padding * 2 : implicitWidth
-          on: panel.value(choice.row.key) === modelData.value
-          enabled: panel.can(choice.row.key, modelData.value)
-          Accessible.name: choice.row.label + ": " + text
-          onClicked: panel.put(choice.row.key, modelData.value)
+        objectName: choice.objectName + "-answers"
+        parent: now
+        focus: true
+        padding: 4 * panel.unit
+        width: now.width
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // over the button, and inside the sheet. Its own height is not there yet the first time.
+        onAboutToShow: {
+          var at = now.mapToItem(panel.contentItem, 0, 0).y, edge = 4 * panel.unit, high = now.height * choices.count + padding * 2
+          y = Math.max(edge - at, Math.min(panel.height - edge - at - high, (now.height - high) / 2))
+        }
+        onOpened: { var a = null; for (var i = 0; i < choices.count; i++) if (choices.itemAt(i).enabled && (!a || choices.itemAt(i).on)) a = choices.itemAt(i); if (a) a.forceActiveFocus(Qt.TabFocusReason) }
+        onClosed: choice.looked = ""
+        background: Rectangle { radius: 14 * panel.unit; color: panel.palette.window; border.color: Qt.alpha(panel.view.foreground, 0.24) }
+        contentItem: Column {
+          Keys.onPressed: function(event) {
+            if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down) return
+            var by = event.key === Qt.Key_Down ? 1 : -1, i = 0
+            while (i < choices.count && !choices.itemAt(i).activeFocus) i++
+            for (i += by; i >= 0 && i < choices.count; i += by) if (choices.itemAt(i).enabled) { choices.itemAt(i).forceActiveFocus(Qt.TabFocusReason); break }
+            event.accepted = true
+          }
+          Repeater {
+            id: choices
+            model: choice.row.choices
+            Answer {
+              row: choice.row
+              objectName: "blipSetting-" + row.key + "-" + modelData.value + "-folded"
+              onLookedAt: function(value, now) { choice.look(value, now) }
+              width: answers.availableWidth
+              pad: 6 * panel.unit
+              onClicked: answers.close()
+            }
+          }
         }
       }
     }
@@ -233,10 +321,11 @@ Popup {
       readonly property string value: panel.value(row.key)
       readonly property bool plain: value === row.fallback
       objectName: "blipSetting-" + row.key
-      spacing: 6 * panel.unit
+      spacing: (panel.tight ? 3 : 6) * panel.unit
       Pill {
         visible: !number.plain
-        text: "Reset"
+        text: panel.tight ? "↺" : "Reset"
+        pad: (panel.tight ? 7 : 11) * panel.unit
         Accessible.name: number.row.label + ": reset"
         onClicked: { more.forceActiveFocus(Qt.MouseFocusReason); panel.put(number.row.key, number.row.fallback) }
       }
@@ -249,7 +338,7 @@ Popup {
         onClicked: panel.put(number.row.key, Settings.nextStop(number.row.key, number.value, -1))
       }
       Words {
-        width: 54 * panel.unit
+        width: (panel.tight ? 44 : 54) * panel.unit
         height: parent.height
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
@@ -274,7 +363,7 @@ Popup {
       readonly property string value: panel.value(row.key)
       property bool refused: false
       objectName: "blipSetting-" + row.key
-      width: (row.key === "country_code" ? 64 : 150) * panel.unit
+      width: Math.min((row.key === "country_code" ? 64 : 150) * panel.unit, list.width * 0.45)
       height: 28 * panel.unit
       padding: 0; leftPadding: 10 * panel.unit; rightPadding: leftPadding
       text: value
@@ -397,86 +486,110 @@ Popup {
       font.pixelSize: panel.view.fontBodySmall
       wrapMode: Text.Wrap
     }
+    // Its height is the same with the arrows and without, or a tab is dealt by the room the last one left.
     Item {
-      id: list
-      objectName: "blipSettingsList"
+      id: frame
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.leftMargin: panel.edge; Layout.rightMargin: panel.edge
-      clip: true
-      Rectangle {
-        width: parent.width
-        height: { var h = 0; for (var i = 0; i < rows.count; i++) { var e = rows.itemAt(i); if (e && e.here) h = Math.max(h, e.place + e.height) } return h }
-        radius: 12 * panel.unit
-        color: Qt.alpha(panel.view.foreground, 0.05)
-      }
-      Repeater {
-        id: rows
-        // a tab's note is its last row, so it is dealt a place like the others
-        model: { var s = Settings.SECTIONS[panel.tab]; return s.note ? s.rows.concat([{ kind: "note", label: "", hint: s.note }]) : s.rows }
-        onItemAdded: Qt.callLater(panel.deal)
-        Item {
-          id: entry
-          required property var modelData
-          required property int index
-          property real place: 0
-          readonly property bool here: panel.pageOf[index] === panel.page
-          readonly property real pad: 12 * panel.unit
-          // side by side when both fit, else the control under its words: the popout goes down to 280
-          readonly property bool stacked: modelData.wide === true || control.width + 130 * panel.unit > width - pad * 3
-          readonly property bool idle: modelData.needs !== undefined && panel.value(modelData.needs) !== "on"
-          width: list.width
-          height: (stacked ? said.height + 6 * panel.unit + control.height : Math.max(said.height, control.height)) + 14 * panel.unit
-          onHeightChanged: Qt.callLater(panel.deal)
-          y: place
-          // not `visible`: a hidden Column has no height, and the height is what deals the pages
-          enabled: here
-          opacity: !here ? 0 : idle ? 0.4 : 1
-          Rectangle {
-            visible: entry.place > 0
-            x: entry.pad; width: parent.width - x; height: 1
-            color: Qt.alpha(panel.view.foreground, 0.08)
-          }
-          Column {
-            id: said
-            x: entry.pad
-            y: entry.stacked ? 7 * panel.unit : Math.round((entry.height - height) / 2)
-            width: entry.width - entry.pad * 2 - (entry.stacked || control.width === 0 ? 0 : control.width + entry.pad)
-            spacing: 1
-            Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
-            Words {
-              // in the smallest popout the answers under each other are a page by themselves
-              visible: text !== "" && !(entry.modelData.wide === true && panel.roomHigh < 200 * panel.unit)
-              width: parent.width
-              text: entry.modelData.hint || ""
-              color: panel.view.dim
-              font.pixelSize: panel.view.fontBodySmall
-              wrapMode: Text.Wrap
-            }
-          }
+      Item {
+        id: list
+        objectName: "blipSettingsList"
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: parent.height - (pager.visible ? pager.takes : 0)
+        clip: true
+        Rectangle {
+          width: parent.width
+          height: { var h = 0; for (var i = 0; i < rows.count; i++) { var e = rows.itemAt(i); if (e && e.here) h = Math.max(h, e.place + e.height) } return h }
+          radius: 12 * panel.unit
+          color: Qt.alpha(panel.view.foreground, 0.05)
+        }
+        Repeater {
+          id: rows
+          // a tab's note is its last row, so it is dealt a place like the others
+          model: { var s = Settings.SECTIONS[panel.tab]; return s.note ? s.rows.concat([{ kind: "note", label: "", hint: s.note }]) : s.rows }
+          onItemAdded: Qt.callLater(panel.deal)
           Item {
-            id: control
-            enabled: !entry.idle
-            x: entry.stacked ? entry.pad : entry.width - width - entry.pad
-            y: entry.stacked ? said.y + said.height + 6 * panel.unit : Math.round((entry.height - height) / 2)
-            Component.onCompleted: {
-              var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl, "mac": choiceControl }
-              if (kinds[entry.modelData.kind]) made = kinds[entry.modelData.kind].createObject(control, { row: entry.modelData })
+            id: entry
+            required property var modelData
+            required property int index
+            property real place: 0
+            readonly property bool here: panel.pageOf[index] === panel.page
+            readonly property real pad: 12 * panel.unit
+            readonly property var answers: modelData.choices || []
+            /** What the answer looked at means, else the one that is chosen. */
+            readonly property bool unset: panel.unset(modelData.key)
+            readonly property string hint: {
+              if (unset) return panel.host.smsHandler === "other" ? "Another app opens these links on this computer now. “Set up” makes it Blip." : "On, but this computer does not open these links in Blip yet."
+              var v = answers.length ? (control.made && control.made.looked) || panel.value(modelData.key) : "", c = answers.filter(function(a) { return a.value === v })[0]
+              return (c && c.hint) || modelData.hint || ""
             }
-            property Item made: null
-            width: made ? made.width : 0
-            height: made ? made.height : 0
+            readonly property bool idle: modelData.needs !== undefined && panel.value(modelData.needs) !== "on"
+            width: list.width
+            height: Math.max(said.height, control.height) + 14 * panel.unit
+            onHeightChanged: Qt.callLater(panel.deal)
+            y: place
+            // not `visible`: a hidden Column has no height, and the height is what deals the pages
+            enabled: here
+            opacity: !here ? 0 : idle ? 0.4 : 1
+            Rectangle {
+              visible: entry.place > 0
+              x: entry.pad; width: parent.width - x; height: 1
+              color: Qt.alpha(panel.view.foreground, 0.08)
+            }
+            Column {
+              id: said
+              x: entry.pad
+              y: Math.round((entry.height - height) / 2)
+              width: entry.width - entry.pad * 2 - (control.width === 0 ? 0 : control.width + entry.pad) - (entry.unset ? fix.width + 8 * panel.unit : 0)
+              spacing: 1
+              Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
+              Item {
+                // in the smallest popout a choice's words would be a page by themselves
+                visible: entry.hint !== "" && !(entry.answers.length > 0 && panel.roomHigh < 200 * panel.unit)
+                width: parent.width
+                // room for the longest of them, so looking at another answer moves nothing
+                height: { var h = means.implicitHeight; for (var i = 0; i < sizes.count; i++) { var t = sizes.itemAt(i); if (t) h = Math.max(h, t.implicitHeight) } return h }
+                component Hint: Words { width: parent ? parent.width : 0; color: panel.view.dim; font.pixelSize: panel.view.fontBodySmall; wrapMode: Text.Wrap }
+                Hint { id: means; objectName: "blipSettingHint-" + entry.modelData.key; text: entry.hint }
+                Repeater { id: sizes; model: entry.answers; Hint { required property var modelData; opacity: 0; Accessible.ignored: true; text: modelData.hint || "" } }
+              }
+            }
+            Pill {
+              id: fix
+              objectName: "blipSettingFix-" + entry.modelData.key
+              visible: entry.unset
+              text: "Set up"
+              Accessible.name: entry.modelData.label + ": set up"
+              x: control.x - width - 8 * panel.unit
+              y: Math.round((entry.height - height) / 2)
+              onClicked: { control.made.forceActiveFocus(Qt.MouseFocusReason); panel.host.setSetting(entry.modelData.key, "on") }      // on already: said again, it is set up again
+            }
+            Item {
+              id: control
+              enabled: !entry.idle
+              x: entry.width - width - entry.pad
+              y: Math.round((entry.height - height) / 2)
+              Component.onCompleted: {
+                var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl, "mac": choiceControl }
+                if (kinds[entry.modelData.kind]) made = kinds[entry.modelData.kind].createObject(control, { row: entry.modelData })
+              }
+              property Item made: null
+              width: made ? made.width : 0
+              height: made ? made.height : 0
+            }
           }
         }
       }
-    }
-    RowLayout {
-      visible: !tabs.narrow && panel.pages > 1
-      Layout.alignment: Qt.AlignHCenter
-      Layout.topMargin: 6 * panel.unit
-      Pill { text: "‹"; Accessible.name: "Previous settings"; onClicked: panel.turn(-1) }
-      Words { text: (panel.page + 1) + " of " + panel.pages }
-      Pill { objectName: "blipSettingsNext"; text: "›"; Accessible.name: "More settings"; onClicked: panel.turn(1) }
+      RowLayout {
+        id: pager
+        visible: !tabs.narrow && panel.pages > 1
+        readonly property real takes: implicitHeight + 6 * panel.unit
+        anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+        Pill { text: "‹"; Accessible.name: "Previous settings"; onClicked: panel.turn(-1) }
+        Words { text: (panel.page + 1) + " of " + panel.pages }
+        Pill { objectName: "blipSettingsNext"; text: "›"; Accessible.name: "More settings"; onClicked: panel.turn(1) }
+      }
     }
     Words {
       visible: panel.height >= 400 * panel.unit

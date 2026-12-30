@@ -163,10 +163,10 @@ Rectangle {
       for (var g = 0; g < groups.length; g++) {
         open(groups[g])
         // what is a person's (Blip's own toasts, Block) is not a group's
-        compare(shown(), ["Review contact", "Pin", "Rename…", "Mark as Unread", "Hide Alerts"])
+        compare(shown(), ["Review contact", "Pin", "Rename group…", "Mark as unread", "Hide alerts"])
         var rows = shown()
         for (var i = 0; i < rows.length; i++) {
-          if (rows[i] === "Rename…") continue      // iMessage only, below
+          if (rows[i] === "Rename group…") continue      // iMessage only, below
           compare(row(rows[i]).enabled, true, rows[i])
           compare(row(rows[i]).opacity, 1, rows[i])
         }
@@ -175,7 +175,7 @@ Rectangle {
       }
     }
     function test_a_groups_rows_name_the_group_never_its_last_speaker() {
-      var picks = ["Pin", "Mark as Unread", "Hide Alerts"]
+      var picks = ["Pin", "Mark as unread", "Hide alerts"]
       for (var i = 0; i < picks.length; i++) {
         open(group)
         over(row(picks[i]))
@@ -186,7 +186,7 @@ Rectangle {
       compare(root.asked, ["pin", "unread", "mute"])
       compare(root.named, [group.chat, group.chat, group.chat])
       open({chat: textGroup.chat, handle: textGroup.handle, name: textGroup.name, unread: 0, pinned: true, muted: true})
-      compare(shown(), ["Review contact", "Unpin", "Rename…", "Mark as Unread", "Show Alerts"])
+      compare(shown(), ["Review contact", "Unpin", "Rename group…", "Mark as unread", "Show alerts"])
       mouseClick(row("Unpin"))
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["pin", "unread", "mute", "unpin"])
@@ -194,10 +194,10 @@ Rectangle {
     }
     function test_a_sender_that_is_a_name_is_offered_one_row_and_the_rest_look_it() {
       open(sender)
-      compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts"])
+      compare(shown(), ["Review contact", "Pin", "Mark as unread", "Hide alerts"])
       compare(row("Review contact").enabled, true)
       compare(row("Review contact").opacity, 1)
-      var off = ["Pin", "Mark as Unread", "Hide Alerts"]
+      var off = ["Pin", "Mark as unread", "Hide alerts"]
       for (var i = 0; i < off.length; i++) {
         compare(row(off[i]).enabled, false)
         verify(row(off[i]).opacity <= 0.5, off[i] + " is drawn at " + row(off[i]).opacity)
@@ -212,7 +212,7 @@ Rectangle {
       compare(image.pixel(Math.round(corner.x), Math.round(corner.y)), root.background)
       var live = brightest(image, row("Review contact"))
       verify(live > 0.75, "Review contact's text is drawn at " + live)
-      var off = ["Pin", "Mark as Unread", "Hide Alerts"]
+      var off = ["Pin", "Mark as unread", "Hide alerts"]
       for (var i = 0; i < off.length; i++) {
         var dim = brightest(image, row(off[i]))
         // text and icon both: nothing in the row is as bright as a live row's text
@@ -222,7 +222,7 @@ Rectangle {
     }
     function test_a_person_is_offered_every_row() {
       open(person)
-      compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts", "Allow Blip Notifications", "Block…"])
+      compare(shown(), ["Review contact", "Pin", "Mark as unread", "Hide alerts", "Allow Blip notifications", "Block…"])
       var rows = shown()
       for (var i = 0; i < rows.length; i++) {
         compare(row(rows[i]).enabled, true)
@@ -243,7 +243,7 @@ Rectangle {
       open(sender)
       over(row("Review contact"))
       compare(row("Review contact").highlighted, true)
-      var off = ["Pin", "Mark as Unread", "Hide Alerts"]
+      var off = ["Pin", "Mark as unread", "Hide alerts"]
       for (var i = 0; i < off.length; i++) {
         over(row(off[i]))
         compare(row(off[i]).highlighted, false)
@@ -269,19 +269,19 @@ Rectangle {
     }
     function test_a_group_is_renamed_where_messages_keeps_a_name_for_it() {
       open(group)
-      over(row("Rename…"))
-      mouseClick(row("Rename…"))
+      over(row("Rename group…"))
+      mouseClick(row("Rename group…"))
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["rename"])
       compare(root.named, [group.chat])
       open(textGroup)                        // RCS: shown, dimmed, and nothing on a click
-      compare(row("Rename…").enabled, false)
-      verify(row("Rename…").opacity <= 0.5)
-      mouseClick(row("Rename…"))
+      compare(row("Rename group…").enabled, false)
+      verify(row("Rename group…").opacity <= 0.5)
+      mouseClick(row("Rename group…"))
       compare(root.asked, ["rename"])
       contactMenu.close()
       open(person)                           // a person's name is Contacts'
-      compare(row("Rename…"), null)
+      compare(row("Rename group…"), null)
     }
     function test_mark_as_known_is_for_unknown_senders() {
       var stranger = {chat: person.chat, handle: person.handle, name: "A", unread: 0, folder: "unknown"}
@@ -326,13 +326,13 @@ Rectangle {
       root.toastAllowlistReady = false
       root.blocklistBusy = true
       open(person)
-      compare(row("Allow Blip Notifications").enabled, false)
-      verify(row("Allow Blip Notifications").opacity <= 0.5)
+      compare(row("Allow Blip notifications").enabled, false)
+      verify(row("Allow Blip notifications").opacity <= 0.5)
       compare(row("Block…").enabled, false)
       verify(row("Block…").opacity <= 0.5)
       root.toastAllowlistReady = true
       root.blocklistBusy = false
-      compare(row("Allow Blip Notifications").opacity, 1)
+      compare(row("Allow Blip notifications").opacity, 1)
       compare(row("Block…").opacity, 1)
     }
     function test_with_everyone_let_in_any_conversation_can_be_told_to_stop() {
@@ -342,13 +342,13 @@ Rectangle {
       for (var i = 0; i < all.length; i++) {
         root.toastDenylist = []
         open(all[i])
-        compare(row("Stop Blip Notifications").enabled, true)
-        over(row("Stop Blip Notifications"))
-        mouseClick(row("Stop Blip Notifications"))
+        compare(row("Silence Blip notifications").enabled, true)
+        over(row("Silence Blip notifications"))
+        mouseClick(row("Silence Blip notifications"))
         tryVerify(function() { return !contactMenu.visible })
         root.toastDenylist = [all[i].chat]
         open(all[i])
-        compare(row("Allow Blip Notifications").enabled, true)
+        compare(row("Allow Blip notifications").enabled, true)
         contactMenu.close()
         tryVerify(function() { return !contactMenu.visible })
       }
@@ -357,13 +357,13 @@ Rectangle {
       // whoever spoke last in the group is quiet, and the group is not
       root.toastDenylist = [group.handle]
       open(group)
-      verify(row("Stop Blip Notifications") !== null)
+      verify(row("Silence Blip notifications") !== null)
     }
     function test_an_unread_conversation_is_offered_mark_as_read_group_or_not() {
       open({chat: group.chat, name: group.name, unread: 2})
-      compare(shown(), ["Review contact", "Pin", "Rename…", "Mark as Read", "Hide Alerts"])
-      compare(row("Mark as Read").enabled, true)
-      compare(row("Mark as Read").opacity, 1)
+      compare(shown(), ["Review contact", "Pin", "Rename group…", "Mark as read", "Hide alerts"])
+      compare(row("Mark as read").enabled, true)
+      compare(row("Mark as read").opacity, 1)
     }
   }
 }

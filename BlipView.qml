@@ -881,6 +881,8 @@ FocusScope {
         var busyHere = (threadProc.running && threadRunningChat === String(t.chat))
                        || pendingThreadChat === String(t.chat)
         if (!busyHere) pushReload()
+      } else if (["muted", "pinned", "folder", "unread"].some(function(k) { return (t[k] || 0) !== (active[k] || 0) })) {
+        active = t              // nothing to load, but its own menu and the line under its name say these
       }
       return
     }
@@ -2102,7 +2104,7 @@ FocusScope {
   function openMap(u) {
     var query = windowQuery(u)
     if (query === "") return
-    if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
+    if (!(root.hostWidget && (TrackLinks.isTrackLink(u) ? root.hostWidget.trackWindow : root.hostWidget.mapWindow) === true)) { openMapDesktop(u); return }
     var link = TrackLinks.isTrackLink(u) ? query : AddressLinks.mapHref(query)
     if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {
       root.mapHeld = ""                               // the newest click is the one on its way
@@ -4933,7 +4935,7 @@ FocusScope {
             id: moreBtn
             objectName: "blipMore"
             icon: "more"
-            tooltipText: moreMenu.visible ? "" : "Saved, reminders, bridge health (m)"
+            tooltipText: moreMenu.visible ? "" : "Saved, reminders, Mac connection (m)"
             Accessible.role: Accessible.Button
             Accessible.name: "More"
             Accessible.onPressAction: clicked()
@@ -8945,8 +8947,9 @@ FocusScope {
     readonly property bool offersMessages: titleState.wantBack && !titleState.backShown
     readonly property bool offersFolders: offersUnknown || offersSpam || offersMessages
     onAboutToShow: contentItem.forceLayout()
-    // the health row's note is drawn over the row, so the row's own width does not count it
-    width: Math.min(root.width, Math.max(Style.space(210), implicitWidth,
+    // the health row's note is drawn over the row, so the row's own width does not count it, and a row that is
+    // no MenuItem is not counted at all
+    width: Math.min(root.width, Math.max(Style.space(210), implicitWidth, avatarSizeRow.implicitWidth + 2 * padding,
       healthRow.contentItem.implicitWidth + healthRow.leftPadding + healthNote.implicitWidth + Style.space(44)))
     padding: 6
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
@@ -8991,16 +8994,16 @@ FocusScope {
       visible: moreMenu.offersBlocked
       activeFocusOnTab: moreMenu.offersBlocked   // the arrows stop on a hidden row otherwise
       height: moreMenu.offersBlocked ? implicitHeight : 0
-      text: "Blocked (" + root.blockedList.length + ")"
+      text: "Blocked senders (" + root.blockedList.length + ")"
       icon.source: root.menuIcon("block"); icon.color: root.foreground
       onTriggered: { root.blockedDrawerOpen = true; Qt.callLater(function() { blockedDrawerCard.forceActiveFocus() }) }
     }
     MenuSeparator {}
     MenuItem {
       id: healthRow
-      text: "Bridge health"
+      text: "Mac connection"
       icon.source: root.menuIcon("health"); icon.color: root.foreground
-      onTriggered: root.showInbox("Bridge health", "")
+      onTriggered: root.showInbox("Mac connection", "")
       Text {
         id: healthNote
         anchors.right: parent.right
@@ -9059,7 +9062,7 @@ FocusScope {
       visible: moreMenu.offersMessages
       activeFocusOnTab: moreMenu.offersMessages
       height: moreMenu.offersMessages ? implicitHeight : 0
-      text: "Messages"
+      text: "Back to messages"
       icon.source: root.menuIcon("messages"); icon.color: root.foreground
       onTriggered: root.folder = ""
     }
@@ -9076,7 +9079,9 @@ FocusScope {
         anchors.rightMargin: Style.space(10)
         spacing: Style.space(6)
         Text {
-          text: "Photo size"
+          objectName: "blipAvatarSizeLabel"
+          text: "Contact photo size"
+          elide: Text.ElideRight
           textFormat: Text.PlainText
           color: root.foreground
           font.family: root.fontFamily
@@ -9115,7 +9120,7 @@ FocusScope {
           horizontalAlignment: Text.AlignHCenter
           HoverHandler { id: valueHover; cursorShape: Qt.PointingHandCursor }
           TapHandler { onTapped: root.setAvatarSize(56) }
-          PanelToolTip { visible: valueHover.hovered; text: "Reset photo size to default (56px)"; fontFamily: root.fontFamily }
+          PanelToolTip { visible: valueHover.hovered; text: "Reset contact photo size (56px)"; fontFamily: root.fontFamily }
         }
         Rectangle {
           id: avatarLargerBtn
@@ -9187,6 +9192,8 @@ FocusScope {
     // is a name does not, and is what still draws them so.
     MenuItem {
       text: "Review contact"
+      icon.source: root.menuIcon("contact")
+      icon.color: root.foreground
       onTriggered: if (root.contactContext) contactReview.review(root.contactContext)
     }
     MenuItem {
@@ -9206,7 +9213,7 @@ FocusScope {
       objectName: "blipRenameGroup"
       visible: root.isGroupThread(root.contactContext)
       height: root.isGroupThread(root.contactContext) ? implicitHeight : 0
-      text: "Rename…"
+      text: "Rename group…"
       icon.source: root.menuIcon("rename")
       icon.color: root.foreground
       enabled: visible && root.canRename(root.contactContext)
@@ -9217,7 +9224,7 @@ FocusScope {
     MenuItem {
       visible: !(root.contactContext && Number(root.contactContext.unread || 0) > 0)
       height: visible ? implicitHeight : 0
-      text: "Mark as Unread"
+      text: "Mark as unread"
       icon.source: root.menuIcon("unread")
       icon.color: "transparent"
       enabled: root.macAddressable(root.contactContext)
@@ -9227,13 +9234,13 @@ FocusScope {
     MenuItem {
       visible: root.contactContext && Number(root.contactContext.unread || 0) > 0
       height: visible ? implicitHeight : 0
-      text: "Mark as Read"
+      text: "Mark as read"
       icon.source: root.menuIcon("read")
       icon.color: root.foreground
       onTriggered: if (root.contactContext) root.markContextRead(root.contactContext)
     }
     MenuItem {
-      text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"
+      text: root.contactContext && root.contactContext.muted ? "Show alerts" : "Hide alerts"
       icon.source: root.menuIcon("moon")
       icon.color: root.foreground
       enabled: root.macAddressable(root.contactContext)
@@ -9264,9 +9271,11 @@ FocusScope {
       height: visible ? implicitHeight : 0
       enabled: visible && root.toastAllowlistReady
       opacity: enabled ? 1 : 0.4
+      icon.source: root.menuIcon("bell")
+      icon.color: root.foreground
       text: !root.toastAllowlistLoaded
-        ? (root.toastAllowlistBusy ? "Loading Blip Notifications…" : "Blip Notifications Unavailable")
-        : (root.blipNotificationsAllowed(root.contactContext) ? "Stop Blip Notifications" : "Allow Blip Notifications")
+        ? (root.toastAllowlistBusy ? "Loading Blip notifications…" : "Blip notifications unavailable")
+        : (root.blipNotificationsAllowed(root.contactContext) ? "Silence Blip notifications" : "Allow Blip notifications")
           + (root.toastAllowlistBusy
             ? (root.hostWidget.toastAllowlistAction === "set" ? " (Saving…)" : " (Loading…)") : "")
       onTriggered: {

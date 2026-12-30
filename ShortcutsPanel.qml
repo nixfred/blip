@@ -43,11 +43,11 @@ Popup {
       ["Track its package", "p"],
       ["Forward", "f"],
       ["Copy", "Ctrl C"],
-      ["Quote and reply", "Ctrl Q"]
-    ].concat(view.repliesOn ? [["Reply", "t"]] : [], view.deletesOn ? [["Delete", "d", "Del"]] : [], view.editsOn ? [["Edit your message", "Ctrl Shift E"]] : [], [
+      ["Quote in draft", "Ctrl Q"]
+    ].concat(view.repliesOn ? [["Reply", "t"]] : [], view.deletesOn ? [["Delete", "d", "Del"]] : [], view.editsOn ? [["Edit a sent message", "Ctrl Shift E"]] : [], [
       ["Send as a text what hasn’t arrived", "Shift T"],
       ["Save", "Ctrl S"],
-      ["Remind me in 1 hour, or 24", "Ctrl R", "Ctrl Shift R"],
+      ["Remind in 1 hour, or 24", "Ctrl R", "Ctrl Shift R"],
       ["Back to writing", "Enter", "Esc"]
     ]) },
     { title: "In a message’s menu", rows: [
@@ -56,8 +56,8 @@ Popup {
       ["See who reacted", "w"],
       ["Copy, quote, forward, save", "c q f s"],
       ["Remind, calendar, track", "r R e p"],
-      ["Reply, edit, Undo Send, delete", "t E u d"],
-      ["Send as Text Message", "T"],
+      ["Reply, edit, undo send, delete", "t E u d"],
+      ["Send as text message", "T"],
       ["Open, copy or share its link", "o l L"],
       ["Open, copy or save its picture", "o c S"],
       ["One of several packages", "1 – 9"]

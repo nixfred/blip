@@ -1,64 +1,52 @@
 // settings.ts
 var GAINS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 var toggle = (key, label, hint, more = {}) => Object.assign({ key, label, hint, kind: "switch", fallback: "off" }, more);
+var BAR_CLICKS = [
+  { value: "read", label: "Mark all as read" },
+  { value: "refresh", label: "Refresh" },
+  { value: "menu", label: "Open a menu" },
+  { value: "app", label: "Open app window" },
+  { value: "off", label: "Nothing" }
+];
 var SECTIONS = [
   { title: "Notifications", rows: [
-    {
-      key: "notify",
-      label: "Notify me about",
-      kind: "choice",
-      fallback: "allowed",
-      hint: "A conversation's own menu stops or allows its notifications.",
-      choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }]
-    },
-    {
-      key: "notify_preview",
-      label: "Show what the message says",
-      kind: "choice",
-      fallback: "off",
-      hint: "“Keep” leaves it in the notification center, which is a file on this computer.",
-      choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }]
-    },
-    toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
-    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
-    {
-      key: "bar_clicks",
-      label: "Bar icon's other buttons",
-      kind: "choice",
-      fallback: "read",
-      hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
-      choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }]
-    }
+    { key: "notify", label: "Notify about", kind: "choice", fallback: "allowed", choices: [
+      { value: "all", label: "All", hint: "All senders, except silenced and spam. Right-click a conversation and choose Silence." },
+      { value: "allowed", label: "Allowed senders", hint: "No messages, until turned on. Right-click a conversation to allow a sender." }
+    ] },
+    { key: "notify_preview", label: "Display message contents", kind: "choice", fallback: "off", choices: [
+      { value: "off", label: "Off", hint: "Who the notification is from, not what it contains." },
+      { value: "on", label: "On screen", hint: "Show contents during initial notification only." },
+      { value: "keep", label: "Keep", hint: "Show contents during initial notification and in history. Stores text in a file locally." }
+    ] },
+    toggle("notify_stay", "Keep on screen until dismissed", "Message notifications don't time out. Security codes and reminders still do."),
+    toggle("auto_share_links", "Pop up Share Link when a link arrives", "A QR code, and buttons to open it, copy it or send it to a device. Only while Blip is open."),
+    { key: "bar_right_click", label: "Right-click on the bar icon", kind: "choice", fallback: "read", choices: BAR_CLICKS },
+    { key: "bar_middle_click", label: "Middle-click on the bar icon", kind: "choice", fallback: "refresh", choices: BAR_CLICKS }
   ] },
   { title: "Senders", rows: [
-    {
-      key: "unknown_senders",
-      label: "Unknown senders",
-      kind: "mac",
-      fallback: "",
-      wide: true,
-      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. " + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on.",
-      choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }]
-    },
-    toggle("hide_spam", "Keep spam out of Blip", "Not listed, searched or notified about, security codes included. The Mac still has it.")
+    { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", hint: "The Mac has not said yet which of these it is.", choices: [
+      { value: "everyone", label: "Show", hint: "Shown with all other messages. Also turns screening off in Messages on the Mac, which needs Accessibility." },
+      { value: "list", label: "Separate", hint: "Shown separately behind the Unknown button at the top. Also turns screening on in Messages on the Mac, which needs Accessibility." },
+      { value: "out", label: "Hidden", hint: "Not listed, searched or notified about. Messages marks who is unknown even while its own screening is off. Security codes are still offered if that is on below." }
+    ] },
+    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("hide_spam", "Keep spam out of Blip", "What Messages has put in its own Spam list; Blip does not decide what is spam. None of it is listed, searched or notified about, security codes included.")
   ] },
-  { title: "Messages", note: "Most of these also need Accessibility for Blip on the Mac.", rows: [
-    {
-      key: "push_read",
-      label: "Mark as read on the Mac",
-      kind: "choice",
-      fallback: "all",
-      hint: "“Each chat” opens each one in Messages on the Mac.",
-      choices: [{ value: "thread", label: "Each chat" }, { value: "all", label: "Mark all" }, { value: "off", label: "Never" }]
-    },
+  { title: "Messages", note: "All of these need Accessibility for Blip on the Mac.", rows: [
+    { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all", choices: [
+      { value: "thread", label: "Each chat", hint: "Reading a conversation here opens it in Messages on the Mac, which marks it as read there." },
+      { value: "all", label: "Mark all", hint: "Only “Mark all read” reaches the Mac. Reading one conversation here does not." },
+      { value: "off", label: "Never", hint: "Messages read here stay unread on the Mac." }
+    ] },
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
-    toggle("unsend", "Undo Send, for two minutes"),
+    toggle("unsend", "Undo send, for two minutes"),
     toggle("edit", "Edit messages, for fifteen minutes"),
     toggle("delete", "Delete messages"),
     toggle("icloud_attachments", "Get missing files from iCloud"),
     toggle("facetime", "FaceTime links"),
-    toggle("auto_share_links", "Pop up Share Link for arriving links")
+    toggle("link_card_send", "Send links with a preview")
   ] },
   { title: "Look & feel", rows: [
     {
@@ -94,14 +82,14 @@ var SECTIONS = [
     toggle("typing", "Show when someone is typing", "Needs Accessibility for Blip on the Mac.")
   ] },
   { title: "Places & links", rows: [
-    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
+    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, unlocked and with Accessibility."),
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
-    toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
+    toggle("track_window", "Open package links in a small window", undefined, { fallback: "on" }),
+    toggle("place_search", "Suggest places for an event", "The typed location is sent to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
-    toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
-    toggle("link_card_send", "Send links with a preview"),
-    toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
+    toggle("mac_link_cards", "Let the Mac make link cards", "Sent links and posts on X are opened on the Mac.", { needs: "link_previews" }),
+    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for a message. Nothing is sent automatically."),
     { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" }
   ] }
 ];
@@ -134,7 +122,7 @@ function meaning(key, value) {
   if (s.kind === "switch") {
     if (s.fallback === "off")
       return /^(on|yes|true|1)$/.test(low) ? "on" : "off";
-    return /^(off|no|false|0)$/.test(low) || key === "map_window" && low === "browser" ? "off" : "on";
+    return /^(off|no|false|0)$/.test(low) || /^(map|track)_window$/.test(key) && low === "browser" ? "off" : "on";
   }
   if (s.kind === "choice") {
     if (key === "push_read" && /^(no|false|0)$/.test(low))
@@ -160,7 +148,9 @@ function meaning(key, value) {
   return /^[A-Za-z0-9_, -]+$/.test(v) && v.replace(/[, ]/g, "") !== "" ? v : s.fallback;
 }
 function settingValue(conf, key) {
-  return meaning(key, written(conf, key));
+  const own = written(conf, key);
+  const then = key === "bar_right_click" ? "menu" : key === "bar_middle_click" ? "app" : "";
+  return own === null && then !== "" && /^menu$/i.test(written(conf, "bar_clicks") ?? "") ? then : meaning(key, own);
 }
 function acceptSetting(key, value) {
   const s = settingFor(key);

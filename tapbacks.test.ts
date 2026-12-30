@@ -229,9 +229,9 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("root.unsend = false;");
     expect(view).toContain("readonly property bool unsendOn: hostWidget ? hostWidget.unsend === true : false");
     expect(view).toContain('hostWidget.act({ kind: "unsend", chat: String(root.active.chat), guid: String(message.guid) })');
-    expect(menu).toContain('text: "Undo Send"');
+    expect(menu).toContain('text: "Undo send"');
     expect(menu).toContain("visible: menu.canUnsend && menu.textRowsShown");
-    expect(menu.indexOf('text: "Copy message"')).toBeLessThan(menu.indexOf('text: "Undo Send"'));
+    expect(menu.indexOf('text: "Copy message"')).toBeLessThan(menu.indexOf('text: "Undo send"'));
   });
 
   test("offered only for a bubble the tool acts on, and never made to wait", () => {

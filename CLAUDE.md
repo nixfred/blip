@@ -98,6 +98,7 @@ screening.ts                        Messages' own "Screen unknown senders" switc
 settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
                                     settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
                                     is the bar icon's right-click menu.
+sms-handler.ts                      which app the desktop opens `sms:` links with; makes it Blip or not. The key alone does not, so the sheet asks when it opens.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -455,6 +456,10 @@ what it is handed. Keep it that way.
   against where the tiles are drawn; `scripts/test-landing-ui.py` has the landing case.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
+- **Text in Blip is short, exact and has no "I", "me", "you" or "your"** (Jon, 2026-12-30), and a menu row capitalizes its
+  first word and names only. A description that points at a menu row uses that row's own words. `settings.test.ts` and
+  `ui.test.ts` hold the sheet and the menus to it. The Mac tools are not part of this: they press Messages' buttons by the
+  names Apple gives them, and the line under a bubble ("Sent as Text Message") is written as Messages writes it.
 - **A menu row that is shown but cannot be used says so itself: `opacity: enabled ? 1 : 0.4`.** Blip's
   menus set `palette.text`, `windowText` and `buttonText` to the theme's foreground, and a colour set on
   a palette is the disabled rows' colour too (measured: a disabled row's text read the same `#d8dee9` as
@@ -574,8 +579,8 @@ what it is handed. Keep it that way.
 - **A notification that stays is never waited for** (`notify_stay=on`). `drainToasts` sends one at a time and waits for it
   to close, so a sticky card would hold up every later one. `omarchy-sticky` goes with no `--wait` and no action, and the
   click is `omarchy-exec-argv` alone; without that hint a toast is an ordinary one.
-- **The number-only `sms:` path carries nothing in.** `sms_links=on` makes `blip-setup`
-  register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
+- **The number-only `sms:` path carries nothing in.** With `sms_links=on`, `sms-handler.ts` (run by the Settings switch and by
+  `blip-setup`, the one place that does it) registers `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
   and refuses everything else: several recipients are never narrowed to the first, and a `;ext=` is never
   dropped, because either would open somebody else's conversation. By default the `body` is dropped, not forwarded.
@@ -718,8 +723,8 @@ what it is handed. Keep it that way.
   2026-12-21: "I don't like the large buttons, and I don't like the blank row waiting to show a status").
   3.2.0 had a row of four buttons under the title and, under that, a row kept empty so that "mark all read"
   and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
-  (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
-  health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
+  (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked senders and Mac
+  connection (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
   of that menu, not a button. Unknown is a chip on this same line when it fits (the next bullet).
   Five things to keep. What comes and goes is drawn in `titleState`, an Item
   with no implicit width and the pill's height, so it can neither push the line taller nor wider than its
@@ -747,7 +752,7 @@ what it is handed. Keep it that way.
   number on its chip, and on Spam it is shown once that list is open. Notifications are not the badge (Jon,
   2026-12-29): nobody is announced unless the owner asked for it, so a list never silences somebody on the allowlist,
   and `notify=all` is everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by
-  list afterwards, which is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces
+  list afterwards, which is how "All" lost every unknown sender in 3.11.0. A verification code still surfaces
   from any list: `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays
   across all three, and opening a row by id, a code included, switches the list to that conversation's folder.
   `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older bridge
@@ -894,7 +899,7 @@ what it is handed. Keep it that way.
   stdin. It opens the desktop's web map (the `--query-template` of the KDE `*-geo-handler` entry that answers
   `geo:` links, OpenStreetMap when nothing does) in a browser app window, through `omarchy-launch-webapp`:
   half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
-  than nine tenths), centred. For a browser tab, map_window=off selects the same handoff with xdg-open.
+  than nine tenths), centred. For a browser tab, map_window=off (a parcel's page: track_window=off) selects the same handoff with xdg-open.
   Only exit 3 before a launch falls back to the browser. A timeout must never send a second request.
   mapHandoff binds loopback for one GET with a fresh random path. Both launchers get only that
   opaque URL. Never log the redirect or write it to disk. The browser may retain map history.
@@ -1192,7 +1197,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `tapbacks`, `unsend`, `icloud_attachments`, `transcripts`, `voice_messages`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `track_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the
@@ -1210,9 +1215,14 @@ what it is handed. Keep it that way.
   from), the sheet asks `settingValue` what a line means, and a change is one key through `settings-store.ts`,
   which reads the file again, changes that line and no other byte, and replaces it whole. Seven things to keep.
   It never scrolls (Fred's rule for every settings surface, 2026-12-23): a tab each for `SECTIONS`, and `deal()` turns
-  what does not fit into another page, by the rows' real heights; at the popout's own size every tab is one page.
+  what does not fit into another page, by the rows' real heights. The sheet is as high as the popout, up to 640.
+  Words are on the left and what turns is on the right, never under them (Jon, 2026-12-30): under 440 wide a choice folds into
+  one button that opens its answers, and one with more than three always is. An answer has its own words, shown while it is chosen, as Apple does, and also while it is
+  pointed at, because "Keep" writes to disk and two more change the Mac; a row is as high as the longest, so nothing moves.
+  A switch slides only for the hand that turns it, never when a tab is drawn.
   A tab is words on a line with the one in front underlined, and only an answer is a filled pill (Jon: they looked alike).
-  The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_clicks=menu`.
+  The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_right_click` or
+  `bar_middle_click` says otherwise; `bar_clicks=menu`, the one key for both until 2026-12-30, still counts for a button with no line.
   `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over
   every spelling: a new key goes in both. Only keys in `SECTIONS` can be written, each only to a value it
   accepts; `host`, `key`, `python`, `remote_bin`, `bin_dir` and `automation` are not among them. A key written twice is

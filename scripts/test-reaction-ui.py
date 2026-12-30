@@ -340,10 +340,10 @@ Rectangle {
             tryVerify(function() { return menu.opened })
             var rows = shownRows()
             keyClick(Qt.Key_Up)
-            tryVerify(function() { return menu.itemAt(menu.currentIndex) === rows["Remind me in 24 hours"] })
-            verify(rows["Remind me in 24 hours"].activeFocus)
+            tryVerify(function() { return menu.itemAt(menu.currentIndex) === rows["Remind in 24 hours"] })
+            verify(rows["Remind in 24 hours"].activeFocus)
             keyClick(Qt.Key_Up)                      // from there it is an ordinary list
-            compare(menu.itemAt(menu.currentIndex), rows["Remind me in 1 hour"])
+            compare(menu.itemAt(menu.currentIndex), rows["Remind in 1 hour"])
             keyClick(Qt.Key_Down)
             var asked = [], take = function(action) { asked.push(action) }
             menu.saveMessage.connect(take)
@@ -355,15 +355,15 @@ Rectangle {
         }
         function test_the_menus_letters_data() {
             return [{ tag: "c", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy" },
-                    { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote and reply", did: "quote" },
+                    { tag: "q", key: Qt.Key_Q, mod: 0, row: "Quote in draft", did: "quote" },
                     { tag: "t", key: Qt.Key_T, mod: 0, row: "Reply", did: "reply" },
-                    { tag: "T", key: Qt.Key_T, mod: Qt.ShiftModifier, row: "Send as Text Message", did: "text" },
+                    { tag: "T", key: Qt.Key_T, mod: Qt.ShiftModifier, row: "Send as text message", did: "text" },
                     { tag: "s", key: Qt.Key_S, mod: 0, row: "Save message", did: "star" },
                     { tag: "e", key: Qt.Key_E, mod: 0, row: "Add to calendar…", did: "event" },
                     { tag: "E", key: Qt.Key_E, mod: Qt.ShiftModifier, row: "Edit", did: "edit" },
-                    { tag: "r", key: Qt.Key_R, mod: 0, row: "Remind me in 1 hour", did: "hour" },
-                    { tag: "R", key: Qt.Key_R, mod: Qt.ShiftModifier, row: "Remind me in 24 hours", did: "day" },
-                    { tag: "with ctrl", key: Qt.Key_R, mod: Qt.ControlModifier, row: "Remind me in 1 hour", did: "hour", shows: "r" },
+                    { tag: "r", key: Qt.Key_R, mod: 0, row: "Remind in 1 hour", did: "hour" },
+                    { tag: "R", key: Qt.Key_R, mod: Qt.ShiftModifier, row: "Remind in 24 hours", did: "day" },
+                    { tag: "with ctrl", key: Qt.Key_R, mod: Qt.ControlModifier, row: "Remind in 1 hour", did: "hour", shows: "r" },
                     { tag: "from a row", key: Qt.Key_C, mod: 0, row: "Copy message", did: "copy", down: true, shows: "c" }]
         }
         function test_the_menus_letters(row) {
@@ -724,7 +724,7 @@ Rectangle {
                 var it = menu.itemAt(i)
                 if (it && it.text !== undefined && it.visible) rows[it.text] = it
             }
-            var off = ["Quote and reply", "Copy message"]
+            var off = ["Quote in draft", "Copy message"]
             for (var k = 0; k < off.length; k++) {
                 verify(rows[off[k]] !== undefined, off[k] + " is shown")
                 compare(rows[off[k]].enabled, false)

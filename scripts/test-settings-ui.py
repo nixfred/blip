@@ -36,6 +36,9 @@ Item {
     property int opened: 0
     property string macScreening: "off"
     property string screeningAsked: ""
+    property string smsHandler: "blip"
+    property int smsChecks: 0
+    function checkSmsHandler() { smsChecks++ }
     function setMacScreening(value) { asked = asked.concat(["mac=" + value]); screeningAsked = value }
     function setSetting(key, value) {
       asked = asked.concat([key + "=" + value])
@@ -63,7 +66,7 @@ Item {
     function press(it) { wait(20); mouseClick(it) }
     function type(text) { for (var i = 0; i < text.length; i++) keyClick(text[i]) }
     function init() {
-      root.width = 500; root.height = 560                      // the popout, as it comes
+      root.width = 500; root.height = 640                      // the popout at its widest, as high as it comes
       root.hostWidget.confText = "host=example\nnotify=all\nscroll_gain=0.25\nlink_previews=off\n"
       root.hostWidget.confPending = ({}); root.hostWidget.confError = ""; root.hostWidget.asked = []
       root.hostWidget.opened = 0; root.homes = 0
@@ -185,6 +188,124 @@ Item {
         compare(sheet.pages, 1, Settings.SECTIONS[i].title)
       }
       every(inSight)
+    }
+    function pagesAt(high, tab) { root.height = high; sheet.go(tab, false); wait(5); return sheet.pages }
+    function test_the_arrows_of_one_tab_do_not_split_the_next() {
+      // the least height at which each tab is one page: how high its rows are depends on the font
+      var fits = Settings.SECTIONS.map(function(_, tab) {
+        var low = 200, high = 640
+        verify(pagesAt(low, tab) > 1); compare(pagesAt(high, tab), 1)
+        while (high - low > 1) { var mid = Math.floor((low + high) / 2); if (pagesAt(mid, tab) > 1) low = mid; else high = mid }
+        return high
+      })
+      var longest = fits.indexOf(Math.max.apply(null, fits)), tried = 0
+      for (var tab = 0; tab < fits.length; tab++) {
+        if (fits[tab] === fits[longest]) continue
+        verify(pagesAt(fits[tab], longest) > 1)           // this one needs the arrows
+        compare(pagesAt(fits[tab], tab), 1)               // and this one just fits, but would not with their room gone
+        tried++
+      }
+      verify(tried > 0)
+    }
+    function test_what_turns_is_on_the_right_and_never_under_its_words() {
+      [500, 440, 439, 352, 280, 252].forEach(function(w) {
+        root.width = w; wait(50)
+        every(function(key) {
+          at(key); wait(1)
+          var it = at(key), entry = it.parent.parent, p = it.mapToItem(entry, 0, 0), words = entry.children[1], where = key + " at " + w
+          verify(Math.abs(p.x + it.width - (entry.width - 12)) <= 1, where + " ends at " + (p.x + it.width) + " of " + entry.width)
+          verify(Math.abs(p.y + it.height / 2 - entry.height / 2) <= 1, where + " is not beside its words")
+          verify(words.width >= 50 && words.x + words.width <= p.x, where + ": words " + words.x + "+" + words.width + ", control from " + p.x)
+        })
+      })
+    }
+    function hint(key) { at(key); return findChild(sheet.contentItem, "blipSettingHint-" + key).text }
+    function test_a_choice_says_what_the_chosen_answer_means_and_any_other_when_pointed_at() {
+      verify(hint("notify_preview").indexOf("Who the notification is from") === 0)
+      var entry = at("notify_preview").parent.parent, high = entry.height
+      var keep = at("notify_preview-keep")
+      mouseMove(keep, keep.width / 2, keep.height / 2)
+      tryVerify(function() { return hint("notify_preview").indexOf("Show contents during initial notification and in history") === 0 })
+      compare(entry.height, high)
+      compare(root.hostWidget.asked, [])                       // looking is not choosing
+      mouseMove(sheet.contentItem, 5, 5)
+      tryVerify(function() { return hint("notify_preview").indexOf("Who the notification is from") === 0 })
+      at("notify_preview-off").forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Tab)
+      verify(hint("notify_preview").indexOf("Show contents during initial notification only") === 0)
+      keyClick(Qt.Key_Space); root.hostWidget.land()
+      compare(root.hostWidget.asked, ["notify_preview=on"])
+      findChild(sheet.contentItem, "blipSettingsClose").forceActiveFocus()
+      verify(hint("notify_preview").indexOf("Show contents during initial notification only") === 0)
+      compare(entry.height, high)
+    }
+    function test_a_narrow_sheet_folds_a_choice_into_one_button() {
+      root.width = 352; wait(50)
+      var now = at("notify_preview-now")
+      compare(now.text, "Off")
+      var folded = function(v) { return findChild(root.Window.window.contentItem, "blipSetting-notify_preview-" + v + "-folded") }
+      press(now)
+      tryVerify(function() { var a = folded("keep"); return a !== null && a.visible })
+      wait(50)
+      var words = at("notify_preview").parent.parent.children[1]
+      verify(folded("keep").mapToItem(words, 0, 0).x >= words.width)   // what it means can be read beside it
+      compare(folded("on").mapToItem(now, 0, 0).y, 0)          // three answers, the middle one over the button
+      keyClick(Qt.Key_Escape)                                  // the answers go, the sheet stays
+      tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })
+      compare(sheet.visible, true)
+      compare(root.hostWidget.asked, [])
+      now.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Return)
+      tryVerify(function() { var a = folded("off"); return a !== null && a.activeFocus })
+      var wide = now.width
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
+      compare(folded("keep").activeFocus, true)
+      verify(hint("notify_preview").indexOf("Show contents during initial notification and in history") === 0)
+      keyClick(Qt.Key_Return)
+      compare(root.hostWidget.asked, ["notify_preview=keep"])
+      tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })
+      compare(now.text, "Keep")
+      compare(now.width, wide)
+    }
+    function test_links_that_open_elsewhere_are_said_and_set_up_from_here() {
+      compare(root.hostWidget.smsChecks > 0, true)             // asked when the sheet opened
+      root.hostWidget.confText = "sms_links=on\n"
+      var sw = at("sms_links"), fix = findChild(sheet.contentItem, "blipSettingFix-sms_links")
+      compare(fix.visible, false)
+      verify(hint("sms_links").indexOf("Clicking") === 0)
+      root.hostWidget.smsHandler = "other"; wait(20)
+      compare(fix.visible, true)
+      verify(hint("sms_links").indexOf("Another app opens these links") === 0)
+      verify(fix.mapToItem(list(), fix.width, 0).x < sw.mapToItem(list(), 0, 0).x)
+      press(fix)
+      compare(root.hostWidget.asked, ["sms_links=on"])         // on already, and asked for again
+      root.hostWidget.smsHandler = "none"
+      compare(fix.visible, true)
+      root.hostWidget.confPending = ({}); root.hostWidget.confText = "sms_links=off\n"
+      compare(fix.visible, false)                              // off is off, whoever opens them
+      root.hostWidget.confText = "sms_links=on\n"; root.hostWidget.smsHandler = ""
+      compare(fix.visible, false)                              // not known is not wrong
+      root.hostWidget.smsHandler = "blip"
+    }
+    function test_each_button_of_the_bar_icon_is_set_by_itself() {
+      root.hostWidget.confText = "bar_clicks=menu\n"          // from when there was one key for both
+      compare(at("bar_right_click-now").text, "Open a menu"); compare(at("bar_middle_click-now").text, "Open app window")
+      press(at("bar_middle_click-now"))                        // five answers are a list at any width
+      var off = null
+      tryVerify(function() { off = findChild(root.Window.window.contentItem, "blipSetting-bar_middle_click-off-folded"); return off !== null && off.visible })
+      wait(50); var p = off.mapToItem(sheet.contentItem, 0, 0)
+      verify(p.y + off.height <= sheet.height)
+      press(off); compare(root.hostWidget.asked, ["bar_middle_click=off"]); root.hostWidget.land()
+      compare(at("bar_right_click-now").text, "Open a menu"); compare(at("bar_middle_click-now").text, "Nothing")
+    }
+    function test_a_switch_slides_when_turned_and_not_when_its_tab_comes_up() {
+      root.hostWidget.confText = "tapbacks=on\n"
+      sheet.go(2, false)
+      var sw = findChild(sheet.contentItem, "blipSetting-tapbacks"), knob = findChild(sw, "blipSettingKnob"), on = sw.width - knob.width - 2
+      for (var i = 0; i < 12; i++) { compare(knob.x, on, "frame " + i); wait(10) }
+      root.hostWidget.confText = "tapbacks=off\n"              // an editor saved: no hand turned it
+      compare(knob.x, 2)
+      press(sw)
+      verify(knob.x < on)                                      // on its way
+      tryCompare(knob, "x", on)
     }
     function test_the_keyboard_reaches_every_control_and_escape_leaves() {
       for (var tab = 0; tab < Settings.SECTIONS.length; tab++) {

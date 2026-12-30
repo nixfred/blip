@@ -175,15 +175,9 @@ describe("the bar opens an sms: link only when asked to, and only a conversation
     expect(fn).toContain('digits.length > 6 ? "+" + digits : digits');
   });
 
-  test("blip-setup registers the handler only with sms_links=on, and removes it otherwise", () => {
+  test("blip-setup leaves the desktop's side of it to sms-handler.ts, which the Settings switch runs too", () => {
     const step = setup.slice(setup.indexOf("# 3b. sms: links"), setup.indexOf("blip_key_from() {"));
-    expect(step).toContain('$1=="sms_links"{v=tolower($2)} END{print v}');
-    expect(step).toContain('[[ "$sms_links_val" =~ ^(on|yes|true|1)$ ]]');
-    expect(step).toContain('echo "Exec=bun $plugin_dir/sms-link.ts %u"');
-    expect(step).toContain('echo "MimeType=x-scheme-handler/sms;x-scheme-handler/smsto;"');
-    // The path lands in an Exec= line: only a plain absolute path may.
-    expect(step).toContain('[[ "$plugin_dir" =~ ^/[A-Za-z0-9._/-]+$ ]]');
-    expect(step.indexOf("elif [[ -e \"$sms_desktop\" ]]")).toBeGreaterThan(step.indexOf("xdg-mime default"));
-    expect(step).toContain('rm -f -- "$sms_desktop"');
+    expect(step).toContain('bun "$here/sms-handler.ts" setup "$conf" || true');
+    expect(setup).not.toContain("xdg-mime");
   });
 });

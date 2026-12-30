@@ -31,7 +31,7 @@ import "SmsDraft.mjs" as SmsDraft
 // (~/.config/blip/allowlist.json) — chat.db is mostly bank alerts and 2FA codes,
 // and none of that deserves an interruption.
 //
-// Left-click = panel · double-click = the app window · middle-click = refresh (or app window with bar_clicks=menu) · right-click = mark all read (or menu with bar_clicks=menu).
+// Left-click = panel · double-click = the app window · middle-click = refresh (bar_middle_click) · right-click = mark all read (bar_right_click).
 BarWidget {
   id: root
   moduleName: "nixfred.blip"
@@ -50,6 +50,8 @@ BarWidget {
 
   readonly property string settingsScript:
     decodeURIComponent(Qt.resolvedUrl("settings-store.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string smsHandlerScript:
+    decodeURIComponent(Qt.resolvedUrl("sms-handler.ts").toString().replace(/^file:\/\//, ""))
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string renameGroupScript:
@@ -92,6 +94,8 @@ BarWidget {
    *  the default; `map_window=off` in bridge.conf opens the map the way the desktop opens any `geo:`
    *  link instead, which for a web map is a tab in the browser. */
   property bool mapWindow: true
+  /** The same for a tracking number's page: `track_window=off` is a tab in the browser. */
+  property bool trackWindow: true
   /** The map window Blip keeps track of, and the launch waited for. A launch is one click on an
    *  address: the view asks `mapBegin()` for its number before it starts the helper, and the helper
    *  says what the class of the window that launch opens will carry (`mapOpening`: the page's host and
@@ -460,13 +464,35 @@ BarWidget {
   // draws confText and nothing else, so an edit made in an editor shows up in it like one of its own.
   // The text names the Mac: it stays in memory, and no IPC or log ever has it.
   property string confText: ""
-  // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
-  readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
+  // What the bar icon's other two buttons do: a pick of barMenuPick, "menu", or "off".
+  readonly property string barRight: Settings.settingValue(confText, "bar_right_click")
+  readonly property string barMiddle: Settings.settingValue(confText, "bar_middle_click")
   readonly property bool linkPreviews: Settings.settingValue(confText, "link_previews") !== "off"
   readonly property bool autoShareLinks: Settings.settingValue(confText, "auto_share_links") === "on"
   property var confPending: ({})
   property string confError: ""
+  /** Which app the desktop opens `sms:` links with: "blip", "other", "none", or "" while that is not known.
+   *  The Settings sheet asks when it opens, because `sms_links=on` alone does not make it so. */
+  property string smsHandler: ""
+  property int smsHandlerChanges: 0
+  function checkSmsHandler() {
+    if (smsHandlerProc.running) return
+    smsHandlerProc.asked = root.smsHandlerChanges
+    smsHandlerProc.running = true
+  }
+  Process {
+    id: smsHandlerProc
+    command: ["bun", root.smsHandlerScript, "status"]
+    property int asked: 0
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (smsHandlerProc.asked !== root.smsHandlerChanges) return      // the switch was turned meanwhile, and its own reply says
+        try { root.smsHandler = String(JSON.parse(text).handler) } catch (e) { root.smsHandler = "" }
+      }
+    }
+  }
   function setSetting(key, value) {
+    if (key === "sms_links") { root.smsHandler = ""; root.smsHandlerChanges++ }
     var next = Object.assign({}, root.confPending)
     next[key] = value
     root.confPending = next
@@ -573,6 +599,7 @@ BarWidget {
         root.confError = said && said.error ? String(said.error) : "Could not save bridge.conf"
         if (root.confPending[key] === value) { var p = Object.assign({}, root.confPending); delete p[key]; root.confPending = p }
       }
+      if (key === "sms_links") root.smsHandler = said && said.handler ? String(said.handler) : ""
       pump()
     }
     stdout: StdioCollector {
@@ -607,6 +634,14 @@ BarWidget {
             // always there, dimmed when nothing is unread: a row that comes and goes looks missing
             { text: "Mark all as read", pick: "read", off: !root.leaderWidget().canMarkRead },
             { text: "Refresh", pick: "refresh" }, { text: "Settings", pick: "settings" }]
+  }
+  /** One of those two buttons. An Omarchy without the menu (BarMenu.qml) does what the button did before there was one. */
+  function barPress(does, before) {
+    if (does === "off") return
+    if (does !== "menu") { root.barMenuPick(does); return }
+    if (!barMenu.item) root.barMenuPick(before)
+    else if (barMenu.item.open) barMenu.item.close()
+    else barMenu.item.show()
   }
   function barMenuPick(pick) {
     var here = root.ownScreen ? String(root.ownScreen.name) : ""
@@ -2378,6 +2413,7 @@ BarWidget {
       root.touchpadMomentum = TapbackActions.confOn(t, "touchpad_momentum")
       root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
       root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))
+      root.trackWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "track_window"))
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
@@ -2393,7 +2429,7 @@ BarWidget {
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.transcripts = false; root.voiceMessages = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.transcripts = false; root.voiceMessages = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.trackWindow = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2430,6 +2466,7 @@ BarWidget {
         + (root.smsLinks ? " sms_links=on" : "")
         + (root.smsLinks && root.smsLinkBodies ? " sms_link_bodies=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
+        + " track_window=" + (root.trackWindow ? "on" : "off")
         + (root.toastEveryone ? " notify=all" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }
@@ -2505,7 +2542,11 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\n\nClick: open Blip\n" + (root.barMenus ? "Middle-click: app window\nRight-click: menu" : "Middle-click: refresh\nRight-click: mark all read")
+    var says = { read: "mark all read", refresh: "refresh", menu: "menu", app: "app window" }
+    parts.push("", "Click: open Blip")
+    if (says[root.barMiddle]) parts.push("Middle-click: " + says[root.barMiddle])
+    if (says[root.barRight]) parts.push("Right-click: " + says[root.barRight])
+    return parts.join("\n")
   }
 
   WidgetButton {
@@ -2522,11 +2563,10 @@ BarWidget {
     useActiveColor: false
     tooltipText: root.tooltip()
     onPressed: function(code) {
-      if (code === Qt.RightButton && root.barMenus && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
       // A follower bar (second monitor) never starts a collector: a refresh or mark-all run HERE
       // raced the leader's over state.json (Astra #10). Each of these asks the leader.
-      if (code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }
-      else if (code === Qt.RightButton) root.barMenuPick("read")
+      if (code === Qt.MiddleButton) root.barPress(root.barMiddle, "refresh")
+      else if (code === Qt.RightButton) root.barPress(root.barRight, "read")
       else root.leftClick()
     }
 

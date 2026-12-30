@@ -104,6 +104,7 @@ Item {
   QtObject {
     id: windowHost
     property bool mapWindow: true
+    property bool trackWindow: true
     property int mapLaunch: 0
     property int launches: 0
     readonly property bool mapBusy: mapLaunch !== 0
@@ -274,6 +275,21 @@ Item {
       compare(root.told, "blip-track:ups:1Z5R89390357567127\n")
       root.windowFailed(mapBrowserProc.link)
       verify(root.note.indexOf("Copy tracking number") > 0)
+    }
+    function test_a_parcel_and_an_address_each_have_their_own_switch() {
+      root.hostWidget = windowHost
+      windowHost.trackWindow = false
+      click(5, "5R89")
+      compare(root.runs[0][0], ["bun", "/blip/map-window.ts", "--browser"])
+      compare(root.told, "blip-track:ups:1Z5R89390357567127\n")
+      compare(mapWindowProc.written.length, 0)
+      root.openLink(geo)                               // an address still has its window
+      compare(mapWindowProc.written.length, 1)
+      windowHost.trackWindow = true; windowHost.mapWindow = false
+      mapWindowProc.running = false; root.mapWindowDone(0); windowHost.mapLaunch = 0
+      root.openLink("blip-track:ups:1Z5R89390357567127")
+      compare(mapWindowProc.link, "blip-track:ups:1Z5R89390357567127")
+      windowHost.mapWindow = true
     }
     function test_the_key_opens_one_parcel_and_lists_several() {
       root.hostWidget = windowHost
