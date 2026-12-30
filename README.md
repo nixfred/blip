@@ -574,8 +574,9 @@ is heard and Spam is not, and somebody you allowed is heard from any list. A
 verification code still surfaces from any list. A
 fundraising blast that Messages left in the inbox still needs the mute list.
 
-**Keep spam out of Blip** beside it (`hide_spam=on`) does the same for Spam. As
-lines of the file:
+**Keep spam out of Blip** beside it (`hide_spam=on`) leaves out what Messages has
+put in its own Spam list, security codes included. Blip does not decide what is
+spam. As lines of the file:
 
 ```
 # ~/.config/blip/bridge.conf — the shim re-reads this every call

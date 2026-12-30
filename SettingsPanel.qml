@@ -41,14 +41,16 @@ Popup {
   property int page: 0
   property var pageOf: []
   readonly property int pages: pageOf.length ? pageOf[pageOf.length - 1] + 1 : 1
-  readonly property real roomHigh: list.height
+  readonly property real roomHigh: frame.height      // of the rows and the arrows under them
   onRoomHighChanged: deal()
   function deal() {
-    var at = [], p = 0, used = 0
+    var at = [], p = 0, used = 0, all = 0
+    for (var n = 0; n < rows.count; n++) { if (!rows.itemAt(n)) return; all += rows.itemAt(n).height }
+    // The arrows take room themselves, and only a tab that needs them gives it.
+    var room = all <= roomHigh || tabs.narrow ? roomHigh : roomHigh - pager.takes
     for (var i = 0; i < rows.count; i++) {
       var entry = rows.itemAt(i)
-      if (!entry) return
-      if (used > 0 && used + entry.height > roomHigh) { p++; used = 0 }
+      if (used > 0 && used + entry.height > room) { p++; used = 0 }
       entry.place = used
       used += entry.height
       at.push(p)
@@ -70,7 +72,7 @@ Popup {
   readonly property real unit: view.fontBody / 12       // the desktop's text size, as the type has it
   parent: view
   width: Math.min(view.width, 520 * unit)
-  height: Math.min(view.height, 540 * unit)
+  height: Math.min(view.height, 640 * unit)
   readonly property real edge: (height < 400 * unit ? 10 : 16) * unit
   x: Math.round((view.width - width) / 2)
   y: Math.round((view.height - height) / 2)
@@ -397,86 +399,93 @@ Popup {
       font.pixelSize: panel.view.fontBodySmall
       wrapMode: Text.Wrap
     }
+    // Its height is the same with the arrows and without, or a tab is dealt by the room the last one left.
     Item {
-      id: list
-      objectName: "blipSettingsList"
+      id: frame
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.leftMargin: panel.edge; Layout.rightMargin: panel.edge
-      clip: true
-      Rectangle {
-        width: parent.width
-        height: { var h = 0; for (var i = 0; i < rows.count; i++) { var e = rows.itemAt(i); if (e && e.here) h = Math.max(h, e.place + e.height) } return h }
-        radius: 12 * panel.unit
-        color: Qt.alpha(panel.view.foreground, 0.05)
-      }
-      Repeater {
-        id: rows
-        // a tab's note is its last row, so it is dealt a place like the others
-        model: { var s = Settings.SECTIONS[panel.tab]; return s.note ? s.rows.concat([{ kind: "note", label: "", hint: s.note }]) : s.rows }
-        onItemAdded: Qt.callLater(panel.deal)
-        Item {
-          id: entry
-          required property var modelData
-          required property int index
-          property real place: 0
-          readonly property bool here: panel.pageOf[index] === panel.page
-          readonly property real pad: 12 * panel.unit
-          // side by side when both fit, else the control under its words: the popout goes down to 280
-          readonly property bool stacked: modelData.wide === true || control.width + 130 * panel.unit > width - pad * 3
-          readonly property bool idle: modelData.needs !== undefined && panel.value(modelData.needs) !== "on"
-          width: list.width
-          height: (stacked ? said.height + 6 * panel.unit + control.height : Math.max(said.height, control.height)) + 14 * panel.unit
-          onHeightChanged: Qt.callLater(panel.deal)
-          y: place
-          // not `visible`: a hidden Column has no height, and the height is what deals the pages
-          enabled: here
-          opacity: !here ? 0 : idle ? 0.4 : 1
-          Rectangle {
-            visible: entry.place > 0
-            x: entry.pad; width: parent.width - x; height: 1
-            color: Qt.alpha(panel.view.foreground, 0.08)
-          }
-          Column {
-            id: said
-            x: entry.pad
-            y: entry.stacked ? 7 * panel.unit : Math.round((entry.height - height) / 2)
-            width: entry.width - entry.pad * 2 - (entry.stacked || control.width === 0 ? 0 : control.width + entry.pad)
-            spacing: 1
-            Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
-            Words {
-              // in the smallest popout the answers under each other are a page by themselves
-              visible: text !== "" && !(entry.modelData.wide === true && panel.roomHigh < 200 * panel.unit)
-              width: parent.width
-              text: entry.modelData.hint || ""
-              color: panel.view.dim
-              font.pixelSize: panel.view.fontBodySmall
-              wrapMode: Text.Wrap
-            }
-          }
+      Item {
+        id: list
+        objectName: "blipSettingsList"
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: parent.height - (pager.visible ? pager.takes : 0)
+        clip: true
+        Rectangle {
+          width: parent.width
+          height: { var h = 0; for (var i = 0; i < rows.count; i++) { var e = rows.itemAt(i); if (e && e.here) h = Math.max(h, e.place + e.height) } return h }
+          radius: 12 * panel.unit
+          color: Qt.alpha(panel.view.foreground, 0.05)
+        }
+        Repeater {
+          id: rows
+          // a tab's note is its last row, so it is dealt a place like the others
+          model: { var s = Settings.SECTIONS[panel.tab]; return s.note ? s.rows.concat([{ kind: "note", label: "", hint: s.note }]) : s.rows }
+          onItemAdded: Qt.callLater(panel.deal)
           Item {
-            id: control
-            enabled: !entry.idle
-            x: entry.stacked ? entry.pad : entry.width - width - entry.pad
-            y: entry.stacked ? said.y + said.height + 6 * panel.unit : Math.round((entry.height - height) / 2)
-            Component.onCompleted: {
-              var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl, "mac": choiceControl }
-              if (kinds[entry.modelData.kind]) made = kinds[entry.modelData.kind].createObject(control, { row: entry.modelData })
+            id: entry
+            required property var modelData
+            required property int index
+            property real place: 0
+            readonly property bool here: panel.pageOf[index] === panel.page
+            readonly property real pad: 12 * panel.unit
+            // side by side when both fit, else the control under its words: the popout goes down to 280
+            readonly property bool stacked: modelData.wide === true || control.width + 130 * panel.unit > width - pad * 3
+            readonly property bool idle: modelData.needs !== undefined && panel.value(modelData.needs) !== "on"
+            width: list.width
+            height: (stacked ? said.height + 6 * panel.unit + control.height : Math.max(said.height, control.height)) + 14 * panel.unit
+            onHeightChanged: Qt.callLater(panel.deal)
+            y: place
+            // not `visible`: a hidden Column has no height, and the height is what deals the pages
+            enabled: here
+            opacity: !here ? 0 : idle ? 0.4 : 1
+            Rectangle {
+              visible: entry.place > 0
+              x: entry.pad; width: parent.width - x; height: 1
+              color: Qt.alpha(panel.view.foreground, 0.08)
             }
-            property Item made: null
-            width: made ? made.width : 0
-            height: made ? made.height : 0
+            Column {
+              id: said
+              x: entry.pad
+              y: entry.stacked ? 7 * panel.unit : Math.round((entry.height - height) / 2)
+              width: entry.width - entry.pad * 2 - (entry.stacked || control.width === 0 ? 0 : control.width + entry.pad)
+              spacing: 1
+              Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
+              Words {
+                // in the smallest popout the answers under each other are a page by themselves
+                visible: text !== "" && !(entry.modelData.wide === true && panel.roomHigh < 200 * panel.unit)
+                width: parent.width
+                text: entry.modelData.hint || ""
+                color: panel.view.dim
+                font.pixelSize: panel.view.fontBodySmall
+                wrapMode: Text.Wrap
+              }
+            }
+            Item {
+              id: control
+              enabled: !entry.idle
+              x: entry.stacked ? entry.pad : entry.width - width - entry.pad
+              y: entry.stacked ? said.y + said.height + 6 * panel.unit : Math.round((entry.height - height) / 2)
+              Component.onCompleted: {
+                var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl, "mac": choiceControl }
+                if (kinds[entry.modelData.kind]) made = kinds[entry.modelData.kind].createObject(control, { row: entry.modelData })
+              }
+              property Item made: null
+              width: made ? made.width : 0
+              height: made ? made.height : 0
+            }
           }
         }
       }
-    }
-    RowLayout {
-      visible: !tabs.narrow && panel.pages > 1
-      Layout.alignment: Qt.AlignHCenter
-      Layout.topMargin: 6 * panel.unit
-      Pill { text: "‹"; Accessible.name: "Previous settings"; onClicked: panel.turn(-1) }
-      Words { text: (panel.page + 1) + " of " + panel.pages }
-      Pill { objectName: "blipSettingsNext"; text: "›"; Accessible.name: "More settings"; onClicked: panel.turn(1) }
+      RowLayout {
+        id: pager
+        visible: !tabs.narrow && panel.pages > 1
+        readonly property real takes: implicitHeight + 6 * panel.unit
+        anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+        Pill { text: "‹"; Accessible.name: "Previous settings"; onClicked: panel.turn(-1) }
+        Words { text: (panel.page + 1) + " of " + panel.pages }
+        Pill { objectName: "blipSettingsNext"; text: "›"; Accessible.name: "More settings"; onClicked: panel.turn(1) }
+      }
     }
     Words {
       visible: panel.height >= 400 * panel.unit

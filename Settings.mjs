@@ -8,26 +8,29 @@ var SECTIONS = [
       label: "Notify me about",
       kind: "choice",
       fallback: "allowed",
-      hint: "A conversation's own menu stops or allows its notifications.",
+      wide: true,
+      hint: "“Everyone” notifies you about every conversation except the ones you silence. “People I allow” notifies you only about people you turn on. " + "Right-click a conversation to do either.",
       choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }]
     },
     {
       key: "notify_preview",
-      label: "Show what the message says",
+      label: "Display message contents",
       kind: "choice",
       fallback: "off",
-      hint: "“Keep” leaves it in the notification center, which is a file on this computer.",
+      wide: true,
+      hint: "“On screen” displays the message text temporarily while the initial notification is open. “Keep” does the same, but also displays " + "the message text if the notification history is replayed, which requires storing the message contents in a file on this computer.",
       choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }]
     },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
-    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("auto_share_links", "Pop up a “Share Sheet” with a QR code when links in a message arrive", "Only while Blip is open."),
     {
       key: "bar_clicks",
-      label: "Bar icon's other buttons",
+      label: "Bar icon's click handling",
       kind: "choice",
       fallback: "read",
-      hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
-      choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }]
+      wide: true,
+      hint: "Right-click marks all as read & middle-click refreshes, or right-click opens an actions menu & middle-click opens the app window.",
+      choices: [{ value: "read", label: "Mark read & refresh" }, { value: "menu", label: "Menu" }]
     }
   ] },
   { title: "Senders", rows: [
@@ -37,12 +40,13 @@ var SECTIONS = [
       kind: "mac",
       fallback: "",
       wide: true,
-      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. " + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on.",
+      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. " + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on below.",
       choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }]
     },
-    toggle("hide_spam", "Keep spam out of Blip", "Not listed, searched or notified about, security codes included. The Mac still has it.")
+    toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
+    toggle("hide_spam", "Keep spam out of Blip", "What Messages has put in its own Spam list; Blip does not decide what is spam. None of it is listed, searched or notified about, security codes included.")
   ] },
-  { title: "Messages", note: "Most of these also need Accessibility for Blip on the Mac.", rows: [
+  { title: "Messages", note: "All of these need Accessibility for Blip on the Mac.", rows: [
     {
       key: "push_read",
       label: "Mark as read on the Mac",
@@ -58,7 +62,7 @@ var SECTIONS = [
     toggle("delete", "Delete messages"),
     toggle("icloud_attachments", "Get missing files from iCloud"),
     toggle("facetime", "FaceTime links"),
-    toggle("auto_share_links", "Pop up Share Link for arriving links")
+    toggle("link_card_send", "Send links with a preview")
   ] },
   { title: "Look & feel", rows: [
     {
@@ -94,14 +98,13 @@ var SECTIONS = [
     toggle("typing", "Show when someone is typing", "Needs Accessibility for Blip on the Mac.")
   ] },
   { title: "Places & links", rows: [
-    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, while it is unlocked."),
+    toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, unlocked and with Accessibility."),
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
     toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
     toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
-    toggle("link_card_send", "Send links with a preview"),
-    toggle("sms_links", "Open text-message links", "Run scripts/blip-setup once after turning this on."),
+    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for you to write. Nothing is sent by itself. Run scripts/blip-setup once after turning this on."),
     { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" }
   ] }
 ];

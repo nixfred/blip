@@ -63,7 +63,7 @@ Item {
     function press(it) { wait(20); mouseClick(it) }
     function type(text) { for (var i = 0; i < text.length; i++) keyClick(text[i]) }
     function init() {
-      root.width = 500; root.height = 560                      // the popout, as it comes
+      root.width = 500; root.height = 640                      // the popout at its widest, as high as it comes
       root.hostWidget.confText = "host=example\nnotify=all\nscroll_gain=0.25\nlink_previews=off\n"
       root.hostWidget.confPending = ({}); root.hostWidget.confError = ""; root.hostWidget.asked = []
       root.hostWidget.opened = 0; root.homes = 0
@@ -185,6 +185,15 @@ Item {
         compare(sheet.pages, 1, Settings.SECTIONS[i].title)
       }
       every(inSight)
+    }
+    function test_the_arrows_of_one_tab_do_not_split_the_next() {
+      root.height = 560; wait(50)
+      sheet.go(0, false); wait(50)
+      compare(sheet.pages, 2)                                  // else there are no arrows to come from
+      for (var i = 1; i < Settings.SECTIONS.length; i++) {
+        sheet.go(0, false); wait(30); sheet.go(i, false); wait(30)
+        compare(sheet.pages, 1, Settings.SECTIONS[i].title)
+      }
     }
     function test_the_keyboard_reaches_every_control_and_escape_leaves() {
       for (var tab = 0; tab < Settings.SECTIONS.length; tab++) {

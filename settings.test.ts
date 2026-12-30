@@ -168,6 +168,13 @@ describe("unknown senders: one answer out of two switches", () => {
     expect(askUnknownSenders("out")).toEqual({ hide: "on", screening: "" });       // the Mac's switch stays as it is
     for (const bad of ["", "on", "nonsense"]) expect(askUnknownSenders(bad)).toBeNull();
   });
+  test("what needs Accessibility on the Mac is together on one tab, or says so itself", () => {
+    // What the Mac tools press or read in Messages, FaceTime and Find My. (shared_place does nothing without shared_city.)
+    const tab = SECTIONS.find((s) => s.title === "Messages")!;
+    expect(tab.note).toBe("All of these need Accessibility for Blip on the Mac.");
+    expect(tab.rows.map((r) => r.key)).toEqual(["push_read", "tapbacks", "replies", "unsend", "edit", "delete", "icloud_attachments", "facetime", "link_card_send"]);
+    expect(SECTIONS.flatMap((s) => s.rows).filter((r) => /Accessibility/.test(r.hint ?? "")).map((r) => r.key)).toEqual(["unknown_senders", "typing", "shared_city"]);
+  });
   test("only hide_unknown is a line of the file: the answer itself is never written", () => {
     expect(SECTIONS.flatMap((s) => s.rows).filter((r) => r.kind === "mac").map((r) => r.key)).toEqual(["unknown_senders"]);
     expect(settingFor("unknown_senders")).toBeNull();
