@@ -290,9 +290,9 @@ Rectangle {
       for (var i = 0; i < all.length; i++) {
         root.toastDenylist = []
         open(all[i])
-        compare(row("Stop Blip Notifications").enabled, true)
-        over(row("Stop Blip Notifications"))
-        mouseClick(row("Stop Blip Notifications"))
+        compare(row("Silence Blip Notifications").enabled, true)
+        over(row("Silence Blip Notifications"))
+        mouseClick(row("Silence Blip Notifications"))
         tryVerify(function() { return !contactMenu.visible })
         root.toastDenylist = [all[i].chat]
         open(all[i])
@@ -305,7 +305,7 @@ Rectangle {
       // whoever spoke last in the group is quiet, and the group is not
       root.toastDenylist = [group.handle]
       open(group)
-      verify(row("Stop Blip Notifications") !== null)
+      verify(row("Silence Blip Notifications") !== null)
     }
     function test_an_unread_conversation_is_offered_mark_as_read_group_or_not() {
       open({chat: group.chat, name: group.name, unread: 2})

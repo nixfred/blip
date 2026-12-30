@@ -748,7 +748,7 @@ what it is handed. Keep it that way.
   number on its chip, and on Spam it is shown once that list is open. Notifications are not the badge (Jon,
   2026-12-29): nobody is announced unless the owner asked for it, so a list never silences somebody on the allowlist,
   and `notify=all` is everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by
-  list afterwards, which is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces
+  list afterwards, which is how "All" lost every unknown sender in 3.11.0. A verification code still surfaces
   from any list: `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays
   across all three, and opening a row by id, a code included, switches the list to that conversation's folder.
   `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older bridge

@@ -10,16 +10,16 @@ var BAR_CLICKS = [
 ];
 var SECTIONS = [
   { title: "Notifications", rows: [
-    { key: "notify", label: "Notify me about", kind: "choice", fallback: "allowed", choices: [
-      { value: "all", label: "Everyone", hint: "Every conversation, except the ones you silence. Right-click a conversation to silence it." },
-      { value: "allowed", label: "People I allow", hint: "Nobody, until you turn them on. Right-click a person's conversation to allow them." }
+    { key: "notify", label: "Notify about", kind: "choice", fallback: "allowed", choices: [
+      { value: "all", label: "All", hint: "All senders, except silenced and spam. Right-click a conversation and choose Silence." },
+      { value: "allowed", label: "Allowed senders", hint: "No messages, until turned on. Right-click a conversation to allow a sender." }
     ] },
     { key: "notify_preview", label: "Display message contents", kind: "choice", fallback: "off", choices: [
-      { value: "off", label: "Off", hint: "A notification says who wrote, not what they wrote. Open Blip to read it." },
-      { value: "on", label: "On screen", hint: "Displays the message text temporarily, while the initial notification is open." },
-      { value: "keep", label: "Keep", hint: "Displays the message text, and again if the notification history is replayed, which requires storing the message contents in a file on this computer." }
+      { value: "off", label: "Off", hint: "Who the notification is from, not what it contains." },
+      { value: "on", label: "On screen", hint: "Show contents during initial notification only." },
+      { value: "keep", label: "Keep", hint: "Show contents during initial notification and in history. Stores text in a file locally." }
     ] },
-    toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
+    toggle("notify_stay", "Keep on screen until dismissed", "Message notifications don't time out. Security codes and reminders still do."),
     toggle("auto_share_links", "Pop up Share Link when a link arrives", "A QR code, and buttons to open it, copy it or send it to a device. Only while Blip is open."),
     { key: "bar_right_click", label: "Right-click on the bar icon", kind: "choice", fallback: "read", choices: BAR_CLICKS },
     { key: "bar_middle_click", label: "Middle-click on the bar icon", kind: "choice", fallback: "refresh", choices: BAR_CLICKS }
@@ -37,7 +37,7 @@ var SECTIONS = [
     { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all", choices: [
       { value: "thread", label: "Each chat", hint: "Reading a conversation here opens it in Messages on the Mac, which marks it as read there." },
       { value: "all", label: "Mark all", hint: "Only “Mark all read” reaches the Mac. Reading one conversation here does not." },
-      { value: "off", label: "Never", hint: "What you read here stays unread on the Mac." }
+      { value: "off", label: "Never", hint: "Messages read here stay unread on the Mac." }
     ] },
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
@@ -86,10 +86,10 @@ var SECTIONS = [
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
     toggle("track_window", "Open package links in a small window", undefined, { fallback: "on" }),
-    toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
+    toggle("place_search", "Suggest places for an event", "The typed location is sent to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
-    toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
-    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for you to write. Nothing is sent by itself."),
+    toggle("mac_link_cards", "Let the Mac make link cards", "Sent links and posts on X are opened on the Mac.", { needs: "link_previews" }),
+    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for a message. Nothing is sent automatically."),
     { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" }
   ] }
 ];

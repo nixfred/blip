@@ -211,21 +211,21 @@ Item {
     }
     function hint(key) { at(key); return findChild(sheet.contentItem, "blipSettingHint-" + key).text }
     function test_a_choice_says_what_the_chosen_answer_means_and_any_other_when_pointed_at() {
-      verify(hint("notify_preview").indexOf("A notification says who wrote") === 0)
+      verify(hint("notify_preview").indexOf("Who the notification is from") === 0)
       var entry = at("notify_preview").parent.parent, high = entry.height
       var keep = at("notify_preview-keep")
       mouseMove(keep, keep.width / 2, keep.height / 2)
-      tryVerify(function() { return hint("notify_preview").indexOf("Displays the message text, and again if") === 0 })
+      tryVerify(function() { return hint("notify_preview").indexOf("Show contents during initial notification and in history") === 0 })
       compare(entry.height, high)
       compare(root.hostWidget.asked, [])                       // looking is not choosing
       mouseMove(sheet.contentItem, 5, 5)
-      tryVerify(function() { return hint("notify_preview").indexOf("A notification says who wrote") === 0 })
+      tryVerify(function() { return hint("notify_preview").indexOf("Who the notification is from") === 0 })
       at("notify_preview-off").forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Tab)
-      verify(hint("notify_preview").indexOf("Displays the message text temporarily") === 0)
+      verify(hint("notify_preview").indexOf("Show contents during initial notification only") === 0)
       keyClick(Qt.Key_Space); root.hostWidget.land()
       compare(root.hostWidget.asked, ["notify_preview=on"])
       findChild(sheet.contentItem, "blipSettingsClose").forceActiveFocus()
-      verify(hint("notify_preview").indexOf("Displays the message text temporarily") === 0)
+      verify(hint("notify_preview").indexOf("Show contents during initial notification only") === 0)
       compare(entry.height, high)
     }
     function test_a_narrow_sheet_folds_a_choice_into_one_button() {
@@ -248,7 +248,7 @@ Item {
       var wide = now.width
       keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
       compare(folded("keep").activeFocus, true)
-      verify(hint("notify_preview").indexOf("Displays the message text, and again if") === 0)
+      verify(hint("notify_preview").indexOf("Show contents during initial notification and in history") === 0)
       keyClick(Qt.Key_Return)
       compare(root.hostWidget.asked, ["notify_preview=keep"])
       tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })

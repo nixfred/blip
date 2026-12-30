@@ -481,7 +481,7 @@ else still counts and still shows. To hear about everyone instead, put this in
 notify=all
 ```
 
-Then **Stop Blip Notifications**, in a conversation's menu, quiets that one: a
+Then **Silence Blip Notifications**, in a conversation's menu, quiets that one: a
 person, a group or a business. It is kept under `deny` in the file below. A
 person you quiet is still heard in a group. Conversations with **Hide Alerts**
 on, blocked and muted ones, Spam, your own thread and reactions stay quiet.
@@ -498,7 +498,7 @@ go away by themselves.
 
 Without `notify=all` you choose who is heard. Right-click a person's conversation row or
 pinned avatar, or use the **⋯ (Conversation actions)** button in their thread, and choose
-**Allow Blip Notifications**. The same menu offers **Stop Blip Notifications**
+**Allow Blip Notifications**. The same menu offers **Silence Blip Notifications**
 when that conversation's phone number or email is already allowed.
 These are local desktop toasts, separate from Messages' **Hide Alerts** on the
 Mac. Without `notify=all` the control is available for direct phone/email conversations,

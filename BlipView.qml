@@ -9237,7 +9237,7 @@ FocusScope {
       opacity: enabled ? 1 : 0.4
       text: !root.toastAllowlistLoaded
         ? (root.toastAllowlistBusy ? "Loading Blip Notifications…" : "Blip Notifications Unavailable")
-        : (root.blipNotificationsAllowed(root.contactContext) ? "Stop Blip Notifications" : "Allow Blip Notifications")
+        : (root.blipNotificationsAllowed(root.contactContext) ? "Silence Blip Notifications" : "Allow Blip Notifications")
           + (root.toastAllowlistBusy
             ? (root.hostWidget.toastAllowlistAction === "set" ? " (Saving…)" : " (Loading…)") : "")
       onTriggered: {
