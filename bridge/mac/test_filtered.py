@@ -183,8 +183,9 @@ class Screening(unittest.TestCase):
         self.mod.MESSAGES_PREFS_PATH = str(self.path)
 
     def says(self, prefs) -> bool:
-        self.path.unlink(missing_ok=True)
-        self.path.write_bytes(prefs if isinstance(prefs, bytes) else plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+        fresh = self.path.with_suffix(".new")
+        fresh.write_bytes(prefs if isinstance(prefs, bytes) else plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+        fresh.replace(self.path)
         return self.mod.screens_unknown()
 
     def test_the_switch_is_read(self) -> None:

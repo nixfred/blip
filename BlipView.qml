@@ -9254,7 +9254,7 @@ FocusScope {
       objectName: "blipMarkKnown"
       visible: root.canMarkKnown(root.contactContext)
       height: root.canMarkKnown(root.contactContext) ? implicitHeight : 0
-      text: "Mark as Known"
+      text: "Mark as known"
       icon.source: root.menuIcon("person")
       icon.color: root.foreground
       enabled: visible && root.online

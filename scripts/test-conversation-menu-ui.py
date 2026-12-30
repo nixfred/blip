@@ -286,13 +286,13 @@ Rectangle {
     function test_mark_as_known_is_for_unknown_senders() {
       var stranger = {chat: person.chat, handle: person.handle, name: "A", unread: 0, folder: "unknown"}
       open(stranger)
-      compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts", "Mark as Known", "Allow Blip Notifications", "Block…"])
+      compare(shown(), ["Review contact", "Pin", "Mark as unread", "Hide alerts", "Mark as known", "Allow Blip notifications", "Block…"])
       root.online = false
-      compare(row("Mark as Known").enabled, false)
-      verify(row("Mark as Known").opacity <= 0.5)
+      compare(row("Mark as known").enabled, false)
+      verify(row("Mark as known").opacity <= 0.5)
       root.online = true
-      over(row("Mark as Known"))
-      mouseClick(row("Mark as Known"))
+      over(row("Mark as known"))
+      mouseClick(row("Mark as known"))
       tryVerify(function() { return !contactMenu.visible })
       compare(root.asked, ["known"])
       compare(root.named, [person.chat])
@@ -300,13 +300,13 @@ Rectangle {
                     {chat: sender.chat, name: "Trail Bank", unread: 0, folder: "unknown"}]   // no link selects it
       for (var i = 0; i < others.length; i++) {
         open(others[i])
-        compare(row("Mark as Known"), null)
+        compare(row("Mark as known"), null)
         contactMenu.close()
         tryVerify(function() { return !contactMenu.visible })
       }
       root.allThreads = [person]             // the open conversation's own copy is older than the list
       open(stranger)
-      compare(row("Mark as Known"), null)
+      compare(row("Mark as known"), null)
     }
     function test_the_list_follows_a_conversation_being_read_and_not_one_peeked_at() {
       var stranger = {chat: person.chat, name: "A", unread: 0, folder: "unknown"}

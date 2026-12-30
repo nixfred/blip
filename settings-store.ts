@@ -53,7 +53,7 @@ if (import.meta.main) {
       reply = saveSetting(request);
       // This one is also the desktop's to know: which app opens the links. Asked for again, it is set up again.
       if (reply.ok && request.key === "sms_links") {
-        const wrong = setSmsHandler(request.value.trim() === "on");
+        const wrong = setSmsHandler(acceptSetting(request.key, request.value) === "on");
         reply = { ...(wrong ? { ok: false, error: wrong } : reply), handler: smsHandler() };
       }
     } catch { /* the reply says so */ }
