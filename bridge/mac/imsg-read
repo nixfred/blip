@@ -1619,7 +1619,7 @@ OPEN_SETTINGS = ('tell application "System Events" to tell process "Messages" to
 
 
 def screening_now() -> Optional[bool]:
-    """The switch as Blip's list reads it: from the file, a second or three behind the click."""
+    """The switch as Blip's list reads it."""
     try:
         return bool(imsg_module().screens_unknown())
     except Exception:
@@ -1630,7 +1630,8 @@ def screening_action(want: bool) -> None:
     """Turn Messages' own "Screen unknown senders" on or off, as a hand would.
 
     `defaults write` would change the file behind a running Messages. The switch is
-    pressed once at most, and the setting itself says whether it took."""
+    pressed once at most, and the setting itself says whether it took. Messages does this
+    from behind another app: 0.6 s (macOS 27.3). It is brought forward only when it does not."""
     word = "on" if want else "off"
     if screening_now() is want:
         print(f"screening {word}")
@@ -1638,11 +1639,16 @@ def screening_action(want: bool) -> None:
     prev, opened, why = "", False, ""
     got = None
     try:
-        prev = wake_messages()
+        prev = frontmost()
         opened = ax_step(SCREENING_JS, "window", tries=1) != ""
         if opened:
-            code, out = osa(OPEN_SETTINGS)
-            why = ax_step(SCREENING_JS, "window", tries=8) if code == 0 else out
+            for woken in (False, True):
+                if woken:
+                    wake_messages()
+                code, out = osa(OPEN_SETTINGS)
+                why = ax_step(SCREENING_JS, "window", tries=20, pause=0.05) if code == 0 else out
+                if not why:
+                    break
         if not why and ax_step(SCREENING_JS, "box", tries=3) != "":
             ax_step(SCREENING_JS, "general", tries=1)
             why = ax_step(SCREENING_JS, "box", tries=8)
@@ -1650,7 +1656,9 @@ def screening_action(want: bool) -> None:
             why = ax_step(SCREENING_JS, "press", "1" if want else "0", tries=1)
             why = "" if why == "already" else why
             if not why:
-                got = settle_flag(screening_now, want, tries=20, pause=0.5)
+                got = settle_flag(screening_now, want, tries=40, pause=0.05)
+                if got is not want:      # only the file can say, and it is up to ten seconds behind
+                    got = settle_flag(screening_now, want, tries=20, pause=0.5)
     finally:
         if opened:
             ax_step(SCREENING_JS, "close", tries=1)

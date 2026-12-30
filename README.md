@@ -560,12 +560,14 @@ everybody else. The bar badge counts the main list.
 
 - **Show** and **Separate** turn Messages' switch off and on, on
   the Mac. Blip opens Messages' Settings there, presses it and closes them again,
-  which takes up to ten seconds, needs Accessibility and cannot be done while the
+  which takes about a second, needs Accessibility and cannot be done while the
   Mac is locked. Turned on the Mac itself, it shows in Blip within about a minute.
 - **Hidden** (`hide_unknown=on`) leaves them on the Mac and your phone. Blip
-  does not fetch those chats: they are in no list and no search, nothing notifies
-  you, and a security code from such a sender is not offered either. It rules
-  whatever Messages is set to.
+  does not fetch those chats: they are in no list and no search, and nothing
+  notifies you. It rules whatever Messages is set to. Security codes are the one
+  exception, because most come from a sender Messages has never seen: with
+  `otp_autofill=on` Blip still looks at what such a sender sent in the last five
+  minutes, offers a code it finds there and drops the rest.
 
 Notifications follow what you chose above: with `notify=all` an unknown sender
 is heard and Spam is not, and somebody you allowed is heard from any list. A

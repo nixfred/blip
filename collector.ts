@@ -2035,6 +2035,17 @@ export function fetchMessages(limit: number, runner = spawnSync): FetchResult {
  */
 export const CATCHUP_MAX_ROWS = 8192;
 
+/** What unknown senders sent while a code would still be offered. For selectCodes and nothing else: not the list, a count,
+ *  a mark or a notification. Nothing at all from a Mac tool that does not know the question. */
+export function fetchStrangersForCodes(runner = spawnSync): ImsgMessage[] {
+  const res = bridgeRun(["--json", "recent", "40", "--unknown-since", String(CODE_MAX_AGE_MS / 1000)], runner);
+  if (res.error || res.status !== 0) return [];
+  try {
+    const rows = JSON.parse(res.stdout as string);
+    return Array.isArray(rows) ? (rows as ImsgMessage[]).filter(hasIdentity).map(normalizeMsgStamps) : [];
+  } catch { return []; }
+}
+
 export function fetchMessagesAfter(
   cutoff: string,
   minimum: number,
@@ -3152,6 +3163,18 @@ function sleepMs(ms: number): void {
  *  the Mac's unread snapshot is silent about those senders. Not tapback-actions' confOn:
  *  that module brings the emoji catalogue, and this runs on every poll. */
 export function hidesSenders(path = BRIDGE_CONF): boolean {
+  const on = confSwitches(path);
+  return on("hide_spam") || on("hide_unknown");
+}
+
+/** Unknown senders are "Hidden", and security codes are offered. Then a stranger's message is still asked for, and
+ *  looked at for a code only: of one Mac's 104 codes in three months, 90 came from a sender it did not know. */
+export function codesOnlyFromStrangers(path = BRIDGE_CONF): boolean {
+  const on = confSwitches(path);
+  return on("hide_unknown") && on("otp_autofill");
+}
+
+function confSwitches(path: string): (key: string) => boolean {
   const value: Record<string, string> = {};
   try {
     for (const raw of readFileSync(path, "utf8").split("\n")) {
@@ -3160,9 +3183,8 @@ export function hidesSenders(path = BRIDGE_CONF): boolean {
       if (eq < 0) continue;
       value[line.slice(0, eq)] = line.slice(eq + 1).replace(/^["']/, "").replace(/["']$/, "").toLowerCase();
     }
-  } catch { return false; }
-  const on = (v: string | undefined) => v === "on" || v === "yes" || v === "true" || v === "1";
-  return on(value["hide_spam"]) || on(value["hide_unknown"]);
+  } catch { return () => false; }
+  return (key) => ["on", "yes", "true", "1"].includes(value[key] ?? "");
 }
 
 /** How many conversations the Mac itself still counts unread, or undefined when this poll
@@ -3737,7 +3759,10 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow)
     .filter((l) => !inOtherFolder(l.chat, folderMap, chatAliases));
-  const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
+  // The mute list again, over these rows: `muted` is worked out from what is in the list, and they are not.
+  const hidden = codesOnlyFromStrangers() ? fetchStrangersForCodes() : [];
+  const strangers = dropBlockedMessages(dropMuted(hidden, [...muted, ...mutedChats(hidden, mute)]), blocked, chatAliases);
+  const codes = selectCodes(strangers.length > 0 ? [...msgs, ...strangers] : msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
   // Two chats with two unread messages each used to say "4 UNREAD".
   const unread = inboxUnread(exactCounts, folderMap, chatAliases);

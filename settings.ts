@@ -50,7 +50,7 @@ export const SECTIONS: Section[] = [
   { title: "Senders", rows: [
     { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", wide: true,
       hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. "
-        + "Hidden: not listed, searched or notified about, security codes included.",
+        + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on.",
       choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }] },
     toggle("hide_spam", "Keep spam out of Blip", "Not listed, searched or notified about, security codes included. The Mac still has it."),
   ] },

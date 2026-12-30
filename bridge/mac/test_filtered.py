@@ -20,6 +20,7 @@ import json
 import plistlib
 import sqlite3
 import tempfile
+import time
 
 IMSG = Path(__file__).with_name("imsg")
 
@@ -210,6 +211,58 @@ class Screening(unittest.TestCase):
             fresh.replace(self.path)
             self.assertIs(self.mod.screens_unknown(), on)
             self.assertIs(self.mod.screens_unknown(), on)               # and again from the cache
+
+
+    def test_macos_is_asked_before_the_file_it_writes_later(self) -> None:
+        live = {"on": True}
+        self.mod._preferences = lambda: lambda: live["on"]
+        self.assertIs(self.says({"FilterMessageRequests": False}), False)   # not this Mac's own file: never asked
+        self.mod._OWN_MESSAGES_PREFS = self.mod.MESSAGES_PREFS_PATH
+        self.assertIs(self.mod.screens_unknown(), True)
+        live["on"] = False
+        self.assertIs(self.says({"FilterMessageRequests": True}), False)
+        live["on"] = None                                                   # it has no answer: the file
+        self.assertIs(self.mod.screens_unknown(), True)
+        self.mod._preferences = lambda: None
+        self.assertIs(self.mod.screens_unknown(), True)
+
+
+class UnknownForCodes(unittest.TestCase):
+    """`recent --unknown-since`: what strangers just sent, for Blip to look for a security code in."""
+
+    def ask(self, *flags, column=True):
+        mod = load_imsg(False)
+        mod.blocked_chat_predicate = lambda *_a, **_k: "c.chat_identifier <> '+15550100009'"
+        mod.base_select = lambda _con: ("SELECT m.ROWID AS id FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID"
+                                        " LEFT JOIN chat c ON c.ROWID = j.chat_id")
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.executescript("CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, style INTEGER"
+                          + (", is_filtered INTEGER" if column else "") + ");"
+                          "CREATE TABLE message (ROWID INTEGER PRIMARY KEY, date INTEGER, is_from_me INTEGER);"
+                          "CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);")
+        now = int((time.time() - mod.APPLE_EPOCH) * 1e9)
+        for i, (chat, style, filtered, ago, mine) in enumerate([
+                ("52013", 45, 1, 10, 0), ("+15550100001", 45, 0, 10, 0), ("+15550100002", 45, None, 10, 0), ("71998", 45, 2, 10, 0),
+                ("chat900000000000000001", 43, 1, 10, 0), ("52013", 45, 1, 400, 0), ("52013", 45, 1, 10, 1), ("+15550100009", 45, 1, 10, 0)], 1):
+            con.execute(f"INSERT INTO chat VALUES (?, ?, ?{', ?' if column else ''})", (i, chat, style) + ((filtered,) if column else ()))
+            con.execute("INSERT INTO message VALUES (?, ?, ?)", (i, now - ago * 10**9, mine))
+            con.execute("INSERT INTO chat_message_join VALUES (?, ?)", (i, i))
+        got = []
+        mod.render = lambda rows, *_a, **_k: got.extend(r[0] for r in rows)
+        args = mod.build_parser().parse_args(["--hide-unknown", "--json", "recent", "40", *flags])
+        mod.cmd_recent(con, args)
+        return sorted(got)
+
+    def test_only_what_a_stranger_just_sent_whatever_is_hidden(self) -> None:
+        # not a contact, not spam, not a group, not older, not one's own, and not somebody blocked
+        self.assertEqual(self.ask("--unknown-since", "300"), [1])
+
+    def test_without_it_they_stay_hidden(self) -> None:
+        self.assertEqual(self.ask(), [2, 4])
+
+    def test_an_older_messages_has_nobody_to_look_at(self) -> None:
+        self.assertEqual(self.ask("--unknown-since", "300", column=False), [])
 
 
 class RenderFiltered(unittest.TestCase):

@@ -376,7 +376,7 @@ class ReadTests(unittest.TestCase):
 class ScreeningTests(unittest.TestCase):
     """--screening turns Messages' own switch, once, and the setting itself says whether it took."""
 
-    def run_screening(self, want=True, was=False, now=None, steps=None, open_already=False, menu=(0, "")):
+    def run_screening(self, want=True, was=False, now=None, steps=None, open_already=False, menu=(0, ""), asleep=False):
         asked, state, there = [], {"on": was}, {"window": open_already}
         def step(_, what, name="", **__):
             asked.append(what + name)
@@ -391,10 +391,11 @@ class ScreeningTests(unittest.TestCase):
                 state["on"] = want if now is None else now
             return ""
         def osa(_):
-            there["window"] = menu[0] == 0
+            there["window"] = menu[0] == 0 and (wake.called or not asleep)
             return menu
         out, err, code = io.StringIO(), io.StringIO(), 0
         with patch.object(read, "screening_now", side_effect=lambda: state["on"]), \
+             patch.object(read, "frontmost", return_value="Finder"), \
              patch.object(read, "wake_messages", return_value="Finder") as wake, \
              patch.object(read, "osa", side_effect=osa) as settings, \
              patch.object(read, "ax_step", side_effect=step), \
@@ -409,7 +410,8 @@ class ScreeningTests(unittest.TestCase):
 
     def test_it_is_pressed_once_and_the_window_is_put_away(self):
         for want, box in ((True, "press1"), (False, "press0")):
-            asked, code, out, _, _, _, restore = self.run_screening(want=want, was=not want)
+            asked, code, out, _, wake, _, restore = self.run_screening(want=want, was=not want)
+            wake.assert_not_called()             # nothing comes forward on the Mac
             self.assertEqual((asked, code), (["window", "window", "box", box, "close"], 0))
             self.assertEqual(out, "screening on" if want else "screening off")
             restore.assert_called_once_with("Finder")
@@ -424,6 +426,12 @@ class ScreeningTests(unittest.TestCase):
         asked, code, _, _, _, settings, _ = self.run_screening(open_already=True)
         self.assertEqual((asked, code), (["window", "box", "press1"], 0))
         settings.assert_not_called()
+
+    def test_messages_comes_forward_only_when_its_settings_do_not_open(self):
+        asked, code, _, _, wake, settings, restore = self.run_screening(asleep=True)
+        self.assertEqual((asked, code), (["window", "window", "window", "box", "press1", "close"], 0))
+        self.assertEqual((wake.call_count, settings.call_count), (1, 2))
+        restore.assert_called_once_with("Finder")
 
     def test_another_pane_is_turned_to_general_first(self):
         asked, code, *_ = self.run_screening(steps={"box": ["missing"]})

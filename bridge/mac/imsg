@@ -69,6 +69,7 @@ CMF_BLOCKLIST_PATHS = (
 _CMF_BLOCK_CACHE: dict[tuple, set[str]] = {}
 # Messages' own settings (screens_unknown). One file: there is no container copy.
 MESSAGES_PREFS_PATH = os.path.expanduser("~/Library/Preferences/com.apple.MobileSMS.plist")
+_OWN_MESSAGES_PREFS = MESSAGES_PREFS_PATH
 _SCREENING_CACHE: dict[tuple, bool] = {}
 APPLE_EPOCH = 978307200  # 2001-01-01 UTC
 # chat.db leaves mime_type EMPTY on some rows and only the UTI says what the
@@ -1668,6 +1669,35 @@ def _chat_has_col(con, name: str) -> bool:
     return name in _CHAT_COLS
 
 
+@functools.lru_cache(maxsize=1)
+def _preferences():
+    """What reads one switch out of Messages' settings as they are now, or None where there is no such thing."""
+    try:
+        import ctypes
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        ref = ctypes.c_void_p
+        cf.CFStringCreateWithCString.restype = ref
+        cf.CFStringCreateWithCString.argtypes = [ref, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFPreferencesAppSynchronize.argtypes = [ref]
+        cf.CFPreferencesGetAppBooleanValue.restype = ctypes.c_ubyte
+        cf.CFPreferencesGetAppBooleanValue.argtypes = [ref, ref, ctypes.POINTER(ctypes.c_ubyte)]
+        text = lambda words: cf.CFStringCreateWithCString(None, words.encode(), 0x08000100)   # UTF-8
+        app = text("com.apple.MobileSMS")
+        names = [text("FilterMessageRequests"), text("IncomingMessageAlertFiltration")]
+    except (ImportError, OSError, AttributeError):
+        return None
+
+    def ask() -> bool | None:
+        cf.CFPreferencesAppSynchronize(app)      # `serve` stays open, and would keep its first answer
+        for name in names:
+            there = ctypes.c_ubyte()
+            on = cf.CFPreferencesGetAppBooleanValue(name, app, ctypes.byref(there))
+            if there.value:
+                return bool(on)
+        return None
+    return ask
+
+
 def screens_unknown() -> bool:
     """Whether Messages keeps unknown senders on a list of their own: "Screen
     unknown senders" in its Settings.
@@ -1676,11 +1706,16 @@ def screens_unknown() -> bool:
     whatever the setting is, and while it is off, as it is on a Mac nobody has
     changed, it shows that conversation in its main list and has no Unknown
     Senders list at all. Measured on macOS 27.3 by switching it on and off:
-    `FilterMessageRequests` went to true and false, on disk one to three seconds
-    later, and no chat's mark changed. The key does not exist until the switch is first
+    `FilterMessageRequests` went to true and false, and no chat's mark changed.
+    macOS has the new answer at once and writes the file up to ten seconds later, so
+    it is asked first (well under a millisecond) and the file only when it cannot say. The key does not exist until the switch is first
     used. `IncomingMessageAlertFiltration` is the older name for it, asked only
     when the new one is absent. Not readable, or neither: off, because a guess
     must never take somebody out of the main list."""
+    ask = _preferences() if MESSAGES_PREFS_PATH == _OWN_MESSAGES_PREFS else None
+    now = ask() if ask else None
+    if now is not None:
+        return now
     try:
         st = os.stat(MESSAGES_PREFS_PATH)
         sig = (MESSAGES_PREFS_PATH, st.st_ino, st.st_mtime_ns, st.st_size)
@@ -1699,14 +1734,15 @@ def screens_unknown() -> bool:
     return screened
 
 
-def conversation_folder(values, screened: bool) -> int | None:
+def conversation_folder(values, screened: bool = True) -> int | None:
     """Which list a conversation belongs in, from each chat row's `is_filtered`.
 
     1 is Unknown Senders, 2 is Spam, and None is Messages. Any inbox row wins
     (0, NULL, or a value this build does not know), then any unknown row, and
     only a conversation whose every row is spam is Spam. An empty set is
     Messages: a bridge without the column must keep today's one list.
-    `screened` is `screens_unknown()`: without it an unknown row is an inbox row.
+    `screened` is `screens_unknown()`: while it is off, an unknown row is an inbox row.
+    Left out, the marks alone decide.
     """
     unknown = False
     spam = False
@@ -1993,8 +2029,24 @@ def base_select(con) -> str:
     return _BASE_SELECT_CACHE
 
 
+def recent_unknown(con, args) -> list:
+    """What strangers sent in the last `--unknown-since` seconds, `--hide-unknown` or not.
+
+    Blip looks there for a security code and keeps nothing else: most codes come from a
+    sender Messages has never seen (90 of 104 in one Mac's three months), so "Hidden"
+    would lose the one somebody is waiting for. Never spam, never a group."""
+    if not _chat_has_col(con, "is_filtered"):
+        return []
+    args.hide_unknown = False
+    since = int((dt.datetime.now(dt.timezone.utc).timestamp() - args.unknown_since - APPLE_EPOCH) * 1e9)
+    return con.execute(
+        base_select(con) + " WHERE c.is_filtered = 1 AND c.style IS NOT 43 AND m.is_from_me = 0 AND m.date > ?"
+        + chat_filter_sql(con, args, already_where=True, has_handle=True)
+        + " ORDER BY m.date DESC LIMIT ?", (since, args.n)).fetchall()
+
+
 def cmd_recent(con, args):
-    rows = con.execute(
+    rows = recent_unknown(con, args) if getattr(args, "unknown_since", 0) > 0 else con.execute(
         base_select(con) + chat_filter_sql(con, args, already_where=False, has_handle=True)
         + " ORDER BY m.date DESC LIMIT ?", (args.n,)
     ).fetchall()
@@ -3807,7 +3859,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("recent",   parents=[common]); s.add_argument("n", nargs="?", type=int, default=20); s.set_defaults(func=cmd_recent)
+    s = sub.add_parser("recent",   parents=[common]); s.add_argument("n", nargs="?", type=int, default=20)
+    s.add_argument("--unknown-since", type=int, default=0, metavar="SECONDS",
+                   help="only what unknown senders sent in the last SECONDS, even with --hide-unknown"); s.set_defaults(func=cmd_recent)
     s = sub.add_parser("from",     parents=[common]); s.add_argument("handle"); s.add_argument("n", nargs="?", type=int, default=50); s.set_defaults(func=cmd_from)
     s = sub.add_parser("thread",   parents=[common]); s.add_argument("handle", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50); s.add_argument("--chat", default="", help="exact chat_identifier (groups: 32-hex / chat<digits>)"); s.set_defaults(func=cmd_thread)
     s = sub.add_parser("search",   parents=[common]); s.add_argument("query", nargs="?", default=""); s.add_argument("n", nargs="?", type=int, default=50)

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,13 +78,17 @@ rows=json.load(open(os.environ['HOME']+'/rows.json'))
 if 'read-state' in args:
  chats={}
  for r in sorted(rows,key=lambda r:r['ts']):
-  if r['from_me'] or r['read']: continue
+  if r['from_me'] or r['read'] or r.get('stranger'): continue        # the shim's --hide-unknown
   c=chats.setdefault(r['chat'],{'chat':r['chat'],'unread':0,'oldest':r['ts'],'latest':r['ts'],'aliases':[]})
   c['unread']+=1; c['latest']=r['ts']
  print(json.dumps({'version':1,'chats':list(chats.values()),'screening':any(r.get('filtered')==1 for r in rows)}))
 elif 'recent' not in args: print('[]')
+elif '--unknown-since' in args:
+ if os.path.exists(os.environ['HOME']+'/old-tools'): sys.exit('imsg: error: unrecognized arguments: --unknown-since 300')
+ open(os.environ['HOME']+'/asked','a').write('x')
+ print(json.dumps([r for r in rows if r.get('stranger') and not r['from_me']]))
 else:
- print(json.dumps(sorted(rows,key=lambda r:r['ts'],reverse=True)[:int(args[-1])]))
+ print(json.dumps(sorted((r for r in rows if not r.get('stranger')),key=lambda r:r['ts'],reverse=True)[:int(args[-1])]))
 `, { mode: 0o755 });
   const statePath = join(home, ".local/state/blip/state.json");
   const rows: ImsgMessage[] = [];
@@ -130,6 +134,43 @@ test("whole polls: each message that lands is announced once, whatever its time 
   expect(f.poll()).toEqual(["+15550100003"]);
   f.gone();
 });
+
+// "Hidden" leaves unknown senders on the Mac, and most security codes come from one.
+test("whole polls: of a sender kept out of Blip, a security code comes through and nothing else", () => {
+  const f = mac();
+  const conf = (text: string) => writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify=all\n" + text);
+  const ago = (seconds: number) => before(seconds, new Date().toISOString());
+  const stranger = (id: number, text: string, seconds = 5) => f.rows.push({ ...row(id, { ts: ago(seconds), read: false, chat: BEN, handle: BEN, name: BEN, text }), stranger: true } as never);
+  const codes = (out: any) => out.codes.map((c: { code: string }) => c.code);
+  f.rows.push(row(1, { ts: ago(60), read: false }));
+  conf("hide_unknown=on\notp_autofill=on\n");
+  f.run();
+  stranger(2, "Your code is 483920");
+  stranger(3, "Win a prize at https://example.com/win today");
+  const out = f.run("--deep");
+  expect(codes(out)).toEqual(["483920"]);
+  expect([out.toast, out.links, out.threads.map((t: { chat: string }) => t.chat)]).toEqual([[], [], [AVA]]);
+  expect(JSON.stringify({ ...out, codes: [] })).not.toContain(BEN);         // not in a count, a mark or a list
+  expect(readFileSync(f.statePath, "utf8")).not.toContain(BEN);
+  expect(f.state().seenRow).toBe(1);                                       // and it moves no mark
+  expect(codes(f.run())).toEqual([]);                                       // once
+  stranger(4, "Your code is 111222", 400);
+  expect(codes(f.run())).toEqual([]);                                       // too old to be offered
+  // Somebody muted or blocked in Blip stays so.
+  stranger(5, "Your code is 333444");
+  writeFileSync(join(f.home, ".config/blip/mutelist.json"), JSON.stringify({ mute: [BEN] }));
+  expect(codes(f.run())).toEqual([]);
+  rmSync(join(f.home, ".config/blip/mutelist.json"));
+  // Mac tools from before this: no code, and no error (`run` holds every poll to that).
+  writeFileSync(join(f.home, "old-tools"), "");
+  expect(codes(f.run())).toEqual([]);
+  rmSync(join(f.home, "old-tools"));
+  // It is not even asked unless both are on.
+  rmSync(join(f.home, "asked"));
+  for (const text of ["hide_unknown=on\n", "otp_autofill=on\n", "hide_spam=on\notp_autofill=on\n"]) { conf(text); expect(codes(f.run())).toEqual([]); }
+  expect(existsSync(join(f.home, "asked"))).toBe(false);
+  f.gone();
+}, 30000);
 
 test("whole polls: an unknown sender is announced and stays off the badge, and Spam is neither", () => {
   const f = mac();
