@@ -1347,6 +1347,13 @@ test("follower bars ask the leader for what their clicks and menu do", () => {
   expect(menu).toContain("if (root.leader) root.refresh(");
 });
 
+test("the sheet asks which app opens sms: links, and the switch's own reply outranks an older answer", () => {
+  expect(readFileSync(new URL("./SettingsPanel.qml", import.meta.url), "utf8")).toContain('if (typeof host.checkSmsHandler === "function") host.checkSmsHandler()');
+  expect(widget).toContain('if (key === "sms_links") { root.smsHandler = ""; root.smsHandlerChanges++ }');
+  expect(widget).toContain('if (key === "sms_links") root.smsHandler = said && said.handler ? String(said.handler) : ""');
+  expect(widget).toContain("if (smsHandlerProc.asked !== root.smsHandlerChanges) return");
+});
+
 test("each button of the bar icon does what its own setting says", () => {
   const at = widget.indexOf("function barPress("), body = widget.slice(at, widget.indexOf("\n  }\n", at) + 4);
   const press = (does: string, before: string, item: unknown = null) => {

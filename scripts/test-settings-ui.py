@@ -36,6 +36,9 @@ Item {
     property int opened: 0
     property string macScreening: "off"
     property string screeningAsked: ""
+    property string smsHandler: "blip"
+    property int smsChecks: 0
+    function checkSmsHandler() { smsChecks++ }
     function setMacScreening(value) { asked = asked.concat(["mac=" + value]); screeningAsked = value }
     function setSetting(key, value) {
       asked = asked.concat([key + "=" + value])
@@ -251,6 +254,26 @@ Item {
       tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })
       compare(now.text, "Keep")
       compare(now.width, wide)
+    }
+    function test_links_that_open_elsewhere_are_said_and_set_up_from_here() {
+      compare(root.hostWidget.smsChecks > 0, true)             // asked when the sheet opened
+      root.hostWidget.confText = "sms_links=on\n"
+      var sw = at("sms_links"), fix = findChild(sheet.contentItem, "blipSettingFix-sms_links")
+      compare(fix.visible, false)
+      verify(hint("sms_links").indexOf("Clicking") === 0)
+      root.hostWidget.smsHandler = "other"; wait(20)
+      compare(fix.visible, true)
+      verify(hint("sms_links").indexOf("Another app opens these links") === 0)
+      verify(fix.mapToItem(list(), fix.width, 0).x < sw.mapToItem(list(), 0, 0).x)
+      press(fix)
+      compare(root.hostWidget.asked, ["sms_links=on"])         // on already, and asked for again
+      root.hostWidget.smsHandler = "none"
+      compare(fix.visible, true)
+      root.hostWidget.confPending = ({}); root.hostWidget.confText = "sms_links=off\n"
+      compare(fix.visible, false)                              // off is off, whoever opens them
+      root.hostWidget.confText = "sms_links=on\n"; root.hostWidget.smsHandler = ""
+      compare(fix.visible, false)                              // not known is not wrong
+      root.hostWidget.smsHandler = "blip"
     }
     function test_each_button_of_the_bar_icon_is_set_by_itself() {
       root.hostWidget.confText = "bar_clicks=menu\n"          // from when there was one key for both

@@ -1231,7 +1231,7 @@ in `~/.config/blip/bridge.conf` (re-read live). `status`, `open`, `close`,
 
 ### sms: links
 
-Set `sms_links=on` in `~/.config/blip/bridge.conf` and re-run `blip-setup`, and
+Turn on **Settings ▸ Places & links ▸ Open text-message links in Blip**, and
 Blip becomes the desktop's handler for `sms:` and `smsto:` links. Clicking one in
 a browser, a contact card or a QR-code reader, or running
 `xdg-open sms:+15551234567`, opens the panel on that conversation, or on a new
@@ -1243,9 +1243,10 @@ link has to name one phone number or short code. A national number gets
 `country_code=` the way a number typed into New Conversation does. A link to
 several people is refused, as is one with an extension; a notification says why.
 
-`blip-setup` writes `~/.local/share/applications/blip-sms.desktop` and makes it
-the default with `xdg-mime`. Remove the key and re-run it to take the entry out
-again. The key also gates the IPC behind the handler, `smslink`, which needs no
+The switch writes `sms_links=on`, adds `~/.local/share/applications/blip-sms.desktop`
+and makes it the default with `xdg-mime`; turned off, it takes the entry out again.
+Should another app take these links over later, the setting says so and offers to
+set it up again. If you write the key by hand, `blip-setup` does the same. The key also gates the IPC behind the handler, `smslink`, which needs no
 `automation=on`: with the key on, any local process can make Blip show a
 conversation, and showing one marks it read.
 

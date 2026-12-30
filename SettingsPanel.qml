@@ -22,6 +22,8 @@ Popup {
   }
   /** With no word from the Mac, or older tools on it, there is no switch to turn. Letting them back in is a line of the file. */
   function can(key, value) { return key !== "unknown_senders" || value === "out" || screening !== "" || panel.value("hide_unknown") === "on" }
+  /** On in the file, and yet the desktop opens these links with something else, or nothing. */
+  function unset(key) { return key === "sms_links" && !!host && (host.smsHandler === "other" || host.smsHandler === "none") && value(key) === "on" }
   function put(key, value) {
     if (key === "unknown_senders") {
       var ask = Settings.askUnknownSenders(value)
@@ -63,7 +65,7 @@ Popup {
     if (page + by >= 0 && page + by < pages) { page += by; return }
     go((tab + by + Settings.SECTIONS.length) % Settings.SECTIONS.length, by < 0)
   }
-  function show() { go(0, false); if (host) host.confError = ""; open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
+  function show() { go(0, false); if (host) { host.confError = ""; if (typeof host.checkSmsHandler === "function") host.checkSmsHandler() } open(); Qt.callLater(function() { closeButton.forceActiveFocus() }) }
   function step(item, forward) {
     var next = item.nextItemInFocusChain(forward)
     if (next) next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
@@ -516,7 +518,9 @@ Popup {
             readonly property real pad: 12 * panel.unit
             readonly property var answers: modelData.choices || []
             /** What the answer looked at means, else the one that is chosen. */
+            readonly property bool unset: panel.unset(modelData.key)
             readonly property string hint: {
+              if (unset) return panel.host.smsHandler === "other" ? "Another app opens these links on this computer now. “Set up” makes it Blip." : "On, but this computer does not open these links in Blip yet."
               var v = answers.length ? (control.made && control.made.looked) || panel.value(modelData.key) : "", c = answers.filter(function(a) { return a.value === v })[0]
               return (c && c.hint) || modelData.hint || ""
             }
@@ -537,7 +541,7 @@ Popup {
               id: said
               x: entry.pad
               y: Math.round((entry.height - height) / 2)
-              width: entry.width - entry.pad * 2 - (control.width === 0 ? 0 : control.width + entry.pad)
+              width: entry.width - entry.pad * 2 - (control.width === 0 ? 0 : control.width + entry.pad) - (entry.unset ? fix.width + 8 * panel.unit : 0)
               spacing: 1
               Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
               Item {
@@ -550,6 +554,16 @@ Popup {
                 Hint { id: means; objectName: "blipSettingHint-" + entry.modelData.key; text: entry.hint }
                 Repeater { id: sizes; model: entry.answers; Hint { required property var modelData; opacity: 0; Accessible.ignored: true; text: modelData.hint || "" } }
               }
+            }
+            Pill {
+              id: fix
+              objectName: "blipSettingFix-" + entry.modelData.key
+              visible: entry.unset
+              text: "Set up"
+              Accessible.name: entry.modelData.label + ": set up"
+              x: control.x - width - 8 * panel.unit
+              y: Math.round((entry.height - height) / 2)
+              onClicked: { control.made.forceActiveFocus(Qt.MouseFocusReason); panel.host.setSetting(entry.modelData.key, "on") }      // on already: said again, it is set up again
             }
             Item {
               id: control

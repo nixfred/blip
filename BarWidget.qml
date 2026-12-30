@@ -50,6 +50,8 @@ BarWidget {
 
   readonly property string settingsScript:
     decodeURIComponent(Qt.resolvedUrl("settings-store.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string smsHandlerScript:
+    decodeURIComponent(Qt.resolvedUrl("sms-handler.ts").toString().replace(/^file:\/\//, ""))
   readonly property string toastAllowlistScript:
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string renameGroupScript:
@@ -469,7 +471,28 @@ BarWidget {
   readonly property bool autoShareLinks: Settings.settingValue(confText, "auto_share_links") === "on"
   property var confPending: ({})
   property string confError: ""
+  /** Which app the desktop opens `sms:` links with: "blip", "other", "none", or "" while that is not known.
+   *  The Settings sheet asks when it opens, because `sms_links=on` alone does not make it so. */
+  property string smsHandler: ""
+  property int smsHandlerChanges: 0
+  function checkSmsHandler() {
+    if (smsHandlerProc.running) return
+    smsHandlerProc.asked = root.smsHandlerChanges
+    smsHandlerProc.running = true
+  }
+  Process {
+    id: smsHandlerProc
+    command: ["bun", root.smsHandlerScript, "status"]
+    property int asked: 0
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (smsHandlerProc.asked !== root.smsHandlerChanges) return      // the switch was turned meanwhile, and its own reply says
+        try { root.smsHandler = String(JSON.parse(text).handler) } catch (e) { root.smsHandler = "" }
+      }
+    }
+  }
   function setSetting(key, value) {
+    if (key === "sms_links") { root.smsHandler = ""; root.smsHandlerChanges++ }
     var next = Object.assign({}, root.confPending)
     next[key] = value
     root.confPending = next
@@ -576,6 +599,7 @@ BarWidget {
         root.confError = said && said.error ? String(said.error) : "Could not save bridge.conf"
         if (root.confPending[key] === value) { var p = Object.assign({}, root.confPending); delete p[key]; root.confPending = p }
       }
+      if (key === "sms_links") root.smsHandler = said && said.handler ? String(said.handler) : ""
       pump()
     }
     stdout: StdioCollector {

@@ -98,6 +98,7 @@ screening.ts                        Messages' own "Screen unknown senders" switc
 settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
                                     settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
                                     is the bar icon's right-click menu.
+sms-handler.ts                      which app the desktop opens `sms:` links with; makes it Blip or not. The key alone does not, so the sheet asks when it opens.
 sms-link.ts                         `sms:` link → one phone number → IPC `smslink` (what blip-sms.desktop runs; `sms_links=on`).
 BarWidget.qml                       the single poller, badge, toasts, IPC.
 Panel.qml                           list view + conversation view + compose. Renders only.
@@ -574,8 +575,8 @@ what it is handed. Keep it that way.
 - **A notification that stays is never waited for** (`notify_stay=on`). `drainToasts` sends one at a time and waits for it
   to close, so a sticky card would hold up every later one. `omarchy-sticky` goes with no `--wait` and no action, and the
   click is `omarchy-exec-argv` alone; without that hint a toast is an ordinary one.
-- **The number-only `sms:` path carries nothing in.** `sms_links=on` makes `blip-setup`
-  register `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
+- **The number-only `sms:` path carries nothing in.** With `sms_links=on`, `sms-handler.ts` (run by the Settings switch and by
+  `blip-setup`, the one place that does it) registers `blip-sms.desktop` for `sms:`/`smsto:`, which runs `sms-link.ts` with the link. `parseSmsLink`
   reduces it to ONE phone number or short code (New Conversation's `normalizeHandle` for a national number)
   and refuses everything else: several recipients are never narrowed to the first, and a `;ext=` is never
   dropped, because either would open somebody else's conversation. By default the `body` is dropped, not forwarded.

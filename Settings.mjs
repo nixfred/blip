@@ -89,7 +89,7 @@ var SECTIONS = [
     toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
     toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
-    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for you to write. Nothing is sent by itself. Run scripts/blip-setup once after turning this on."),
+    toggle("sms_links", "Open text-message links in Blip", "Clicking “Text us” on a web page opens that number here, ready for you to write. Nothing is sent by itself."),
     { key: "country_code", label: "Country code", kind: "text", fallback: "1", hint: "For numbers typed without one: 1, 44, 49…" }
   ] }
 ];
