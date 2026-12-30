@@ -338,9 +338,9 @@ describe("QML safety invariants", () => {
 
   test("the conversation menu matches Messages: pin, read/unread, alerts, delete", () => {
     expect(panel).toContain('text: root.contactContext && root.contactContext.pinned ? "Unpin" : "Pin"');
-    expect(panel).toContain('text: "Mark as Unread"');
-    expect(panel).toContain('text: "Mark as Read"');
-    expect(panel).toContain('text: root.contactContext && root.contactContext.muted ? "Show Alerts" : "Hide Alerts"');
+    expect(panel).toContain('text: "Mark as unread"');
+    expect(panel).toContain('text: "Mark as read"');
+    expect(panel).toContain('text: root.contactContext && root.contactContext.muted ? "Show alerts" : "Hide alerts"');
     expect(panel).not.toContain("Open in New Window");
     expect(widget).toContain("function conversationAct");
     expect(widget).toContain("--act");
@@ -381,7 +381,7 @@ describe("QML safety invariants", () => {
     const at = panel.indexOf("id: contactMenu");
     const menu = panel.slice(at, panel.indexOf("ContactReview {", at));
     expect(menu.match(/enabled: root\.macAddressable\(root\.contactContext\)/g)!.length).toBe(3);
-    for (const label of ['? "Unpin" : "Pin"', 'text: "Mark as Unread"', '? "Show Alerts" : "Hide Alerts"']) {
+    for (const label of ['? "Unpin" : "Pin"', 'text: "Mark as unread"', '? "Show alerts" : "Hide alerts"']) {
       const row = menu.slice(menu.indexOf(label));
       expect(row.slice(0, row.indexOf("onTriggered"))).toContain("enabled: root.macAddressable(root.contactContext)");
     }
@@ -397,7 +397,7 @@ describe("QML safety invariants", () => {
 
   test("mark as unread is a list action, not a compose jump that eats the letter u", () => {
     expect(panel).toContain('text: "Review contact"');
-    expect(panel).toContain('text: "Mark as Unread"');
+    expect(panel).toContain('text: "Mark as unread"');
     expect(qmlFunction("markUnread")).toContain("hostWidget.markThreadUnread");
     expect(widget).toContain("function markThreadUnread");
     expect(widget).toContain('--mark-unread');
@@ -1352,6 +1352,21 @@ test("the sheet asks which app opens sms: links, and the switch's own reply outr
   expect(widget).toContain('if (key === "sms_links") { root.smsHandler = ""; root.smsHandlerChanges++ }');
   expect(widget).toContain('if (key === "sms_links") root.smsHandler = said && said.handler ? String(said.handler) : ""');
   expect(widget).toContain("if (smsHandlerProc.asked !== root.smsHandlerChanges) return");
+});
+
+test("a menu row capitalizes its first word and names, says no I, me or you, and lines up with the rows around it", () => {
+  const file = (name: string) => readFileSync(new URL("./" + name, import.meta.url), "utf8");
+  const view = file("BlipView.qml");
+  const cut = (id: string) => { const at = view.lastIndexOf("\n  Menu {", view.indexOf("    id: " + id)); return view.slice(at, view.indexOf("\n  }\n", at)); };
+  const more = cut("moreMenu"), contact = cut("contactMenu");
+  const rows = [more, contact, file("MessageMenu.qml"), file("ComposerMenu.qml"), widget.slice(widget.indexOf("function barMenuEntries("), widget.indexOf("function barMenuPick("))]
+    .flatMap((menu) => menu.split("\n").filter((line) => /\btext: |^\s+[?:] /.test(line) && !/^\s*\/\//.test(line)).flatMap((line) => line.match(/"[A-Z][^"]+"/g) ?? [])).map((s) => s.slice(1, -1));
+  for (const known of ["Mark as unread", "Hide alerts", "Silence Blip notifications", "Undo send", "Remind in 1 hour", "Select all", "Mac connection", "Open app window"]) expect(rows).toContain(known);
+  // the one name of Messages' own that the row rewrites
+  const wrong = rows.filter((row) => row !== "Text Message" && (/ [A-Z]/.test(row.replace(/\b(Blip|Maps|Mac)\b/g, "x")) || /\b(I|me|my|you|your)\b/.test(row)));
+  expect(wrong).toEqual([]);
+  for (const item of contact.split("\n    MenuItem {").slice(1)) expect([item.match(/text: .*/)?.[0], item.includes("icon.source: root.menuIcon(")]).toEqual([expect.anything(), true]);
+  for (const name of view.match(/menuIcon\("[a-z-]+"\)/g) ?? []) expect(existsSync(new URL(`./icons/${name.slice(10, -2)}.svg`, import.meta.url))).toBe(true);
 });
 
 test("each button of the bar icon does what its own setting says", () => {

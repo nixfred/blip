@@ -141,6 +141,12 @@ test("the command takes one change on stdin", () => {
   expect(existsSync(conf)).toBe(true);
 });
 
+test("the sheet speaks of what a setting does, not of I, me or you", () => {
+  const said = SECTIONS.flatMap((section) => [section.title, ...section.rows.flatMap((row) => [row.label, row.hint ?? "", ...(row.choices ?? []).flatMap((c) => [c.label, c.hint ?? ""])])]);
+  expect(said.length).toBeGreaterThan(60);
+  expect(said.filter((text) => /\b(I|me|my|you|your|yours)\b/.test(text))).toEqual([]);
+});
+
 test("the built module is this one", async () => {
   const built = await import("./Settings.mjs");
   expect(built.SECTIONS).toEqual(SECTIONS);

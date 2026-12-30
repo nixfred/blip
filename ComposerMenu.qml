@@ -163,7 +163,7 @@ Menu {
   MenuSeparator {}
   MenuItem {
     objectName: "blipSelectAll"
-    text: "Select All"
+    text: "Select all"
     enabled: !!menu.editor && menu.editor.length > 0
     opacity: enabled ? 1 : 0.4
     onTriggered: menu.editor.selectAll()

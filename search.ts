@@ -291,7 +291,7 @@ export function runSearch(
   }
   if (res.error || res.status === null || res.status === 69 || res.status === 255) return fail("Mac unreachable", false);
   if (res.status !== 0) {
-    if (advanced) return fail("Check Mac tools in Bridge health");
+    if (advanced) return fail("Check Mac tools under Mac connection in the ⋯ menu");
     const err = (res.stderr || "").toString().trim().split("\n")[0] || `imsg exit ${res.status}`;
     return fail(err);
   }

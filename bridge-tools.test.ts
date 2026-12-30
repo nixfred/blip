@@ -59,7 +59,7 @@ test("blip-setup --update names the saved Mac and changes nothing until Enter", 
   expect(existsSync(join(home, "ran"))).toBe(false);
 });
 
-test("Bridge health colours what asks for something, and nothing else", () => {
+test("Mac connection colours what asks for something, and nothing else", () => {
   const panel = readFileSync(join(import.meta.dir, "InboxPanel.qml"), "utf8");
   expect(panel).toContain("panel.host.bridgeHealth.stale) ? view.urgent : view.foreground");
   expect(panel).toMatch(/text: "Update"; visible: !!\(panel\.host && panel\.host\.canUpdateMac\)/);

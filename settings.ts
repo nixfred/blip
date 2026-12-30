@@ -65,7 +65,7 @@ export const SECTIONS: Section[] = [
       { value: "off", label: "Never", hint: "Messages read here stay unread on the Mac." }] },
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
-    toggle("unsend", "Undo Send, for two minutes"),
+    toggle("unsend", "Undo send, for two minutes"),
     toggle("edit", "Edit messages, for fifteen minutes"),
     toggle("delete", "Delete messages"),
     toggle("icloud_attachments", "Get missing files from iCloud"),

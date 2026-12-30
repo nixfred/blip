@@ -456,6 +456,10 @@ what it is handed. Keep it that way.
   against where the tiles are drawn; `scripts/test-landing-ui.py` has the landing case.
 - **`PanelKeyCatcher` eats keys before focused children.** Any editor that
   should receive typing must be covered by its `blocked:` binding.
+- **Text in Blip is short, exact and has no "I", "me", "you" or "your"** (Jon, 2026-12-30), and a menu row capitalizes its
+  first word and names only. A description that points at a menu row uses that row's own words. `settings.test.ts` and
+  `ui.test.ts` hold the sheet and the menus to it. The Mac tools are not part of this: they press Messages' buttons by the
+  names Apple gives them, and the line under a bubble ("Sent as Text Message") is written as Messages writes it.
 - **A menu row that is shown but cannot be used says so itself: `opacity: enabled ? 1 : 0.4`.** Blip's
   menus set `palette.text`, `windowText` and `buttonText` to the theme's foreground, and a colour set on
   a palette is the disabled rows' colour too (measured: a disabled row's text read the same `#d8dee9` as
@@ -719,8 +723,8 @@ what it is handed. Keep it that way.
   2026-12-21: "I don't like the large buttons, and I don't like the blank row waiting to show a status").
   3.2.0 had a row of four buttons under the title and, under that, a row kept empty so that "mark all read"
   and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
-  (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
-  health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
+  (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked senders and Mac
+  connection (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
   of that menu, not a button. Unknown is a chip on this same line when it fits (the next bullet).
   Five things to keep. What comes and goes is drawn in `titleState`, an Item
   with no implicit width and the pill's height, so it can neither push the line taller nor wider than its

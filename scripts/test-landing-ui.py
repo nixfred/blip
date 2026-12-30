@@ -64,7 +64,7 @@ Item {
     id: root
     width: 400; height: 600
     property var threads: []
-    readonly property var allThreads: threads
+    property alias allThreads: root.threads      // never behind `threads`, as in the view
     property int cursor: -1
     property bool splitView: false
     property bool railed: false
@@ -488,6 +488,29 @@ Item {
             compare(root.loads, ["B"])                // and does not ask again
         }
         // A tapback moves the row's activity_ts and leaves its last_ts alone.
+        // Pinned or hidden from its own menu, or let into the main list, a conversation has no new message: the menu
+        // and the line under its name still have to say so the next time they are looked at.
+        function test_an_open_conversation_follows_its_own_row_without_loading_again() {
+            root.threads = rows()
+            hostOpen()
+            root.openThread(root.threads[2])
+            var chat = root.active.chat
+            root.activeLastTs = String(root.active.last_ts)   // as its load left it
+            root.activeActivityTs = String(root.active.activity_ts || root.active.last_ts)
+            wait(20)
+            root.loads = []
+            function change(to) { root.threads = root.threads.map(function(t) { return t.chat === chat ? Object.assign({}, t, to) : t }) }
+            change({ muted: true }); compare(root.active.muted, true)
+            change({ pinned: true }); compare(root.active.pinned, true)
+            change({ folder: "unknown" }); compare(root.active.folder, "unknown")
+            change({ folder: "" }); compare(root.active.folder, "")          // no longer an unknown sender
+            change({ muted: false }); compare(root.active.muted, false)
+            var same = root.active
+            change({})                                                      // a poll with nothing new in it
+            verify(root.active === same)
+            wait(20)
+            compare(root.loads, [])
+        }
         function test_a_tapback_that_landed_while_hidden_is_asked_for_once() {
             function tapped() {
                 var list = rows()

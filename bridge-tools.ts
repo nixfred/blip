@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Which Mac tools this copy of Blip came with: {digest, setup} for Bridge health.
+ * Which Mac tools this copy of Blip came with: {digest, setup} for the Mac connection sheet.
  *
  * `digest` is what `imsg session --health` works out over the tools installed on the Mac, so the two are equal
  * exactly when `blip-setup` has been run from this version. install.sh holds the one list of files.

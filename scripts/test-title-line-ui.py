@@ -241,6 +241,16 @@ Rectangle {
       compare(root.asked, want)
       verify(moreMenu.opened)
     }
+    function test_the_size_row_has_room_for_its_words_data() { return [{tag: "11", size: 11}, {tag: "13", size: 13}, {tag: "17", size: 17}] }
+    function test_the_size_row_has_room_for_its_words(data) {
+      root.fontBodySmall = data.size
+      openMenu()
+      var label = findChild(moreMenu.contentItem, "blipAvatarSizeLabel"), smaller = findChild(moreMenu.contentItem, "blipAvatarSmaller")
+      var larger = findChild(moreMenu.contentItem, "blipAvatarLarger"), row = findChild(moreMenu.contentItem, "blipAvatarSizeRow")
+      tryVerify(function() { return !label.truncated && larger.mapToItem(row, larger.width, 0).x <= row.width })      // laid out with the new font
+      verify(label.mapToItem(row, label.contentWidth, 0).x <= smaller.mapToItem(row, 0, 0).x, "the words end before the button")
+      verify(moreMenu.width <= root.width)
+    }
     function test_what_comes_and_goes_moves_nothing_data() {
       return [{tag: "popout", width: 470}, {tag: "sidebar", width: 284, split: true}, {tag: "narrowest sidebar", width: 184, split: true},
               {tag: "large text", width: 470, caption: 14, small: 15}, {tag: "steps far apart", width: 470, caption: 9, small: 16}]
@@ -327,7 +337,7 @@ Rectangle {
       openMenu()
       verify(row("Unknown senders (4)") !== null)
       verify(row("Spam (1)") !== null)
-      compare(row("Messages"), null)
+      compare(row("Back to messages"), null)
       moreMenu.close()
       tryVerify(function() { return !moreMenu.visible })
       // Room enough: the chip takes the line and leaves the menu. Spam stays in the menu.
@@ -350,7 +360,7 @@ Rectangle {
       verify(backChip.visible)
       compare(backChip.label, "Unknown \u2715")
       openMenu()
-      compare(row("Messages"), null)
+      compare(row("Back to messages"), null)
       compare(row("Unknown senders (4)"), null)
       moreMenu.close()
       tryVerify(function() { return !moreMenu.visible })
@@ -360,9 +370,9 @@ Rectangle {
       compare(backChip.visible, false)
       root.openMore(false)
       tryVerify(function() { return moreMenu.opened })
-      verify(row("Messages") !== null)
+      verify(row("Back to messages") !== null)
       compare(row("Unknown senders (4)"), null)
-      mouseClick(row("Messages"))
+      mouseClick(row("Back to messages"))
       compare(root.folder, "")
     }
     function test_with_no_unknown_senders_only_the_menu_says_spam() {
@@ -416,7 +426,7 @@ Rectangle {
       compare(below.y, y)
     }
     function test_the_menu_opens_what_the_buttons_did() {
-      var rows = ["Saved messages", "Saved", "Reminders", "Reminders", "Bridge health", "Bridge health"]
+      var rows = ["Saved messages", "Saved", "Reminders", "Reminders", "Mac connection", "Mac connection"]
       for (var i = 0; i < rows.length; i += 2) {
         root.asked = []
         openMenu()
@@ -424,9 +434,9 @@ Rectangle {
         compare(root.asked, [rows[i + 1]])
         tryVerify(function() { return !moreMenu.visible })
       }
-      openMenu(); compare(row("Blocked (1)"), null); moreMenu.close()
+      openMenu(); compare(row("Blocked senders (1)"), null); moreMenu.close()
       root.blockedList = ["+15550100001"]
-      openMenu(); mouseClick(row("Blocked (1)"))
+      openMenu(); mouseClick(row("Blocked senders (1)"))
       compare(root.blockedDrawerOpen, true)
     }
     function test_a_second_click_on_the_button_closes_the_menu() {
@@ -507,9 +517,9 @@ Rectangle {
       keyClick(Qt.Key_Return)
       tryVerify(function() { return moreMenu.opened })
       keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
-      compare(moreMenu.itemAt(moreMenu.currentIndex).text, "Bridge health")
+      compare(moreMenu.itemAt(moreMenu.currentIndex).text, "Mac connection")
       keyClick(Qt.Key_Return)
-      compare(root.asked, ["Bridge health"])
+      compare(root.asked, ["Mac connection"])
     }
     function test_a_button_that_goes_gives_the_keyboard_back() {
       messages(3); root.unreadOnly = true; settle()
