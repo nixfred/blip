@@ -1306,6 +1306,26 @@ BarWidget {
       return copy
     })
   }
+  // Conversations just marked known, until the run that told the Mac has answered. A poll already
+  // on its way still has them under Unknown Senders and must not put them back for a moment; that
+  // run's own answer is the Mac's, so a refusal puts them back for good.
+  property var markedKnown: ({})
+  property string actingKnown: ""     // the one the run in flight is about
+  function outOfUnknown(list, only) {
+    return list.map(function(t) {
+      if (t.folder !== "unknown" || !(only !== undefined ? String(t.chat) === only : root.markedKnown[String(t.chat)])) return t
+      var copy = Object.assign({}, t)
+      delete copy.folder
+      return copy
+    })
+  }
+  function settleKnown() {
+    if (actingKnown === "") return
+    var m = Object.assign({}, markedKnown)
+    delete m[actingKnown]
+    markedKnown = m
+    actingKnown = ""
+  }
   function compareThreads(a, b) {
     var ap = a.pinned === true, bp = b.pinned === true
     if (ap !== bp) return ap ? -1 : 1
@@ -1343,6 +1363,7 @@ BarWidget {
       args.push("--read", req.readChat)
       if (req.seen !== "") args.push("--seen", req.seen)
     }
+    actingKnown = req.act === "known" ? req.actTarget : ""
     collector.command = args
     collector.running = true
   }
@@ -1509,6 +1530,12 @@ BarWidget {
         if (String(t.chat) !== c) return t
         return Object.assign({}, t, { muted: k === "mute" })
       })
+    } else if (k === "known") {
+      var m = Object.assign({}, markedKnown)
+      m[c] = true
+      markedKnown = m
+      threads = outOfUnknown(threads, c)
+      unread = unreadChatCount(threads)
     }
     refresh(true, false, "", "", "", k, c)
   }
@@ -1619,7 +1646,8 @@ BarWidget {
             // it on the last complete list so the panel never opens onto a
             // dozen rows that grow (and re-pin) a deep run later.
             if (d.deep !== true && root.deepThreads.length > 0) list = root.overlayThreads(root.deepThreads, list)
-            list = root.applyPollFolders(list, d)
+            root.settleKnown()
+            list = root.outOfUnknown(root.applyPollFolders(list, d))
             if (d.deep === true) root.deepThreads = list
             if (d.unreadCounts) list = list.map(function(t) {
               return Object.assign({}, t, { unread: Number(d.unreadCounts[String(t.chat)]) || 0 })
@@ -1668,6 +1696,7 @@ BarWidget {
     }
     onExited: function(code, status) {
       collector.sawExit = true
+      root.settleKnown()       // also a run that said nothing at all
       root.syncSample = Inbox.syncSample(root.syncSample, collector.began, Date.now(), code === 0 && collector.synced)
       if (code !== 0) root.healthy = false
       if (root.refreshQueue.length > 0) {

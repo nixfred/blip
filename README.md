@@ -556,6 +556,12 @@ is heard and Spam is not, and somebody you allowed is heard from any list. A
 verification code still surfaces from any list. A
 fundraising blast that Messages left in the inbox still needs the mute list.
 
+**To move somebody out of Unknown Senders**, right-click the conversation and
+choose **Mark as Known**. Blip presses that button in Messages on the Mac, so
+Messages comes to the front there for a few seconds. There is no way to put a
+conversation back. Spam has no such row yet. Needs the current `imsg-read` on
+the Mac (`blip-setup`).
+
 To leave a list out entirely, the way the phone does, turn its key on. Blip
 does not fetch those chats, and that filter stays empty:
 

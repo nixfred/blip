@@ -481,6 +481,117 @@ class RenameTests(unittest.TestCase):
         self.assertIn(b'"name": "A \\"B\\""', run.call_args.kwargs["input"])
 
 
+class MarkAsKnown(unittest.TestCase):
+    """--known: one button under the messages, and chat.db says whether it did it."""
+
+    CHAT = "64276"
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.db = str(Path(self.folder.name) / "chat.db")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, is_filtered INTEGER)")
+        con.executemany("INSERT INTO chat (chat_identifier, is_filtered) VALUES (?, ?)",
+                        [(self.CHAT, 1), ("49895", 2), ("+15550100001", 1), ("Pat@Example.com", 0)])
+        con.commit(); con.close()
+
+    def file_as(self, value):
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE chat SET is_filtered = ? WHERE chat_identifier = ?", (value, self.CHAT))
+        con.commit(); con.close()
+
+    def run_known(self, says=("pressed",), lands=True, chat=CHAT, selected=None, select_error="", unread=0):
+        """main() for one --known. `says` is what each look at the window answers."""
+        says, looks, opened, restored = list(says), [], [], []
+
+        def osascript(cmd, **_):
+            self.assertEqual(cmd[:4], ["osascript", "-l", "JavaScript", "-e"])
+            self.assertEqual(cmd[4:], [read.KNOWN_JS, "973"])
+            word = says.pop(0) if len(says) > 1 else says[0]
+            looks.append(word)
+            if word == "pressed" and lands:
+                self.file_as(0)
+            return CompletedProcess(cmd, 0, word.encode() + b"\n", b"")
+
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with patch.object(read.sys, "argv", ["imsg-read", "--known", chat]), \
+             patch.object(read, "DB_PATH", self.db), \
+             patch.object(read, "ensure_messages", return_value=""), \
+             patch.object(read, "accessibility", return_value=""), \
+             patch.object(read, "frontmost", return_value="Previous app"), \
+             patch.object(read, "restore_front", side_effect=restored.append), \
+             patch.object(read, "select_chat", side_effect=lambda h: opened.append(h) or select_error), \
+             patch.object(read, "selected_identifier", side_effect=selected, return_value=chat), \
+             patch.object(read, "messages_pid", return_value=973), \
+             patch.object(read, "unread_on_mac", return_value=unread), \
+             patch.object(read, "click", side_effect=AssertionError("no menu has Mark as Known")), \
+             patch.object(read, "sidebar_action", side_effect=AssertionError("nor has the sidebar")), \
+             patch.object(read.subprocess, "run", side_effect=osascript), \
+             patch.object(read.time, "sleep"), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                read.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue().strip(), err.getvalue(), looks, opened, restored
+
+    def test_the_button_is_pressed_once_and_the_database_agrees(self):
+        self.assertEqual(self.run_known(), (0, "known", "", ["pressed"], [self.CHAT], ["Previous app"]))
+
+    def test_a_button_still_being_drawn_is_waited_for(self):
+        code, out, _, looks, _, _ = self.run_known(says=("missing", "missing", "pressed"))
+        self.assertEqual((code, out, looks), (0, "known", ["missing", "missing", "pressed"]))
+
+    def test_a_press_the_database_does_not_show_is_a_failure_and_never_a_second_press(self):
+        code, out, err, looks, _, restored = self.run_known(lands=False)
+        self.assertEqual((code, out, looks, restored), (75, "", ["pressed"], ["Previous app"]))
+        self.assertIn("is not known", err)
+
+    def test_no_button_or_two_or_a_refused_press_fails_and_says_why(self):
+        for word, why, looks in (("missing", "was not available", 10), ("ambiguous", "none was pressed", 1),
+                                 ("refused", "did not take the press", 1), ("gibberish", "could not be read", 1)):
+            with self.subTest(word=word):
+                code, out, err, seen, _, restored = self.run_known(says=(word,))
+                self.assertEqual((code, out, len(seen), restored), (1, "", looks, ["Previous app"]))
+                self.assertIn(why, err)
+
+    def test_another_conversation_selected_meanwhile_is_never_pressed(self):
+        code, _, err, looks, _, restored = self.run_known(says=("missing",), selected=[self.CHAT, "49895"])
+        self.assertEqual((code, looks, restored), (1, ["missing"], ["Previous app"]))
+        self.assertIn(read.NOT_SELECTED, err)
+
+    def test_a_conversation_that_does_not_open_is_not_looked_at(self):
+        code, _, err, looks, _, _ = self.run_known(select_error=read.IN_SPAM)
+        self.assertEqual((code, looks), (64, []))
+        self.assertIn(read.IN_SPAM, err)
+
+    def test_one_that_is_known_or_that_nobody_can_place_never_opens_messages(self):
+        self.assertEqual(self.run_known(chat="Pat@Example.com"), (0, "known", "", [], [], []))
+        code, out, err, looks, opened, _ = self.run_known(chat="12345")      # no such row
+        self.assertEqual((code, out, looks, opened), (75, "", [], []))
+        self.assertIn("is known, so Mark as Known was not clicked", err)
+
+    def test_known_goes_by_the_whole_conversation(self):
+        with patch.object(read, "DB_PATH", self.db):
+            self.assertIs(read.chat_known(self.CHAT), False)
+            self.assertIs(read.chat_known("49895"), False)             # Spam is not known either
+            self.assertIs(read.chat_known("pat@example.com"), True)
+            with patch.object(read, "cluster_ids", return_value=["+15550100001", "Pat@Example.com"]):
+                self.assertIs(read.chat_known("+15550100001"), True)   # merged, and its other row is in Messages
+        with patch.object(read, "DB_PATH", str(Path(self.folder.name) / "missing.db")):
+            self.assertIsNone(read.chat_known(self.CHAT))
+
+    def test_only_the_place_messages_draws_it_counts(self):
+        """A message is drawn in the same transcript and can say anything."""
+        js = read.KNOWN_JS
+        for needle in ("'SceneWindow'", "'TranscriptCollectionView'", "=== 'Mark as Known'",
+                       "!attr(el, 'AXIdentifier')", "found.length !== 1"):
+            self.assertIn(needle, js)
+        self.assertEqual(js.count("AXPress"), 1)
+
+
 class ClusterScopedUnread(unittest.TestCase):
     """The push's referee must count the whole conversation, not one chat row.
 

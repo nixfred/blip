@@ -22,6 +22,7 @@ Going through Messages means the change syncs the way any read does.
     imsg-read --rename <group> --name-stdin   name a group, for everyone in it (empty: no name)
     imsg-read --unmute <handle>  Show Alerts
     imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
+    imsg-read --known <handle>   Mark as Known: from Unknown Senders to Messages (there is no way back)
     imsg-read --status           report whether this Mac can do it at all
 
 --all leaves the Mac alone: no window is raised, no selection changes, and
@@ -525,6 +526,26 @@ def chat_blocked(handle: str) -> Optional[bool]:
     return any(n in blocked for n in norms)
 
 
+def chat_known(handle: str) -> Optional[bool]:
+    """Whether this conversation is out of Unknown Senders: True in Messages, False in
+    Unknown Senders or Spam, None when chat.db cannot say. The whole cluster is asked, by
+    the rule the lists themselves go by (imsg's conversation_folder)."""
+    try:
+        con = open_db()
+        try:
+            if "is_filtered" not in {r[1] for r in con.execute("PRAGMA table_info(chat)")}:
+                return None
+            ids = sorted({i.lower() for i in cluster_ids(con, handle)} | {handle.lower()})
+            marks = ",".join("?" * len(ids))
+            rows = con.execute(f"SELECT is_filtered FROM chat WHERE lower(chat_identifier) IN ({marks})",
+                               ids).fetchall()
+        finally:
+            con.close()
+        return imsg_module().conversation_folder([r[0] for r in rows]) is None if rows else None
+    except Exception:
+        return None
+
+
 def pin_list():
     """Messages' ordered pins (one alias set each), or None when no copy of
     the pin list can be read in the layout `imsg` understands.
@@ -619,13 +640,16 @@ ACTIONS = {
     "--unpin": ("Unpin", "chat_pinned", False, "unpinned"),
     "--mute": ("Hide Alerts", "chat_muted", True, "muted"),
     "--unmute": ("Show Alerts", "chat_muted", False, "unmuted"),
+    "--known": ("Mark as Known", "chat_known", True, "known"),
 }
 # macOS 27 has no Show Alerts: one Hide Alerts item toggles, its state shown
 # only while Messages is in front ("Hide Alerts, On" on the sidebar row).
 # Clicked only after chat_muted said the alerts are off, so it turns them on.
 TOGGLES = {"--unmute": "Hide Alerts"}
 # A toggle clicked in the wrong state does the opposite, so these check first.
-CHECK_FIRST = ("--mute", "--unmute")
+# Mark as Known is no toggle, but a conversation that is already known has no
+# such button, and one the database cannot place is not opened to look for it.
+CHECK_FIRST = ("--mute", "--unmute", "--known")
 # macOS 27 has no Pin or Unpin in the Conversation menu (#132). The sidebar
 # still offers both, as Accessibility custom actions on the SELECTED
 # conversation: a row says "Pin <short name>", a pinned tile says "Unpin".
@@ -865,6 +889,85 @@ def pin_refusal() -> str:
             + ("(the alert was dismissed)" if closed == "1" else "(the alert was left open on the Mac)"))
 
 
+# Mark as Known is a button UNDER the messages of a conversation in Unknown Senders
+# (macOS 27.3.1, 2026-12-30): the transcript, two groups, the button. No menu and no
+# sidebar row has it. It lies where the messages lie, and a message can say anything,
+# so only that exact place counts, and two of them are none. Pressed with Messages in
+# front or behind, it asks nothing and chat.db followed in 0.4 s.
+KNOWN_JS = r"""
+ObjC.import('ApplicationServices');
+function attr(el, name) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(name), ref) !== 0) return null;
+  try { return ObjC.unwrap(ObjC.castRefToObject(ref[0])); } catch (e) { return null; }
+}
+function kids(el) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $('AXChildren'), ref) !== 0) return [];
+  const arr = ObjC.castRefToObject(ref[0]), out = [];
+  for (let i = 0; i < Number(arr.count); i++) out.push(arr.objectAtIndex(i));
+  return out;
+}
+function plainGroup(el) { return attr(el, 'AXRole') === 'AXGroup' && !attr(el, 'AXIdentifier'); }
+function run(argv) {
+  const app = $.AXUIElementCreateApplication(Number(argv[0]));
+  const wins = kids(app).filter(k => attr(k, 'AXRole') === 'AXWindow' && attr(k, 'AXIdentifier') === 'SceneWindow');
+  if (wins.length !== 1) return wins.length ? 'ambiguous' : 'missing';
+  const stack = [wins[0]];
+  let transcript = null, budget = 1500;
+  while (stack.length && budget-- > 0) {
+    const el = stack.pop();
+    if (attr(el, 'AXIdentifier') === 'TranscriptCollectionView') { transcript = el; break; }
+    if (attr(el, 'AXDescription') === 'Conversations') continue;
+    for (const k of kids(el)) stack.push(k);
+  }
+  if (!transcript) return 'missing';
+  const found = [];
+  for (const row of kids(transcript).filter(plainGroup))
+    for (const cell of kids(row).filter(plainGroup))
+      for (const b of kids(cell))
+        if (attr(b, 'AXRole') === 'AXButton' && attr(b, 'AXDescription') === 'Mark as Known') found.push(b);
+  if (found.length !== 1) return found.length ? 'ambiguous' : 'missing';
+  if (attr(found[0], 'AXEnabled') !== true) return 'missing';
+  return $.AXUIElementPerformAction(found[0], $('AXPress')) === 0 ? 'pressed' : 'refused';
+}
+"""
+
+
+def press_known(handle: str, tries: int = 10, pause: float = 0.3) -> tuple[bool, str]:
+    """Press Mark as Known in the conversation Messages has selected: (pressed, error).
+
+    The selection is asked again before every look, because the messages may still
+    be drawing and the button comes with them. Pressed at most once: only a look
+    that found no button is repeated."""
+    pid = messages_pid()
+    if pid is None:
+        return False, "Messages is not running"
+    ids = selection_ids(handle)
+    said = "missing"
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(pause)
+        if selection_is(ids) is not True:
+            return False, NOT_SELECTED
+        try:
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", KNOWN_JS, str(pid)],
+                               capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return False, "osascript timed out"
+        said = (r.stdout or b"").decode("utf-8", "replace").strip()
+        if r.returncode != 0 or said not in ("pressed", "refused", "missing", "ambiguous"):
+            why = (r.stderr or b"").decode("utf-8", "replace").strip().split("\n")[-1]
+            return False, why or "Messages' window could not be read"
+        if said != "missing":
+            break
+    if said == "ambiguous":
+        return False, "more than one Mark as Known button is showing, so none was pressed"
+    if said == "refused":
+        return False, "Messages did not take the press on Mark as Known"
+    return said == "pressed", ""
+
+
 def conversation_action(flag: str, handle: str) -> None:
     """Select a conversation, click one Conversation-menu item, verify it in
     Messages' own records, and hand focus back to whatever the user had in front.
@@ -890,7 +993,7 @@ def conversation_action(flag: str, handle: str) -> None:
             return
         if now is None:
             sys.stderr.write(f"imsg-read: Messages' records cannot say whether the conversation "
-                             f"is muted, so {item} was not clicked\n")
+                             f"is {'known' if flag == '--known' else 'muted'}, so {item} was not clicked\n")
             sys.exit(75)
     before = unread_on_mac(handle)
     prev = frontmost()
@@ -901,11 +1004,14 @@ def conversation_action(flag: str, handle: str) -> None:
             sys.stderr.write(f"imsg-read: {why}\n")
             sys.exit(64)
         selected = True
-        ok, err = click(item)
-        # A disabled menu is dormant while Messages is in the background.
-        if not ok and not err:
-            wake_messages()
-            ok, err = click_selected(handle, item)
+        if flag == "--known":
+            ok, err = press_known(handle)   # a button in the conversation; no menu has it
+        else:
+            ok, err = click(item)
+            # A disabled menu is dormant while Messages is in the background.
+            if not ok and not err:
+                wake_messages()
+                ok, err = click_selected(handle, item)
         if not ok and not err and flag in TOGGLES:
             ok, err = click_selected(handle, TOGGLES[flag])
         if not ok and not err and flag in SIDEBAR:
