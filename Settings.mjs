@@ -3,58 +3,37 @@ var GAINS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5,
 var toggle = (key, label, hint, more = {}) => Object.assign({ key, label, hint, kind: "switch", fallback: "off" }, more);
 var SECTIONS = [
   { title: "Notifications", rows: [
-    {
-      key: "notify",
-      label: "Notify me about",
-      kind: "choice",
-      fallback: "allowed",
-      wide: true,
-      hint: "“Everyone” notifies you about every conversation except the ones you silence. “People I allow” notifies you only about people you turn on. " + "Right-click a conversation to do either.",
-      choices: [{ value: "all", label: "Everyone" }, { value: "allowed", label: "People I allow" }]
-    },
-    {
-      key: "notify_preview",
-      label: "Display message contents",
-      kind: "choice",
-      fallback: "off",
-      wide: true,
-      hint: "“On screen” displays the message text temporarily while the initial notification is open. “Keep” does the same, but also displays " + "the message text if the notification history is replayed, which requires storing the message contents in a file on this computer.",
-      choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }]
-    },
+    { key: "notify", label: "Notify me about", kind: "choice", fallback: "allowed", choices: [
+      { value: "all", label: "Everyone", hint: "Every conversation, except the ones you silence. Right-click a conversation to silence it." },
+      { value: "allowed", label: "People I allow", hint: "Nobody, until you turn them on. Right-click a person's conversation to allow them." }
+    ] },
+    { key: "notify_preview", label: "Display message contents", kind: "choice", fallback: "off", choices: [
+      { value: "off", label: "Off", hint: "A notification says who wrote, not what they wrote. Open Blip to read it." },
+      { value: "on", label: "On screen", hint: "Displays the message text temporarily, while the initial notification is open." },
+      { value: "keep", label: "Keep", hint: "Displays the message text, and again if the notification history is replayed, which requires storing the message contents in a file on this computer." }
+    ] },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
     toggle("auto_share_links", "Pop up a “Share Sheet” with a QR code when links in a message arrive", "Only while Blip is open."),
-    {
-      key: "bar_clicks",
-      label: "Bar icon's click handling",
-      kind: "choice",
-      fallback: "read",
-      wide: true,
-      hint: "Right-click marks all as read & middle-click refreshes, or right-click opens an actions menu & middle-click opens the app window.",
-      choices: [{ value: "read", label: "Mark read & refresh" }, { value: "menu", label: "Menu" }]
-    }
+    { key: "bar_clicks", label: "Bar icon's click handling", kind: "choice", fallback: "read", choices: [
+      { value: "read", label: "Mark read & refresh", hint: "Right-click marks all as read & middle-click refreshes." },
+      { value: "menu", label: "Menu", hint: "Right-click opens an actions menu & middle-click opens the app window." }
+    ] }
   ] },
   { title: "Senders", rows: [
-    {
-      key: "unknown_senders",
-      label: "Unknown senders",
-      kind: "mac",
-      fallback: "",
-      wide: true,
-      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. " + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on below.",
-      choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }]
-    },
+    { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", hint: "The Mac has not said yet which of these it is.", choices: [
+      { value: "everyone", label: "Show", hint: "Shown with all other messages. Also turns screening off in Messages on the Mac, which needs Accessibility." },
+      { value: "list", label: "Separate", hint: "Shown separately behind the Unknown button at the top. Also turns screening on in Messages on the Mac, which needs Accessibility." },
+      { value: "out", label: "Hidden", hint: "Not listed, searched or notified about. Messages marks who is unknown even while its own screening is off. Security codes are still offered if that is on below." }
+    ] },
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
     toggle("hide_spam", "Keep spam out of Blip", "What Messages has put in its own Spam list; Blip does not decide what is spam. None of it is listed, searched or notified about, security codes included.")
   ] },
   { title: "Messages", note: "All of these need Accessibility for Blip on the Mac.", rows: [
-    {
-      key: "push_read",
-      label: "Mark as read on the Mac",
-      kind: "choice",
-      fallback: "all",
-      hint: "“Each chat” opens each one in Messages on the Mac.",
-      choices: [{ value: "thread", label: "Each chat" }, { value: "all", label: "Mark all" }, { value: "off", label: "Never" }]
-    },
+    { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all", choices: [
+      { value: "thread", label: "Each chat", hint: "Reading a conversation here opens it in Messages on the Mac, which marks it as read there." },
+      { value: "all", label: "Mark all", hint: "Only “Mark all read” reaches the Mac. Reading one conversation here does not." },
+      { value: "off", label: "Never", hint: "What you read here stays unread on the Mac." }
+    ] },
     toggle("tapbacks", "Send tapbacks"),
     toggle("replies", "Send inline replies"),
     toggle("unsend", "Undo Send, for two minutes"),
@@ -101,6 +80,7 @@ var SECTIONS = [
     toggle("shared_city", "Show a friend's shared city", "From Find My on the Mac, unlocked and with Accessibility."),
     toggle("shared_place", "Show other shared places", "A named place or a street, as Find My writes it.", { needs: "shared_city" }),
     toggle("map_window", "Open addresses in a small window", undefined, { fallback: "on" }),
+    toggle("track_window", "Open package links in a small window", undefined, { fallback: "on" }),
     toggle("place_search", "Suggest places for an event", "What you type as its location goes to photon.komoot.io."),
     toggle("link_previews", "Link previews", "Showing one can contact the linked site.", { fallback: "on" }),
     toggle("mac_link_cards", "Let the Mac make link cards", "Links you sent and posts on X are opened on the Mac.", { needs: "link_previews" }),
@@ -137,7 +117,7 @@ function meaning(key, value) {
   if (s.kind === "switch") {
     if (s.fallback === "off")
       return /^(on|yes|true|1)$/.test(low) ? "on" : "off";
-    return /^(off|no|false|0)$/.test(low) || key === "map_window" && low === "browser" ? "off" : "on";
+    return /^(off|no|false|0)$/.test(low) || /^(map|track)_window$/.test(key) && low === "browser" ? "off" : "on";
   }
   if (s.kind === "choice") {
     if (key === "push_read" && /^(no|false|0)$/.test(low))

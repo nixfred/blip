@@ -92,6 +92,8 @@ BarWidget {
    *  the default; `map_window=off` in bridge.conf opens the map the way the desktop opens any `geo:`
    *  link instead, which for a web map is a tab in the browser. */
   property bool mapWindow: true
+  /** The same for a tracking number's page: `track_window=off` is a tab in the browser. */
+  property bool trackWindow: true
   /** The map window Blip keeps track of, and the launch waited for. A launch is one click on an
    *  address: the view asks `mapBegin()` for its number before it starts the helper, and the helper
    *  says what the class of the window that launch opens will carry (`mapOpening`: the page's host and
@@ -2349,6 +2351,7 @@ BarWidget {
       root.touchpadMomentum = TapbackActions.confOn(t, "touchpad_momentum")
       root.smoothScroll = TapbackActions.confOn(t, "smooth_scroll")
       root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))
+      root.trackWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "track_window"))
       root.tapbacks = TapbackActions.tapbacksOn(t)
       root.replies = TapbackActions.repliesOn(t)
       root.facetime = FaceTimeActions.facetimeOn(t)
@@ -2364,7 +2367,7 @@ BarWidget {
       root.bridgeConfLoaded = true
       root.reloadToastAllowlist()
     }
-    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.transcripts = false; root.voiceMessages = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.mapWindow = true }
+    onLoadFailed: { root.confRead(""); root.facetime = false; root.replies = false; root.unsend = false; root.edit = false; root.deletes = false; root.icloudAttachments = false; root.transcripts = false; root.voiceMessages = false; root.linkCardSend = false; root.typing = false; root.typingState = ({}); root.otpAutofill = false; root.automationOn = false; root.smsLinks = false; root.smsLinkBodies = false; root.uiFontTheme = false; root.uiFontSize = 0; root.avatarSize = AvatarSize.DEFAULT_AVATAR_SIZE; root.scrollGain = 1.0; root.touchpadScrollGain = 1.0; root.scrollAccel = 1.0; root.touchpadMomentum = false; root.smoothScroll = false; root.tapbacks = false; root.binDir = root.home + "/bin"; root.reloadToastAllowlist(); root.bridgeConfLoaded = true; root.trackWindow = true; root.mapWindow = true }
   }
   IpcHandler {
     target: root.moduleName
@@ -2401,6 +2404,7 @@ BarWidget {
         + (root.smsLinks ? " sms_links=on" : "")
         + (root.smsLinks && root.smsLinkBodies ? " sms_link_bodies=on" : "")
         + " map_window=" + (root.mapWindow ? "on" : "off")
+        + " track_window=" + (root.trackWindow ? "on" : "off")
         + (root.toastEveryone ? " notify=all" : "")
         + (root.lastError !== "" ? " error=" + root.lastError : "")
     }

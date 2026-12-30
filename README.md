@@ -189,7 +189,7 @@ link to the carrier's own page, in the same small window as the map. With a
 message selected, `p` opens it; when there are several, pick one by number.
 FedEx's and DHL's plain numbers are recognised only when the message names the
 carrier or says it is a tracking number. The number goes to the carrier only
-when you open it. `map_window=off` opens these in a tab too.
+when you open it. `track_window=off` opens these in a tab in your browser.
 
 **Days and times.** "Wednesday 12/30", "tomorrow at 7" or "from 5-5:50" is
 underlined too. Click it for a small card with the event filled in: a title

@@ -894,7 +894,7 @@ what it is handed. Keep it that way.
   stdin. It opens the desktop's web map (the `--query-template` of the KDE `*-geo-handler` entry that answers
   `geo:` links, OpenStreetMap when nothing does) in a browser app window, through `omarchy-launch-webapp`:
   half the display's width and half its height (`windowBox`; more of a display narrower than 1920, never more
-  than nine tenths), centred. For a browser tab, map_window=off selects the same handoff with xdg-open.
+  than nine tenths), centred. For a browser tab, map_window=off (a parcel's page: track_window=off) selects the same handoff with xdg-open.
   Only exit 3 before a launch falls back to the browser. A timeout must never send a second request.
   mapHandoff binds loopback for one GET with a fresh random path. Both launchers get only that
   opaque URL. Never log the redirect or write it to disk. The browser may retain map history.
@@ -1192,7 +1192,7 @@ what it is handed. Keep it that way.
   config file (`~/.config/blip/bridge.conf`, parsed not sourced) carrying
   `host`, `remote_bin`, `automation`, `ui_font_size`, `ui_font_theme`, `avatar_size`,
   `link_previews`, `push_read`, `hide_spam`, `hide_unknown`, `tapbacks`, `unsend`, `icloud_attachments`, `transcripts`, `voice_messages`,
-  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
+  `scroll_gain`, `touchpad_scroll_gain`, `smooth_scroll`, `sms_links`, `map_window`, `track_window`, `place_search`, `notify`, plus the mute list. Anything worth configuring
   becomes another key. Settled 2026-09-04 against PR #21, which proposed a
   `preferences.json` with eleven knobs and a ~1300-line settings panel: it was
   careful work (atomic, 0600, ownership and size validated) and was still the
@@ -1210,8 +1210,11 @@ what it is handed. Keep it that way.
   from), the sheet asks `settingValue` what a line means, and a change is one key through `settings-store.ts`,
   which reads the file again, changes that line and no other byte, and replaces it whole. Seven things to keep.
   It never scrolls (Fred's rule for every settings surface, 2026-12-23): a tab each for `SECTIONS`, and `deal()` turns
-  what does not fit into another page, by the rows' real heights. The sheet is as high as the popout, up to 640, where every
-  tab is one page at 500 wide; at the popout's own 352 two of them are two.
+  what does not fit into another page, by the rows' real heights. The sheet is as high as the popout, up to 640.
+  Words are on the left and what turns is on the right, never under them (Jon, 2026-12-30): under 440 wide a choice folds into
+  one button that opens its answers. An answer has its own words, shown while it is chosen, as Apple does, and also while it is
+  pointed at, because "Keep" writes to disk and two more change the Mac; a row is as high as the longest, so nothing moves.
+  A switch slides only for the hand that turns it, never when a tab is drawn.
   A tab is words on a line with the one in front underlined, and only an answer is a filled pill (Jon: they looked alike).
   The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_clicks=menu`.
   `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over

@@ -1582,11 +1582,12 @@ test("an address opens the map in a window of its own, and the desktop's way is 
   expect(open).toContain('var query = windowQuery(u)');
   expect(qmlFunction("windowQuery")).toContain('TrackLinks.isTrackLink(u) ? String(u) : AddressLinks.mapQuery(u)');
   expect(open).toContain('if (query === "") return');
-  expect(open).toContain("if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }");
+  expect(open).toContain("if (!(root.hostWidget && (TrackLinks.isTrackLink(u) ? root.hostWidget.trackWindow : root.hostWidget.mapWindow) === true)) { openMapDesktop(u); return }");
+  expect(widget).toContain('root.trackWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "track_window"))');
   expect(widget).toContain('root.mapWindow = AddressLinks.mapWindowWanted(TapbackActions.confValue(t, "map_window"))');
   expect(widget).toContain("property bool mapWindow: true");
   // a bridge.conf that cannot be read is the default again (and the line it shares still ends each statement)
-  expect(widget).toContain("root.bridgeConfLoaded = true; root.mapWindow = true }");
+  expect(widget).toContain("root.bridgeConfLoaded = true; root.trackWindow = true; root.mapWindow = true }");
   // the address is the helper's stdin, never its argv
   expect(open).toContain('mapWindowProc.command = ["bun", root.mapWindowScript]');
   // and after it, from the popout, where its card is: one line the popout made in one tested place

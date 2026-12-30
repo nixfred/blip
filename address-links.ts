@@ -69,7 +69,7 @@ export function mapLinks(html: unknown): string[] {
 // class will hold). What follows is the part QML runs: the key that turns the window off, and what
 // Hyprland's window events mean for the one map window Blip keeps track of.
 
-/** `map_window=` in bridge.conf: the window is the default, and only a value that says no turns it off
+/** `map_window=` in bridge.conf, and `track_window=` for a parcel's page: the window is the default, and only a value that says no turns it off
  *  (`off`, as the other keys spell it, or `browser`, which is where the map then opens). */
 export function mapWindowWanted(value: unknown): boolean {
   return !/^(?:off|no|false|0|browser)$/i.test(typeof value === "string" ? value.trim() : "");

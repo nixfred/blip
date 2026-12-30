@@ -2102,7 +2102,7 @@ FocusScope {
   function openMap(u) {
     var query = windowQuery(u)
     if (query === "") return
-    if (!(root.hostWidget && root.hostWidget.mapWindow === true)) { openMapDesktop(u); return }
+    if (!(root.hostWidget && (TrackLinks.isTrackLink(u) ? root.hostWidget.trackWindow : root.hostWidget.mapWindow) === true)) { openMapDesktop(u); return }
     var link = TrackLinks.isTrackLink(u) ? query : AddressLinks.mapHref(query)
     if (link === root.mapSent && (mapWindowProc.running || root.hostWidget.mapLaunch === root.mapSentLaunch)) {
       root.mapHeld = ""                               // the newest click is the one on its way

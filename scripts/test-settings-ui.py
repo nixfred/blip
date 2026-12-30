@@ -187,13 +187,81 @@ Item {
       every(inSight)
     }
     function test_the_arrows_of_one_tab_do_not_split_the_next() {
-      root.height = 560; wait(50)
-      sheet.go(0, false); wait(50)
-      compare(sheet.pages, 2)                                  // else there are no arrows to come from
-      for (var i = 1; i < Settings.SECTIONS.length; i++) {
-        sheet.go(0, false); wait(30); sheet.go(i, false); wait(30)
-        compare(sheet.pages, 1, Settings.SECTIONS[i].title)
-      }
+      // a height at which Places & links needs them and Look & feel does not, but would with their room gone
+      root.height = 530; wait(50)
+      sheet.go(4, false); wait(50)
+      compare(sheet.pages, 2)
+      sheet.go(3, false); wait(50)
+      compare(sheet.pages, 1)
+    }
+    function test_what_turns_is_on_the_right_and_never_under_its_words() {
+      [500, 440, 439, 352, 280, 252].forEach(function(w) {
+        root.width = w; wait(50)
+        every(function(key) {
+          at(key); wait(1)
+          var it = at(key), entry = it.parent.parent, p = it.mapToItem(entry, 0, 0), words = entry.children[1], where = key + " at " + w
+          verify(Math.abs(p.x + it.width - (entry.width - 12)) <= 1, where + " ends at " + (p.x + it.width) + " of " + entry.width)
+          verify(Math.abs(p.y + it.height / 2 - entry.height / 2) <= 1, where + " is not beside its words")
+          verify(words.width >= 50 && words.x + words.width <= p.x, where + ": words " + words.x + "+" + words.width + ", control from " + p.x)
+        })
+      })
+    }
+    function hint(key) { at(key); return findChild(sheet.contentItem, "blipSettingHint-" + key).text }
+    function test_a_choice_says_what_the_chosen_answer_means_and_any_other_when_pointed_at() {
+      verify(hint("notify_preview").indexOf("A notification says who wrote") === 0)
+      var entry = at("notify_preview").parent.parent, high = entry.height
+      var keep = at("notify_preview-keep")
+      mouseMove(keep, keep.width / 2, keep.height / 2)
+      tryVerify(function() { return hint("notify_preview").indexOf("Displays the message text, and again if") === 0 })
+      compare(entry.height, high)
+      compare(root.hostWidget.asked, [])                       // looking is not choosing
+      mouseMove(sheet.contentItem, 5, 5)
+      tryVerify(function() { return hint("notify_preview").indexOf("A notification says who wrote") === 0 })
+      at("notify_preview-off").forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Tab)
+      verify(hint("notify_preview").indexOf("Displays the message text temporarily") === 0)
+      keyClick(Qt.Key_Space); root.hostWidget.land()
+      compare(root.hostWidget.asked, ["notify_preview=on"])
+      findChild(sheet.contentItem, "blipSettingsClose").forceActiveFocus()
+      verify(hint("notify_preview").indexOf("Displays the message text temporarily") === 0)
+      compare(entry.height, high)
+    }
+    function test_a_narrow_sheet_folds_a_choice_into_one_button() {
+      root.width = 352; wait(50)
+      var now = at("notify_preview-now")
+      compare(now.text, "Off")
+      var folded = function(v) { return findChild(root.Window.window.contentItem, "blipSetting-notify_preview-" + v + "-folded") }
+      press(now)
+      tryVerify(function() { var a = folded("keep"); return a !== null && a.visible })
+      wait(50)
+      var words = at("notify_preview").parent.parent.children[1]
+      verify(folded("keep").mapToItem(words, 0, 0).x >= words.width)   // what it means can be read beside it
+      compare(folded("on").mapToItem(now, 0, 0).y, 0)          // three answers, the middle one over the button
+      keyClick(Qt.Key_Escape)                                  // the answers go, the sheet stays
+      tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })
+      compare(sheet.visible, true)
+      compare(root.hostWidget.asked, [])
+      now.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Return)
+      tryVerify(function() { var a = folded("off"); return a !== null && a.activeFocus })
+      var wide = now.width
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Down)
+      compare(folded("keep").activeFocus, true)
+      verify(hint("notify_preview").indexOf("Displays the message text, and again if") === 0)
+      keyClick(Qt.Key_Return)
+      compare(root.hostWidget.asked, ["notify_preview=keep"])
+      tryVerify(function() { var a = folded("keep"); return a === null || !a.visible })
+      compare(now.text, "Keep")
+      compare(now.width, wide)
+    }
+    function test_a_switch_slides_when_turned_and_not_when_its_tab_comes_up() {
+      root.hostWidget.confText = "tapbacks=on\n"
+      sheet.go(2, false)
+      var sw = findChild(sheet.contentItem, "blipSetting-tapbacks"), knob = findChild(sw, "blipSettingKnob"), on = sw.width - knob.width - 2
+      for (var i = 0; i < 12; i++) { compare(knob.x, on, "frame " + i); wait(10) }
+      root.hostWidget.confText = "tapbacks=off\n"              // an editor saved: no hand turned it
+      compare(knob.x, 2)
+      press(sw)
+      verify(knob.x < on)                                      // on its way
+      tryCompare(knob, "x", on)
     }
     function test_the_keyboard_reaches_every_control_and_escape_leaves() {
       for (var tab = 0; tab < Settings.SECTIONS.length; tab++) {

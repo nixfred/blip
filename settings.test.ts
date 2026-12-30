@@ -9,7 +9,7 @@ import { notifyAll, notifyPreview, pushReadPolicy } from "./collector";
 import { facetimeOn } from "./facetime-actions";
 import { macCardsEnabled, previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
-import { acceptSetting, askUnknownSenders, nextStop, SECTIONS, settingFor, settingValue, unknownSenders, withSetting } from "./settings";
+import { acceptSetting, askUnknownSenders, nextStop, SECTIONS, settingFor, settingValue, unknownSenders, withSetting, type Setting } from "./settings";
 import { dictionaries } from "./spellcheck";
 import { confOn, confValue, icloudAttachmentsOn, linkCardSendOn, deleteOn, editOn, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
 import { typingOn } from "./typing-state";
@@ -45,6 +45,7 @@ describe("the sheet says what each key's own reader does", () => {
     shared_city: (c) => onOff(parseSharedCity(c)),
     shared_place: (c) => onOff(parseSharedPlace(c)),
     map_window: (c) => onOff(mapWindowWanted(confValue(c, "map_window"))),
+    track_window: (c) => onOff(mapWindowWanted(confValue(c, "track_window"))),
     smooth_scroll: (c) => onOff(confOn(c, "smooth_scroll")),
     touchpad_momentum: (c) => onOff(confOn(c, "touchpad_momentum")),
     auto_share_links: (c) => onOff(confOn(c, "auto_share_links")),
@@ -173,7 +174,15 @@ describe("unknown senders: one answer out of two switches", () => {
     const tab = SECTIONS.find((s) => s.title === "Messages")!;
     expect(tab.note).toBe("All of these need Accessibility for Blip on the Mac.");
     expect(tab.rows.map((r) => r.key)).toEqual(["push_read", "tapbacks", "replies", "unsend", "edit", "delete", "icloud_attachments", "facetime", "link_card_send"]);
-    expect(SECTIONS.flatMap((s) => s.rows).filter((r) => /Accessibility/.test(r.hint ?? "")).map((r) => r.key)).toEqual(["unknown_senders", "typing", "shared_city"]);
+    const said = (r: Setting) => [r.hint, ...(r.choices ?? []).map((c) => c.hint)].join(" ");
+    expect(SECTIONS.flatMap((s) => s.rows).filter((r) => /Accessibility/.test(said(r))).map((r) => r.key)).toEqual(["unknown_senders", "typing", "shared_city"]);
+  });
+  test("a choice explains every one of its answers, or none", () => {
+    for (const r of SECTIONS.flatMap((s) => s.rows).filter((r) => r.choices)) {
+      const told = r.choices!.filter((c) => c.hint).length;
+      expect([0, r.choices!.length], r.key).toContain(told);
+      if (r.kind === "choice" && told) expect(r.hint, r.key).toBeUndefined();     // the file always has an answer, so its own would never show
+    }
   });
   test("only hide_unknown is a line of the file: the answer itself is never written", () => {
     expect(SECTIONS.flatMap((s) => s.rows).filter((r) => r.kind === "mac").map((r) => r.key)).toEqual(["unknown_senders"]);
