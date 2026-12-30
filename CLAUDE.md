@@ -760,8 +760,8 @@ what it is handed. Keep it that way.
   Unknown selects. The chips live in `titleState` and are measured, never from their own width. What does not fit, and
   the way back while the list is a rail, is a row of `moreMenu` after Keyboard shortcuts, so a chip and its row are
   one place. Spam is always that row: Messages keeps it a menu away too. The rail hides the title only while the list
-  is Messages. `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, and Not Spam
-  are not this (Mark as Known is, below). `folders` and `inboxIds` in state.json are chat ids and the list name, written only when they are
+  is Messages. `macUnread` and the mark-all offer still ask the Mac. Transactions and Promotions
+  are not this (Mark as Known and Not Spam are, below). `folders` and `inboxIds` in state.json are chat ids and the list name, written only when they are
   not empty.
   **Blip shows that switch and turns it, and keeps no copy of it** (Jon, 2026-12-30: "don't we need a way to change
   that setting in messages if we're going to be assuming its state"). `read-state` says `screening` on every poll
@@ -1860,12 +1860,21 @@ to whatever has focus otherwise.
 - **Mark as Known** (2026-12-30, macOS 27.3.1; `imsg-read --known`). It is in no menu and no sidebar row: it is a button
   under the messages of a conversation in Unknown Senders, in the transcript itself (transcript, group, group, button).
   Pressed, it asks nothing, and `chat.is_filtered` went 1 to 0 in 0.4 s. Three things to keep. A message is drawn in the
-  same transcript and can say anything, so `KNOWN_JS` takes only a button in exactly that place, and none when there are
+  same transcript and can say anything, so `UNDER_JS` takes only a button in exactly that place, and none when there are
   two. It is pressed once, with the selection asked right before; `chat_known`, over the whole cluster, is the referee.
   And there is no way back, so nothing marks anybody known by itself. In Blip it leaves the list at once
-  (`markedKnown`), and the run that told the Mac decides: a refusal puts it back. Not Spam is a button in the same place and
-  is NOT done: no link selects a Spam conversation, and ChatKit's words for it include reporting to Apple.
+  (`markedKnown`), and the run that told the Mac decides: a refusal puts it back.
   Measured on short codes only, not on a person, a group or macOS 26.
+- **Not Spam** (2026-12-30, macOS 27.3.1; `imsg-read --not-spam`). The same button for a conversation in Spam, but no link
+  selects one, so View > Spam is opened (that menu works only with Messages in front) and the row is pressed. Six things to
+  keep. It opens a sheet with `Move to Messages`, `Move and Report` and `Cancel`: only the first is ever pressed, because the
+  second sends the conversation to Apple, and a sheet with any other button is cancelled. A row has no identifier: its label
+  begins with who it is and goes on with the sender's own words, so `label_is` reads the beginning only, and not exactly
+  one row is a refusal. Messages records a row there as `junk-<chat guid>`, and nothing is pressed under the messages until
+  that names the conversation. A row built just past the edge of the list takes a press and does nothing, so it is brought
+  into view first (`AXScrollToVisible`). Opening a list opens a conversation in it, which reads it: one that was unread is
+  marked unread again while it is still open. And Messages is put back on the list and the conversation it was on.
+  In Blip it is `markedKnown` as well. 9.6 s for one RCS business sender, `is_filtered` 2 to 0; not measured on a group.
 - **Pin, Hide Alerts and Mark as Unread on a GROUP** (2026-12-16, macOS 27.2.1).
   The old note said these were impossible because "those menu items address a
   handle". They address the SELECTED conversation, and

@@ -1402,14 +1402,14 @@ BarWidget {
       return copy
     })
   }
-  // Conversations just marked known, until the run that told the Mac has answered. A poll already
-  // on its way still has them under Unknown Senders and must not put them back for a moment; that
+  // Conversations just marked known or not spam, each with the list it left, until the run that told the Mac has answered. A poll already
+  // on its way still has them on that list and must not put them back for a moment; that
   // run's own answer is the Mac's, so a refusal puts them back for good.
   property var markedKnown: ({})
   property string actingKnown: ""     // the one the run in flight is about
-  function outOfUnknown(list, only) {
+  function outOfList(list) {
     return list.map(function(t) {
-      if (t.folder !== "unknown" || !(only !== undefined ? String(t.chat) === only : root.markedKnown[String(t.chat)])) return t
+      if (!t.folder || t.folder !== root.markedKnown[String(t.chat)]) return t
       var copy = Object.assign({}, t)
       delete copy.folder
       return copy
@@ -1459,7 +1459,7 @@ BarWidget {
       args.push("--read", req.readChat)
       if (req.seen !== "") args.push("--seen", req.seen)
     }
-    actingKnown = req.act === "known" ? req.actTarget : ""
+    actingKnown = req.act === "known" || req.act === "notspam" ? req.actTarget : ""
     collector.command = args
     collector.running = true
   }
@@ -1626,11 +1626,11 @@ BarWidget {
         if (String(t.chat) !== c) return t
         return Object.assign({}, t, { muted: k === "mute" })
       })
-    } else if (k === "known") {
+    } else if (k === "known" || k === "notspam") {
       var m = Object.assign({}, markedKnown)
-      m[c] = true
+      m[c] = k === "known" ? "unknown" : "spam"
       markedKnown = m
-      threads = outOfUnknown(threads, c)
+      threads = outOfList(threads)
       unread = unreadChatCount(threads)
     }
     refresh(true, false, "", "", "", k, c)
@@ -1744,7 +1744,7 @@ BarWidget {
             // dozen rows that grow (and re-pin) a deep run later.
             if (d.deep !== true && root.deepThreads.length > 0) list = root.overlayThreads(root.deepThreads, list)
             root.settleKnown()
-            list = root.outOfUnknown(root.applyPollFolders(list, d))
+            list = root.outOfList(root.applyPollFolders(list, d))
             if (d.deep === true) root.deepThreads = list
             if (d.unreadCounts) list = list.map(function(t) {
               return Object.assign({}, t, { unread: Number(d.unreadCounts[String(t.chat)]) || 0 })

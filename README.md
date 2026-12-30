@@ -578,8 +578,12 @@ fundraising blast that Messages left in the inbox still needs the mute list.
 **To move somebody out of Unknown Senders**, right-click the conversation and
 choose **Mark as known**. Blip presses **Mark as Known** in Messages on the Mac, so
 Messages comes to the front there for a few seconds. There is no way to put a
-conversation back. Spam has no such row yet. Needs the current `imsg-read` on
-the Mac (`blip-setup`).
+conversation back. Needs the current `imsg-read` on the Mac (`blip-setup`).
+
+**To move a conversation out of Spam**, right-click it and choose **Not spam**.
+Messages asks there whether to report it as well; Blip answers **Move to
+Messages** and never sends anything to Apple. It opens the Spam list in Messages
+to do this, so it takes 10 to 20 seconds.
 
 **Keep spam out of Blip** beside it (`hide_spam=on`) leaves out what Messages has
 put in its own Spam list, security codes included. Blip does not decide what is

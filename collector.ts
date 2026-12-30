@@ -1660,10 +1660,10 @@ export function spamChatIds(snapshot: ReadSnapshot): string[] {
 
 const CONVERSATION_ACTS: Record<string, string> = {
   pin: "--pin", unpin: "--unpin", mute: "--mute", unmute: "--unmute",
-  read: "--chat", unread: "--unread", block: "--block", known: "--known",
+  read: "--chat", unread: "--unread", block: "--block", known: "--known", notspam: "--not-spam",
 };
 
-/** Pin / mute / read / unread / block / Mark as Known through Messages itself, for a conversation the
+/** Pin / mute / read / unread / block / Mark as Known / Not Spam through Messages itself, for a conversation the
  *  Mac can select by its own id: a direct message or a group. Block is a person's, so a DM's only. */
 export function conversationAct(act: string, chat: string, home = HOME, runner = spawnSync): { ok: boolean; error: string } {
   const flag = CONVERSATION_ACTS[act];

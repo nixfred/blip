@@ -598,7 +598,7 @@ class MarkAsKnown(unittest.TestCase):
 
         def osascript(cmd, **_):
             self.assertEqual(cmd[:4], ["osascript", "-l", "JavaScript", "-e"])
-            self.assertEqual(cmd[4:], [read.KNOWN_JS, "973"])
+            self.assertEqual(cmd[4:], [read.UNDER_JS, "973", "Mark as Known"])
             word = says.pop(0) if len(says) > 1 else says[0]
             looks.append(word)
             if word == "pressed" and lands:
@@ -676,11 +676,194 @@ class MarkAsKnown(unittest.TestCase):
 
     def test_only_the_place_messages_draws_it_counts(self):
         """A message is drawn in the same transcript and can say anything."""
-        js = read.KNOWN_JS
-        for needle in ("'SceneWindow'", "'TranscriptCollectionView'", "=== 'Mark as Known'",
+        js = read.UNDER_JS
+        for needle in ("'SceneWindow'", "'TranscriptCollectionView'", "=== argv[1]",
                        "!attr(el, 'AXIdentifier')", "found.length !== 1"):
             self.assertIn(needle, js)
         self.assertEqual(js.count("AXPress"), 1)
+
+
+class NotSpam(unittest.TestCase):
+    """--not-spam: the row in the Spam list, the button, and Move to Messages, never the report."""
+
+    CHAT = "+15550100001"
+    LABELS = ["Maybe Spam: 49895, Unread, a sale", "Maybe Spam: +1 (555) 010-0001, call +1 (555) 010-0002, 3 Days",
+              "Maybe Spam: +1 (555) 010-0002, +1 (555) 010-0001, 4 Days"]
+    ALL = ["Move to Messages", "Move and Report", "Cancel"]
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.db = str(Path(self.folder.name) / "chat.db")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, is_filtered INTEGER, display_name TEXT)")
+        con.executemany("INSERT INTO chat (chat_identifier, is_filtered) VALUES (?, ?)",
+                        [(self.CHAT, 2), ("49895", 2), ("64276", 1), ("pat@example.com", 0)])
+        con.commit(); con.close()
+
+    def run_it(self, chat=CHAT, labels=None, selects=1, buttons=ALL, lands=True, button=(True, ""),
+               opened="88190", unread=(), counts=None, busy=False, view="pressed", slips=False):
+        """main() for one --not-spam against a stand-in Messages. `selects` is which press of the
+        row selects it (0: none); `slips` moves the selection while the sheet is up."""
+        labels = self.LABELS if labels is None else labels
+        mac = {"list": "Messages", "selected": opened, "sheet": busy, "rows": 0}
+        did, kept, linked = [], [], []
+        counts = counts or {}
+
+        def step(mode, *args):
+            if mode == "view":
+                if view != "pressed":
+                    return {"was": mac["list"], "did": view}
+                was, mac["list"] = mac["list"], args[0]
+                did.append("view " + args[0])
+                mac["selected"] = "49895" if args[0] == "Spam" else read.NEW_MESSAGE_CELL
+                return {"was": was, "did": "pressed"}
+            if mode == "labels":
+                return {"did": "read", "labels": labels}
+            if mode == "row":
+                did.append("row " + args[0])
+                mac["rows"] += 1
+                if mac["rows"] == selects:
+                    mac["selected"] = self.CHAT
+                return {"did": "pressed"}
+            if not args:
+                return {"sheets": 1 if mac["sheet"] else 0, "text": "Moved where?", "buttons": list(buttons or []), "did": ""}
+            did.append("sheet " + args[0])
+            if args[0] not in (buttons or []):
+                return {"sheets": 1, "did": "refused"}
+            mac["sheet"] = False
+            if args[0] == "Move to Messages" and lands:
+                self.move()
+            return {"sheets": 1, "did": "pressed"}
+
+        def press(handle, item):
+            self.assertEqual((handle.lower(), item, mac["selected"], mac["list"]), (self.CHAT, "Not Spam", self.CHAT, "Spam"))
+            did.append("button")
+            if button[0]:
+                mac["sheet"] = buttons is not None
+                if buttons is None and lands:
+                    self.move()
+                if slips:
+                    mac["selected"] = "49895"
+            return button
+
+        out, err, restored, code = io.StringIO(), io.StringIO(), [], 0
+        with patch.object(read.sys, "argv", ["imsg-read", "--not-spam", chat]), \
+             patch.object(read, "DB_PATH", self.db), \
+             patch.object(read, "ensure_messages", return_value=""), \
+             patch.object(read, "accessibility", return_value=""), \
+             patch.object(read, "wake_messages", side_effect=lambda: did.append("wake") or "Previous app"), \
+             patch.object(read, "restore_front", side_effect=restored.append), \
+             patch.object(read, "window_state", return_value="visible"), \
+             patch.object(read, "spam_js", side_effect=step), \
+             patch.object(read, "press_under", side_effect=press), \
+             patch.object(read, "selected_identifier", side_effect=lambda: mac["selected"]), \
+             patch.object(read, "spam_names", return_value=set()), \
+             patch.object(read, "unread_chats", return_value=set(unread)), \
+             patch.object(read, "unread_on_mac", side_effect=lambda h=None: counts[h].pop(0) if counts.get(h) else 0), \
+             patch.object(read, "keep_unread", side_effect=lambda h, n: kept.append((h, n, mac["selected"])) or ""), \
+             patch.object(read, "select_chat", side_effect=lambda h: linked.append(h) or ""), \
+             patch.object(read.time, "sleep"), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                read.main()
+            except SystemExit as exc:
+                code = exc.code
+        if did:
+            self.assertEqual(restored, ["Previous app"])
+        self.assertNotIn("sheet Move and Report", did)
+        self.kept, self.linked = kept, linked
+        return code, out.getvalue().strip(), err.getvalue(), did
+
+    def move(self):
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE chat SET is_filtered = 0 WHERE chat_identifier = ?", (self.CHAT,))
+        con.commit(); con.close()
+
+    ROW = "row " + LABELS[1]
+
+    def test_it_is_moved_and_never_reported_and_messages_is_put_back(self):
+        self.assertEqual(self.run_it(), (0, "not spam", "", ["wake", "view Spam", self.ROW, "button",
+                                                            "sheet Move to Messages", "view Messages"]))
+        self.assertEqual((self.linked, self.kept), (["88190"], []))
+
+    def test_a_sheet_without_the_report_is_the_same_question_and_no_sheet_at_all_is_a_move(self):
+        self.assertEqual(self.run_it(buttons=["Cancel", "Move to Messages"])[:2], (0, "not spam"))
+        self.setUp()
+        self.assertEqual(self.run_it(buttons=None)[:2], (0, "not spam"))
+
+    def test_any_other_sheet_is_cancelled(self):
+        for buttons in (["Report Junk", "Cancel"], ["Move to Messages", "Delete", "Cancel"], ["Move and Report", "Cancel"]):
+            with self.subTest(buttons=buttons):
+                code, out, err, did = self.run_it(buttons=buttons)
+                self.assertEqual((code, out, did[-2:]), (1, "", ["sheet Cancel", "view Messages"]))
+                self.assertIn("does not know (Moved where?), so it was cancelled", err)
+        self.assertIn("left open", self.run_it(buttons=["OK"])[2])
+
+    def test_a_selection_that_slips_under_the_sheet_is_cancelled(self):
+        self.assertEqual(self.run_it(slips=True)[3][-2:], ["sheet Cancel", "view Messages"])
+
+    def test_a_row_that_did_not_take_the_press_is_pressed_again_and_then_given_up(self):
+        self.assertEqual(self.run_it(selects=2)[3].count(self.ROW), 2)
+        self.setUp()
+        code, _, err, did = self.run_it(selects=0)
+        self.assertEqual((code, did.count(self.ROW), "button" in did), (1, 3, False))
+        self.assertIn(read.NOT_SELECTED, err)
+
+    def test_no_row_or_two_press_nothing(self):
+        for labels, why in (([], "could not find"), (self.LABELS + ["+1 (555) 010-0001, hello"], "more than one")):
+            code, _, err, did = self.run_it(labels=labels)
+            self.assertEqual((code, did), (1, ["wake", "view Spam", "view Messages"]))
+            self.assertIn(why, err)
+
+    def test_a_question_already_open_or_a_list_that_does_not_open_stops_it(self):
+        self.assertEqual(self.run_it(busy=True)[::3], (1, ["wake"]))
+        for did in ("disabled", "missing", "refused"):
+            code, _, err, done = self.run_it(view=did)
+            self.assertEqual((code, done), (1, ["wake"]))
+            self.assertIn("View > Spam", err)
+
+    def test_a_missing_button_and_a_move_that_did_not_land_are_failures(self):
+        self.assertIn("was not available", self.run_it(button=(False, ""))[2])
+        code, _, err, did = self.run_it(lands=False)
+        self.assertEqual((code, did.count("button")), (75, 1))
+        self.assertIn("do not show", err)
+
+    def test_unread_survives_the_conversation_messages_opened_and_the_one_that_moved(self):
+        self.run_it(unread=["49895"])
+        self.assertEqual(self.kept, [("49895", 1, "49895")])       # while it was still the one open
+        self.setUp()
+        self.run_it(unread=[self.CHAT], counts={self.CHAT: [1, 0]})
+        self.assertEqual((self.kept[-1][:2], self.linked), ((self.CHAT, 1), [self.CHAT]))
+        self.setUp()
+        self.run_it(lands=False, unread=[self.CHAT], counts={self.CHAT: [1]})
+        self.assertEqual(self.kept[-1], (self.CHAT, 1, self.CHAT))  # not moved: marked where it is
+        self.setUp()
+        self.run_it(counts={"88190": [2]})                          # something came in there meanwhile
+        self.assertEqual(self.linked, [])
+
+    def test_one_that_is_not_spam_or_that_nobody_can_place_never_opens_messages(self):
+        for chat in ("pat@example.com", "64276"):
+            self.assertEqual(self.run_it(chat=chat), (0, "not spam", "", []))
+        code, _, err, did = self.run_it(chat="12345")
+        self.assertEqual((code, did), (75, []))
+        self.assertEqual(self.run_it(chat="no such; thing")[0], 64)
+
+    def test_a_row_goes_by_how_its_label_begins_and_not_by_what_the_message_says(self):
+        def is_(label, chat, *names):
+            return read.label_is(label, {chat}, set(names))
+        for label, chat in (("Maybe Spam: +1 (555) 010-0001, hi", self.CHAT), ("\u200e+1\u00a0(555)\u00a0010\u20110001, hi", self.CHAT),
+                            ("+44 7700 900123, hi", "+447700900123"), ("41593, hi", "41593"),
+                            ("Maybe Spam: Pat@Example.com, hi", "pat@example.com")):
+            self.assertTrue(is_(label, chat), label)
+        self.assertTrue(is_("Trail Shop, 5% off", "trail_agent@rbm.goog", "Trail Shop"))
+        for label, chat in (("Maybe Spam: +1 (555) 010-0002, +1 (555) 010-0001, hi", self.CHAT), ("415931, hi", "41593"),
+                            ("41593 is my number, hi", "41593"), ("x-pat@example.com, hi", "pat@example.com"), ("", self.CHAT)):
+            self.assertFalse(is_(label, chat), label)
+
+    def test_a_row_of_the_spam_list_is_a_selection(self):
+        with patch.object(read.subprocess, "run", return_value=CompletedProcess([], 0, b"junk-any;-;+15550100001\n", b"")):
+            self.assertEqual(read.selected_identifier(), self.CHAT)
 
 
 class ClusterScopedUnread(unittest.TestCase):

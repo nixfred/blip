@@ -8878,20 +8878,24 @@ FocusScope {
   function isGroupThread(t) {
     return t !== null && t !== undefined && root.macAddressable(t) && !root.isDmChat(t)
   }
-  /** Messages has Mark as Known for a conversation in Unknown Senders. The row is asked, not `t`:
-   *  an open conversation's own copy can be older than the last poll. */
-  function canMarkKnown(t) {
-    if (!t || !root.macAddressable(t)) return false
+  /** The list a conversation is on. The row is asked, not `t`: an open conversation's own copy can be
+   *  older than the last poll. */
+  function listOf(t) {
+    if (!t || !root.macAddressable(t)) return ""
     var row = root.allThreads.find(function(r) { return String(r.chat) === String(t.chat) }) || t
-    return row.folder === "unknown"
+    return String(row.folder || "")
   }
+  /** Messages has Mark as Known for a conversation in Unknown Senders, and Not Spam for one in Spam. */
+  function canMarkKnown(t) { return root.listOf(t) === "unknown" }
+  function canMarkNotSpam(t) { return root.listOf(t) === "spam" }
   function markKnown(t) {
-    if (!root.canMarkKnown(t) || !root.hostWidget) return
+    var from = root.listOf(t)
+    if (from === "" || !root.hostWidget) return
     var chat = String(t.chat)
-    root.hostWidget.conversationAct("known", chat)
+    root.hostWidget.conversationAct(from === "spam" ? "notspam" : "known", chat)
     // The list goes along with a conversation that is being read, not with one only peeked at:
-    // whoever is going through Unknown Senders stays there.
-    if (root.isShowing(t) && !root.peeking && root.folder === "unknown") {
+    // whoever is going through Unknown Senders or Spam stays there.
+    if (root.isShowing(t) && !root.peeking && root.folder === from) {
       root.folder = ""
       root.cursor = root.indexOfChat(chat)
     }
@@ -9255,6 +9259,17 @@ FocusScope {
       visible: root.canMarkKnown(root.contactContext)
       height: root.canMarkKnown(root.contactContext) ? implicitHeight : 0
       text: "Mark as known"
+      icon.source: root.menuIcon("person")
+      icon.color: root.foreground
+      enabled: visible && root.online
+      opacity: enabled ? 1 : 0.4
+      onTriggered: root.markKnown(root.contactContext)
+    }
+    MenuItem {
+      objectName: "blipNotSpam"
+      visible: root.canMarkNotSpam(root.contactContext)
+      height: root.canMarkNotSpam(root.contactContext) ? implicitHeight : 0
+      text: "Not spam"
       icon.source: root.menuIcon("person")
       icon.color: root.foreground
       enabled: visible && root.online

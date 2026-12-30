@@ -24,6 +24,7 @@ Going through Messages means the change syncs the way any read does.
     imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
     imsg-read --known <handle>   Mark as Known: from Unknown Senders to Messages (there is no way back)
     imsg-read --screening on|off   Messages' own "Screen unknown senders" switch, on this Mac
+    imsg-read --not-spam <handle>  Not Spam: from Spam to Messages, never reported to Apple
     imsg-read --status           report whether this Mac can do it at all
 
 --all leaves the Mac alone: no window is raised, no selection changes, and
@@ -527,10 +528,10 @@ def chat_blocked(handle: str) -> Optional[bool]:
     return any(n in blocked for n in norms)
 
 
-def chat_known(handle: str) -> Optional[bool]:
-    """Whether this conversation is out of Unknown Senders: True in Messages, False in
-    Unknown Senders or Spam, None when chat.db cannot say. The whole cluster is asked, by
-    the rule the lists themselves go by (imsg's conversation_folder)."""
+def chat_folder(handle: str) -> Optional[int]:
+    """The list this conversation is on: 0 Messages, 1 Unknown Senders, 2 Spam, None when
+    chat.db cannot say. The whole cluster is asked, by the rule the lists themselves go by
+    (imsg's conversation_folder)."""
     try:
         con = open_db()
         try:
@@ -542,9 +543,22 @@ def chat_known(handle: str) -> Optional[bool]:
                                ids).fetchall()
         finally:
             con.close()
-        return imsg_module().conversation_folder([r[0] for r in rows]) is None if rows else None
+        return imsg_module().conversation_folder([r[0] for r in rows]) or 0 if rows else None
     except Exception:
         return None
+
+
+def chat_known(handle: str) -> Optional[bool]:
+    """Whether this conversation is out of Unknown Senders: True in Messages, False in
+    Unknown Senders or Spam, None when chat.db cannot say."""
+    folder = chat_folder(handle)
+    return None if folder is None else folder == 0
+
+
+def chat_not_spam(handle: str) -> Optional[bool]:
+    """Whether this conversation is out of Spam; None when chat.db cannot say."""
+    folder = chat_folder(handle)
+    return None if folder is None else folder != 2
 
 
 def pin_list():
@@ -890,12 +904,12 @@ def pin_refusal() -> str:
             + ("(the alert was dismissed)" if closed == "1" else "(the alert was left open on the Mac)"))
 
 
-# Mark as Known is a button UNDER the messages of a conversation in Unknown Senders
-# (macOS 27.3.1, 2026-12-30): the transcript, two groups, the button. No menu and no
-# sidebar row has it. It lies where the messages lie, and a message can say anything,
+# Mark as Known is a button UNDER the messages of a conversation in Unknown Senders, and
+# Not Spam under one in Spam (macOS 27.3.1, 2026-12-30): the transcript, two groups, the button. No menu and no
+# sidebar row has either. It lies where the messages lie, and a message can say anything,
 # so only that exact place counts, and two of them are none. Pressed with Messages in
-# front or behind, it asks nothing and chat.db followed in 0.4 s.
-KNOWN_JS = r"""
+# front or behind, Mark as Known asks nothing and chat.db followed in 0.4 s.
+UNDER_JS = r"""
 ObjC.import('ApplicationServices');
 function attr(el, name) {
   const ref = Ref();
@@ -927,7 +941,7 @@ function run(argv) {
   for (const row of kids(transcript).filter(plainGroup))
     for (const cell of kids(row).filter(plainGroup))
       for (const b of kids(cell))
-        if (attr(b, 'AXRole') === 'AXButton' && attr(b, 'AXDescription') === 'Mark as Known') found.push(b);
+        if (attr(b, 'AXRole') === 'AXButton' && attr(b, 'AXDescription') === argv[1]) found.push(b);
   if (found.length !== 1) return found.length ? 'ambiguous' : 'missing';
   if (attr(found[0], 'AXEnabled') !== true) return 'missing';
   return $.AXUIElementPerformAction(found[0], $('AXPress')) === 0 ? 'pressed' : 'refused';
@@ -935,8 +949,9 @@ function run(argv) {
 """
 
 
-def press_known(handle: str, tries: int = 10, pause: float = 0.3) -> tuple[bool, str]:
-    """Press Mark as Known in the conversation Messages has selected: (pressed, error).
+def press_under(handle: str, item: str, tries: int = 10, pause: float = 0.3) -> tuple[bool, str]:
+    """Press the button `item` under the messages of the conversation Messages has
+    selected: (pressed, error).
 
     The selection is asked again before every look, because the messages may still
     be drawing and the button comes with them. Pressed at most once: only a look
@@ -952,7 +967,7 @@ def press_known(handle: str, tries: int = 10, pause: float = 0.3) -> tuple[bool,
         if selection_is(ids) is not True:
             return False, NOT_SELECTED
         try:
-            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", KNOWN_JS, str(pid)],
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", UNDER_JS, str(pid), item],
                                capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             return False, "osascript timed out"
@@ -963,9 +978,9 @@ def press_known(handle: str, tries: int = 10, pause: float = 0.3) -> tuple[bool,
         if said != "missing":
             break
     if said == "ambiguous":
-        return False, "more than one Mark as Known button is showing, so none was pressed"
+        return False, f"more than one {item} button is showing, so none was pressed"
     if said == "refused":
-        return False, "Messages did not take the press on Mark as Known"
+        return False, f"Messages did not take the press on {item}"
     return said == "pressed", ""
 
 
@@ -1006,7 +1021,7 @@ def conversation_action(flag: str, handle: str) -> None:
             sys.exit(64)
         selected = True
         if flag == "--known":
-            ok, err = press_known(handle)   # a button in the conversation; no menu has it
+            ok, err = press_under(handle, item)   # a button in the conversation; no menu has it
         else:
             ok, err = click(item)
             # A disabled menu is dormant while Messages is in the background.
@@ -1314,8 +1329,8 @@ def selected_identifier() -> Optional[str]:
     when that cannot be told.
 
     Messages keeps it in its preferences as `CKLastSelectedItemIdentifier`:
-    `list-<chat guid>` for a row and `pinned-<chat guid>` for a pinned tile, and
-    a chat guid ends in `;<chat identifier>` (macOS 27.2.1, 2026-12-16). Asked
+    `list-<chat guid>` for a row, `pinned-<chat guid>` for a pinned tile and
+    `junk-<chat guid>` for a row of the Spam list (27.3.1, 2026-12-30), and a chat guid ends in `;<chat identifier>` (macOS 27.2.1, 2026-12-16). Asked
     of cfprefsd, which had the new value 0.1 to 0.3 s after a link selected a
     conversation. Messages' own New Message pane is recorded as
     `NEW_MESSAGE_CELL`, returned as it is: a selection that is known and is no
@@ -1330,7 +1345,7 @@ def selected_identifier() -> Optional[str]:
     value = r.stdout.decode("utf-8", "replace").strip()
     if value == NEW_MESSAGE_CELL:
         return value       # a known selection, and never a conversation: no identifier is this string
-    match = re.fullmatch(r"(?:list|pinned)-[^;\r\n]+;[+-];([^;\r\n]+)", value)
+    match = re.fullmatch(r"(?:list|pinned|junk)-[^;\r\n]+;[+-];([^;\r\n]+)", value)
     return match[1] if match else None
 
 
@@ -1464,6 +1479,302 @@ def select_chat(handle: str) -> str:
         if settled is None or opens >= SELECT_OPENS:
             return NOT_SELECTED
         # Another selection took its place after it was confirmed: open the link again.
+
+
+# ---- Not Spam -------------------------------------------------------------
+#
+# No link selects a conversation in Spam, so its row is pressed in the list itself: View >
+# Spam (Messages validates that menu only in front), the row, Not Spam under the messages,
+# and a sheet. All measured on macOS 27.3.1, 2026-12-30. A row has no identifier. Its label
+# begins with who it is ("Maybe Spam: +1 (555) 010-0001, <the message>, <when>"), and what
+# comes after that is the sender's own words, so only the beginning is read, and Messages'
+# record of the selection says whether it was the right one before anything is pressed.
+#
+# The sheet has three buttons: Move to Messages, Move and Report (which sends the
+# conversation to Apple) and Cancel. Only the first is ever pressed. A sheet with any other
+# button is cancelled.
+SPAM_LISTS = ("Messages", "Unknown Senders", "Spam")
+MOVE, REPORT, CANCEL = "Move to Messages", "Move and Report", "Cancel"
+SPAM_JS = r"""
+ObjC.import('ApplicationServices');
+const MAX_PAGES = 150;
+function attr(el, name) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(name), ref) !== 0) return null;
+  try { return ObjC.unwrap(ObjC.castRefToObject(ref[0])); } catch (e) { return null; }
+}
+function kids(el) {
+  const ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $('AXChildren'), ref) !== 0) return [];
+  const arr = ObjC.castRefToObject(ref[0]), out = [];
+  for (let i = 0; i < Number(arr.count); i++) out.push(arr.objectAtIndex(i));
+  return out;
+}
+function press(el) { return $.AXUIElementPerformAction(el, $('AXPress')) === 0; }
+function words(el) { return String(attr(el, 'AXTitle') || attr(el, 'AXDescription') || attr(el, 'AXValue') || ''); }
+function rows(list) { return kids(list).filter(k => attr(k, 'AXRole') === 'AXStaticText'); }
+function label(row) { return String(attr(row, 'AXDescription') || ''); }
+// One page in `dir`; false when the built rows did not change, the end of the list that way.
+function page(list, dir) {
+  const sig = () => rows(list).map(label).join('\n');
+  const before = sig();
+  if ($.AXUIElementPerformAction(list, $(dir)) !== 0) return false;
+  for (let i = 0; i < 12; i++) { delay(0.05); if (sig() !== before) return true; }
+  return false;
+}
+function walk(list, look) {     // from the top, until `look` has seen enough
+  for (let i = 0; i < MAX_PAGES && page(list, 'AXScrollUpByPage'); i++);
+  for (let i = 0; !look(rows(list)) && i < MAX_PAGES && page(list, 'AXScrollDownByPage'); i++);
+}
+function view(app, want, lists) {
+  const bar = kids(app).find(k => attr(k, 'AXRole') === 'AXMenuBar');
+  const menu = bar && kids(bar).find(k => attr(k, 'AXTitle') === 'View');
+  // "Spam, 3 New" is Spam
+  const items = !menu ? [] : kids(kids(menu)[0]).map(el => ({ el: el, name: String(attr(el, 'AXTitle') || '').split(', ')[0] }))
+    .filter(i => lists.indexOf(i.name) >= 0);
+  const to = items.filter(i => i.name === want), on = items.filter(i => attr(i.el, 'AXMenuItemMarkChar'));
+  const out = { was: on.length === 1 ? on[0].name : '', did: 'missing' };
+  if (to.length === 1) out.did = out.was === want ? 'already' : attr(to[0].el, 'AXEnabled') !== true ? 'disabled'
+    : press(to[0].el) ? 'pressed' : 'refused';
+  return out;
+}
+function sheet(app, want) {
+  const sheets = [];
+  for (const w of kids(app).filter(k => attr(k, 'AXRole') === 'AXWindow'))
+    for (const k of kids(w)) if (attr(k, 'AXRole') === 'AXSheet') sheets.push(k);
+  const out = { sheets: sheets.length, text: '', buttons: [], did: '' };
+  if (sheets.length !== 1) return out;
+  const queue = [sheets[0]], buttons = [];
+  let budget = 500;
+  while (queue.length && budget-- > 0) {
+    const el = queue.shift(), role = attr(el, 'AXRole');
+    if (role === 'AXStaticText') out.text += (out.text ? ' ' : '') + words(el);
+    if (role === 'AXButton') { buttons.push(el); out.buttons.push(words(el)); }
+    for (const k of kids(el)) queue.push(k);
+  }
+  const mine = buttons.filter(b => words(b) === want);
+  if (want) out.did = mine.length === 1 && press(mine[0]) ? 'pressed' : 'refused';
+  return out;
+}
+function run(argv) {
+  const app = $.AXUIElementCreateApplication(Number(argv[0])), mode = argv[1], want = argv[2] || '';
+  if (mode === 'view') return JSON.stringify(view(app, want, argv.slice(3)));
+  if (mode === 'sheet') return JSON.stringify(sheet(app, want));
+  const stack = kids(app).filter(k => attr(k, 'AXRole') === 'AXWindow');
+  let list = null, budget = 5000;
+  while (stack.length && budget-- > 0) {
+    const el = stack.pop();
+    if (attr(el, 'AXDescription') === 'Conversations') { list = el; break; }
+    for (const k of kids(el)) stack.push(k);
+  }
+  if (!list) return JSON.stringify({ did: 'missing', labels: [] });
+  if (mode === 'labels') {
+    const seen = [];
+    walk(list, built => { for (const l of built.map(label)) if (seen.indexOf(l) < 0) seen.push(l); return false; });
+    return JSON.stringify({ did: 'read', labels: seen });
+  }
+  // 'row': press the one row with exactly this label. A row built just past the edge of the
+  // list takes the press and does nothing, so it is brought into view first, and found again.
+  const mine = () => rows(list).filter(r => label(r) === want);
+  if (!mine().length) walk(list, () => mine().length > 0);
+  if (mine().length === 1) { $.AXUIElementPerformAction(mine()[0], $('AXScrollToVisible')); delay(0.4); }
+  const found = mine();
+  const did = found.length !== 1 ? (found.length ? 'ambiguous' : 'missing') : press(found[0]) ? 'pressed' : 'refused';
+  return JSON.stringify({ did: did, labels: [] });
+}
+"""
+
+
+def spam_js(*args: str) -> dict:
+    """One step of SPAM_JS. Its answer, or {} when there was none."""
+    pid = messages_pid()
+    if pid is None:
+        return {}
+    try:
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", SPAM_JS, str(pid), *args],
+                           capture_output=True, timeout=30)
+        said = json.loads(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def label_is(label: str, ids: set, names: set) -> bool:
+    """Whether a row of the Spam list begins with this conversation: its number however it
+    is written, its address, or its name."""
+    who = re.sub("[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", label).replace("\u00a0", " ")
+    if who.startswith("Maybe Spam: "):
+        who = who[len("Maybe Spam: "):]
+    if any(n and who.lower().startswith(n.lower() + ",") for n in ids | names):
+        return True
+    number = re.match("\\+?[0-9(][0-9 ().\u2010\u2011-]*(?=,)", who)
+    if not number:
+        return False
+    digits = re.sub(r"\D", "", number[0])
+    return any(re.fullmatch(r"\+?[0-9]+", i) and i.lstrip("+") == digits for i in ids)
+
+
+def spam_names(ids: set) -> set:
+    """What Messages may call this conversation: the person's name, or the chat's own."""
+    names = set()
+    try:
+        names |= {imsg_module()._dm_name(None, i) for i in ids}
+        con = open_db()
+        try:
+            marks = ",".join("?" * len(ids))
+            names |= {r[0] for r in con.execute(
+                f"SELECT display_name FROM chat WHERE lower(chat_identifier) IN ({marks})", sorted(ids))}
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return {n for n in names if n}
+
+
+def unread_chats() -> set:
+    """Every identifier with something unread, lower case; empty when it cannot be told."""
+    try:
+        con = open_db()
+        try:
+            return {str(i).lower() for row in read_state(con) if row["unread"] > 0
+                    for i in [row["chat"], *(row["aliases"] or [])] if i}
+        finally:
+            con.close()
+    except Exception:
+        return set()
+
+
+def show_list(name: str, unread: set, tries: int = 8, pause: float = 0.3) -> tuple[str, str]:
+    """View > `name`: (the list that was open, error). Messages opens a conversation there
+    by itself, and reads it. One of `unread` gets its unread back while it is still open."""
+    said: dict = {}
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(pause)
+        said = spam_js("view", name, *SPAM_LISTS)
+        if said.get("did") != "disabled":
+            break
+    was = said.get("was") if said.get("was") in SPAM_LISTS else "Messages"
+    if said.get("did") == "already":
+        return was, ""
+    if said.get("did") != "pressed":
+        return "", f"Messages did not open its {name} list (View > {name})"
+    time.sleep(1.2)
+    opened = selected_identifier()
+    if opened and opened.lower() in unread:
+        lost = keep_unread(opened, 1)
+        if lost:
+            sys.stderr.write(f"imsg-read: Messages opened another conversation, and its unread "
+                             f"state may not have survived ({lost})\n")
+    return was, ""
+
+
+def open_spam_row(ids: set, presses: int = 3, tries: int = 8, pause: float = 0.2) -> str:
+    """Select this conversation in the Spam list, which is open. "" when Messages' own
+    record says it is the one selected, else why not. Pressing a row only selects it, so a
+    press that selected nothing is made again."""
+    if selection_is(ids) is True:
+        return ""
+    names = spam_names(ids)
+    mine = [l for l in spam_js("labels").get("labels", []) if label_is(str(l), ids, names)]
+    if len(mine) != 1:
+        return ("Blip could not find that conversation in Messages' Spam list" if not mine else
+                "more than one conversation in Messages' Spam list goes by that name") + ", so nothing was pressed"
+    for _ in range(presses):
+        if spam_js("row", mine[0]).get("did") != "pressed":
+            return "Messages' Spam list changed, so nothing was pressed; try again"
+        for _ in range(tries):
+            if selection_is(ids) is True:
+                time.sleep(0.5)      # its messages, and the button under them
+                return "" if selection_is(ids) is True else NOT_SELECTED
+            time.sleep(pause)
+    return NOT_SELECTED
+
+
+def answer_not_spam(handle: str, ids: set, tries: int = 14, pause: float = 0.3) -> str:
+    """Answer the sheet Not Spam opens: Move to Messages, or Cancel when it is not the sheet
+    this knows. "" when it was answered, or there was none and the conversation has moved."""
+    said: dict = {}
+    for _ in range(tries):
+        time.sleep(pause)
+        said = spam_js("sheet")
+        if said.get("sheets") or chat_not_spam(handle) is True:
+            break
+    if not said.get("sheets"):
+        return "" if chat_not_spam(handle) is True else "Messages did not ask where to move it, and did not move it"
+    buttons = said.get("buttons") or []
+    known = sorted(buttons) in (sorted([MOVE, CANCEL]), sorted([MOVE, REPORT, CANCEL]))
+    if known and selection_is(ids) is True:
+        if spam_js("sheet", MOVE).get("did") == "pressed":
+            return ""
+        why = f"Messages did not take the press on {MOVE}"
+    else:
+        why = "Messages asked something Blip does not know (" + str(said.get("text") or "no words")[:200] + ")"
+    closed = spam_js("sheet", CANCEL).get("did") == "pressed"
+    return why + (", so it was cancelled" if closed else "; the question was left open on the Mac")
+
+
+def not_spam_action(handle: str) -> None:
+    """Move a conversation from Spam to Messages without reporting it, verify it in chat.db,
+    and leave Messages on the list it was on."""
+    try:
+        chat_url(handle)
+    except ValueError as exc:
+        sys.stderr.write(f"imsg-read: {exc}\n")
+        sys.exit(64)
+    now = chat_not_spam(handle)
+    if now is True:
+        print("not spam")
+        return
+    if now is None:
+        sys.stderr.write("imsg-read: Messages' records cannot say whether the conversation is spam, "
+                         "so Not Spam was not clicked\n")
+        sys.exit(75)
+    ids, before, unread = selection_ids(handle), unread_on_mac(handle), unread_chats()
+    others = unread - ids
+    first = selected_identifier()
+    prev, done, was, opened, got = wake_messages(), "", "", False, None
+    try:
+        done = bring_window_back(window_state())
+        if spam_js("sheet").get("sheets") != 0:
+            why = "Messages has a question open on the Mac, or its window cannot be read"
+        else:
+            was, why = show_list("Spam", others)
+            why = why or open_spam_row(ids)
+            opened = not why or selection_is(ids) is True
+        if not why:
+            ok, why = press_under(handle, "Not Spam")
+            if not ok and not why:
+                why = "'Not Spam' was not available"
+        if not why:
+            why = answer_not_spam(handle, ids)
+        if why:
+            sys.stderr.write(f"imsg-read: {why}\n")
+            sys.exit(1)
+        got = settle_flag(lambda: chat_not_spam(handle), True, tries=20)
+    finally:
+        # Still in Spam, it can be marked unread only while it is open there; moved, a link opens it.
+        lost = keep_unread(handle, before) if opened and got is not True else ""
+        if was and was != "Spam":
+            back = show_list(was, others)[1]
+            if back:
+                sys.stderr.write(f"imsg-read: {back}\n")
+        if got is True and before and unread_on_mac(handle) == 0:
+            lost = select_chat(handle) or keep_unread(handle, before)
+        # Messages comes back to its New Message pane. What was open is opened again, unless
+        # something came in there meanwhile: opening it would read that.
+        elif was and first and first != NEW_MESSAGE_CELL and unread_on_mac(first) == 0:
+            select_chat(first)
+        if lost:
+            sys.stderr.write(f"imsg-read: its unread state on the Mac may not have survived "
+                             f"opening it ({lost})\n")
+        put_window_back(done)
+        restore_front(prev)
+    if got is not True:
+        sys.stderr.write("imsg-read: Not Spam was clicked but Messages' records do not show "
+                         "the conversation out of Spam\n")
+        sys.exit(75)
+    print("not spam")
 
 
 # ---- a group's name -------------------------------------------------------
@@ -1914,6 +2225,13 @@ def main() -> None:
             sys.stderr.write(f"imsg-read: {argv[0]} needs a handle\n")
             sys.exit(64)
         conversation_action(argv[0], argv[1])
+        return
+
+    if argv[0] == "--not-spam":
+        if len(argv) < 2:
+            sys.stderr.write("imsg-read: --not-spam needs a handle\n")
+            sys.exit(64)
+        not_spam_action(argv[1])
         return
 
     if argv[0] == "--rename":
