@@ -247,8 +247,9 @@ Rectangle {
       openMenu()
       var label = findChild(moreMenu.contentItem, "blipAvatarSizeLabel"), smaller = findChild(moreMenu.contentItem, "blipAvatarSmaller")
       var larger = findChild(moreMenu.contentItem, "blipAvatarLarger"), row = findChild(moreMenu.contentItem, "blipAvatarSizeRow")
-      tryVerify(function() { return !label.truncated && larger.mapToItem(row, larger.width, 0).x <= row.width })      // laid out with the new font
-      verify(label.mapToItem(row, label.contentWidth, 0).x <= smaller.mapToItem(row, 0, 0).x, "the words end before the button")
+      // asked until it is laid out with the new font
+      tryVerify(function() { return !label.truncated && larger.mapToItem(row, larger.width, 0).x <= row.width
+        && label.mapToItem(row, label.contentWidth, 0).x <= smaller.mapToItem(row, 0, 0).x }, 2000, "the words end before the button")
       verify(moreMenu.width <= root.width)
     }
     function test_what_comes_and_goes_moves_nothing_data() {

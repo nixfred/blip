@@ -189,13 +189,23 @@ Item {
       }
       every(inSight)
     }
+    function pagesAt(high, tab) { root.height = high; sheet.go(tab, false); wait(5); return sheet.pages }
     function test_the_arrows_of_one_tab_do_not_split_the_next() {
-      // a height at which Places & links needs them and Look & feel does not, but would with their room gone
-      root.height = 530; wait(50)
-      sheet.go(4, false); wait(50)
-      compare(sheet.pages, 2)
-      sheet.go(3, false); wait(50)
-      compare(sheet.pages, 1)
+      // the least height at which each tab is one page: how high its rows are depends on the font
+      var fits = Settings.SECTIONS.map(function(_, tab) {
+        var low = 200, high = 640
+        verify(pagesAt(low, tab) > 1); compare(pagesAt(high, tab), 1)
+        while (high - low > 1) { var mid = Math.floor((low + high) / 2); if (pagesAt(mid, tab) > 1) low = mid; else high = mid }
+        return high
+      })
+      var longest = fits.indexOf(Math.max.apply(null, fits)), tried = 0
+      for (var tab = 0; tab < fits.length; tab++) {
+        if (fits[tab] === fits[longest]) continue
+        verify(pagesAt(fits[tab], longest) > 1)           // this one needs the arrows
+        compare(pagesAt(fits[tab], tab), 1)               // and this one just fits, but would not with their room gone
+        tried++
+      }
+      verify(tried > 0)
     }
     function test_what_turns_is_on_the_right_and_never_under_its_words() {
       [500, 440, 439, 352, 280, 252].forEach(function(w) {
