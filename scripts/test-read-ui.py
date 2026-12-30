@@ -33,6 +33,9 @@ Item {
     property var localBlocks: ({})
     property int unread: 0
     property int generation: 0
+    property var markedKnown: ({})
+    property string actingKnown: ""
+    property var asked: []
     property bool automationOn: false
     property string automationOff: "disabled"
     function show(chat) { return chat === "A" }
@@ -45,7 +48,7 @@ Item {
     property double steadySince: 0
     property string collectorPath: "collector.ts"
     QtObject { id: collector; property var command: []; property bool running: false }
-    function refresh() {}
+    function refresh(deep, all, read, seen, unread, act, target) { if (act) asked = asked.concat([act + " " + target]) }
     function anySurfaceOpen() { return false }
     @FUNCTIONS@
     function poll(list) {
@@ -125,6 +128,45 @@ Item {
             root.notePoll(false); compare(asksForLate(), false)          // the Mac is away, or nobody is logged in to it
             root.notePoll(true); compare(asksForLate(), false)
         }
+        // Mark as Known: gone from Unknown Senders at once, whatever a poll already on its way says, and
+        // from the Mac's own answer on it is where the Mac says.
+        function strangers() {
+            return [{chat:"A", unread:1, last_ts:"1", folder:"unknown"}, {chat:"B", unread:1, last_ts:"1", folder:"unknown"},
+                    {chat:"C", unread:1, last_ts:"1", folder:"spam"}]
+        }
+        function lists() { return root.threads.map(function(t) { return t.folder || "messages" }).join(" ") }
+        function landed(list) { root.settleKnown(); root.poll(root.outOfUnknown(list)) }
+        function test_marked_known_leaves_at_once_and_a_late_poll_does_not_put_it_back() {
+            root.markedKnown = ({}); root.actingKnown = ""; root.asked = []
+            landed(strangers())
+            compare(root.unread, 0)
+            root.conversationAct("known", "A")
+            compare(lists(), "messages unknown spam")
+            compare(root.unread, 1)                       // it counts on the badge now
+            compare(root.asked, ["known A"])
+            landed(strangers())                           // the poll that was in flight
+            compare(lists(), "messages unknown spam")
+            root.runRefresh({act:"known", actTarget:"A", readChat:"", deep:true})
+            verify(collector.command.join(" ").indexOf("--act known --target A") > 0)
+            var after = strangers(); delete after[0].folder
+            landed(after)
+            compare(lists(), "messages unknown spam")
+            compare(Object.keys(root.markedKnown).length, 0)
+        }
+        function test_a_refused_mark_as_known_goes_back() {
+            root.markedKnown = ({}); root.actingKnown = ""
+            landed(strangers())
+            root.conversationAct("known", "A")
+            root.conversationAct("known", "B")
+            root.runRefresh({act:"known", actTarget:"A", readChat:"", deep:true})
+            landed(strangers())
+            compare(lists(), "unknown messages spam")     // A was refused; B has yet to be asked
+            root.runRefresh({act:"known", actTarget:"B", readChat:"", deep:true})
+            root.settleKnown()                            // a run that ended with no answer
+            landed(strangers())
+            compare(lists(), "unknown unknown spam")
+            compare(root.unread, 0)
+        }
         function test_identical_poll_does_not_replace_model() {
             root.poll(rows())
             var model = root.threads
@@ -135,7 +177,8 @@ Item {
 }
 '''.replace("@BINDING@", binding).replace("@FUNCTIONS@", "\n".join(
         function(name) for name in ("unreadChatCount", "noteLocalRead", "applyLocalReads",
-                                    "markThreadRead", "markAllRead", "runRefresh", "notePoll", "steady")
+                                    "markThreadRead", "markAllRead", "runRefresh", "notePoll", "steady",
+                                    "outOfUnknown", "settleKnown", "compareThreads", "conversationAct")
     )).replace("@UPDATE@", source[start:end]).replace("@GOTO@", goto)
 
 

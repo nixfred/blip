@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("isDmChat", "macAddressable", "isGroupThread", "canRename", "blipNotificationsAllowed", "toastsOffered", "menuIcon")
+FUNCTIONS = ("isDmChat", "macAddressable", "isGroupThread", "canMarkKnown", "markKnown", "canRename", "blipNotificationsAllowed", "toastsOffered", "menuIcon")
 
 
 def function(source, name):
@@ -67,6 +67,13 @@ Rectangle {
   property bool toastAllowlistBusy: false
   property bool blocklistBusy: false
   property bool online: true
+  property var allThreads: []
+  property string folder: ""
+  property int cursor: 0
+  property bool peeking: false
+  property string showing: ""
+  function isShowing(t) { return showing === String(t.chat) }
+  function indexOfChat(chat) { return 7 }
   // what a row asked the rest of the view to do
   property var asked: []
   function note(what) { asked = asked.concat([what]) }
@@ -105,6 +112,12 @@ Rectangle {
       root.toastAllowlistLoaded = true
       root.toastAllowlistBusy = false
       root.blocklistBusy = false
+      root.online = true
+      root.allThreads = []
+      root.folder = ""
+      root.cursor = 0
+      root.peeking = false
+      root.showing = ""
       mouseMove(root, 2, 2)                  // off every row: nothing is highlighted by where a test left it
     }
     function cleanup() {
@@ -269,6 +282,45 @@ Rectangle {
       contactMenu.close()
       open(person)                           // a person's name is Contacts'
       compare(row("Rename…"), null)
+    }
+    function test_mark_as_known_is_for_unknown_senders() {
+      var stranger = {chat: person.chat, handle: person.handle, name: "A", unread: 0, folder: "unknown"}
+      open(stranger)
+      compare(shown(), ["Review contact", "Pin", "Mark as Unread", "Hide Alerts", "Mark as Known", "Allow Blip Notifications", "Block…"])
+      root.online = false
+      compare(row("Mark as Known").enabled, false)
+      verify(row("Mark as Known").opacity <= 0.5)
+      root.online = true
+      over(row("Mark as Known"))
+      mouseClick(row("Mark as Known"))
+      tryVerify(function() { return !contactMenu.visible })
+      compare(root.asked, ["known"])
+      compare(root.named, [person.chat])
+      var others = [person, {chat: person.chat, name: "A", unread: 0, folder: "spam"},
+                    {chat: sender.chat, name: "Trail Bank", unread: 0, folder: "unknown"}]   // no link selects it
+      for (var i = 0; i < others.length; i++) {
+        open(others[i])
+        compare(row("Mark as Known"), null)
+        contactMenu.close()
+        tryVerify(function() { return !contactMenu.visible })
+      }
+      root.allThreads = [person]             // the open conversation's own copy is older than the list
+      open(stranger)
+      compare(row("Mark as Known"), null)
+    }
+    function test_the_list_follows_a_conversation_being_read_and_not_one_peeked_at() {
+      var stranger = {chat: person.chat, name: "A", unread: 0, folder: "unknown"}
+      root.folder = "unknown"
+      root.markKnown(stranger)               // another conversation is open
+      compare(root.folder, "unknown")
+      root.showing = stranger.chat
+      root.peeking = true
+      root.markKnown(stranger)
+      compare(root.folder, "unknown")
+      root.peeking = false
+      root.markKnown(stranger)
+      compare(root.folder, "")
+      compare(root.cursor, 7)
     }
     function test_a_row_that_is_busy_looks_it_until_it_is_not() {
       root.toastAllowlistReady = false

@@ -746,8 +746,8 @@ what it is handed. Keep it that way.
   Spam conversation); Unknown selects. The chips live in `titleState` and are measured, never from their own
   width. What does not fit, and the way back while the list is a rail, is a row of `moreMenu` after Keyboard
   shortcuts, so a chip and its row are one place. The rail hides the title only while the list is Messages.
-  `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, Mark as Known and Not Spam
-  are not this. `folders` and `inboxIds` in state.json are chat ids and the list name, written only when
+  `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, and Not Spam
+  are not this (Mark as Known is, below). `folders` and `inboxIds` in state.json are chat ids and the list name, written only when
   they are not empty.
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
@@ -1821,6 +1821,15 @@ to whatever has focus otherwise.
     item is NAMED for what it will do ("Mark as Read" only appears while the
     chat is unread) — treat an absent item as success, not an error.
 
+- **Mark as Known** (2026-12-30, macOS 27.3.1; `imsg-read --known`). It is in no menu and no sidebar row: it is a button
+  under the messages of a conversation in Unknown Senders, in the transcript itself (transcript, group, group, button).
+  Pressed, it asks nothing, and `chat.is_filtered` went 1 to 0 in 0.4 s. Three things to keep. A message is drawn in the
+  same transcript and can say anything, so `KNOWN_JS` takes only a button in exactly that place, and none when there are
+  two. It is pressed once, with the selection asked right before; `chat_known`, over the whole cluster, is the referee.
+  And there is no way back, so nothing marks anybody known by itself. In Blip it leaves the list at once
+  (`markedKnown`), and the run that told the Mac decides: a refusal puts it back. Not Spam is a button in the same place and
+  is NOT done: no link selects a Spam conversation, and ChatKit's words for it include reporting to Apple.
+  Measured on short codes only, not on a person, a group or macOS 26.
 - **Pin, Hide Alerts and Mark as Unread on a GROUP** (2026-12-16, macOS 27.2.1).
   The old note said these were impossible because "those menu items address a
   handle". They address the SELECTED conversation, and

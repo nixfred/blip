@@ -8885,6 +8885,24 @@ FocusScope {
   function isGroupThread(t) {
     return t !== null && t !== undefined && root.macAddressable(t) && !root.isDmChat(t)
   }
+  /** Messages has Mark as Known for a conversation in Unknown Senders. The row is asked, not `t`:
+   *  an open conversation's own copy can be older than the last poll. */
+  function canMarkKnown(t) {
+    if (!t || !root.macAddressable(t)) return false
+    var row = root.allThreads.find(function(r) { return String(r.chat) === String(t.chat) }) || t
+    return row.folder === "unknown"
+  }
+  function markKnown(t) {
+    if (!root.canMarkKnown(t) || !root.hostWidget) return
+    var chat = String(t.chat)
+    root.hostWidget.conversationAct("known", chat)
+    // The list goes along with a conversation that is being read, not with one only peeked at:
+    // whoever is going through Unknown Senders stays there.
+    if (root.isShowing(t) && !root.peeking && root.folder === "unknown") {
+      root.folder = ""
+      root.cursor = root.indexOfChat(chat)
+    }
+  }
   function canRename(t) { return root.isGroupThread(t) && root.online && String(t.service || "") === "iMessage" }
   function blipNotificationsAllowed(t) {
     if (!t) return false
@@ -9230,6 +9248,17 @@ FocusScope {
         var t = root.contactContext
         if (t && root.hostWidget) root.hostWidget.conversationAct(t.muted ? "unmute" : "mute", t.chat)
       }
+    }
+    MenuItem {
+      objectName: "blipMarkKnown"
+      visible: root.canMarkKnown(root.contactContext)
+      height: root.canMarkKnown(root.contactContext) ? implicitHeight : 0
+      text: "Mark as Known"
+      icon.source: root.menuIcon("person")
+      icon.color: root.foreground
+      enabled: visible && root.online
+      opacity: enabled ? 1 : 0.4
+      onTriggered: root.markKnown(root.contactContext)
     }
     MenuSeparator {
       visible: root.toastsOffered(root.contactContext)

@@ -1953,6 +1953,20 @@ describe("pushing read state back to the Mac", () => {
     expect(markUnreadOnMac("TRAILBANK", "$HOME", ok).error).toContain("cannot be marked unread");
   });
 
+  test("conversationAct marks a conversation known, and never one the Mac cannot select", () => {
+    const calls: string[][] = [];
+    const runner = (_bin: string, args: string[]) => {
+      calls.push(args);
+      return { status: 0, stdout: "known\n", stderr: "" } as never;
+    };
+    for (const id of ["64276", "+15550100011", "chat900000000000000001"])
+      expect(conversationAct("known", id, "$HOME", runner)).toEqual({ ok: true, error: "" });
+    expect(conversationAct("known", "TRAILBANK", "$HOME", runner).ok).toBe(false);
+    expect(calls).toEqual([["--known", "64276"], ["--known", "+15550100011"], ["--known", "chat900000000000000001"]]);
+    const no = () => ({ status: 1, stdout: "", stderr: "imsg-read: 'Mark as Known' was not available\n" }) as never;
+    expect(conversationAct("known", "64276", "$HOME", no).error).toContain("was not available");
+  });
+
   test("conversationAct maps pin/mute onto imsg-read, for a group under its own id", () => {
     const calls: string[][] = [];
     const runner = (_bin: string, args: string[]) => {
