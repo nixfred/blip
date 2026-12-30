@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyFolders, buildThreads, fetchChats, folderFromFlags, folderName, foldersFromChats,
-  foldThreadAliases, inOtherFolder, inboxUnread, mergeChats, mergeFolder, normalizeMsgStamps,
-  rememberFolders, selectCodes, selectIncomingLinks, validFolders, validInbox, type ChatInfo, type ImsgMessage, type Thread,
+  folderOf, foldThreadAliases, inOtherFolder, inboxUnread, mergeChats, mergeFolder, normalizeMsgStamps,
+  rememberFolders, selectCodes, selectIncomingLinks, selectToasts, validFolders, validInbox, type ChatInfo, type ImsgMessage, type Thread,
 } from "./collector";
 import { filterThreads, folderStats } from "./inbox";
 
@@ -175,6 +175,22 @@ describe("the folder cache", () => {
     expect(inOtherFolder("a", { a: "spam" })).toBe(true);
     expect(inOtherFolder("alias", { canon: "unknown" }, { alias: "canon" })).toBe(true);
     expect(inOtherFolder("alias", {}, { alias: "canon" })).toBe(false);
+  });
+
+  test("everyone is everyone but Spam, and somebody allowed is heard from any list", () => {
+    const [known, stranger, spam] = ["+15550100001", "+15550100002", "+15550100003"];
+    const merged = "stranger@example.com";                       // the stranger's email row, folded onto the number
+    const folders = { [stranger]: "unknown" as const, [spam]: "spam" as const };
+    const rows = [known, stranger, spam, merged].map((id) => msg({ ts: "2026-09-02T12:30:00Z", chat: id, handle: id }));
+    const heard = (allow: string[], policy: { all?: boolean; deny?: string[] }) =>
+      selectToasts(rows, "2026-09-02T12:00:00Z", allow, [], [],
+        { ...policy, folder: (id) => folderOf(id, folders, { [merged]: stranger }) }).map((t) => t.chat);
+    expect(heard([], {})).toEqual([]);
+    expect(heard([], { all: true })).toEqual([known, stranger, merged]);
+    expect(heard([stranger], {})).toEqual([stranger]);
+    expect(heard([spam], {})).toEqual([spam]);
+    expect(heard([spam], { all: true, deny: [stranger] })).toEqual([known, spam, merged]);
+    expect(heard([spam], { deny: [spam] })).toEqual([]);         // told to stop wins, as on any list
   });
 
   test("the chat list's folder replaces the window's", () => {

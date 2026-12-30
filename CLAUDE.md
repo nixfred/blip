@@ -733,9 +733,12 @@ what it is handed. Keep it that way.
 - **Messages, Unknown Senders and Spam are three lists.** `chat.is_filtered` is 0, 1 or 2, and `imsg chats`
   emits `filtered` only for 1 or 2. A cluster is Messages when any alias is 0, null, or a value this build
   does not know, Unknown when any remaining alias is 1, and Spam only when every alias is 2
-  (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge and ordinary notifications
-  count Messages (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on
-  the other two is the number on that list's filter. A verification code still surfaces from any list:
+  (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge counts Messages
+  (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on
+  the other two is the number on that list's filter. Notifications are not the badge (Jon, 2026-12-29): nobody is
+  announced unless the owner asked for it, so a list never silences somebody on the allowlist, and `notify=all` is
+  everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by list afterwards, which
+  is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces from any list:
   `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays across all
   three, and opening a row by id, a code included, switches the list to that conversation's folder.
   `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older

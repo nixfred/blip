@@ -124,6 +124,28 @@ test("whole polls: each message that lands is announced once, whatever its time 
   f.gone();
 });
 
+test("whole polls: an unknown sender is announced and stays off the badge, and Spam is neither", () => {
+  const f = mac();
+  const at = before(60, new Date().toISOString());
+  const lands = (id: number, chat: string, filtered?: 1 | 2) => f.rows.push(row(id, { ts: at, read: false, chat, handle: chat, ...(filtered ? { filtered } : {}) }));
+  lands(1, AVA);
+  expect(f.poll()).toEqual([]);
+  lands(2, BEN, 1);
+  lands(3, "+15550100003", 2);
+  const out = f.run();
+  expect(out.toast.map((t: { chat: string }) => t.chat)).toEqual([BEN]);
+  expect(out.folders).toEqual({ [BEN]: "unknown", "+15550100003": "spam" });
+  expect(out.unread).toBe(0);
+  expect(f.poll()).toEqual([]);                                             // once
+  // Without `notify=all` only somebody allowed by hand is heard, on whichever list they are.
+  writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\n");
+  writeFileSync(join(f.home, ".config/blip/allowlist.json"), JSON.stringify({ allow: ["+15550100003"] }));
+  lands(4, BEN, 1);
+  lands(5, "+15550100003", 2);
+  expect(f.poll()).toEqual(["+15550100003"]);
+  f.gone();
+});
+
 test("a state file from before row numbers announces nothing it may have had", () => {
   const f = mac();
   const at = before(60, new Date().toISOString());
