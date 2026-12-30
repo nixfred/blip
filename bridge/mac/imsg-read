@@ -23,6 +23,7 @@ Going through Messages means the change syncs the way any read does.
     imsg-read --unmute <handle>  Show Alerts
     imsg-read --block <handle>   Block a DM sender in Apple Messages (iCloud-synced)
     imsg-read --known <handle>   Mark as Known: from Unknown Senders to Messages (there is no way back)
+    imsg-read --screening on|off   Messages' own "Screen unknown senders" switch, on this Mac
     imsg-read --status           report whether this Mac can do it at all
 
 --all leaves the Mac alone: no window is raised, no selection changes, and
@@ -1473,7 +1474,7 @@ NAME_MAX = 200   # characters; Messages itself sets no limit worth finding
 # panel's `Edit` button holds `Edit Name & Photo`, which opens a sheet with ONE
 # text field, the name, and Cancel and Done. The request is JSON in the source,
 # which osascript reads on stdin: a group's name never rides argv.
-RENAME_JS = r"""
+AX_JS = r"""
 ObjC.import('ApplicationServices');
 function attr(el, name) {
   const ref = Ref();
@@ -1507,6 +1508,8 @@ function press(nodes) {
   if (nodes.length !== 1) return nodes.length ? 'ambiguous' : 'missing';
   return $.AXUIElementPerformAction(nodes[0], $('AXPress')) === 0 ? 'ok' : 'refused';
 }
+"""
+RENAME_JS = AX_JS + r"""
 function main(req) {
   const app = $.AXUIElementCreateApplication(req.pid);
   const wins = kids(app).filter(k => attr(k, 'AXRole') === 'AXWindow');
@@ -1568,12 +1571,12 @@ function main(req) {
 """
 
 
-def rename_step(step: str, name: str = "", tries: int = 15, pause: float = 0.2) -> str:
-    """Take one step, waiting for what it acts on to appear."""
+def ax_step(script: str, step: str, name: str = "", tries: int = 15, pause: float = 0.2) -> str:
+    """Take one step in a window of Messages, waiting for what it acts on to appear."""
     pid = messages_pid()
     if not pid:
         return "Messages is not running"
-    source = RENAME_JS + "\nmain(" + json.dumps({"step": step, "pid": pid, "name": name}) + ");\n"
+    source = script + "\nmain(" + json.dumps({"step": step, "pid": pid, "name": name}) + ");\n"
     out = "missing"
     for attempt in range(tries):
         try:
@@ -1588,6 +1591,10 @@ def rename_step(step: str, name: str = "", tries: int = 15, pause: float = 0.2) 
         if attempt + 1 < tries:
             subprocess.run(["sleep", str(pause)], capture_output=True)
     return "" if out == "ok" else out
+
+
+def rename_step(step: str, name: str = "", tries: int = 15, pause: float = 0.2) -> str:
+    return ax_step(RENAME_JS, step, name, tries, pause)
 
 
 def group_name(handle: str) -> Optional[str]:
@@ -1692,6 +1699,86 @@ def rename_action(handle: str, name: str) -> None:
         sys.stderr.write("imsg-read: Done was pressed, but Messages has not recorded the new name\n")
         sys.exit(75)
     print("renamed")
+
+
+# Settings ▸ General ▸ "Screen unknown senders" (macOS 27.3, 2026-12-30). The box is two levels under its window and is
+# found by its title: its identifier, `_NS:203`, is a number AppKit made up.
+SCREENING_JS = AX_JS + r"""
+function main(req) {
+  const wins = kids($.AXUIElementCreateApplication(req.pid)).filter(k => attr(k, 'AXRole') === 'AXWindow'
+    && attr(k, 'AXIdentifier') === 'MessagesPreferencesWindow');
+  if (wins.length !== 1) return wins.length ? 'ambiguous' : 'missing';
+  if (req.step === 'window') return 'ok';
+  const top = kids(wins[0]), all = top.concat(...top.map(kids));
+  if (req.step === 'close') return press(all.filter(n => attr(n, 'AXSubrole') === 'AXCloseButton'));
+  if (req.step === 'general') return press(named(all, 'AXButton', 'General'));   // it opens on the pane it was closed on
+  const box = named(all, 'AXCheckBox', 'Screen unknown senders');
+  if (box.length !== 1) return box.length ? 'ambiguous' : 'missing';
+  if (req.step === 'box') return 'ok';
+  // It is a toggle: only while it shows the other answer.
+  if (req.step === 'press') return String(Number(attr(box[0], 'AXValue'))) === req.name ? 'already' : press(box);
+  return 'unknown';
+}
+"""
+OPEN_SETTINGS = ('tell application "System Events" to tell process "Messages" to click (first menu item of '
+                 'menu 1 of menu bar item 2 of menu bar 1 whose name starts with "Settings")')
+
+
+def screening_now() -> Optional[bool]:
+    """The switch as Blip's list reads it."""
+    try:
+        return bool(imsg_module().screens_unknown())
+    except Exception:
+        return None
+
+
+def screening_action(want: bool) -> None:
+    """Turn Messages' own "Screen unknown senders" on or off, as a hand would.
+
+    `defaults write` would change the file behind a running Messages. The switch is
+    pressed once at most, and the setting itself says whether it took. Messages does this
+    from behind another app: 0.6 s (macOS 27.3). It is brought forward only when it does not."""
+    word = "on" if want else "off"
+    if screening_now() is want:
+        print(f"screening {word}")
+        return
+    prev, opened, why = "", False, ""
+    got = None
+    try:
+        prev = frontmost()
+        opened = ax_step(SCREENING_JS, "window", tries=1) != ""
+        if opened:
+            for woken in (False, True):
+                if woken:
+                    wake_messages()
+                code, out = osa(OPEN_SETTINGS)
+                why = ax_step(SCREENING_JS, "window", tries=20, pause=0.05) if code == 0 else out
+                if not why:
+                    break
+        if not why and ax_step(SCREENING_JS, "box", tries=3) != "":
+            ax_step(SCREENING_JS, "general", tries=1)
+            why = ax_step(SCREENING_JS, "box", tries=8)
+        if not why:
+            why = ax_step(SCREENING_JS, "press", "1" if want else "0", tries=1)
+            why = "" if why == "already" else why
+            if not why:
+                got = settle_flag(screening_now, want, tries=40, pause=0.05)
+                if got is not want:      # only the file can say, and it is up to ten seconds behind
+                    got = settle_flag(screening_now, want, tries=20, pause=0.5)
+    finally:
+        if opened:
+            ax_step(SCREENING_JS, "close", tries=1)
+        restore_front(prev)
+    if why:
+        plain = {"missing": "Messages' Settings on the Mac has no Screen unknown senders switch",
+                 "refused": "Messages did not take the click",
+                 "ambiguous": "Messages' Settings was not the expected window"}.get(why, why)
+        sys.stderr.write(f"imsg-read: not changed: {plain}\n")
+        sys.exit(75)
+    if got is not want:
+        sys.stderr.write("imsg-read: the switch was pressed, but Messages has not recorded the change\n")
+        sys.exit(75)
+    print(f"screening {word}")
 
 
 def main() -> None:
@@ -1846,6 +1933,13 @@ def main() -> None:
             sys.stderr.write("imsg-read: --block needs a handle\n")
             sys.exit(64)
         block_action(argv[1])
+        return
+
+    if argv[0] == "--screening":
+        if len(argv) != 2 or argv[1] not in ("on", "off"):
+            sys.stderr.write("imsg-read: --screening needs on or off\n")
+            sys.exit(64)
+        screening_action(argv[1] == "on")
         return
 
     sys.stderr.write(f"imsg-read: unknown option {argv[0]!r}\n")

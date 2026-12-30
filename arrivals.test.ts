@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,7 +65,8 @@ test("a code that lands late is offered, unless a newer one already was", () => 
   expect(codes(row(41, { text: "Your code is 111222" }), row(40, { text: "Your code is 483920" }))).toEqual(["111222"]);
 });
 
-/** Whole collector runs against a pretend Mac: `rows` is its chat.db, handed out newest TIME first as the bridge does. */
+/** Whole collector runs against a pretend Mac: `rows` is its chat.db, handed out newest TIME first as the bridge does,
+ *  and what is unread in it is what the Mac says is unread. */
 function mac() {
   const home = mkdtempSync(join(tmpdir(), "blip-arrivals-"));
   for (const dir of ["bin", ".config/blip", ".local/state/blip"]) mkdirSync(join(home, dir), { recursive: true });
@@ -73,11 +74,21 @@ function mac() {
   writeFileSync(join(home, "bin/imsg"), `#!/usr/bin/env python3
 import json,os,sys
 args=sys.argv[1:]
-if 'read-state' in args: print(json.dumps({'version':1,'chats':[]}))
+rows=json.load(open(os.environ['HOME']+'/rows.json'))
+if 'read-state' in args:
+ chats={}
+ for r in sorted(rows,key=lambda r:r['ts']):
+  if r['from_me'] or r['read'] or r.get('stranger'): continue        # the shim's --hide-unknown
+  c=chats.setdefault(r['chat'],{'chat':r['chat'],'unread':0,'oldest':r['ts'],'latest':r['ts'],'aliases':[]})
+  c['unread']+=1; c['latest']=r['ts']
+ print(json.dumps({'version':1,'chats':list(chats.values()),'screening':any(r.get('filtered')==1 for r in rows)}))
 elif 'recent' not in args: print('[]')
+elif '--unknown-since' in args:
+ if os.path.exists(os.environ['HOME']+'/old-tools'): sys.exit('imsg: error: unrecognized arguments: --unknown-since 300')
+ open(os.environ['HOME']+'/asked','a').write('x')
+ print(json.dumps([r for r in rows if r.get('stranger') and not r['from_me']]))
 else:
- rows=json.load(open(os.environ['HOME']+'/rows.json'))
- print(json.dumps(sorted(rows,key=lambda r:r['ts'],reverse=True)[:int(args[-1])]))
+ print(json.dumps(sorted((r for r in rows if not r.get('stranger')),key=lambda r:r['ts'],reverse=True)[:int(args[-1])]))
 `, { mode: 0o755 });
   const statePath = join(home, ".local/state/blip/state.json");
   const rows: ImsgMessage[] = [];
@@ -124,10 +135,47 @@ test("whole polls: each message that lands is announced once, whatever its time 
   f.gone();
 });
 
+// "Hidden" leaves unknown senders on the Mac, and most security codes come from one.
+test("whole polls: of a sender kept out of Blip, a security code comes through and nothing else", () => {
+  const f = mac();
+  const conf = (text: string) => writeFileSync(join(f.home, ".config/blip/bridge.conf"), "push_read=off\nnotify=all\n" + text);
+  const ago = (seconds: number) => before(seconds, new Date().toISOString());
+  const stranger = (id: number, text: string, seconds = 5) => f.rows.push({ ...row(id, { ts: ago(seconds), read: false, chat: BEN, handle: BEN, name: BEN, text }), stranger: true } as never);
+  const codes = (out: any) => out.codes.map((c: { code: string }) => c.code);
+  f.rows.push(row(1, { ts: ago(60), read: false }));
+  conf("hide_unknown=on\notp_autofill=on\n");
+  f.run();
+  stranger(2, "Your code is 483920");
+  stranger(3, "Win a prize at https://example.com/win today");
+  const out = f.run("--deep");
+  expect(codes(out)).toEqual(["483920"]);
+  expect([out.toast, out.links, out.threads.map((t: { chat: string }) => t.chat)]).toEqual([[], [], [AVA]]);
+  expect(JSON.stringify({ ...out, codes: [] })).not.toContain(BEN);         // not in a count, a mark or a list
+  expect(readFileSync(f.statePath, "utf8")).not.toContain(BEN);
+  expect(f.state().seenRow).toBe(1);                                       // and it moves no mark
+  expect(codes(f.run())).toEqual([]);                                       // once
+  stranger(4, "Your code is 111222", 400);
+  expect(codes(f.run())).toEqual([]);                                       // too old to be offered
+  // Somebody muted or blocked in Blip stays so.
+  stranger(5, "Your code is 333444");
+  writeFileSync(join(f.home, ".config/blip/mutelist.json"), JSON.stringify({ mute: [BEN] }));
+  expect(codes(f.run())).toEqual([]);
+  rmSync(join(f.home, ".config/blip/mutelist.json"));
+  // Mac tools from before this: no code, and no error (`run` holds every poll to that).
+  writeFileSync(join(f.home, "old-tools"), "");
+  expect(codes(f.run())).toEqual([]);
+  rmSync(join(f.home, "old-tools"));
+  // It is not even asked unless both are on.
+  rmSync(join(f.home, "asked"));
+  for (const text of ["hide_unknown=on\n", "otp_autofill=on\n", "hide_spam=on\notp_autofill=on\n"]) { conf(text); expect(codes(f.run())).toEqual([]); }
+  expect(existsSync(join(f.home, "asked"))).toBe(false);
+  f.gone();
+}, 30000);
+
 test("whole polls: an unknown sender is announced and stays off the badge, and Spam is neither", () => {
   const f = mac();
-  const at = before(60, new Date().toISOString());
-  const lands = (id: number, chat: string, filtered?: 1 | 2) => f.rows.push(row(id, { ts: at, read: false, chat, handle: chat, ...(filtered ? { filtered } : {}) }));
+  const now = new Date().toISOString();
+  const lands = (id: number, chat: string, filtered?: 1 | 2) => f.rows.push(row(id, { ts: before(60 - id * 10, now), read: false, chat, handle: chat, ...(filtered ? { filtered } : {}) }));
   lands(1, AVA);
   expect(f.poll()).toEqual([]);
   lands(2, BEN, 1);
@@ -143,6 +191,27 @@ test("whole polls: an unknown sender is announced and stays off the badge, and S
   lands(4, BEN, 1);
   lands(5, "+15550100003", 2);
   expect(f.poll()).toEqual(["+15550100003"]);
+  f.gone();
+});
+
+test("whole polls: a Mac that no longer screens gives its unknown senders back to Messages and the badge", () => {
+  const f = mac();
+  const now = new Date().toISOString();
+  const lands = (id: number, chat: string, filtered?: 1 | 2) => f.rows.push(row(id, { ts: before(60 - id * 10, now), read: false, chat, handle: chat, ...(filtered ? { filtered } : {}) }));
+  lands(1, AVA);
+  f.poll();
+  lands(2, BEN, 1);
+  lands(3, "+15550100003", 2);
+  const screened = f.run();
+  expect(screened.folders).toEqual({ [BEN]: "unknown", "+15550100003": "spam" });
+  expect([screened.unread, screened.macScreening]).toEqual([0, true]);     // the switch, as the Settings sheet shows it
+  // The mark in chat.db is what it was. The Mac's tool stops calling it a list.
+  for (const r of f.rows) if ((r as { filtered?: number }).filtered === 1) delete (r as { filtered?: number }).filtered;
+  const open = f.run();
+  expect(open.folders).toEqual({ "+15550100003": "spam" });
+  expect(open.inbox).toContain(BEN);
+  expect([open.unread, open.macScreening]).toEqual([1, false]);
+  expect(open.toast).toEqual([]);                                           // told once already
   f.gone();
 });
 

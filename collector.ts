@@ -311,6 +311,9 @@ export interface BlipOutput {
    *  hidden from it. The view offers "mark all read" on it, so the link is there
    *  exactly while it has something to do (see `macUnreadCount`). */
   macUnread?: number;
+  /** Messages' own "Screen unknown senders" switch on the Mac, which is what gives unknown senders a list
+   *  of their own. The Settings sheet shows it and turns it (screening.ts). Absent from an older bridge. */
+  macScreening?: boolean;
 }
 
 // ---------------------------------------------------------------- state I/O
@@ -2032,6 +2035,17 @@ export function fetchMessages(limit: number, runner = spawnSync): FetchResult {
  */
 export const CATCHUP_MAX_ROWS = 8192;
 
+/** What unknown senders sent while a code would still be offered. For selectCodes and nothing else: not the list, a count,
+ *  a mark or a notification. Nothing at all from a Mac tool that does not know the question. */
+export function fetchStrangersForCodes(runner = spawnSync): ImsgMessage[] {
+  const res = bridgeRun(["--json", "recent", "40", "--unknown-since", String(CODE_MAX_AGE_MS / 1000)], runner);
+  if (res.error || res.status !== 0) return [];
+  try {
+    const rows = JSON.parse(res.stdout as string);
+    return Array.isArray(rows) ? (rows as ImsgMessage[]).filter(hasIdentity).map(normalizeMsgStamps) : [];
+  } catch { return []; }
+}
+
 export function fetchMessagesAfter(
   cutoff: string,
   minimum: number,
@@ -3149,6 +3163,18 @@ function sleepMs(ms: number): void {
  *  the Mac's unread snapshot is silent about those senders. Not tapback-actions' confOn:
  *  that module brings the emoji catalogue, and this runs on every poll. */
 export function hidesSenders(path = BRIDGE_CONF): boolean {
+  const on = confSwitches(path);
+  return on("hide_spam") || on("hide_unknown");
+}
+
+/** Unknown senders are "Hidden", and security codes are offered. Then a stranger's message is still asked for, and
+ *  looked at for a code only: of one Mac's 104 codes in three months, 90 came from a sender it did not know. */
+export function codesOnlyFromStrangers(path = BRIDGE_CONF): boolean {
+  const on = confSwitches(path);
+  return on("hide_unknown") && on("otp_autofill");
+}
+
+function confSwitches(path: string): (key: string) => boolean {
   const value: Record<string, string> = {};
   try {
     for (const raw of readFileSync(path, "utf8").split("\n")) {
@@ -3157,9 +3183,8 @@ export function hidesSenders(path = BRIDGE_CONF): boolean {
       if (eq < 0) continue;
       value[line.slice(0, eq)] = line.slice(eq + 1).replace(/^["']/, "").replace(/["']$/, "").toLowerCase();
     }
-  } catch { return false; }
-  const on = (v: string | undefined) => v === "on" || v === "yes" || v === "true" || v === "1";
-  return on(value["hide_spam"]) || on(value["hide_unknown"]);
+  } catch { return () => false; }
+  return (key) => ["on", "yes", "true", "1"].includes(value[key] ?? "");
 }
 
 /** How many conversations the Mac itself still counts unread, or undefined when this poll
@@ -3182,7 +3207,9 @@ export function macUnreadCount(snapshot: ReadSnapshot | null, hidden: boolean): 
  *  (~90 ms) on top of the query. A channel answer of 64 means the Mac's `serve`
  *  predates `read-state` (the client was updated before the bridge); ask one-shot
  *  instead of reporting the snapshot unavailable. */
-export function fetchReadSnapshot(runner = spawnSync): ReadSnapshot | null {
+/** `mac`, when given, also learns what else the Mac says in that answer: `screening`, Messages' own
+ *  "Screen unknown senders" switch. An older bridge does not say, and then it stays unset. */
+export function fetchReadSnapshot(runner = spawnSync, mac: { screening?: boolean } = {}): ReadSnapshot | null {
   try {
     const argv = ["--json", "read-state"];
     const opts = { timeout: 20000, maxBuffer: 16 * 1024 * 1024 };
@@ -3191,7 +3218,10 @@ export function fetchReadSnapshot(runner = spawnSync): ReadSnapshot | null {
       const slow = runner(shimPath("imsg"), argv, { encoding: "utf8", ...opts });
       r = { status: slow.status, stdout: String(slow.stdout ?? ""), stderr: String(slow.stderr ?? "") };
     }
-    return r.status === 0 ? parseReadSnapshot(JSON.parse(String(r.stdout))) : null;
+    if (r.status !== 0) return null;
+    const said = JSON.parse(String(r.stdout));
+    if (typeof said?.screening === "boolean") mac.screening = said.screening;
+    return parseReadSnapshot(said);
   } catch { return null; }
 }
 
@@ -3343,7 +3373,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const outstanding = readPush === "off" ? null : settle(state);
   const hasNewerUnread = (snapshot: ReadSnapshot, seen: string) =>
     Boolean(seen) && Object.values(snapshot).some(r => r.unread > 0 && r.latest > seen);
-  const remoteReads = fetchReadSnapshot();
+  const mac: { screening?: boolean } = {};
+  const remoteReads = fetchReadSnapshot(spawnSync, mac);
   if (remoteReads) unselectable = new Set(spamChatIds(remoteReads));
   // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
   // which the watcher brings within a second (a read on the Mac writes chat.db)
@@ -3728,7 +3759,10 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const late = tellLate ? selectLate(mine, state.toasted, now) : { notices: [], keys: [] };
   const links = selectIncomingLinks(msgs, state.watermark, state.toasted, selfChats, state.seenRow)
     .filter((l) => !inOtherFolder(l.chat, folderMap, chatAliases));
-  const codes = selectCodes(msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
+  // The mute list again, over these rows: `muted` is worked out from what is in the list, and they are not.
+  const hidden = codesOnlyFromStrangers() ? fetchStrangersForCodes() : [];
+  const strangers = dropBlockedMessages(dropMuted(hidden, [...muted, ...mutedChats(hidden, mute)]), blocked, chatAliases);
+  const codes = selectCodes(strangers.length > 0 ? [...msgs, ...strangers] : msgs, state.watermark, state.toasted, selfChats, Date.now(), state.seenRow);
   // Header/badge count conversations with a blue dot, not inbound rows.
   // Two chats with two unread messages each used to say "4 UNREAD".
   const unread = inboxUnread(exactCounts, folderMap, chatAliases);
@@ -3842,6 +3876,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     macSession: checkMacSession(),
     ...(syncStatus.notice ? { readSync: syncStatus.notice } : {}),
     ...(macUnread !== undefined ? { macUnread } : {}),
+    ...(mac.screening !== undefined ? { macScreening: mac.screening } : {}),
   };
 }
 

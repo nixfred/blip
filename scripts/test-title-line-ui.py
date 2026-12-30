@@ -9,8 +9,9 @@ the title and the buttons leave, and that room is never made larger for them: a
 line wider than its column pushes the list out of the window's sidebar. Short
 of room, the sync mark loses its word and then goes (a dot on the menu's button
 and the menu's own words say it instead), and "mark all read" moves into the menu.
-Unknown Senders and Spam are chips on that same line, and the same rule: what
-does not fit, and the way back while the list is a rail, is a row of the menu.
+Unknown Senders is a chip on that same line, and the same rule: what does not
+fit, and the way back while the list is a rail, is a row of the menu. Spam is
+always a row there, however much room the line has.
 
 What runs here is cut out of BlipView.qml: the title line, the sentence a click
 on the sync mark opens under it, the menu with the functions it asks, the
@@ -51,7 +52,8 @@ def harness(source, panel):
     menu = cut(source, "  readonly property bool toolsOld:", "\n  Menu {\n    id: moreMenu")
     menu += cut(source, "\n    objectName: \"blipMoreMenu\"", "\n  }\n")
     menu += cut(source, "  function menuIcon(", "\n")
-    ends = cut(source, "  onUnreadChanged: ", "\n")
+    ends = "".join(cut(source, f"  {name}: ", "\n") for name in
+                   ("onUnreadChanged", "onUnknownCountChanged", "onSpamCountChanged"))
     ends += "\n".join(function(source, name) for name in
                       ("focusedButton", "pressFocused", "tabTo", "catchTab", "leaveButton", "buttonGone")) + "\n"
     stop = cut(source, "    activeFocusOnTab: root.listShowing", "\n")
@@ -271,7 +273,7 @@ Rectangle {
             var at = w + "px, " + counts[c] + (on ? ", filtered" : "")
             verify(titleLine.implicitWidth <= w, at)
             verify(moreBtn.mapToItem(column, moreBtn.width, 0).x <= w - 28, at)
-            var parts = [unreadPill, stateText, unknownChip, spamChip, backChip, markAllBtn, syncRow], end = 0
+            var parts = [unreadPill, stateText, unknownChip, backChip, markAllBtn, syncRow], end = 0
             for (var i = 0; i < parts.length; i++) {
               if (!parts[i].visible) continue
               verify(parts[i].x >= end, at + ": part " + i + " lies on the one before it")
@@ -316,12 +318,11 @@ Rectangle {
       root.unknownCount = 4
       root.unknownUnread = 2
       root.spamCount = 1
-      // No room beside the status words: both counts are rows, and the line does not move.
+      // No room beside the status words: both lists are rows, and the line does not move.
       column.width = 220
       settle()
       compare(below.y, y)
       compare(unknownChip.visible, false)
-      compare(spamChip.visible, false)
       compare(backChip.visible, false)
       openMenu()
       verify(row("Unknown senders (4)") !== null)
@@ -329,18 +330,16 @@ Rectangle {
       compare(row("Messages"), null)
       moreMenu.close()
       tryVerify(function() { return !moreMenu.visible })
-      // Room enough: the chips take the line and leave the menu.
+      // Room enough: the chip takes the line and leaves the menu. Spam stays in the menu.
       column.width = 1100
       settle()
       compare(below.y, y)
       verify(unknownChip.visible)
-      verify(spamChip.visible)
       compare(unknownChip.label, "Unknown 2")
-      compare(spamChip.label, "Spam")
       compare(backChip.visible, false)
       openMenu()
       compare(row("Unknown senders (4)"), null)
-      compare(row("Spam (1)"), null)
+      verify(row("Spam (1)") !== null)
       moreMenu.close()
       tryVerify(function() { return !moreMenu.visible })
       mouseClick(unknownChip)
@@ -348,7 +347,6 @@ Rectangle {
       settle()
       compare(below.y, y)
       compare(unknownChip.visible, false)
-      compare(spamChip.visible, false)
       verify(backChip.visible)
       compare(backChip.label, "Unknown \u2715")
       openMenu()
@@ -366,6 +364,32 @@ Rectangle {
       compare(row("Unknown senders (4)"), null)
       mouseClick(row("Messages"))
       compare(root.folder, "")
+    }
+    function test_with_no_unknown_senders_only_the_menu_says_spam() {
+      // Messages is not screening: nobody is on a list of their own but Spam.
+      root.spamCount = 2; root.spamUnread = 1
+      column.width = 1100
+      settle()
+      compare(unknownChip.visible, false)
+      compare(titleState.chipsShown, 0)
+      openMenu()
+      compare(row("Unknown senders (0)"), null)
+      mouseClick(row("Spam (2)"))
+      compare(root.folder, "spam")
+      settle()
+      verify(backChip.visible)
+      compare(backChip.label, "Spam \u2715")
+      mouseClick(backChip)
+      compare(root.folder, "")
+    }
+    function test_a_list_that_empties_gives_way_to_messages() {
+      root.unknownCount = 3; root.spamCount = 1
+      root.folder = "unknown"
+      root.unknownCount = 2; compare(root.folder, "unknown")
+      root.spamCount = 0; compare(root.folder, "unknown")   // the other list's business
+      root.unknownCount = 0; compare(root.folder, "")
+      root.spamCount = 1; root.folder = "spam"
+      root.spamCount = 0; compare(root.folder, "")
     }
     function test_mark_all_read_from_the_line_and_from_the_menu() {
       messages(3); settle()

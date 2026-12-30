@@ -94,6 +94,7 @@ blocklist.ts                        local blocklist (~/.config/blip/blocklist.js
 sidebar-width.ts                    how wide the window's list is: 240 to 400, or a 92 rail of avatars → SidebarWidth.mjs.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
+screening.ts                        Messages' own "Screen unknown senders" switch, on or off → `imsg-read --screening`.
 settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
                                     settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
                                     is the bar icon's right-click menu.
@@ -719,7 +720,7 @@ what it is handed. Keep it that way.
   and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
   (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
   health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
-  of that menu, not a button. Unknown and Spam are chips on this same line when they fit (the next bullet).
+  of that menu, not a button. Unknown is a chip on this same line when it fits (the next bullet).
   Five things to keep. What comes and goes is drawn in `titleState`, an Item
   with no implicit width and the pill's height, so it can neither push the line taller nor wider than its
   column: a RowLayout holding the same texts pushed the whole list out of the window's sidebar. Short of
@@ -730,25 +731,48 @@ what it is handed. Keep it that way.
   goes takes its height from `offersMark`, `offersBlocked` or a folder offer, never from its own `visible` (the composer's
   menu has the reason). The rule under the line is the list's own top edge, shown once something has slid
   under it. `scripts/test-title-line-ui.py` runs the shipping line and menu at every width.
-- **Messages, Unknown Senders and Spam are three lists.** `chat.is_filtered` is 0, 1 or 2, and `imsg chats`
-  emits `filtered` only for 1 or 2. A cluster is Messages when any alias is 0, null, or a value this build
-  does not know, Unknown when any remaining alias is 1, and Spam only when every alias is 2
-  (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge counts Messages
-  (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on
-  the other two is the number on that list's filter. Notifications are not the badge (Jon, 2026-12-29): nobody is
-  announced unless the owner asked for it, so a list never silences somebody on the allowlist, and `notify=all` is
-  everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by list afterwards, which
-  is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces from any list:
-  `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays across all
-  three, and opening a row by id, a code included, switches the list to that conversation's folder.
-  `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older
-  bridge that omits `filtered` keeps today's one list. Spam stays unselectable (the read-sync bullet on a
-  Spam conversation); Unknown selects. The chips live in `titleState` and are measured, never from their own
-  width. What does not fit, and the way back while the list is a rail, is a row of `moreMenu` after Keyboard
-  shortcuts, so a chip and its row are one place. The rail hides the title only while the list is Messages.
-  `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, and Not Spam
-  are not this (Mark as Known is, below). `folders` and `inboxIds` in state.json are chat ids and the list name, written only when
-  they are not empty.
+- **Messages, Unknown Senders and Spam are three lists, and Unknown Senders only while Messages keeps it** (Jon,
+  2026-12-30: "I don't want the machine to assume it knows better than me or at least better than what Messages does
+  by default"). `chat.is_filtered` 1 is a MARK, not a list. Messages sets it on every stranger's conversation, "Screen
+  unknown senders" on or off, and with that off, as a Mac comes, shows them in its main list and has no Unknown
+  Senders in its View menu. Measured on macOS 27.3 by switching it: `FilterMessageRequests` in `com.apple.MobileSMS`
+  follows the switch and no mark changed. cfprefsd has the new answer at once and the file up to ten seconds later, so `screens_unknown` asks it first (`_preferences`); waiting for the file made a 0.6 s switch take ten. 3.11.0 read the mark alone and took 192 of one
+  Mac's 398 conversations out of the main list and off the badge. `screens_unknown` (imsg) is the one place that reads
+  the switch, and `filtered: 1` leaves the Mac only while it is on, so nothing on the Linux side asks. Not readable
+  means off: a guess must never take somebody out of the main list. A list that empties while it is in front gives way
+  to Messages. `is_filtered` is 0, 1 or 2, and `imsg chats` emits `filtered` only for 1 or 2. A cluster is Messages
+  when any alias is 0, null, or a value this build does not know, Unknown when any remaining alias is 1, and Spam only
+  when every alias is 2 (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge counts
+  Messages (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on Unknown is the
+  number on its chip, and on Spam it is shown once that list is open. Notifications are not the badge (Jon,
+  2026-12-29): nobody is announced unless the owner asked for it, so a list never silences somebody on the allowlist,
+  and `notify=all` is everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by
+  list afterwards, which is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces
+  from any list: `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays
+  across all three, and opening a row by id, a code included, switches the list to that conversation's folder.
+  `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older bridge
+  that omits `filtered` keeps today's one list. Spam stays unselectable (the read-sync bullet on a Spam conversation);
+  Unknown selects. The chips live in `titleState` and are measured, never from their own width. What does not fit, and
+  the way back while the list is a rail, is a row of `moreMenu` after Keyboard shortcuts, so a chip and its row are
+  one place. Spam is always that row: Messages keeps it a menu away too. The rail hides the title only while the list
+  is Messages. `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, and Not Spam
+  are not this (Mark as Known is, below). `folders` and `inboxIds` in state.json are chat ids and the list name, written only when they are
+  not empty.
+  **Blip shows that switch and turns it, and keeps no copy of it** (Jon, 2026-12-30: "don't we need a way to change
+  that setting in messages if we're going to be assuming its state"). `read-state` says `screening` on every poll
+  (`macScreening`; "" when the Mac did not say, and then the row is dimmed), and `imsg-read --screening on|off` presses
+  it in Messages' Settings window (`MessagesPreferencesWindow`, macOS 27.3): once, only while it shows the other answer,
+  with the General pane brought up first, and the window closed only when the tool opened it. The referee is
+  `screens_unknown()`, what the list is made from, so the refresh that follows already sees it. It takes about a second, and
+  Messages comes forward only when its Settings window does not open from behind. Never
+  `defaults write`, which changes the file behind a running Messages. `hide_unknown` goes by the mark, whatever the switch says.
+  So the two are ONE setting in the sheet, `unknown_senders`: Show, Separate, Hidden (`unknownSenders`,
+  settings.ts). As two switches they undid each other: Jon had both on and looked for a list Blip was not fetching. "Hidden"
+  leaves the Mac's switch alone. A change of mind while the Mac is busy goes after it (`screeningAsked`, `sent`).
+  **"Hidden" still lets a security code through** (Jon, 2026-12-30: 90 of one Mac's 104 codes in three months came from a sender
+  marked unknown, 43 of them, so a list of trusted ones would miss the first code of every new site). With `hide_unknown` and
+  `otp_autofill` both on, a poll also asks `recent --unknown-since 300`; the rows go to `selectCodes` and nowhere else: no list,
+  count, mark, link or notification. Never spam.
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
   the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,
@@ -1194,7 +1218,9 @@ what it is handed. Keep it that way.
   accepts; `host`, `key`, `python`, `remote_bin`, `bin_dir` and `automation` are not among them. A key written twice is
   changed in both places, because two readers take the first and the others the last. What was asked for shows
   at once (`confPending`) until the file has been read back, and a refusal takes it away again. And the text
-  names the Mac: no IPC, no log. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
+  names the Mac: no IPC, no log. One row is only half in the file: `kind: "mac"`, `unknown_senders`, which
+  `settingFor` does not know, so only its `hide_unknown` can be written. And `hide_unknown` or `hide_spam` changing reads the whole
+  list again (`confRead`), or the sheet says one thing and the list another until the next open. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
   Omarchy Blip still runs on; where it is missing, a right-click marks all read.
 - **An iMessage-app card is text, in the payload, not in the text column.**
   Ask to Buy, Fitness sharing, Find My and friends store U+FFFD as the message

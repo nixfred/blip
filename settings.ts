@@ -6,7 +6,8 @@
  * remote_bin, bin_dir) is left to the file: a slip there cuts Blip off. So is automation, which lets any
  * program read and send: too much for one click (Fred, 2026-12-23).
  */
-export type Kind = "switch" | "choice" | "number" | "text";
+/** `mac` is the one row that is not simply a line of the file: `unknown_senders`, below. */
+export type Kind = "switch" | "choice" | "number" | "text" | "mac";
 export interface Setting {
   key: string;
   label: string;
@@ -20,6 +21,8 @@ export interface Setting {
   from?: number;
   /** Shown for a number's fallback instead of the number. */
   none?: string;
+  /** Its answers are long: under the words, never beside them. */
+  wide?: boolean;
   /** Another switch this one does nothing without. */
   needs?: string;
 }
@@ -40,11 +43,16 @@ export const SECTIONS: Section[] = [
       choices: [{ value: "off", label: "Off" }, { value: "on", label: "On screen" }, { value: "keep", label: "Keep" }] },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
-    toggle("hide_spam", "Hide spam, do not fetch"),
-    toggle("hide_unknown", "Hide unknown senders, do not fetch"),
     { key: "bar_clicks", label: "Bar icon's other buttons", kind: "choice", fallback: "read",
       hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
       choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }] },
+  ] },
+  { title: "Senders", rows: [
+    { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", wide: true,
+      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. "
+        + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on.",
+      choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }] },
+    toggle("hide_spam", "Keep spam out of Blip", "Not listed, searched or notified about, security codes included. The Mac still has it."),
   ] },
   { title: "Messages", note: "Most of these also need Accessibility for Blip on the Mac.", rows: [
     { key: "push_read", label: "Mark as read on the Mac", kind: "choice", fallback: "all",
@@ -59,7 +67,7 @@ export const SECTIONS: Section[] = [
     toggle("facetime", "FaceTime links"),
     toggle("auto_share_links", "Pop up Share Link for arriving links"),
   ] },
-  { title: "Look & scrolling", rows: [
+  { title: "Look & feel", rows: [
     { key: "ui_font", label: "Font", kind: "choice", fallback: "auto",
       choices: [{ value: "auto", label: "Messages" }, { value: "theme", label: "Omarchy" }] },
     { key: "ui_font_size", label: "Text size", kind: "number", fallback: "0", none: "Desktop", from: 12,
@@ -87,7 +95,8 @@ export const SECTIONS: Section[] = [
 ];
 
 const BY_KEY: Record<string, Setting> = {};
-for (const section of SECTIONS) for (const row of section.rows) BY_KEY[row.key] = row;
+for (const section of SECTIONS) for (const row of section.rows) if (row.kind !== "mac") BY_KEY[row.key] = row;
+BY_KEY.hide_unknown = toggle("hide_unknown", "Unknown senders");   // half of unknown_senders, so it has no row of its own
 export function settingFor(key: unknown): Setting | null {
   return typeof key === "string" && Object.prototype.hasOwnProperty.call(BY_KEY, key) ? BY_KEY[key]! : null;
 }
@@ -169,4 +178,16 @@ export function nextStop(key: string, value: string, direction: number): string 
   const now = value === s.fallback && s.from ? s.from : Number(value);
   const ahead = direction > 0 ? s.stops.filter((n) => n > now) : s.stops.filter((n) => n < now).reverse();
   return ahead.length ? String(ahead[0]) : value;
+}
+
+/** Where unknown senders are, as one answer out of two switches that would undo each other side by side
+ *  (Jon had both on, 2026-12-30): `hide_unknown` here, and Messages' own "Screen unknown senders" on the
+ *  Mac, "on", "off" or "" when the Mac did not say. Keeping them out of Blip rules, whatever Messages does. */
+export function unknownSenders(hidden: string, screening: string): string {
+  return hidden === "on" ? "out" : screening === "on" ? "list" : screening === "off" ? "everyone" : "";
+}
+/** What an answer asks of each switch. "Hidden" leaves the Mac's as it is. */
+export function askUnknownSenders(answer: string): { hide: string; screening: string } | null {
+  return answer === "out" ? { hide: "on", screening: "" } : answer === "list" ? { hide: "off", screening: "on" }
+    : answer === "everyone" ? { hide: "off", screening: "off" } : null;
 }

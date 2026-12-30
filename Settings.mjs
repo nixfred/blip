@@ -21,8 +21,6 @@ var SECTIONS = [
     },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
     toggle("otp_autofill", "Offer security codes", "A code that arrives is offered at the field waiting for it."),
-    toggle("hide_spam", "Hide spam, do not fetch"),
-    toggle("hide_unknown", "Hide unknown senders, do not fetch"),
     {
       key: "bar_clicks",
       label: "Bar icon's other buttons",
@@ -31,6 +29,18 @@ var SECTIONS = [
       hint: "Right-click marks all read and middle-click refreshes, or they open a menu and the app window.",
       choices: [{ value: "read", label: "Mark read" }, { value: "menu", label: "Menu" }]
     }
+  ] },
+  { title: "Senders", rows: [
+    {
+      key: "unknown_senders",
+      label: "Unknown senders",
+      kind: "mac",
+      fallback: "",
+      wide: true,
+      hint: "Show and Separate also turn screening off or on in Messages on the Mac, which needs Accessibility. Separate puts them behind the Unknown button at the top. " + "Hidden: not listed, searched or notified about, but security codes are still offered if that is on.",
+      choices: [{ value: "everyone", label: "Show" }, { value: "list", label: "Separate" }, { value: "out", label: "Hidden" }]
+    },
+    toggle("hide_spam", "Keep spam out of Blip", "Not listed, searched or notified about, security codes included. The Mac still has it.")
   ] },
   { title: "Messages", note: "Most of these also need Accessibility for Blip on the Mac.", rows: [
     {
@@ -50,7 +60,7 @@ var SECTIONS = [
     toggle("facetime", "FaceTime links"),
     toggle("auto_share_links", "Pop up Share Link for arriving links")
   ] },
-  { title: "Look & scrolling", rows: [
+  { title: "Look & feel", rows: [
     {
       key: "ui_font",
       label: "Font",
@@ -98,7 +108,9 @@ var SECTIONS = [
 var BY_KEY = {};
 for (const section of SECTIONS)
   for (const row of section.rows)
-    BY_KEY[row.key] = row;
+    if (row.kind !== "mac")
+      BY_KEY[row.key] = row;
+BY_KEY.hide_unknown = toggle("hide_unknown", "Unknown senders");
 function settingFor(key) {
   return typeof key === "string" && Object.prototype.hasOwnProperty.call(BY_KEY, key) ? BY_KEY[key] : null;
 }
@@ -107,7 +119,7 @@ var line = (key) => new RegExp("^(\\s*" + key + "\\s*=\\s*)([^#\\r]*?)(\\s*(?:#[
 function written(conf, key) {
   const at = line(key);
   const found = String(conf || "").split(`
-`).map((l) => at.exec(l)).filter((m) => m !== null);
+`).map((l) => at.exec(l)).filter((m2) => m2 !== null);
   if (!found.length)
     return null;
   const m = FIRST_WINS.indexOf(key) >= 0 ? found[0] : found[found.length - 1];
@@ -192,12 +204,20 @@ function nextStop(key, value, direction) {
   const ahead = direction > 0 ? s.stops.filter((n) => n > now) : s.stops.filter((n) => n < now).reverse();
   return ahead.length ? String(ahead[0]) : value;
 }
+function unknownSenders(hidden, screening) {
+  return hidden === "on" ? "out" : screening === "on" ? "list" : screening === "off" ? "everyone" : "";
+}
+function askUnknownSenders(answer) {
+  return answer === "out" ? { hide: "on", screening: "" } : answer === "list" ? { hide: "off", screening: "on" } : answer === "everyone" ? { hide: "off", screening: "off" } : null;
+}
 export {
-  SECTIONS,
-  acceptSetting,
-  meaning,
-  nextStop,
-  settingFor,
+  withSetting,
+  unknownSenders,
   settingValue,
-  withSetting
+  settingFor,
+  nextStop,
+  meaning,
+  askUnknownSenders,
+  acceptSetting,
+  SECTIONS
 };

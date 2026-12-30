@@ -451,7 +451,8 @@ SMS or RCS group, and a person's name comes from Contacts.
 Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
 `Ctrl+,`. A change takes effect at once; there is no Save button.
 
-The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
+The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. One row is only half in that file:
+**Unknown senders** also turns Messages' own switch on the Mac (see Spam and unknown senders). A change there rewrites
 one line of that file and leaves your comments and every other line alone. An edit made in your editor
 shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
 `bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
@@ -548,22 +549,39 @@ Messages, Blip simply stops showing them.
 > opt-out footers are safe because nobody types them at you; a common word is
 > not.
 
-**Spam and unknown senders** — Messages keeps three lists: Messages, Unknown
-Senders, and Spam. Blip shows the same three. The bar badge counts the
-Messages list. Unread on the other two is a number on that list's filter.
+**Spam and unknown senders** — Blip keeps the lists the Mac's Messages keeps.
+Spam is always one of its own, in the `⋯` menu. Unknown Senders is one only
+while **Screen unknown senders** is on in Messages ▸ Settings ▸ General on the
+Mac: Blip then shows an *Unknown* button beside the unread count. While it is
+off, which is how a Mac comes, unknown senders are in the main list like
+everybody else. The bar badge counts the main list.
+
+**Settings ▸ Senders ▸ Unknown senders** is that choice in one place:
+
+- **Show** and **Separate** turn Messages' switch off and on, on
+  the Mac. Blip opens Messages' Settings there, presses it and closes them again,
+  which takes about a second, needs Accessibility and cannot be done while the
+  Mac is locked. Turned on the Mac itself, it shows in Blip within about a minute.
+- **Hidden** (`hide_unknown=on`) leaves them on the Mac and your phone. Blip
+  does not fetch those chats: they are in no list and no search, and nothing
+  notifies you. It rules whatever Messages is set to. Security codes are the one
+  exception, because most come from a sender Messages has never seen: with
+  `otp_autofill=on` Blip still looks at what such a sender sent in the last five
+  minutes, offers a code it finds there and drops the rest.
+
 Notifications follow what you chose above: with `notify=all` an unknown sender
 is heard and Spam is not, and somebody you allowed is heard from any list. A
 verification code still surfaces from any list. A
 fundraising blast that Messages left in the inbox still needs the mute list.
 
 **To move somebody out of Unknown Senders**, right-click the conversation and
-choose **Mark as Known**. Blip presses that button in Messages on the Mac, so
+choose **Mark as known**. Blip presses **Mark as Known** in Messages on the Mac, so
 Messages comes to the front there for a few seconds. There is no way to put a
 conversation back. Spam has no such row yet. Needs the current `imsg-read` on
 the Mac (`blip-setup`).
 
-To leave a list out entirely, the way the phone does, turn its key on. Blip
-does not fetch those chats, and that filter stays empty:
+**Keep spam out of Blip** beside it (`hide_spam=on`) does the same for Spam. As
+lines of the file:
 
 ```
 # ~/.config/blip/bridge.conf — the shim re-reads this every call
@@ -571,9 +589,10 @@ hide_spam=on
 hide_unknown=on
 ```
 
-Either key, or both. Default is off, which fetches the chats and shows them
-on their own list. Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg`
-to the Mac) so `--hide-spam` / `--hide-unknown` exist on the far side.
+The list follows as soon as the file is saved. Default is off, which fetches the
+chats and shows them where Messages does. Needs a `blip-setup` re-run (or a copy
+of `bridge/mac/imsg` to the Mac) so `--hide-spam` / `--hide-unknown` exist on the
+far side.
 
 
 **Outside North America:** set `country_code=44` (etc.) in
