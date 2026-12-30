@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.11.1 - 2026-12-29 - Notify about unknown senders with notify=all, and macOS VM gateway guide
+
+Update the plugin and restart the shell (no Mac helper or shim changes).
+
+- **Unknown Senders & allowlist notifications (`#285`, `collector.ts`)**: Moves folder gating into `selectToasts()` via `folderOf()` so `notify=all` ("Notify me about: Everyone") announces Unknown Senders again while keeping Spam quiet, and anyone explicitly allowed in `allowlist.json` (**Allow Blip Notifications**) is announced from any list unless silenced by **Stop Blip Notifications**, Hide Alerts, mute, or block. The bar badge still counts Messages only, 2FA codes still surface from all lists, and Spam/Unknown URLs stay excluded from arriving Share Link popups.
+- **macOS VM gateway guide (`#284`, `docs/MACOS-VM.md`, `README.md`)**: Documents running Blip against a headless Tart macOS 15+ VM for Macs that must lock, covering VM creation, keeping the VM unlocked, `LaunchAgent` startup with `umask 077`, SSH `ProxyCommand` + `ControlMaster`, TCC/Accessibility grants, `icloud_attachments=on`, and security boundaries.
+
 ## 3.11.0 - 2026-12-29 - Voice message recording, shared-media photo grid & pagination, and Messages / Unknown Senders / Spam lists
 
 Update the plugin and Mac `imsg` helper together, then restart the shell.
