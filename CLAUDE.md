@@ -719,7 +719,7 @@ what it is handed. Keep it that way.
   and the sync mark could come and go without moving the list. Both are gone. The unread count is the filter
   (`unreadPill`), "mark all read" and the sync mark follow it, and Saved, Reminders, Blocked and Bridge
   health (with the version) are the `⋯` menu, `moreMenu`; the next thing that wants a place there is a row
-  of that menu, not a button. Unknown and Spam are chips on this same line when they fit (the next bullet).
+  of that menu, not a button. Unknown is a chip on this same line when it fits (the next bullet).
   Five things to keep. What comes and goes is drawn in `titleState`, an Item
   with no implicit width and the pill's height, so it can neither push the line taller nor wider than its
   column: a RowLayout holding the same texts pushed the whole list out of the window's sidebar. Short of
@@ -730,25 +730,33 @@ what it is handed. Keep it that way.
   goes takes its height from `offersMark`, `offersBlocked` or a folder offer, never from its own `visible` (the composer's
   menu has the reason). The rule under the line is the list's own top edge, shown once something has slid
   under it. `scripts/test-title-line-ui.py` runs the shipping line and menu at every width.
-- **Messages, Unknown Senders and Spam are three lists.** `chat.is_filtered` is 0, 1 or 2, and `imsg chats`
-  emits `filtered` only for 1 or 2. A cluster is Messages when any alias is 0, null, or a value this build
-  does not know, Unknown when any remaining alias is 1, and Spam only when every alias is 2
-  (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge counts Messages
-  (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on
-  the other two is the number on that list's filter. Notifications are not the badge (Jon, 2026-12-29): nobody is
-  announced unless the owner asked for it, so a list never silences somebody on the allowlist, and `notify=all` is
-  everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by list afterwards, which
-  is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces from any list:
-  `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays across all
-  three, and opening a row by id, a code included, switches the list to that conversation's folder.
-  `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older
-  bridge that omits `filtered` keeps today's one list. Spam stays unselectable (the read-sync bullet on a
-  Spam conversation); Unknown selects. The chips live in `titleState` and are measured, never from their own
-  width. What does not fit, and the way back while the list is a rail, is a row of `moreMenu` after Keyboard
-  shortcuts, so a chip and its row are one place. The rail hides the title only while the list is Messages.
-  `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, Mark as Known and Not Spam
-  are not this. `folders` and `inboxIds` in state.json are chat ids and the list name, written only when
-  they are not empty.
+- **Messages, Unknown Senders and Spam are three lists, and Unknown Senders only while Messages keeps it** (Jon,
+  2026-12-30: "I don't want the machine to assume it knows better than me or at least better than what Messages does
+  by default"). `chat.is_filtered` 1 is a MARK, not a list. Messages sets it on every stranger's conversation, "Screen
+  unknown senders" on or off, and with that off, as a Mac comes, shows them in its main list and has no Unknown
+  Senders in its View menu. Measured on macOS 27.3 by switching it: `FilterMessageRequests` in `com.apple.MobileSMS`
+  follows the switch, on disk one to three seconds later, and no mark changed. 3.11.0 read the mark alone and took 192 of one
+  Mac's 398 conversations out of the main list and off the badge. `screens_unknown` (imsg) is the one place that reads
+  the switch, and `filtered: 1` leaves the Mac only while it is on, so nothing on the Linux side asks. Not readable
+  means off: a guess must never take somebody out of the main list. A list that empties while it is in front gives way
+  to Messages. `is_filtered` is 0, 1 or 2, and `imsg chats` emits `filtered` only for 1 or 2. A cluster is Messages
+  when any alias is 0, null, or a value this build does not know, Unknown when any remaining alias is 1, and Spam only
+  when every alias is 2 (`conversation_folder`; `foldThreadAliases` uses the same order). The bar badge counts
+  Messages (`inboxUnread`; `unreadChatCount` skips `unknown` and `spam` before the count). Unread on Unknown is the
+  number on its chip, and on Spam it is shown once that list is open. Notifications are not the badge (Jon,
+  2026-12-29): nobody is announced unless the owner asked for it, so a list never silences somebody on the allowlist,
+  and `notify=all` is everyone but Spam. `selectToasts` has that rule (`policy.folder`); do not filter its answer by
+  list afterwards, which is how "Everyone" lost every unknown sender in 3.11.0. A verification code still surfaces
+  from any list: `selectCodes` is not passed through the folder filter, and its toast is unchanged. Search stays
+  across all three, and opening a row by id, a code included, switches the list to that conversation's folder.
+  `hide_spam` and `hide_unknown` still mean do not fetch, and with either on that list stays empty. An older bridge
+  that omits `filtered` keeps today's one list. Spam stays unselectable (the read-sync bullet on a Spam conversation);
+  Unknown selects. The chips live in `titleState` and are measured, never from their own width. What does not fit, and
+  the way back while the list is a rail, is a row of `moreMenu` after Keyboard shortcuts, so a chip and its row are
+  one place. Spam is always that row: Messages keeps it a menu away too. The rail hides the title only while the list
+  is Messages. `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, Mark as Known and Not
+  Spam are not this. `folders` and `inboxIds` in state.json are chat ids and the list name, written only when they are
+  not empty.
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
   the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,

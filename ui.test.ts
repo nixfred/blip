@@ -2139,6 +2139,18 @@ test("a sheet dims Blip's card and nothing outside it", () => {
   expect(read("./Panel.qml")).toContain("cardInset: panel.padding");
 });
 
+test("every row of the title line's menu has an icon, and it ships", () => {
+  const view = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
+  const from = view.indexOf('objectName: "blipMoreMenu"');
+  const menu = view.slice(from, view.indexOf("\n  }\n", from));
+  const rows = menu.split("\n    MenuItem {\n").slice(1);
+  expect(rows.length).toBeGreaterThan(8);
+  for (const row of rows) {
+    const icon = row.match(/icon\.source: root\.menuIcon\("([\w-]+)"\)/)?.[1] ?? "none: " + row.slice(0, 80);
+    expect([icon, existsSync(new URL(`./icons/${icon}.svg`, import.meta.url))]).toEqual([icon, true]);
+  }
+});
+
 test("an empty section says what goes there, with an icon that ships", () => {
   const inbox = readFileSync(new URL("./InboxPanel.qml", import.meta.url), "utf8");
   for (const [section, icon] of [["Saved", "bookmark"], ["Reminders", "reminder"], ["Photos", "photo"],

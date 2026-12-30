@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""chat.is_filtered: 0 inbox, 1 unknown senders, 2 Spam.
+"""chat.is_filtered: 0 inbox, 1 an unknown sender, 2 Spam.
 
-The iPhone badge ignores 1 and 2. --hide-spam / --hide-unknown still keep
-those chats out of the query. With the flags off, chats and messages say
-which list a conversation belongs in: any inbox row wins, then any unknown
-row, and only a conversation whose every row is spam is Spam.
+--hide-spam / --hide-unknown keep those chats out of the query. With the flags
+off, chats and messages say which list a conversation belongs in: any inbox row
+wins, then any unknown row, and only a conversation whose every row is spam is
+Spam. An unknown row is an inbox row unless Messages screens unknown senders.
 """
 from __future__ import annotations
 
@@ -17,18 +17,24 @@ from types import SimpleNamespace
 import contextlib
 import io
 import json
+import plistlib
 import sqlite3
+import tempfile
 
 IMSG = Path(__file__).with_name("imsg")
 
 
-def load_imsg():
+def load_imsg(screened=None):
+    """`screened` stands in for Messages' own switch; None leaves the reading of it to the test."""
     loader = SourceFileLoader("blip_imsg_filtered", str(IMSG))
     spec = spec_from_loader(loader.name, loader)
     assert spec is not None
     mod = module_from_spec(spec)
     sys.modules[loader.name] = mod
     loader.exec_module(mod)
+    mod.MESSAGES_PREFS_PATH = "/nonexistent/com.apple.MobileSMS.plist"   # never this Mac's own
+    if screened is not None:
+        mod.screens_unknown = lambda: screened
     return mod
 
 
@@ -129,7 +135,8 @@ class ReadStateSpam(unittest.TestCase):
 
 class ConversationFolder(unittest.TestCase):
     def test_inbox_wins_and_spam_needs_every_row(self) -> None:
-        fold = load_imsg().conversation_folder
+        conversation_folder = load_imsg().conversation_folder
+        fold = lambda values: conversation_folder(values, True)
         self.assertIsNone(fold([]))
         self.assertIsNone(fold([None]))
         self.assertIsNone(fold([0]))
@@ -142,6 +149,56 @@ class ConversationFolder(unittest.TestCase):
         self.assertEqual(fold([1, 2, 2]), 1)
         self.assertEqual(fold([2]), 2)
         self.assertEqual(fold([2, 2]), 2)
+
+    def test_an_unknown_row_is_an_inbox_row_while_messages_does_not_screen(self) -> None:
+        conversation_folder = load_imsg().conversation_folder
+        fold = lambda values: conversation_folder(values, False)
+        self.assertIsNone(fold([1]))
+        self.assertIsNone(fold([1, 2]))
+        self.assertIsNone(fold([2, 1]))
+        self.assertEqual(fold([2]), 2)
+        self.assertEqual(fold([2, 2]), 2)
+
+
+class Screening(unittest.TestCase):
+    """Messages' own switch, "Screen unknown senders"."""
+
+    def setUp(self) -> None:
+        self.mod = load_imsg()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "com.apple.MobileSMS.plist"
+        self.mod.MESSAGES_PREFS_PATH = str(self.path)
+
+    def says(self, prefs) -> bool:
+        self.path.unlink(missing_ok=True)
+        self.path.write_bytes(prefs if isinstance(prefs, bytes) else plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+        return self.mod.screens_unknown()
+
+    def test_the_switch_is_read(self) -> None:
+        self.assertIs(self.says({"FilterMessageRequests": True}), True)
+        self.assertIs(self.says({"FilterMessageRequests": False}), False)
+
+    def test_a_mac_nobody_changed_does_not_screen(self) -> None:
+        self.assertIs(self.mod.screens_unknown(), False)                # no file at all
+        self.assertIs(self.says({"EnableJunkFiltering": True, "IncomingMessageAlertSpamFiltration": True}), False)
+
+    def test_the_older_name_counts_only_without_the_newer(self) -> None:
+        self.assertIs(self.says({"IncomingMessageAlertFiltration": True}), True)
+        self.assertIs(self.says({"IncomingMessageAlertFiltration": True, "FilterMessageRequests": False}), False)
+
+    def test_what_cannot_be_read_hides_nobody(self) -> None:
+        for prefs in (b"", b"not a plist", b"<plist><dict>", [], {"FilterMessageRequests": "yes"},
+                      {"FilterMessageRequests": {"on": True}}):
+            self.assertIs(self.says(prefs), False, prefs)
+
+    def test_a_channel_that_stays_open_sees_the_switch_move(self) -> None:
+        for on in (False, True, False):
+            fresh = self.path.with_suffix(".new")                       # cfprefsd replaces the file whole
+            fresh.write_bytes(plistlib.dumps({"FilterMessageRequests": on}))
+            fresh.replace(self.path)
+            self.assertIs(self.mod.screens_unknown(), on)
+            self.assertIs(self.mod.screens_unknown(), on)               # and again from the cache
 
 
 class RenderFiltered(unittest.TestCase):
@@ -156,8 +213,8 @@ class RenderFiltered(unittest.TestCase):
         base.update(over)
         return base
 
-    def rendered(self, **over):
-        mod = load_imsg()
+    def rendered(self, screened=True, **over):
+        mod = load_imsg(screened)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             mod.render([self.row(**over)], True, with_names=False)
@@ -171,13 +228,17 @@ class RenderFiltered(unittest.TestCase):
         self.assertEqual(self.rendered(is_filtered=1)["filtered"], 1)
         self.assertEqual(self.rendered(is_filtered=2)["filtered"], 2)
 
+    def test_an_unknown_sender_is_not_named_while_messages_does_not_screen(self) -> None:
+        self.assertNotIn("filtered", self.rendered(screened=False, is_filtered=1))
+        self.assertEqual(self.rendered(screened=False, is_filtered=2)["filtered"], 2)
+
 
 class ChatsFolder(unittest.TestCase):
     """cmd_chats reports one folder for a cluster. Stubs keep the test off the
     pinning plist and the address book."""
 
-    def run_chats(self, rows, *, column=True):
-        mod = load_imsg()
+    def run_chats(self, rows, *, column=True, screened=True):
+        mod = load_imsg(screened)
         mod.pinned_chat_identifiers = lambda: []
         mod.dnd_list = lambda: set()
         mod.name_for = lambda _handle: None
@@ -261,6 +322,17 @@ class ChatsFolder(unittest.TestCase):
         self.assertEqual(got["+15550100002"]["aliases"], ["spam@example.com"])
         self.assertEqual(got["+15550100003"]["filtered"], 1)
         self.assertNotIn("filtered", got["+15550100004"])
+
+    def test_without_screening_an_unknown_sender_is_in_messages(self) -> None:
+        got = self.run_chats([
+            {"id": "+15550100003", "filtered": 1, "date": 200},
+            {"id": "+15550100002", "group": "G2", "filtered": 2, "date": 300},
+            {"id": "pat@example.com", "group": "G2", "filtered": 1, "date": 100},
+            {"id": "spam@example.com", "filtered": 2, "date": 100},
+        ], screened=False)
+        self.assertNotIn("filtered", got["+15550100003"])
+        self.assertNotIn("filtered", got["+15550100002"])
+        self.assertEqual(got["spam@example.com"]["filtered"], 2)
 
     def test_an_older_schema_omits_the_field(self) -> None:
         got = self.run_chats([{"id": "+15550100004", "date": 200}], column=False)

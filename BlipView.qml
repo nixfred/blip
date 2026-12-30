@@ -372,6 +372,9 @@ FocusScope {
   // The unread filter is over when there is nothing left for it to show: the whole list comes back.
   onUnreadChanged: if (unread === 0) unreadOnly = false
   onFolderUnreadChanged: if (folderUnread === 0) unreadOnly = false
+  // So is one of the other lists: Messages can stop keeping it while it is in front.
+  onUnknownCountChanged: if (unknownCount === 0 && folder === "unknown") folder = ""
+  onSpamCountChanged: if (spamCount === 0 && folder === "spam") folder = ""
   readonly property var toastAllowlist: hostWidget ? hostWidget.toastAllowlist : []
   readonly property var toastDenylist: hostWidget && hostWidget.toastDenylist ? hostWidget.toastDenylist : []
   readonly property bool toastEveryone: hostWidget ? hostWidget.toastEveryone === true : false
@@ -4680,7 +4683,8 @@ FocusScope {
             readonly property real lead: unreadPill.visible ? unreadPill.implicitWidth : Math.ceil(stateText.implicitWidth)
             // The current list's unread. Messages uses the bar badge; the other two use their own counts.
             readonly property int shownUnread: root.folder === "unknown" ? root.unknownUnread : root.folder === "spam" ? root.spamUnread : root.unread
-            // Mark and the sync mark keep their room first. A folder chip that does not fit is a menu row.
+            // Mark and the sync mark keep their room first. An Unknown chip that does not fit is a menu row.
+            // Spam is always one: Messages keeps it a menu away too, and it is not worth a place on this line.
             readonly property real markReserve: wantsMark ? gap + markAllBtn.implicitWidth : 0
             readonly property real syncReserve: wantsSync ? gap + syncRow.shortWidth : 0
             readonly property real chipBudget: width - lead - markReserve - syncReserve
@@ -4688,9 +4692,8 @@ FocusScope {
             readonly property bool wantSpam: root.online && !root.newMode && !root.searchShowing && root.folder === "" && root.spamCount > 0
             readonly property bool wantBack: root.folder === "unknown" || root.folder === "spam"
             readonly property bool unknownShown: !root.railed && wantUnknown && gap + unknownWidth <= chipBudget
-            readonly property bool spamShown: !root.railed && wantSpam && gap + spamWidth <= chipBudget - (unknownShown ? gap + unknownWidth : 0)
             readonly property bool backShown: !root.railed && wantBack && gap + backWidth <= chipBudget
-            readonly property real chipsShown: (unknownShown ? gap + unknownWidth : 0) + (spamShown ? gap + spamWidth : 0) + (backShown ? gap + backWidth : 0)
+            readonly property real chipsShown: (unknownShown ? gap + unknownWidth : 0) + (backShown ? gap + backWidth : 0)
             readonly property bool markFits: lead + chipsShown + gap + markAllBtn.implicitWidth <= width
             readonly property real used: lead + chipsShown + (wantsMark && markFits ? gap + markAllBtn.implicitWidth : 0) + gap
             readonly property bool syncFits: used + syncRow.shortWidth <= width
@@ -4701,10 +4704,8 @@ FocusScope {
             // Measured apart from the chip: hiding one must not change the width the fit just used.
             FontMetrics { id: chipFont; font: unreadPillText.font }
             TextMetrics { id: unknownMeasure; font: chipFont.font; text: "Unknown" + (root.unknownUnread > 0 ? " " + root.unknownUnread : "") }
-            TextMetrics { id: spamMeasure; font: chipFont.font; text: "Spam" + (root.spamUnread > 0 ? " " + root.spamUnread : "") }
             TextMetrics { id: backMeasure; font: chipFont.font; text: (root.folder === "spam" ? "Spam" : "Unknown") + " \u2715" }
             readonly property real unknownWidth: Math.ceil(Math.max(unknownMeasure.width, unknownMeasure.advanceWidth)) + Style.space(16)
-            readonly property real spamWidth: Math.ceil(Math.max(spamMeasure.width, spamMeasure.advanceWidth)) + Style.space(16)
             readonly property real backWidth: Math.ceil(Math.max(backMeasure.width, backMeasure.advanceWidth)) + Style.space(16)
             // The count is the filter: click it for the unread conversations alone, again for all.
             Rectangle {
@@ -4816,16 +4817,6 @@ FocusScope {
               tip: "Unknown senders"
               shown: titleState.unknownShown
               folderId: "unknown"
-            }
-            FolderChip {
-              id: spamChip
-              objectName: "blipSpamChip"
-              x: titleState.lead + titleState.gap + (titleState.unknownShown ? titleState.gap + titleState.unknownWidth : 0)
-              measured: titleState.spamWidth
-              label: "Spam" + (root.spamUnread > 0 ? " " + root.spamUnread : "")
-              tip: "Spam"
-              shown: titleState.spamShown
-              folderId: "spam"
             }
             FolderChip {
               id: backChip
@@ -8932,7 +8923,7 @@ FocusScope {
     readonly property bool offersMark: titleState.wantsMark && !titleState.markFits
     readonly property bool offersBlocked: root.blockedList.length > 0
     readonly property bool offersUnknown: titleState.wantUnknown && !titleState.unknownShown
-    readonly property bool offersSpam: titleState.wantSpam && !titleState.spamShown
+    readonly property bool offersSpam: titleState.wantSpam
     readonly property bool offersMessages: titleState.wantBack && !titleState.backShown
     readonly property bool offersFolders: offersUnknown || offersSpam || offersMessages
     onAboutToShow: contentItem.forceLayout()
@@ -9033,6 +9024,7 @@ FocusScope {
       activeFocusOnTab: moreMenu.offersUnknown
       height: moreMenu.offersUnknown ? implicitHeight : 0
       text: "Unknown senders (" + root.unknownCount + ")"
+      icon.source: root.menuIcon("stranger"); icon.color: root.foreground
       onTriggered: root.folder = "unknown"
     }
     MenuItem {
@@ -9041,6 +9033,7 @@ FocusScope {
       activeFocusOnTab: moreMenu.offersSpam
       height: moreMenu.offersSpam ? implicitHeight : 0
       text: "Spam (" + root.spamCount + ")"
+      icon.source: root.menuIcon("spam"); icon.color: root.foreground
       onTriggered: root.folder = "spam"
     }
     MenuItem {
@@ -9049,6 +9042,7 @@ FocusScope {
       activeFocusOnTab: moreMenu.offersMessages
       height: moreMenu.offersMessages ? implicitHeight : 0
       text: "Messages"
+      icon.source: root.menuIcon("messages"); icon.color: root.foreground
       onTriggered: root.folder = ""
     }
     MenuSeparator {}

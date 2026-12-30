@@ -548,9 +548,13 @@ Messages, Blip simply stops showing them.
 > opt-out footers are safe because nobody types them at you; a common word is
 > not.
 
-**Spam and unknown senders** — Messages keeps three lists: Messages, Unknown
-Senders, and Spam. Blip shows the same three. The bar badge counts the
-Messages list. Unread on the other two is a number on that list's filter.
+**Spam and unknown senders** — Blip keeps the lists the Mac's Messages keeps.
+Spam is always one of its own, in the `⋯` menu. Unknown Senders is one only
+while **Screen unknown senders** is on in Messages ▸ Settings ▸ General on the
+Mac: Blip then shows an *Unknown* button beside the unread count. While it is
+off, which is how a Mac comes, unknown senders are in the main list like
+everybody else. The bar badge counts the main list. Changing the switch shows
+in Blip the next time you open it.
 Notifications follow what you chose above: with `notify=all` an unknown sender
 is heard and Spam is not, and somebody you allowed is heard from any list. A
 verification code still surfaces from any list. A
@@ -565,8 +569,9 @@ hide_spam=on
 hide_unknown=on
 ```
 
-Either key, or both. Default is off, which fetches the chats and shows them
-on their own list. Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg`
+Either key, or both, whatever Messages is set to. A security code from a
+sender left out this way is not offered either. Default is off, which fetches
+the chats and shows them where Messages does. Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg`
 to the Mac) so `--hide-spam` / `--hide-unknown` exist on the far side.
 
 
