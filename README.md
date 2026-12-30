@@ -451,7 +451,8 @@ SMS or RCS group, and a person's name comes from Contacts.
 Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
 `Ctrl+,`. A change takes effect at once; there is no Save button.
 
-The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. A change there rewrites
+The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. One row is only half in that file:
+**Unknown senders** also turns Messages' own switch on the Mac (see Spam and unknown senders). A change there rewrites
 one line of that file and leaves your comments and every other line alone. An edit made in your editor
 shows up in the open sheet. The lines that connect to the Mac (`host`, `key`, `python`, `remote_bin`,
 `bin_dir`) are changed in the file or by `scripts/blip-setup`; **Open file** opens it. So is
@@ -553,15 +554,26 @@ Spam is always one of its own, in the `⋯` menu. Unknown Senders is one only
 while **Screen unknown senders** is on in Messages ▸ Settings ▸ General on the
 Mac: Blip then shows an *Unknown* button beside the unread count. While it is
 off, which is how a Mac comes, unknown senders are in the main list like
-everybody else. The bar badge counts the main list. Changing the switch shows
-in Blip the next time you open it.
+everybody else. The bar badge counts the main list.
+
+**Settings ▸ Senders ▸ Unknown senders** is that choice in one place:
+
+- **Show** and **Separate** turn Messages' switch off and on, on
+  the Mac. Blip opens Messages' Settings there, presses it and closes them again,
+  which takes up to ten seconds, needs Accessibility and cannot be done while the
+  Mac is locked. Turned on the Mac itself, it shows in Blip within about a minute.
+- **Hidden** (`hide_unknown=on`) leaves them on the Mac and your phone. Blip
+  does not fetch those chats: they are in no list and no search, nothing notifies
+  you, and a security code from such a sender is not offered either. It rules
+  whatever Messages is set to.
+
 Notifications follow what you chose above: with `notify=all` an unknown sender
 is heard and Spam is not, and somebody you allowed is heard from any list. A
 verification code still surfaces from any list. A
 fundraising blast that Messages left in the inbox still needs the mute list.
 
-To leave a list out entirely, the way the phone does, turn its key on. Blip
-does not fetch those chats, and that filter stays empty:
+**Keep spam out of Blip** beside it (`hide_spam=on`) does the same for Spam. As
+lines of the file:
 
 ```
 # ~/.config/blip/bridge.conf — the shim re-reads this every call
@@ -569,10 +581,10 @@ hide_spam=on
 hide_unknown=on
 ```
 
-Either key, or both, whatever Messages is set to. A security code from a
-sender left out this way is not offered either. Default is off, which fetches
-the chats and shows them where Messages does. Needs a `blip-setup` re-run (or a copy of `bridge/mac/imsg`
-to the Mac) so `--hide-spam` / `--hide-unknown` exist on the far side.
+The list follows as soon as the file is saved. Default is off, which fetches the
+chats and shows them where Messages does. Needs a `blip-setup` re-run (or a copy
+of `bridge/mac/imsg` to the Mac) so `--hide-spam` / `--hide-unknown` exist on the
+far side.
 
 
 **Outside North America:** set `country_code=44` (etc.) in

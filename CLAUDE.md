@@ -94,6 +94,7 @@ blocklist.ts                        local blocklist (~/.config/blip/blocklist.js
 sidebar-width.ts                    how wide the window's list is: 240 to 400, or a 92 rail of avatars → SidebarWidth.mjs.
 wheel-travel.ts                     which scroll event is a mouse wheel's (its phase) and how far it moves a list: 120 px a notch,
                                     a finger's pixels 1:1 → WheelTravel.mjs.
+screening.ts                        Messages' own "Screen unknown senders" switch, on or off → `imsg-read --screening`.
 settings.ts                         what each bridge.conf key in the Settings sheet means and how one line is changed → Settings.mjs.
                                     settings-store.ts writes one ({key, value} on stdin); SettingsPanel.qml draws them; BarMenu.qml
                                     is the bar icon's right-click menu.
@@ -757,6 +758,16 @@ what it is handed. Keep it that way.
   is Messages. `macUnread` and the mark-all offer still ask the Mac. Transactions, Promotions, Mark as Known and Not
   Spam are not this. `folders` and `inboxIds` in state.json are chat ids and the list name, written only when they are
   not empty.
+  **Blip shows that switch and turns it, and keeps no copy of it** (Jon, 2026-12-30: "don't we need a way to change
+  that setting in messages if we're going to be assuming its state"). `read-state` says `screening` on every poll
+  (`macScreening`; "" when the Mac did not say, and then the row is dimmed), and `imsg-read --screening on|off` presses
+  it in Messages' Settings window (`MessagesPreferencesWindow`, macOS 27.3): once, only while it shows the other answer,
+  with the General pane brought up first, and the window closed only when the tool opened it. The referee is
+  `screens_unknown()`, the same file the list is made from, so the refresh that follows already sees it: 7 to 10 s. Never
+  `defaults write`, which changes the file behind a running Messages. `hide_unknown` goes by the mark, whatever the switch says.
+  So the two are ONE setting in the sheet, `unknown_senders`: Show, Separate, Hidden (`unknownSenders`,
+  settings.ts). As two switches they undid each other: Jon had both on and looked for a list Blip was not fetching. "Hidden"
+  leaves the Mac's switch alone. A change of mind while the Mac is busy goes after it (`screeningAsked`, `sent`).
 - **Tab goes round Blip before it leaves it** (Jon, 2026-12-21: "It should stay in blip until we reach the last
   tab element"). In Omarchy's panels Tab goes at once to the bar's next panel (`switchPanel`), and the popout did
   the same, so its buttons had no keyboard at all. `tabTo` walks the list, the title line and the search field,
@@ -1202,7 +1213,9 @@ what it is handed. Keep it that way.
   accepts; `host`, `key`, `python`, `remote_bin`, `bin_dir` and `automation` are not among them. A key written twice is
   changed in both places, because two readers take the first and the others the last. What was asked for shows
   at once (`confPending`) until the file has been read back, and a refusal takes it away again. And the text
-  names the Mac: no IPC, no log. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
+  names the Mac: no IPC, no log. One row is only half in the file: `kind: "mac"`, `unknown_senders`, which
+  `settingFor` does not know, so only its `hide_unknown` can be written. And `hide_unknown` or `hide_spam` changing reads the whole
+  list again (`confRead`), or the sheet says one thing and the list another until the next open. `BarMenu.qml` is behind a Loader because `PopupMenuRow` is newer than the
   Omarchy Blip still runs on; where it is missing, a right-click marks all read.
 - **An iMessage-app card is text, in the payload, not in the text column.**
   Ask to Buy, Fitness sharing, Find My and friends store U+FFFD as the message

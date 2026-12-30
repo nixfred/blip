@@ -116,6 +116,17 @@ class ReadStateSpam(unittest.TestCase):
         self.assertNotIn("spam", got["71998"])            # Unknown Senders selects fine
         self.assertNotIn("spam", got["+15550100001"])     # its email row is not Spam
 
+    def test_it_says_how_messages_own_switch_stands(self) -> None:
+        for screened in (True, False):
+            mod = load_imsg(screened)
+            mod.chat_filter_predicate = lambda _con, _args: ""
+            mod.read_state = lambda _con, _pred, include_deleted=False: []
+            mod.spam_chat_ids = lambda _con: set()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                mod.cmd_read_state(None, SimpleNamespace(hide_spam=False, hide_unknown=False))
+            self.assertEqual(json.loads(out.getvalue()), {"version": 1, "chats": [], "screening": screened})
+
     def test_an_older_schema_marks_nothing(self) -> None:
         got = self.run_read_state([self.row("49895")], [("49895", None)], has_col=False)
         self.assertNotIn("spam", got["49895"])

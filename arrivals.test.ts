@@ -81,7 +81,7 @@ if 'read-state' in args:
   if r['from_me'] or r['read']: continue
   c=chats.setdefault(r['chat'],{'chat':r['chat'],'unread':0,'oldest':r['ts'],'latest':r['ts'],'aliases':[]})
   c['unread']+=1; c['latest']=r['ts']
- print(json.dumps({'version':1,'chats':list(chats.values())}))
+ print(json.dumps({'version':1,'chats':list(chats.values()),'screening':any(r.get('filtered')==1 for r in rows)}))
 elif 'recent' not in args: print('[]')
 else:
  print(json.dumps(sorted(rows,key=lambda r:r['ts'],reverse=True)[:int(args[-1])]))
@@ -163,13 +163,13 @@ test("whole polls: a Mac that no longer screens gives its unknown senders back t
   lands(3, "+15550100003", 2);
   const screened = f.run();
   expect(screened.folders).toEqual({ [BEN]: "unknown", "+15550100003": "spam" });
-  expect(screened.unread).toBe(0);
+  expect([screened.unread, screened.macScreening]).toEqual([0, true]);     // the switch, as the Settings sheet shows it
   // The mark in chat.db is what it was. The Mac's tool stops calling it a list.
   for (const r of f.rows) if ((r as { filtered?: number }).filtered === 1) delete (r as { filtered?: number }).filtered;
   const open = f.run();
   expect(open.folders).toEqual({ "+15550100003": "spam" });
   expect(open.inbox).toContain(BEN);
-  expect(open.unread).toBe(1);
+  expect([open.unread, open.macScreening]).toEqual([1, false]);
   expect(open.toast).toEqual([]);                                           // told once already
   f.gone();
 });

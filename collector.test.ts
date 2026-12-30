@@ -1043,6 +1043,15 @@ describe("fetchReadSnapshot", () => {
     });
   });
 
+  test("says how the Mac's own switch for unknown senders stands, and nothing when the Mac does not", () => {
+    for (const [said, want] of [[true, true], [false, false], [undefined, undefined], ["on", undefined], [1, undefined]] as const) {
+      const mac: { screening?: boolean } = {};
+      const body = JSON.stringify({ ...JSON.parse(snapshot), ...(said === undefined ? {} : { screening: said }) });
+      expect(Object.keys(fetchReadSnapshot((() => ok(body)) as never, mac) ?? {})).toHaveLength(2);
+      expect(mac.screening).toBe(want);
+    }
+  });
+
   test("a serve channel that predates read-state (status 64) is asked again one-shot", () => {
     let n = 0;
     const got = fetchReadSnapshot((() => (++n === 1

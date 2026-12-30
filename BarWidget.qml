@@ -54,6 +54,8 @@ BarWidget {
     decodeURIComponent(Qt.resolvedUrl("toast-allowlist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string renameGroupScript:
     decodeURIComponent(Qt.resolvedUrl("rename-group.ts").toString().replace(/^file:\/\//, ""))
+  readonly property string screeningScript:
+    decodeURIComponent(Qt.resolvedUrl("screening.ts").toString().replace(/^file:\/\//, ""))
   readonly property string blocklistScript:
     decodeURIComponent(Qt.resolvedUrl("blocklist.ts").toString().replace(/^file:\/\//, ""))
   readonly property string facetimeLaunchScript:
@@ -471,11 +473,70 @@ BarWidget {
     root.confError = ""
     settingsProc.pump()
   }
-  /** The file has been read: what was asked for is in it, or was refused. */
+  /** The file has been read: what was asked for is in it, or was refused. Who is kept out of Blip decides what
+   *  the Mac is asked for, so the list is read again as soon as that changes, also by an editor. */
+  property string keptOut: ""
   function confRead(text) {
     root.confText = text
     if (!settingsProc.busy) root.confPending = ({})
+    var now = Settings.settingValue(text, "hide_unknown") + " " + Settings.settingValue(text, "hide_spam")
+    if (now === root.keptOut) return
+    var first = root.keptOut === ""        // the first reading is not a change: Blip is starting
+    root.keptOut = now
+    if (!first && root.leader) root.refresh(true, false)
   }
+
+  // ---- the half of "Unknown senders" in that sheet which is not a line of bridge.conf: Messages' own "Screen
+  // unknown senders", on the Mac. Every poll says how it stands ("" when the Mac did not say), and Blip keeps no copy.
+  property string macScreening: ""
+  /** Turned on the Mac itself, it makes other lists of the same conversations: read them all again. */
+  function noteScreening(d) {
+    var was = root.macScreening
+    root.macScreening = d.ok === true && typeof d.macScreening === "boolean" ? (d.macScreening ? "on" : "off") : ""
+    if (was !== "" && root.macScreening !== "" && was !== root.macScreening && d.deep !== true) root.refresh(true, false)
+  }
+  property string screeningAsked: ""       // the last answer asked for, shown until the Mac has it
+  function setMacScreening(value) {
+    if (root.macScreening === "" || (value !== "on" && value !== "off")) return
+    if (root.screeningAsked === "" && value === root.macScreening) return
+    root.confError = ""
+    root.screeningAsked = value
+    if (screeningProc.sent === "") sendScreening()      // else it goes when the Mac is done with the one before
+  }
+  function sendScreening() {
+    screeningProc.sent = root.screeningAsked
+    screeningProc.reply = ""
+    screeningProc.running = true
+  }
+  function screeningDone() {
+    if (screeningProc.sent === "") return
+    var said = null
+    try { said = JSON.parse(screeningProc.reply) } catch (e) { }
+    if (said && said.ok === true) root.macScreening = screeningProc.sent
+    else {
+      root.confError = said && said.error ? String(said.error) : "Not changed on the Mac: no answer"
+      root.screeningAsked = ""
+    }
+    screeningProc.sent = ""
+    if (root.screeningAsked !== "" && root.screeningAsked !== root.macScreening) { sendScreening(); return }
+    root.screeningAsked = ""
+    root.refresh(true, false)              // the lists are different now, or the switch is not what was thought
+  }
+  Process {
+    id: screeningProc
+    command: ["bun", root.screeningScript, sent]
+    property string sent: ""
+    property string reply: ""
+    // The exit and the end of its output come in either order: the answer is read when both have.
+    property bool heard: false
+    stdout: StdioCollector { onStreamFinished: { screeningProc.reply = text; screeningProc.heard = true; if (!screeningProc.running) Qt.callLater(root.screeningDone) } }
+    onRunningChanged: {
+      if (running) { heard = false; screeningUnheard.stop() }
+      else if (heard) Qt.callLater(root.screeningDone)
+      else screeningUnheard.restart()
+    }
+  }
+  Timer { id: screeningUnheard; interval: 1000; onTriggered: root.screeningDone() }   // it never started, so it said nothing
   Timer { id: settingsUnheard; interval: 1000; onTriggered: settingsProc.finish() }
   Process {
     id: settingsProc
@@ -1608,6 +1669,7 @@ BarWidget {
           root.lastRun = String(d.ts || "")
           if (typeof d.readPush === "string") root.readPush = d.readPush
           root.macUnread = (d.ok === true && Number.isInteger(d.macUnread) && d.macUnread >= 0) ? d.macUnread : -1
+          root.noteScreening(d)
           if (d.macSession === "ok" || d.macSession === "signed-out" || d.macSession === "unknown") root.macSession = d.macSession
           root.notePoll(d.ok === true && d.online === true && d.macSession !== "signed-out")
           if (d.ok === true) {
@@ -2318,6 +2380,7 @@ BarWidget {
         + " read_push=" + (root.readPush !== "" ? root.readPush : "?")
         + (root.macSession === "signed-out" ? " mac_session=signed-out" : "")
         + (root.macUnread >= 0 ? " mac_unread=" + root.macUnread : "")
+        + (root.macScreening !== "" ? " mac_screening=" + root.macScreening : "")
         + (root.readSync ? " read_sync=" + root.readSync.reason + "(" + root.readSync.pending + ")" : "")
         + " autofill=" + (root.otpAutofill ? (otp.ready ? "ready" : "starting") : "off")
         + " scroll_gain=" + root.scrollGain + (root.touchpadScrollGain !== 1 ? "/" + root.touchpadScrollGain : "")

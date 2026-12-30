@@ -34,6 +34,9 @@ Item {
     property string confError: ""
     property var asked: []
     property int opened: 0
+    property string macScreening: "off"
+    property string screeningAsked: ""
+    function setMacScreening(value) { asked = asked.concat(["mac=" + value]); screeningAsked = value }
     function setSetting(key, value) {
       asked = asked.concat([key + "=" + value])
       var p = Object.assign({}, confPending); p[key] = value; confPending = p
@@ -64,6 +67,7 @@ Item {
       root.hostWidget.confText = "host=example\nnotify=all\nscroll_gain=0.25\nlink_previews=off\n"
       root.hostWidget.confPending = ({}); root.hostWidget.confError = ""; root.hostWidget.asked = []
       root.hostWidget.opened = 0; root.homes = 0
+      root.hostWidget.macScreening = "off"; root.hostWidget.screeningAsked = ""
       sheet.show()
       tryCompare(sheet, "opened", true)
       waitForRendering(list())                                 // the rows have their places
@@ -103,6 +107,42 @@ Item {
       sheet.close(); tryCompare(sheet, "visible", false)
       sheet.show()                                             // said once, not every time it opens
       compare(findChild(sheet.contentItem, "blipSettingsError").visible, false)
+    }
+    function answers() { return ["everyone", "list", "out"].filter(function(v) { return at("unknown_senders-" + v).on }).join() }
+    function test_unknown_senders_are_one_answer_out_of_two_switches() {
+      var h = root.hostWidget
+      compare(answers(), "everyone")
+      press(at("unknown_senders-list"))
+      compare(h.asked, ["mac=on"])                             // the Mac alone: the file is right already
+      compare(answers(), "list")                               // what was asked for shows at once
+      h.macScreening = "on"; h.screeningAsked = ""
+      press(at("unknown_senders-out"))
+      compare(h.asked, ["mac=on", "hide_unknown=on"])          // the file alone
+      h.land()
+      compare(answers(), "out")
+      press(at("unknown_senders-everyone"))
+      compare(h.asked, ["mac=on", "hide_unknown=on", "hide_unknown=off", "mac=off"])
+      compare(answers(), "everyone")
+      h.land(); h.screeningAsked = ""                          // the Mac refused: it is what it was there
+      compare(answers(), "list")
+      h.macScreening = "off"                                   // turned in Messages itself
+      compare(answers(), "everyone")
+    }
+    function test_both_switches_on_is_not_in_blip_and_there_is_a_way_back() {
+      root.hostWidget.confText = "hide_unknown=on\n"; root.hostWidget.macScreening = "on"
+      compare(answers(), "out")
+      press(at("unknown_senders-list")); root.hostWidget.land()
+      compare(root.hostWidget.asked[0], "hide_unknown=off")
+      compare(answers(), "list")
+    }
+    function test_with_no_word_from_the_mac_its_answers_wait() {
+      root.hostWidget.macScreening = ""
+      compare(answers(), "")
+      compare(at("unknown_senders-everyone").enabled, false)
+      compare(at("unknown_senders-list").enabled, false)
+      press(at("unknown_senders-out")); root.hostWidget.land()
+      compare(answers(), "out")
+      compare(at("unknown_senders-everyone").enabled, true)    // letting them back in is a line of the file
     }
     function test_numbers_step_from_where_the_file_has_them() {
       press(at("scroll_gain-more")); press(at("scroll_gain-more"))

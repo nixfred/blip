@@ -311,6 +311,9 @@ export interface BlipOutput {
    *  hidden from it. The view offers "mark all read" on it, so the link is there
    *  exactly while it has something to do (see `macUnreadCount`). */
   macUnread?: number;
+  /** Messages' own "Screen unknown senders" switch on the Mac, which is what gives unknown senders a list
+   *  of their own. The Settings sheet shows it and turns it (screening.ts). Absent from an older bridge. */
+  macScreening?: boolean;
 }
 
 // ---------------------------------------------------------------- state I/O
@@ -3182,7 +3185,9 @@ export function macUnreadCount(snapshot: ReadSnapshot | null, hidden: boolean): 
  *  (~90 ms) on top of the query. A channel answer of 64 means the Mac's `serve`
  *  predates `read-state` (the client was updated before the bridge); ask one-shot
  *  instead of reporting the snapshot unavailable. */
-export function fetchReadSnapshot(runner = spawnSync): ReadSnapshot | null {
+/** `mac`, when given, also learns what else the Mac says in that answer: `screening`, Messages' own
+ *  "Screen unknown senders" switch. An older bridge does not say, and then it stays unset. */
+export function fetchReadSnapshot(runner = spawnSync, mac: { screening?: boolean } = {}): ReadSnapshot | null {
   try {
     const argv = ["--json", "read-state"];
     const opts = { timeout: 20000, maxBuffer: 16 * 1024 * 1024 };
@@ -3191,7 +3196,10 @@ export function fetchReadSnapshot(runner = spawnSync): ReadSnapshot | null {
       const slow = runner(shimPath("imsg"), argv, { encoding: "utf8", ...opts });
       r = { status: slow.status, stdout: String(slow.stdout ?? ""), stderr: String(slow.stderr ?? "") };
     }
-    return r.status === 0 ? parseReadSnapshot(JSON.parse(String(r.stdout))) : null;
+    if (r.status !== 0) return null;
+    const said = JSON.parse(String(r.stdout));
+    if (typeof said?.screening === "boolean") mac.screening = said.screening;
+    return parseReadSnapshot(said);
   } catch { return null; }
 }
 
@@ -3343,7 +3351,8 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
   const outstanding = readPush === "off" ? null : settle(state);
   const hasNewerUnread = (snapshot: ReadSnapshot, seen: string) =>
     Boolean(seen) && Object.values(snapshot).some(r => r.unread > 0 && r.latest > seen);
-  const remoteReads = fetchReadSnapshot();
+  const mac: { screening?: boolean } = {};
+  const remoteReads = fetchReadSnapshot(spawnSync, mac);
   if (remoteReads) unselectable = new Set(spamChatIds(remoteReads));
   // as the Mac stood when this poll asked: a push this poll starts shows in the next one,
   // which the watcher brings within a second (a read on the Mac writes chat.db)
@@ -3842,6 +3851,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     macSession: checkMacSession(),
     ...(syncStatus.notice ? { readSync: syncStatus.notice } : {}),
     ...(macUnread !== undefined ? { macUnread } : {}),
+    ...(mac.screening !== undefined ? { macScreening: mac.screening } : {}),
   };
 }
 

@@ -373,6 +373,89 @@ class ReadTests(unittest.TestCase):
 
 
 
+class ScreeningTests(unittest.TestCase):
+    """--screening turns Messages' own switch, once, and the setting itself says whether it took."""
+
+    def run_screening(self, want=True, was=False, now=None, steps=None, open_already=False, menu=(0, "")):
+        asked, state, there = [], {"on": was}, {"window": open_already}
+        def step(_, what, name="", **__):
+            asked.append(what + name)
+            said = (steps or {}).get(what)
+            if isinstance(said, list):
+                said = said.pop(0) if said else ""
+            if said is not None:
+                return said
+            if what == "window" and not there["window"]:
+                return "missing"
+            if what == "press":
+                state["on"] = want if now is None else now
+            return ""
+        def osa(_):
+            there["window"] = menu[0] == 0
+            return menu
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with patch.object(read, "screening_now", side_effect=lambda: state["on"]), \
+             patch.object(read, "wake_messages", return_value="Finder") as wake, \
+             patch.object(read, "osa", side_effect=osa) as settings, \
+             patch.object(read, "ax_step", side_effect=step), \
+             patch.object(read, "settle_flag", side_effect=lambda probe, _, **__: probe()), \
+             patch.object(read, "restore_front") as restore, \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                read.screening_action(want)
+            except SystemExit as exc:
+                code = exc.code
+        return asked, code, out.getvalue().strip(), err.getvalue(), wake, settings, restore
+
+    def test_it_is_pressed_once_and_the_window_is_put_away(self):
+        for want, box in ((True, "press1"), (False, "press0")):
+            asked, code, out, _, _, _, restore = self.run_screening(want=want, was=not want)
+            self.assertEqual((asked, code), (["window", "window", "box", box, "close"], 0))
+            self.assertEqual(out, "screening on" if want else "screening off")
+            restore.assert_called_once_with("Finder")
+
+    def test_a_switch_that_is_so_already_touches_nothing(self):
+        asked, code, out, _, wake, settings, _ = self.run_screening(want=True, was=True)
+        self.assertEqual((asked, code, out), ([], 0, "screening on"))
+        wake.assert_not_called()
+        settings.assert_not_called()
+
+    def test_a_settings_window_somebody_has_open_stays_open(self):
+        asked, code, _, _, _, settings, _ = self.run_screening(open_already=True)
+        self.assertEqual((asked, code), (["window", "box", "press1"], 0))
+        settings.assert_not_called()
+
+    def test_another_pane_is_turned_to_general_first(self):
+        asked, code, *_ = self.run_screening(steps={"box": ["missing"]})
+        self.assertEqual((asked, code), (["window", "window", "box", "general", "box", "press1", "close"], 0))
+
+    def test_a_messages_without_the_switch_says_so_and_nothing_is_pressed(self):
+        asked, code, _, err, _, _, restore = self.run_screening(steps={"box": ["missing", "missing"]})
+        self.assertEqual((asked[-1], code), ("close", 75))
+        self.assertFalse([a for a in asked if a.startswith("press")])
+        self.assertIn("not changed: Messages' Settings on the Mac has no", err)
+        restore.assert_called_once_with("Finder")
+
+    def test_a_press_the_setting_does_not_show_is_not_success_and_not_repeated(self):
+        asked, code, out, err, *_ = self.run_screening(now=False)
+        self.assertEqual((asked.count("press1"), code, out), (1, 75, ""))
+        self.assertIn("has not recorded", err)
+
+    def test_the_box_is_only_pressed_while_it_shows_the_other_answer(self):
+        self.assertIn("=== req.name ? 'already' : press(box)", read.SCREENING_JS)
+        self.assertIn("=== 'MessagesPreferencesWindow'", read.SCREENING_JS)
+
+    def test_only_on_and_off_are_taken(self):
+        for argv in (["--screening"], ["--screening", "maybe"], ["--screening", "on", "x"]):
+            with patch.object(read.sys, "argv", ["imsg-read", *argv]), patch.object(read, "ensure_messages", return_value=""), \
+                 patch.object(read, "accessibility", return_value=""), patch.object(read, "screening_action") as act, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as stop:
+                    read.main()
+                self.assertEqual(stop.exception.code, 64)
+                act.assert_not_called()
+
+
 class RenameTests(unittest.TestCase):
     """--rename walks Messages' own sheet. Done is pressed once every step before it said ok."""
     GROUP = "chat900000000000000001"

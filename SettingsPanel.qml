@@ -5,7 +5,8 @@ import "Settings.mjs" as Settings
 
 // Blip's settings: ~/.config/blip/bridge.conf, drawn. The host holds the file's text (BarWidget.confText,
 // read again whenever the file changes) and writes one key at a time (settings-store.ts), so what is on
-// show is what the file says, whoever wrote it. There is no Save, and nothing is kept here.
+// show is what the file says, whoever wrote it. There is no Save, and nothing is kept here. One row is
+// half in the file: unknown senders, whose other half is Messages' own switch (BarWidget.macScreening).
 Popup {
   id: panel
   required property var view
@@ -14,8 +15,21 @@ Popup {
   // what was asked for and is on its way to the file
   readonly property var pending: host && host.confPending || ({})
   readonly property string error: host ? String(host.confError || "") : ""
-  function value(key) { return pending[key] !== undefined ? pending[key] : Settings.settingValue(conf, key) }
+  readonly property string screening: host ? String(host.screeningAsked || host.macScreening || "") : ""
+  function value(key) {
+    if (key === "unknown_senders") return Settings.unknownSenders(value("hide_unknown"), screening)
+    return pending[key] !== undefined ? pending[key] : Settings.settingValue(conf, key)
+  }
+  /** With no word from the Mac, or older tools on it, there is no switch to turn. Letting them back in is a line of the file. */
+  function can(key, value) { return key !== "unknown_senders" || value === "out" || screening !== "" || panel.value("hide_unknown") === "on" }
   function put(key, value) {
+    if (key === "unknown_senders") {
+      var ask = Settings.askUnknownSenders(value)
+      if (!ask || !host) return false
+      put("hide_unknown", ask.hide)
+      if (ask.screening !== "") host.setMacScreening(ask.screening)
+      return true
+    }
     var v = Settings.acceptSetting(key, value)
     if (v === null || !host) return false
     if (v !== panel.value(key)) host.setSetting(key, v)
@@ -182,14 +196,19 @@ Popup {
   }
   Component {
     id: choiceControl
-    Row {
+    Grid {
       id: choice
       required property var row
+      // side by side, or under each other where the answers are longer than the sheet is wide
+      readonly property real room: list.width - 24 * panel.unit
+      readonly property bool tall: { var w = padding * 2; for (var i = 0; i < answers.count; i++) { var a = answers.itemAt(i); w += a ? a.implicitWidth : 0 } return w > room }
       objectName: "blipSetting-" + row.key
       padding: 2 * panel.unit
+      columns: tall ? 1 : row.choices.length
       // one control with the answer filled in, not buttons beside each other
-      Rectangle { parent: choice.parent; z: -1; width: choice.width; height: choice.height; radius: height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
+      Rectangle { parent: choice.parent; z: -1; width: choice.width; height: choice.height; radius: choice.tall ? 15 * panel.unit : height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
       Repeater {
+        id: answers
         model: choice.row.choices
         Pill {
           required property var modelData
@@ -197,7 +216,9 @@ Popup {
           text: modelData.label
           rest: "transparent"
           pad: (panel.width < 320 * panel.unit ? 6 : 11) * panel.unit   // three side by side in the smallest popout
+          width: choice.tall ? choice.room - choice.padding * 2 : implicitWidth
           on: panel.value(choice.row.key) === modelData.value
+          enabled: panel.can(choice.row.key, modelData.value)
           Accessible.name: choice.row.label + ": " + text
           onClicked: panel.put(choice.row.key, modelData.value)
         }
@@ -339,7 +360,7 @@ Popup {
       Row {
         id: tabRow
         visible: !tabs.narrow
-        spacing: 20 * panel.unit
+        spacing: 16 * panel.unit
         Repeater {
           model: Settings.SECTIONS
           Tab {
@@ -402,7 +423,7 @@ Popup {
           readonly property bool here: panel.pageOf[index] === panel.page
           readonly property real pad: 12 * panel.unit
           // side by side when both fit, else the control under its words: the popout goes down to 280
-          readonly property bool stacked: control.width + 130 * panel.unit > width - pad * 3
+          readonly property bool stacked: modelData.wide === true || control.width + 130 * panel.unit > width - pad * 3
           readonly property bool idle: modelData.needs !== undefined && panel.value(modelData.needs) !== "on"
           width: list.width
           height: (stacked ? said.height + 6 * panel.unit + control.height : Math.max(said.height, control.height)) + 14 * panel.unit
@@ -424,7 +445,8 @@ Popup {
             spacing: 1
             Words { visible: text !== ""; width: parent.width; text: entry.modelData.label; wrapMode: Text.Wrap }
             Words {
-              visible: text !== ""
+              // in the smallest popout the answers under each other are a page by themselves
+              visible: text !== "" && !(entry.modelData.wide === true && panel.roomHigh < 200 * panel.unit)
               width: parent.width
               text: entry.modelData.hint || ""
               color: panel.view.dim
@@ -438,7 +460,7 @@ Popup {
             x: entry.stacked ? entry.pad : entry.width - width - entry.pad
             y: entry.stacked ? said.y + said.height + 6 * panel.unit : Math.round((entry.height - height) / 2)
             Component.onCompleted: {
-              var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl }
+              var kinds = { "switch": switchControl, "choice": choiceControl, "number": numberControl, "text": textControl, "mac": choiceControl }
               if (kinds[entry.modelData.kind]) made = kinds[entry.modelData.kind].createObject(control, { row: entry.modelData })
             }
             property Item made: null
@@ -460,7 +482,8 @@ Popup {
       visible: panel.height >= 400 * panel.unit
       Layout.fillWidth: true
       Layout.leftMargin: panel.edge; Layout.rightMargin: panel.edge; Layout.topMargin: 8 * panel.unit
-      text: "These are lines of ~/.config/blip/bridge.conf. The Mac's address, its key and automation are changed there."
+      text: (Settings.SECTIONS[panel.tab].rows.some(function(r) { return r.kind === "mac" }) ? "Apart from Messages' own switch, these" : "These")
+        + " are lines of ~/.config/blip/bridge.conf. The Mac's address, its key and automation are changed there."
       color: panel.view.dim
       font.pixelSize: panel.view.fontCaption
       wrapMode: Text.Wrap

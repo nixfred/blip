@@ -3369,7 +3369,8 @@ def cmd_read_state(con, args):
         ids = {i.lower() for i in (row["chat"], *row.get("aliases", [])) if i}
         if spam and ids and ids <= spam:
             row["spam"] = True
-    print(json.dumps({"version": 1, "chats": rows}))
+    # Blip: its Settings show the switch as the Mac has it, and turn it with `imsg-read --screening`.
+    print(json.dumps({"version": 1, "chats": rows, "screening": screens_unknown()}))
 
 
 def spam_chat_ids(con) -> set:

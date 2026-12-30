@@ -9,7 +9,7 @@ import { notifyAll, notifyPreview, pushReadPolicy } from "./collector";
 import { facetimeOn } from "./facetime-actions";
 import { macCardsEnabled, previewsEnabled } from "./linkpreview";
 import { saveSetting } from "./settings-store";
-import { acceptSetting, nextStop, SECTIONS, settingFor, settingValue, withSetting } from "./settings";
+import { acceptSetting, askUnknownSenders, nextStop, SECTIONS, settingFor, settingValue, unknownSenders, withSetting } from "./settings";
 import { dictionaries } from "./spellcheck";
 import { confOn, confValue, icloudAttachmentsOn, linkCardSendOn, deleteOn, editOn, repliesOn, tapbacksOn, unsendOn } from "./tapback-actions";
 import { typingOn } from "./typing-state";
@@ -19,7 +19,7 @@ let dir: string;
 let path: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "blip-settings-")); path = join(dir, "bridge.conf"); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
-const rows = SECTIONS.flatMap((s) => s.rows);
+const rows = SECTIONS.flatMap((s) => s.rows).map((r) => r.key === "unknown_senders" ? settingFor("hide_unknown")! : r);   // the half of it that is a line of the file
 const onOff = (b: boolean) => (b ? "on" : "off");
 
 describe("the sheet says what each key's own reader does", () => {
@@ -154,4 +154,24 @@ test("the bar icon's buttons do what they always did unless the file asks for th
 test("automation is left to the file: the sheet neither shows it nor writes it", () => {
   expect(settingFor("automation")).toBeNull();
   expect(acceptSetting("automation", "on")).toBeNull();
+});
+describe("unknown senders: one answer out of two switches", () => {
+  test("keeping them out of Blip rules, whatever Messages does", () => {
+    for (const [hidden, screening, want] of [["off", "off", "everyone"], ["off", "on", "list"], ["on", "on", "out"], ["on", "off", "out"], ["on", "", "out"],
+      ["off", "", ""]] as const) expect([hidden, screening, unknownSenders(hidden, screening)]).toEqual([hidden, screening, want]);
+  });
+  test("each answer asks for just what makes it so, and reads back as itself", () => {
+    for (const { value } of SECTIONS.flatMap((s) => s.rows).find((r) => r.key === "unknown_senders")!.choices!) for (const was of ["on", "off"]) {
+      const ask = askUnknownSenders(value)!;
+      expect(unknownSenders(ask.hide, ask.screening || was)).toBe(value);
+    }
+    expect(askUnknownSenders("out")).toEqual({ hide: "on", screening: "" });       // the Mac's switch stays as it is
+    for (const bad of ["", "on", "nonsense"]) expect(askUnknownSenders(bad)).toBeNull();
+  });
+  test("only hide_unknown is a line of the file: the answer itself is never written", () => {
+    expect(SECTIONS.flatMap((s) => s.rows).filter((r) => r.kind === "mac").map((r) => r.key)).toEqual(["unknown_senders"]);
+    expect(settingFor("unknown_senders")).toBeNull();
+    for (const value of ["everyone", "list", "out", "on"]) expect(acceptSetting("unknown_senders", value)).toBeNull();
+    expect(acceptSetting("hide_unknown", "on")).toBe("on");
+  });
 });
