@@ -141,8 +141,9 @@ accepted. See the [migration notes](CHANGELOG.md).
 </p>
 
 **In the bar**, the badge counts unread messages. Middle-click to refresh or
-right-click to mark everything read. With `bar_clicks=menu` a right-click opens a menu with those two and
-**Settings**, and a middle-click the app window. Open the panel and your Mac's pinned
+right-click to mark everything read. **Settings ▸ Notifications** gives each of the two buttons something else to do:
+mark all as read, refresh, open a menu with all of it, open the app window, or nothing (`bar_right_click=` and
+`bar_middle_click=` with `read`, `refresh`, `menu`, `app` or `off`). Open the panel and your Mac's pinned
 conversations appear in the same order, above the rest of the inbox.
 
 Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
@@ -448,7 +449,7 @@ SMS or RCS group, and a person's name comes from Contacts.
 
 ### Settings
 
-Open **Settings** from the **⋯** menu over the list, from the bar icon's right-click menu (`bar_clicks=menu`), or with
+Open **Settings** from the **⋯** menu over the list, from the bar icon's menu (`bar_right_click=menu`), or with
 `Ctrl+,`. A change takes effect at once; there is no Save button.
 
 The sheet shows `~/.config/blip/bridge.conf` and has no settings of its own. One row is only half in that file:

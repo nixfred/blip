@@ -31,7 +31,7 @@ import "SmsDraft.mjs" as SmsDraft
 // (~/.config/blip/allowlist.json) — chat.db is mostly bank alerts and 2FA codes,
 // and none of that deserves an interruption.
 //
-// Left-click = panel · double-click = the app window · middle-click = refresh (or app window with bar_clicks=menu) · right-click = mark all read (or menu with bar_clicks=menu).
+// Left-click = panel · double-click = the app window · middle-click = refresh (bar_middle_click) · right-click = mark all read (bar_right_click).
 BarWidget {
   id: root
   moduleName: "nixfred.blip"
@@ -462,8 +462,9 @@ BarWidget {
   // draws confText and nothing else, so an edit made in an editor shows up in it like one of its own.
   // The text names the Mac: it stays in memory, and no IPC or log ever has it.
   property string confText: ""
-  // What the bar icon's other two buttons do (bar_clicks). As it always was unless the file says menu.
-  readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"
+  // What the bar icon's other two buttons do: a pick of barMenuPick, "menu", or "off".
+  readonly property string barRight: Settings.settingValue(confText, "bar_right_click")
+  readonly property string barMiddle: Settings.settingValue(confText, "bar_middle_click")
   readonly property bool linkPreviews: Settings.settingValue(confText, "link_previews") !== "off"
   readonly property bool autoShareLinks: Settings.settingValue(confText, "auto_share_links") === "on"
   property var confPending: ({})
@@ -609,6 +610,14 @@ BarWidget {
             // always there, dimmed when nothing is unread: a row that comes and goes looks missing
             { text: "Mark all as read", pick: "read", off: !root.leaderWidget().canMarkRead },
             { text: "Refresh", pick: "refresh" }, { text: "Settings", pick: "settings" }]
+  }
+  /** One of those two buttons. An Omarchy without the menu (BarMenu.qml) does what the button did before there was one. */
+  function barPress(does, before) {
+    if (does === "off") return
+    if (does !== "menu") { root.barMenuPick(does); return }
+    if (!barMenu.item) root.barMenuPick(before)
+    else if (barMenu.item.open) barMenu.item.close()
+    else barMenu.item.show()
   }
   function barMenuPick(pick) {
     var here = root.ownScreen ? String(root.ownScreen.name) : ""
@@ -2480,7 +2489,11 @@ BarWidget {
     }
     if (root.online && root.readSync) parts.push("↻ " + root.readSync.label)
     if (root.online && !root.healthy && root.lastError !== "") parts.push("⚠ " + root.lastError)
-    return parts.join("\n") + "\n\nClick: open Blip\n" + (root.barMenus ? "Middle-click: app window\nRight-click: menu" : "Middle-click: refresh\nRight-click: mark all read")
+    var says = { read: "mark all read", refresh: "refresh", menu: "menu", app: "app window" }
+    parts.push("", "Click: open Blip")
+    if (says[root.barMiddle]) parts.push("Middle-click: " + says[root.barMiddle])
+    if (says[root.barRight]) parts.push("Right-click: " + says[root.barRight])
+    return parts.join("\n")
   }
 
   WidgetButton {
@@ -2497,11 +2510,10 @@ BarWidget {
     useActiveColor: false
     tooltipText: root.tooltip()
     onPressed: function(code) {
-      if (code === Qt.RightButton && root.barMenus && barMenu.item) { barMenu.item.open ? barMenu.item.close() : barMenu.item.show(); return }
       // A follower bar (second monitor) never starts a collector: a refresh or mark-all run HERE
       // raced the leader's over state.json (Astra #10). Each of these asks the leader.
-      if (code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }
-      else if (code === Qt.RightButton) root.barMenuPick("read")
+      if (code === Qt.MiddleButton) root.barPress(root.barMiddle, "refresh")
+      else if (code === Qt.RightButton) root.barPress(root.barRight, "read")
       else root.leftClick()
     }
 

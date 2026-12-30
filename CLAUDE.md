@@ -1212,11 +1212,12 @@ what it is handed. Keep it that way.
   It never scrolls (Fred's rule for every settings surface, 2026-12-23): a tab each for `SECTIONS`, and `deal()` turns
   what does not fit into another page, by the rows' real heights. The sheet is as high as the popout, up to 640.
   Words are on the left and what turns is on the right, never under them (Jon, 2026-12-30): under 440 wide a choice folds into
-  one button that opens its answers. An answer has its own words, shown while it is chosen, as Apple does, and also while it is
+  one button that opens its answers, and one with more than three always is. An answer has its own words, shown while it is chosen, as Apple does, and also while it is
   pointed at, because "Keep" writes to disk and two more change the Mac; a row is as high as the longest, so nothing moves.
   A switch slides only for the hand that turns it, never when a tab is drawn.
   A tab is words on a line with the one in front underlined, and only an answer is a filled pill (Jon: they looked alike).
-  The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_clicks=menu`.
+  The bar icon's buttons stay as they always were (right marks all read, middle refreshes) unless `bar_right_click` or
+  `bar_middle_click` says otherwise; `bar_clicks=menu`, the one key for both until 2026-12-30, still counts for a button with no line.
   `settings.ts` repeats the rules of each key's own reader, and `settings.test.ts` holds the two together over
   every spelling: a new key goes in both. Only keys in `SECTIONS` can be written, each only to a value it
   accepts; `host`, `key`, `python`, `remote_bin`, `bin_dir` and `automation` are not among them. A key written twice is

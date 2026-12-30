@@ -252,6 +252,17 @@ Item {
       compare(now.text, "Keep")
       compare(now.width, wide)
     }
+    function test_each_button_of_the_bar_icon_is_set_by_itself() {
+      root.hostWidget.confText = "bar_clicks=menu\n"          // from when there was one key for both
+      compare(at("bar_right_click-now").text, "Open a menu"); compare(at("bar_middle_click-now").text, "Open app window")
+      press(at("bar_middle_click-now"))                        // five answers are a list at any width
+      var off = null
+      tryVerify(function() { off = findChild(root.Window.window.contentItem, "blipSetting-bar_middle_click-off-folded"); return off !== null && off.visible })
+      wait(50); var p = off.mapToItem(sheet.contentItem, 0, 0)
+      verify(p.y + off.height <= sheet.height)
+      press(off); compare(root.hostWidget.asked, ["bar_middle_click=off"]); root.hostWidget.land()
+      compare(at("bar_right_click-now").text, "Open a menu"); compare(at("bar_middle_click-now").text, "Nothing")
+    }
     function test_a_switch_slides_when_turned_and_not_when_its_tab_comes_up() {
       root.hostWidget.confText = "tapbacks=on\n"
       sheet.go(2, false)

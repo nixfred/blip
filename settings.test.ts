@@ -65,7 +65,7 @@ describe("the sheet says what each key's own reader does", () => {
     const shim = readFileSync(new URL("./bridge/linux/blip-shim", import.meta.url), "utf8");
     for (const row of rows.filter((r) => r.kind === "switch" || r.kind === "choice")) {
       if (read[row.key]) continue;
-      if (row.key === "ui_font" || row.key === "bar_clicks") continue;   // read through settingValue itself
+      if (row.key === "ui_font" || /^bar_/.test(row.key)) continue;   // read through settingValue itself
       expect(shim).toContain(`case "\${${row.key},,}" in on|yes|true|1)`);
     }
   });
@@ -148,9 +148,14 @@ test("the built module is this one", async () => {
   expect(settingFor("host")).toBeNull();
 });
 
-test("the bar icon's buttons do what they always did unless the file asks for the menu", () => {
-  for (const [conf, want] of [["", "read"], ["bar_clicks=menu\n", "menu"], ["bar_clicks = MENU # yes\n", "menu"], ["bar_clicks=read\n", "read"],
-    ["#bar_clicks=menu\n", "read"], ["bar_clicks=on\n", "read"]]) expect([conf, settingValue(conf!, "bar_clicks")]).toEqual([conf, want]);
+test("the bar icon's buttons do what they always did unless the file says otherwise, each by itself", () => {
+  for (const [conf, right, middle] of [["", "read", "refresh"], ["bar_right_click=app\n", "app", "refresh"], ["bar_middle_click = MENU # yes\n", "read", "menu"],
+    ["bar_right_click=off\nbar_middle_click=read\n", "off", "read"], ["bar_right_click=nonsense\n", "read", "refresh"],
+    // the one key there was before
+    ["bar_clicks=menu\n", "menu", "app"], ["bar_clicks = MENU # yes\n", "menu", "app"], ["bar_clicks=read\n", "read", "refresh"], ["#bar_clicks=menu\n", "read", "refresh"],
+    ["bar_clicks=menu\nbar_right_click=read\n", "read", "app"], ["bar_middle_click=refresh\nbar_clicks=menu\n", "menu", "refresh"]])
+    expect([conf, settingValue(conf!, "bar_right_click"), settingValue(conf!, "bar_middle_click")]).toEqual([conf, right, middle]);
+  expect(acceptSetting("bar_clicks", "menu")).toBeNull();      // read, and never written again
 });
 test("automation is left to the file: the sheet neither shows it nor writes it", () => {
   expect(settingFor("automation")).toBeNull();

@@ -31,6 +31,10 @@ const GAINS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.
 const toggle = (key: string, label: string, hint?: string, more: Partial<Setting> = {}): Setting =>
   Object.assign({ key, label, hint, kind: "switch" as Kind, fallback: "off" }, more);   // QML's engine has no object spread
 
+/** What a button of the bar icon can do: a pick of its menu (BarWidget.barMenuPick), the menu itself, or nothing. */
+const BAR_CLICKS = [{ value: "read", label: "Mark all as read" }, { value: "refresh", label: "Refresh" }, { value: "menu", label: "Open a menu" },
+  { value: "app", label: "Open app window" }, { value: "off", label: "Nothing" }];
+
 /** One tab each. A tab never scrolls: SettingsPanel.qml turns what does not fit into another page. */
 export const SECTIONS: Section[] = [
   { title: "Notifications", rows: [
@@ -42,10 +46,9 @@ export const SECTIONS: Section[] = [
       { value: "on", label: "On screen", hint: "Displays the message text temporarily, while the initial notification is open." },
       { value: "keep", label: "Keep", hint: "Displays the message text, and again if the notification history is replayed, which requires storing the message contents in a file on this computer." }] },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
-    toggle("auto_share_links", "Pop up a “Share Sheet” with a QR code when links in a message arrive", "Only while Blip is open."),
-    { key: "bar_clicks", label: "Bar icon's click handling", kind: "choice", fallback: "read", choices: [
-      { value: "read", label: "Mark read & refresh", hint: "Right-click marks all as read & middle-click refreshes." },
-      { value: "menu", label: "Menu", hint: "Right-click opens an actions menu & middle-click opens the app window." }] },
+    toggle("auto_share_links", "Pop up Share Link when a link arrives", "A QR code, and buttons to open it, copy it or send it to a device. Only while Blip is open."),
+    { key: "bar_right_click", label: "Right-click on the bar icon", kind: "choice", fallback: "read", choices: BAR_CLICKS },
+    { key: "bar_middle_click", label: "Middle-click on the bar icon", kind: "choice", fallback: "refresh", choices: BAR_CLICKS },
   ] },
   { title: "Senders", rows: [
     { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", hint: "The Mac has not said yet which of these it is.", choices: [
@@ -144,7 +147,12 @@ export function meaning(key: string, value: string | null): string {
 }
 
 /** What the file says about a key, as its reader would take it. */
-export function settingValue(conf: string, key: string): string { return meaning(key, written(conf, key)); }
+export function settingValue(conf: string, key: string): string {
+  const own = written(conf, key);
+  // Before each button had a key of its own, `bar_clicks=menu` was both of these. It still is, for the one that has no line.
+  const then = key === "bar_right_click" ? "menu" : key === "bar_middle_click" ? "app" : "";
+  return own === null && then !== "" && /^menu$/i.test(written(conf, "bar_clicks") ?? "") ? then : meaning(key, own);
+}
 
 /** A value that may be written for a key, or null. Nothing else ever reaches the file. */
 export function acceptSetting(key: unknown, value: unknown): string | null {

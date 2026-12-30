@@ -1,6 +1,13 @@
 // settings.ts
 var GAINS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 var toggle = (key, label, hint, more = {}) => Object.assign({ key, label, hint, kind: "switch", fallback: "off" }, more);
+var BAR_CLICKS = [
+  { value: "read", label: "Mark all as read" },
+  { value: "refresh", label: "Refresh" },
+  { value: "menu", label: "Open a menu" },
+  { value: "app", label: "Open app window" },
+  { value: "off", label: "Nothing" }
+];
 var SECTIONS = [
   { title: "Notifications", rows: [
     { key: "notify", label: "Notify me about", kind: "choice", fallback: "allowed", choices: [
@@ -13,11 +20,9 @@ var SECTIONS = [
       { value: "keep", label: "Keep", hint: "Displays the message text, and again if the notification history is replayed, which requires storing the message contents in a file on this computer." }
     ] },
     toggle("notify_stay", "Keep them up until I act", "A notification stays on screen until you click or dismiss it."),
-    toggle("auto_share_links", "Pop up a “Share Sheet” with a QR code when links in a message arrive", "Only while Blip is open."),
-    { key: "bar_clicks", label: "Bar icon's click handling", kind: "choice", fallback: "read", choices: [
-      { value: "read", label: "Mark read & refresh", hint: "Right-click marks all as read & middle-click refreshes." },
-      { value: "menu", label: "Menu", hint: "Right-click opens an actions menu & middle-click opens the app window." }
-    ] }
+    toggle("auto_share_links", "Pop up Share Link when a link arrives", "A QR code, and buttons to open it, copy it or send it to a device. Only while Blip is open."),
+    { key: "bar_right_click", label: "Right-click on the bar icon", kind: "choice", fallback: "read", choices: BAR_CLICKS },
+    { key: "bar_middle_click", label: "Middle-click on the bar icon", kind: "choice", fallback: "refresh", choices: BAR_CLICKS }
   ] },
   { title: "Senders", rows: [
     { key: "unknown_senders", label: "Unknown senders", kind: "mac", fallback: "", hint: "The Mac has not said yet which of these it is.", choices: [
@@ -143,7 +148,9 @@ function meaning(key, value) {
   return /^[A-Za-z0-9_, -]+$/.test(v) && v.replace(/[, ]/g, "") !== "" ? v : s.fallback;
 }
 function settingValue(conf, key) {
-  return meaning(key, written(conf, key));
+  const own = written(conf, key);
+  const then = key === "bar_right_click" ? "menu" : key === "bar_middle_click" ? "app" : "";
+  return own === null && then !== "" && /^menu$/i.test(written(conf, "bar_clicks") ?? "") ? then : meaning(key, own);
 }
 function acceptSetting(key, value) {
   const s = settingFor(key);

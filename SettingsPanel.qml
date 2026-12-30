@@ -226,16 +226,18 @@ Popup {
     Item {
       id: choice
       required property var row
+      // more than three are never side by side: they would leave their words no room
+      readonly property bool folded: panel.folds || row.choices.length > 3
       property string looked: ""
       function look(value, now) { if (now) looked = value; else if (looked === value) looked = "" }
       objectName: "blipSetting-" + row.key
-      width: panel.folds ? now.width : side.width
-      height: panel.folds ? now.height : side.height
+      width: choice.folded ? now.width : side.width
+      height: choice.folded ? now.height : side.height
       // one control with the answer filled in, not buttons beside each other
       Rectangle { visible: side.visible; anchors.fill: side; radius: height / 2; color: Qt.alpha(panel.view.foreground, 0.1) }
       Row {
         id: side
-        visible: !panel.folds
+        visible: !choice.folded
         padding: 2 * panel.unit
         Repeater {
           model: choice.row.choices
@@ -246,7 +248,7 @@ Popup {
         id: now
         readonly property real mark: 8 * panel.unit
         objectName: choice.objectName + "-now"
-        visible: panel.folds
+        visible: choice.folded
         text: { var v = panel.value(choice.row.key), c = choice.row.choices.filter(function(a) { return a.value === v })[0]; return c ? c.label : "Choose" }
         rightPadding: mark + 14 * panel.unit
         leftPadding: 11 * panel.unit

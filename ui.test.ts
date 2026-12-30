@@ -1338,13 +1338,29 @@ test("a long draft scrolls with the wheel, a short one passes it on", () => {
 test("follower bars ask the leader for what their clicks and menu do", () => {
   const press = widget.slice(widget.indexOf("onPressed: function(code) {"), widget.indexOf("id: content", widget.indexOf("onPressed: function(code) {")));
   expect(press).not.toMatch(/root\.(refresh|markAllRead|showApp)\(/);
-  expect(press).toContain("code === Qt.MiddleButton) { if (root.barMenus) root.askApp(); else root.askRefresh() }");
-  expect(press).toContain("code === Qt.RightButton && root.barMenus && barMenu.item)");   // else it marks all read, as it always has
-  expect(widget).toContain('readonly property bool barMenus: Settings.settingValue(confText, "bar_clicks") === "menu"');
+  expect(press).toContain('if (code === Qt.MiddleButton) root.barPress(root.barMiddle, "refresh")');
+  expect(press).toContain('else if (code === Qt.RightButton) root.barPress(root.barRight, "read")');
+  for (const [button, key] of [["Right", "right"], ["Middle", "middle"]]) expect(widget).toContain(`readonly property string bar${button}: Settings.settingValue(confText, "bar_${key}_click")`);
   const menu = widget.slice(widget.indexOf("function barMenuPick("), widget.indexOf("id: barMenu"));
   expect(menu).toContain("var w = root.leaderWidget(); if (w.leader) w.markAllRead()");
   expect(menu).toContain("if (root.leader) root.showApp()");
   expect(menu).toContain("if (root.leader) root.refresh(");
+});
+
+test("each button of the bar icon does what its own setting says", () => {
+  const at = widget.indexOf("function barPress("), body = widget.slice(at, widget.indexOf("\n  }\n", at) + 4);
+  const press = (does: string, before: string, item: unknown = null) => {
+    const did: string[] = [];
+    const menu = item === "shut" || item === "open" ? { open: item === "open", show: () => did.push("show"), close: () => did.push("close") } : null;
+    new Function("root", "barMenu", body + "\nbarPress(arguments[2], arguments[3])")({ barMenuPick: (p: string) => did.push(p) }, { item: menu }, does, before);
+    return did;
+  };
+  for (const does of ["read", "refresh", "app"]) expect(press(does, "read", "shut")).toEqual([does]);
+  expect(press("off", "read", "shut")).toEqual([]);
+  expect(press("menu", "refresh", "shut")).toEqual(["show"]);
+  expect(press("menu", "refresh", "open")).toEqual(["close"]);
+  expect(press("menu", "refresh")).toEqual(["refresh"]);      // an Omarchy that has no menu for it
+  expect(press("menu", "read")).toEqual(["read"]);
 });
 
 // QsWindow.window is null while a freshly built bar completes its widgets, so
