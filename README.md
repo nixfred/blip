@@ -154,6 +154,12 @@ thread leaves its blue dot alone. Press `Enter` to open it, `u` in the list
 to toggle read status, `/` to search or `n` to start a conversation. Blip
 remembers the window size and whether it was open across shell restarts.
 
+When you open an unread conversation, [**New Messages**](docs/img/first-unread.png) marks the first unread
+message. If the new messages fit, the view stays at the bottom. Otherwise,
+use the numbered down arrow to jump to the latest message. Messages arriving
+while you read leave your place alone. Opening the conversation still marks
+the loaded messages read, while previewing it leaves the unread dot alone.
+
 ### Catch up from 2.3
 
 | Since | What you can do |

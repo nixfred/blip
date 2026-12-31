@@ -23,6 +23,7 @@ import "MessageActions.mjs" as MessageActions
 Item {
   id: root; width: 500; height: 900
   property var bubbles: []
+  property int unreadIndex: -1
   property var replyTarget: null
   property color foreground: "white"
   property bool activeIsGroup: false

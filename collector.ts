@@ -279,6 +279,7 @@ export interface BlipOutput {
   ts: string;
   unread: number;
   unreadCounts?: Record<string, number>;
+  unreadOldest?: Record<string, string>;
   threads: Thread[];
   /** Ids outside Messages, and the ids the last list put in Messages. Ids only. */
   folders?: Record<string, FolderName>;
@@ -3856,6 +3857,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     ts: producedAt,
     unread,
     unreadCounts: remoteReads ? exactCounts : undefined,
+    unreadOldest: exactOldest,
     threads,
     folders: folderMap,
     inbox: inboxIds,

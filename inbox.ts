@@ -144,3 +144,35 @@ export function healthRows(app: string, info: ReturnType<typeof bridgeInfo>, onl
     ["Mac tools", info.compatibility],
   ];
 }
+
+// The ledger counts inbound rows, including activity that can be folded into
+// an older bubble. Never walk back into read history for a reaction alone.
+type UnreadRow = { guid?: string; ts?: string; from_me?: boolean; pending?: boolean; scheduled?: boolean };
+export function unreadBoundary(rows: UnreadRow[], count: number, oldest: string): string {
+  if (!(count > 0)) return "";
+  let match = "";
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.from_me || row.pending || row.scheduled || !row.ts) continue;
+    if (oldest && row.ts < oldest) break;
+    if (row.ts === oldest) match = row.guid || "";
+    // Time has second precision. The count breaks ties at the boundary
+    // and covers older hosts with no timestamp.
+    if (--count === 0 && (!oldest || row.ts === oldest)) return row.guid || "";
+  }
+  return match;
+}
+
+export function openingLimit(count: number): number {
+  return Math.min(1600, Math.max(80, count + 20));
+}
+
+export function earlierLimit(rows: UnreadRow[], oldest: string, limit: number): number {
+  return oldest && rows.length >= limit && rows[0]?.ts && rows[0].ts > oldest
+    ? Math.min(1600, limit * 2) : limit;
+}
+
+export function jumpLabel(arrived: boolean, unread: number): string {
+  if (!arrived) return "↓";
+  return unread > 0 ? "↓ " + unread + (unread === 1 ? " new message" : " new messages") : "↓ New messages";
+}

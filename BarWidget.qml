@@ -1746,8 +1746,12 @@ BarWidget {
             root.settleKnown()
             list = root.outOfUnknown(root.applyPollFolders(list, d))
             if (d.deep === true) root.deepThreads = list
-            if (d.unreadCounts) list = list.map(function(t) {
-              return Object.assign({}, t, { unread: Number(d.unreadCounts[String(t.chat)]) || 0 })
+            if (d.unreadCounts || d.unreadOldest) list = list.map(function(t) {
+              var chat = String(t.chat)
+              return Object.assign({}, t, {
+                unread: d.unreadCounts ? Number(d.unreadCounts[chat]) || 0 : t.unread,
+                unreadOldest: (d.unreadOldest || {})[chat] || ""
+              })
             })
             list = root.applyLocalReads(list)
             // Reassigning `threads` rebuilds the panel's list Repeater and
