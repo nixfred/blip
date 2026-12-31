@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canRetryFailedSend, fileSendReceipt, markSendFailed, friendlySendError, sendInFlight, sendServiceArg, textSendFailure, messageBytes, retryCandidate, lastMessageGuid } from "./send-state";
+import { batchFailure, canRetryFailedSend, fileSendReceipt, markSendFailed, friendlySendError, sendInFlight, sendServiceArg, textSendFailure, messageBytes, retryCandidate, lastMessageGuid } from "./send-state";
 import { pendingBubble, withPendingSends, DEFAULT_FORMATS } from "./thread";
 
 test("body sizes match the real UTF-8 stream and the Mac's Unicode character limit", async () => {
@@ -257,6 +257,14 @@ test("malformed receipts cannot consume either part of a file draft", () => {
     expect(fileSendReceipt(raw)).toMatchObject({ok:false, fileSent:false, captionSent:false});
   }
   expect(fileSendReceipt('{"ok":false,"online":false,"error":"offline"}').error).toContain("Check Messages");
+  expect(fileSendReceipt("")).toMatchObject({uncertain:true});
+  expect(fileSendReceipt('{"ok":false,"error":"no such file"}')).toMatchObject({uncertain:false});
+});
+
+test("a stopped batch says what is still in the draft, or what never went", () => {
+  expect(batchFailure("stopped", 2, 1)).toBe("stopped · 2 still attached");
+  expect(batchFailure("stopped", 0, 1)).toBe("stopped · 1 more not sent");
+  expect(batchFailure("stopped", 0, 0)).toBe("stopped");
 });
 
 test("connection loss and timeout never put an uncertain send back into the composer", () => {
@@ -266,10 +274,10 @@ test("connection loss and timeout never put an uncertain send back into the comp
     [1, 0, "Traceback: broken pipe"], [1, 0, "Unknown helper error"],
   ] as const) {
     const result = textSendFailure(code, status, detail);
-    expect(result).toEqual({reason:"Check Messages before sending again", restore:false});
+    expect(result).toEqual({reason:"Check Messages before sending again", restore:false, inMessages:false});
     expect(canRetryFailedSend({failed:true, text:"fixture", failureReason:result.reason})).toBe(false);
   }
   expect(textSendFailure(-1, 0, "").restore).toBe(true);
-  expect(textSendFailure(1, 0, "error: message too long")).toEqual({ reason: "Message too long", restore: true });
+  expect(textSendFailure(1, 0, "error: message too long")).toEqual({ reason: "Message too long", restore: true, inMessages: false });
   expect(textSendFailure(1, 0, "LaunchServices (-10810)").reason).toContain("nobody is logged in");
 });

@@ -299,7 +299,7 @@ describe("message menu: tapbacks", () => {
     expect(widget).toContain("ActionQueue {");
     expect(view).not.toMatch(/bridgeArgv\([^)]*"imsg-(react|edit|unsend|delete)"/);
     expect(view).toContain("root.threadActsDone = MessageQueue.doneIds(root.acts)");
-    const loader = view.slice(view.indexOf("id: threadProc"), view.indexOf("id: sendProc"));
+    const loader = view.slice(view.indexOf("id: threadProc"), view.indexOf("// imsg-react runs in hostWidget"));
     expect(loader).toContain("hostWidget.setActs(left.acts)");
     const settled = loader.indexOf("MessageQueue.afterLoad(root.acts, root.threadRunningChat, list, root.threadActsDone, TapbackActions.myTapback)");
     expect(settled).toBeGreaterThan(0);

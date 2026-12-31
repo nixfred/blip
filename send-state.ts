@@ -143,7 +143,7 @@ export const UNCONFIRMED = "Check Messages before sending again";
 /** A positive acknowledgement can retire one part of a file send even if
  *  its companion failed. Lost or malformed replies acknowledge neither. */
 export function fileSendReceipt(raw: string) {
-  const missing = { ok: false, fileSent: false, captionSent: false,
+  const missing = { ok: false, fileSent: false, captionSent: false, uncertain: true,
     error: "File delivery unconfirmed. Check Messages before sending again." };
   try {
     const d = JSON.parse(raw);
@@ -158,17 +158,24 @@ export function fileSendReceipt(raw: string) {
     }
     if (typeof d.error !== "string") return missing;
     return { ok: false, fileSent: d.fileSent === true, captionSent: d.captionSent === true,
+      uncertain: d.uncertain === true || d.online === false,
       error: d.online === false && !d.uncertain ? missing.error : (d.error.slice(0, 240) || missing.error) };
   } catch (_invalidReceipt) { // Qt's JS engine requires a catch binding.
     return missing;
   }
 }
 
+/** What a stopped batch of files says: `attached` still wait in the draft. With none there (the window was
+ *  hidden and is a new one), `later` is how many were never tried, which is certain whatever the failed one did. */
+export function batchFailure(error: string, attached: number, later: number): string {
+  return attached > 0 ? `${error} · ${attached} still attached` : later > 0 ? `${error} · ${later} more not sent` : error;
+}
+
 /** A lost SSH channel, process crash or timed-out AppleEvent can all occur
  *  after Messages accepted the text. Only restore a definite refusal. */
 export function textSendFailure(code: number, status: number, detail: string) {
   const raw = detail.trim();
-  if (status === 0 && code === -1) return { reason: "Could not start the send helper", restore: true };
+  if (status === 0 && code === -1) return { reason: "Could not start the send helper", restore: true, inMessages: false };
   // Exit 1 also covers an unexpected exception after dispatch. Only known
   // pre-send refusals and explicit Messages rejections are safe to retry.
   const refused = [2, 64, 65, 77, 78].includes(code) || (code === 1 &&
@@ -176,10 +183,12 @@ export function textSendFailure(code: number, status: number, detail: string) {
      || /(?:^|[^\d])-(?:10810|1743|1728)(?:\D|$)/.test(raw)));
   if (status !== 0 || !refused || !raw ||
       /(?:^|[^\d])-1712(?:\D|$)|timed out|Messages did not answer/i.test(raw)) {
-    return { reason: UNCONFIRMED, restore: false };
+    return { reason: UNCONFIRMED, restore: false, inMessages: false };
   }
   // "error: " is the tool's, for a terminal
-  return { reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
+  // Messages has a row for one of these, so the collector tells it
+  const inMessages = /^send failed: text \(/i.test(raw);
+  return { inMessages, reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
 }
 
 /** QProcess CrashExit cannot establish whether Return reached Messages. */
