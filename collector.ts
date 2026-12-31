@@ -74,6 +74,8 @@ export interface ImsgMessage {
   ts: string;
   /** Newest reaction activity folded onto this message by the rich bridge. */
   activity_ts?: string;
+  /** On the oldest row of `thread --chat`: the conversation has earlier messages. */
+  earlier?: boolean;
   from_me: boolean;
   /** True only when the Mac bridge knows this is the configured self chat. */
   self_chat?: boolean;

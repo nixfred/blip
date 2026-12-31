@@ -612,6 +612,7 @@ FocusScope {
   property string seenTs: ""
   property string note: ""           // transient status line (send result, errors)
   property int threadLimit: 80
+  property bool hasEarlier: false     // the loaded messages are not the conversation's first (thread.ts)
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
@@ -626,7 +627,7 @@ FocusScope {
     return svc === "RCS" ? "Text Message · RCS" : svc === "SMS" ? "Text Message · SMS" : "iMessage"
   }
   function loadEarlierMessages() {
-    if (!root.inThread || !root.active || root.loading || root.threadLimit >= 1600) return
+    if (!root.inThread || !root.active || root.loading || !root.hasEarlier || root.threadLimit >= 1600) return
     if (NewConversation.isDraftChat(root.active.chat)) return
     root.placeItem = null
     root.earlierAnchorH = flick.contentHeight
@@ -1231,6 +1232,7 @@ FocusScope {
     openingUnread = Number(t.unread || 0)
     openingOldest = openingUnread > 0 ? String(t.unreadOldest || "") : ""
     threadLimit = Inbox.openingLimit(openingUnread)
+    hasEarlier = false
     earlierAnchorH = -1
     note = ""
     var ftFailed = hostWidget && typeof hostWidget.takeFaceTimeFailure === "function" ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
@@ -3791,8 +3793,9 @@ FocusScope {
           var d = JSON.parse(text.trim())
           if (d.ok === true) {
             var list = Array.isArray(d.bubbles) ? d.bubbles : []
+            root.hasEarlier = d.earlier === true
             if (root.firstLoad) {
-              var wider = Inbox.earlierLimit(list, root.openingOldest, root.threadLimit)
+              var wider = Inbox.earlierLimit(list, root.openingOldest, root.threadLimit, root.hasEarlier)
               if (wider > root.threadLimit) {
                 root.threadLimit = wider
                 root.loading = true
@@ -6427,7 +6430,7 @@ FocusScope {
             // ------------------------------------------- CONVERSATION
             RowLayout {
               Layout.fillWidth: true
-              visible: root.inThread && !root.loading && root.bubbles.length >= root.threadLimit && root.threadLimit < 1600
+              visible: root.inThread && !root.loading && root.hasEarlier && root.threadLimit < 1600
               Item { Layout.fillWidth: true }
               Rectangle {
                 implicitWidth: loadEarlierText.implicitWidth + Style.space(20)
@@ -7800,7 +7803,8 @@ FocusScope {
             objectName: "blipJumpLatestPill"
             parent: flick
             readonly property bool highlighted: root.newBelow || root.openingBelow > 0
-            readonly property int count: root.newBelow ? Number(root.active && root.active.unread || 0) : root.openingBelow
+            readonly property int count: Inbox.newMessages(root.openingBelow, root.openingOldest,
+              Number(root.active && root.active.unread || 0), String(root.active && root.active.unreadOldest || ""))
             z: 20
             visible: root.inThread && !flick.stick && !replyFocus.active
               && (jumpBottomPill.highlighted || flick.contentHeight - flick.height - flick.contentY > Style.space(120))

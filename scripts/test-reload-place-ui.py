@@ -229,9 +229,9 @@ Item {
       root.install(rows(30)); wait(40)
       compare(at("g10"), flick.headRoom); verify(!flick.stick)
       compare(jumpBottomLabel.text, "↓ 20 new messages")
-      root.active = { chat: "c", unread: 2 }
+      root.active = { chat: "c", unread: 2, unreadOldest: stamp(30) }
       arrives(32); wait(30)
-      compare(jumpBottomLabel.text, "↓ 2 new messages")
+      compare(jumpBottomLabel.text, "↓ 22 new messages")
       compare(at("g10"), flick.headRoom)
       mouseClick(jumpBottomPill); wait(30)
       verify(flick.stick); compare(root.asked, 1)

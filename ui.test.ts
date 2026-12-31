@@ -2151,6 +2151,9 @@ describe("QML lifecycle hardening and interface polish", () => {
     expect(panel).toContain("playing: attImage.visible && attImage.animated && root.surfaceOpen && root.inThread");
     expect(panel).toContain('objectName: "blipJumpLatestPill"');
     expect(panel).toContain("function loadEarlierMessages()");
+    // how many bubbles came says nothing: a page's tapbacks are folded away
+    expect(panel).toContain("root.hasEarlier = d.earlier === true");
+    expect(panel).not.toMatch(/bubbles\.length >= root\.threadLimit/);
     expect(panel).toContain("function composePlaceholder()");
   });
 });

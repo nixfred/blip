@@ -389,6 +389,15 @@ describe("loadThread", () => {
     expect(r.bubbles[0]!.time).toBe("12:00 PM");
   });
 
+  test("the Mac says whether there are earlier messages, not the number of bubbles", () => {
+    const load = (limit: number, ...rows: ImsgMessage[]) =>
+      loadThread("+15551234567", limit, "2026-08-30", DEFAULT_FORMATS, fake({ status: 0, stdout: JSON.stringify(rows) })).earlier;
+    const later = msg({ ts: "2026-08-30T12:01:00Z" });
+    expect(load(80, msg({ earlier: true }), later)).toBe(true);
+    expect(load(80, msg(), later)).toBe(false);
+    expect(load(2, msg(), later)).toBe(true);   // a Mac tool that does not say
+  });
+
   test("a message that went as a text after all is one bubble, and the next one is a text too", () => {
     const before = msg({ id: 1, ts: "2026-08-30T11:00:00Z", from_me: false });
     const refused = msg({ id: 2, ts: "2026-08-30T12:00:00Z", from_me: true, text: "on my way", error: 22 });

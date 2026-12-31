@@ -169,8 +169,13 @@ function unreadBoundary(rows, count, oldest) {
 function openingLimit(count) {
   return Math.min(1600, Math.max(80, count + 20));
 }
-function earlierLimit(rows, oldest, limit) {
-  return oldest && rows.length >= limit && rows[0]?.ts && rows[0].ts > oldest ? Math.min(1600, limit * 2) : limit;
+function earlierLimit(rows, oldest, limit, earlier) {
+  return oldest && earlier && rows[0]?.ts && rows[0].ts > oldest ? Math.min(1600, limit * 2) : limit;
+}
+function newMessages(opening, openingOldest, unread, oldest) {
+  if (!(opening > 0) || !(unread > 0))
+    return Math.max(0, opening, unread);
+  return oldest && openingOldest && oldest > openingOldest ? opening + unread : Math.max(opening, unread);
 }
 function jumpLabel(arrived, unread) {
   if (!arrived)
@@ -187,6 +192,7 @@ export {
   jumpLabel,
   markDue,
   matches,
+  newMessages,
   openingLimit,
   readStatus,
   recoveries,

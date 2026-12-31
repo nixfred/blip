@@ -8,13 +8,16 @@ reactions stamped no earlier than the window's oldest message minus a margin
 this file fuzzes the bounded one against. Synthetic rows only. Never opens the
 user's Messages database.
 """
+import io
 import json
 import random
 import sqlite3
 import unittest
+from contextlib import redirect_stdout
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from types import SimpleNamespace
 
 
 def load_imsg():
@@ -197,6 +200,46 @@ class UsesTheDateIndex(Base):
         self.imsg.enrich(self.con, self.window([target]), False, skew_ns=None)
         self.con.set_trace_callback(None)
         self.assertFalse(any("m.date >=" in s for s in seen))
+
+
+class EarlierMessages(Base):
+    """`thread --chat` says whether the conversation goes on before what it returned.
+    The rows cannot be counted for that: the tapbacks among them are folded away."""
+
+    def thread(self, n):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.imsg.cmd_thread(self.con, SimpleNamespace(
+                chat="+15551234567", handle="", n=n, json=True, rich=True, no_names=True, include_blocked=False))
+        return json.loads(out.getvalue())
+
+    def setUp(self):
+        super().setUp()
+        self.con.executescript("""
+            ALTER TABLE message ADD COLUMN thread_originator_part TEXT;
+            CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, style INTEGER, chat_identifier TEXT,
+              service_name TEXT, display_name TEXT, group_id TEXT, room_name TEXT);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+            CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+            INSERT INTO chat VALUES (1, 'iMessage;-;+15551234567', 45, '+15551234567', 'iMessage', '', 'G', NULL);
+            INSERT INTO chat_handle_join VALUES (1, 1);
+        """)
+        for i in range(6):
+            self.add(f"M{i}", T0 + i * DAY)
+        for i in range(2):
+            self.add(f"R{i}", T0 + (6 + i) * DAY, kind=2001, target="p:0/M5", handle=2)
+        self.con.execute("INSERT INTO chat_message_join SELECT 1, ROWID, date FROM message")
+
+    def test_a_page_short_of_its_tapbacks_still_has_earlier_messages(self):
+        rows = self.thread(5)
+        self.assertEqual([r["guid"] for r in rows], ["M3", "M4", "M5"])
+        self.assertEqual([r.get("earlier") for r in rows], [True, None, None])
+
+    def test_the_whole_conversation_has_none(self):
+        for n in (8, 50):   # exactly its rows, and more than it has
+            rows = self.thread(n)
+            self.assertEqual(len(rows), 6)
+            self.assertFalse(any("earlier" in r for r in rows))
 
 
 if __name__ == "__main__":

@@ -167,9 +167,17 @@ export function openingLimit(count: number): number {
   return Math.min(1600, Math.max(80, count + 20));
 }
 
-export function earlierLimit(rows: UnreadRow[], oldest: string, limit: number): number {
-  return oldest && rows.length >= limit && rows[0]?.ts && rows[0].ts > oldest
+export function earlierLimit(rows: UnreadRow[], oldest: string, limit: number, earlier: boolean): number {
+  return oldest && earlier && rows[0]?.ts && rows[0].ts > oldest
     ? Math.min(1600, limit * 2) : limit;
+}
+
+/** How many new messages the jump button stands for: those the conversation was opened with, until the reader has
+ *  been to the newest, and those since. The live count holds the opening ones as well until the Mac has them read,
+ *  which its oldest unread message says. */
+export function newMessages(opening: number, openingOldest: string, unread: number, oldest: string): number {
+  if (!(opening > 0) || !(unread > 0)) return Math.max(0, opening, unread);
+  return oldest && openingOldest && oldest > openingOldest ? opening + unread : Math.max(opening, unread);
 }
 
 export function jumpLabel(arrived: boolean, unread: number): string {

@@ -1574,7 +1574,8 @@ def undelivered(con, r) -> bool:
              ORDER BY {at} DESC LIMIT 5""", q))
 
 
-def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = False) -> None:
+def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = False,
+           earlier: bool = False) -> None:
     if as_json:
         extras: dict[int, dict] = {}
         if rich and con is not None:
@@ -1632,6 +1633,8 @@ def render(rows, as_json: bool, with_names: bool = True, con=None, rich: bool = 
                 row["guid"] = r["guid"]
                 row.update(extras.get(r["ROWID"], {}))
             out.append(row)
+        if earlier and out:
+            out[0]["earlier"] = True   # the oldest here, and the conversation goes on before it
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return
     for r in rows:
@@ -2084,10 +2087,12 @@ def cmd_thread(con, args):
         rows = con.execute(
             base_select(con)
             + f" WHERE c.chat_identifier IN ({placeholders}){blk_sql} ORDER BY m.date DESC LIMIT ?",
-            (*ids, n),
+            (*ids, n + 1),
         ).fetchall()
-        render(reversed(rows), args.json,
-               with_names=not args.no_names, con=con, rich=args.rich)
+        # One row more than asked for says whether there are earlier ones. A client cannot count for
+        # itself: with --rich the tapbacks among the rows are folded away, so a full page comes out short.
+        render(reversed(rows[:n]), args.json,
+               with_names=not args.no_names, con=con, rich=args.rich, earlier=len(rows) > n)
         return
     if not args.handle:
         sys.exit("error: pass a handle, or --chat <chat_identifier>")
