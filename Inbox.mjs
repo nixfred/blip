@@ -65,6 +65,29 @@ function matches(rows, index, direction) {
   }
   return -1;
 }
+function setDraft(host, chat, text, previous = chat) {
+  const cache = host.draftCache;
+  if (previous === chat && (cache[chat] || "") === text)
+    return;
+  const next = Object.assign({}, cache);
+  delete next[previous];
+  if (text)
+    next[chat] = text;
+  host.draftCache = next;
+}
+function sidebarDraftPreview(drafts, chat) {
+  const text = drafts[chat];
+  return typeof text === "string" ? text.trim().slice(0, 240).replace(/\s+/g, " ") : "";
+}
+function sidebarDraftKeys(drafts) {
+  return JSON.stringify(Object.keys(drafts).filter((chat) => sidebarDraftPreview(drafts, chat)));
+}
+function sidebarDraftRows(rows, keys, folder) {
+  if (!keys || keys === "[]")
+    return [];
+  const chats = new Set(JSON.parse(keys));
+  return filterThreads(rows, false, folder).filter((row) => chats.has(String(row.chat)));
+}
 function filterThreads(rows, unreadOnly, folder = "") {
   const unread = unreadOnly ? rows.filter((r) => r.unread > 0) : rows;
   if (folder === "*")
@@ -161,6 +184,10 @@ export {
   recoveries,
   savedRows,
   sectionQuery,
+  setDraft,
+  sidebarDraftKeys,
+  sidebarDraftPreview,
+  sidebarDraftRows,
   syncSample,
   validId
 };

@@ -54,6 +54,35 @@ export function matches(rows: any[], index: number, direction: number): number {
   return -1;
 }
 
+// Both surfaces bind to the same in-memory cache. Replace it only for a
+// real edit, so restoring a draft on open doesn't wake the other surface.
+type Drafts = Record<string, string>;
+export function setDraft(host: { draftCache: Drafts }, chat: string, text: string, previous = chat) {
+  const cache = host.draftCache;
+  if (previous === chat && (cache[chat] || "") === text) return;
+  const next = Object.assign({}, cache);
+  delete next[previous];
+  if (text) next[chat] = text;
+  host.draftCache = next;
+}
+
+export function sidebarDraftPreview(drafts: Drafts, chat: string): string {
+  const text = drafts[chat];
+  return typeof text === "string" ? text.trim().slice(0, 240).replace(/\s+/g, " ") : "";
+}
+
+// Keep membership separate from text. QML compares this string by value,
+// so typing another letter never rebuilds the conversation list.
+export function sidebarDraftKeys(drafts: Drafts): string {
+  return JSON.stringify(Object.keys(drafts).filter(chat => sidebarDraftPreview(drafts, chat)));
+}
+
+export function sidebarDraftRows(rows: any[], keys: string, folder: string) {
+  if (!keys || keys === "[]") return [];
+  const chats = new Set<string>(JSON.parse(keys));
+  return filterThreads(rows, false, folder).filter(row => chats.has(String(row.chat)));
+}
+
 /** "" is Messages. "*" is every list, which search uses. */
 export function filterThreads(rows: any[], unreadOnly: boolean, folder: string = ""): any[] {
   const unread = unreadOnly ? rows.filter(r => r.unread > 0) : rows;

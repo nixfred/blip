@@ -30,6 +30,7 @@ def harness(source):
     return '''import QtQuick
 import QtTest
 import "SendState.mjs" as SendState
+import "Inbox.mjs" as Inbox
 import "MessageActions.mjs" as MessageActions
 import "NewConversation.mjs" as NewConversation
 import "SourceId.mjs" as SourceId
@@ -57,7 +58,7 @@ Item {
     readonly property int attachCount: attachDrafts.length
     property string threadSendService: ""
     property string threadSendServiceChat: ""
-    property var hostWidget: ({binDir: "/synthetic"})
+    property QtObject hostWidget: QtObject { property string binDir: "/synthetic"; property var draftCache: ({}) }
     property var sendQueue: []
     property string sendChat: ""
     property string sendText: ""
@@ -75,7 +76,7 @@ Item {
     property string sendCaption: ""
     property var attachDrafts: []
     property var fileQueue: []
-    property var drafts: ({})
+    readonly property var drafts: hostWidget.draftCache
     QtObject { id: reloadTimer; function restart() {} }
     QtObject { id: voiceRecorder; property bool active: false; property int stops: 0; function finish() { stops++; active = false } function cancel() { active = false } }
     QtObject { id: composeField; property string text: ""; function forceActiveFocus() {} }
@@ -342,7 +343,7 @@ Item {
             root.fileQueue = ["second.png"]
             root.clearAttachments()
             compare(root.fileQueue, ["second.png"])
-            root.drafts = {chat123:"caption", chat456:"newer"}
+            root.hostWidget.draftCache = {chat123:"caption", chat456:"newer"}
             composeField.text = "newer"
             root.attachDrafts = [{path:"fixture.png"}]
             root.applyFileReceipt(SendState.fileSendReceipt('{"ok":true}'), false)
@@ -374,7 +375,7 @@ def main():
         sys.exit("Qt 6 qmltestrunner not found; set QMLTESTRUNNER to its path")
     with tempfile.TemporaryDirectory(prefix="blip-send-service-ui-") as directory:
         dest = Path(directory)
-        for name in ("SendState.mjs", "NewConversation.mjs", "SourceId.mjs", "MessageActions.mjs", "MessageQueue.mjs"):
+        for name in ("Inbox.mjs", "SendState.mjs", "NewConversation.mjs", "SourceId.mjs", "MessageActions.mjs", "MessageQueue.mjs"):
             shutil.copyfile(repo / name, dest / name)
         (dest / "tst_send_service.qml").write_text(harness(source.read_text()))
         result = subprocess.run(

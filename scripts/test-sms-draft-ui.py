@@ -20,6 +20,7 @@ def extract(file, name):
 
 view = '''import QtQuick
 import "SmsDraft.mjs" as SmsDraft
+import "Inbox.mjs" as Inbox
 Item {
   id: root
   property var active: null
@@ -29,7 +30,9 @@ Item {
   property bool newMode: false
   property bool editOpen: false
   property var blockedList: []
-  property var drafts: ({})
+  property var hostWidget
+  readonly property var drafts: hostWidget.draftCache
+  readonly property string preview: Inbox.sidebarDraftPreview(drafts, hostWidget.target)
   property int attachCount: 0
   property var replyTarget: null
   property bool sendable: true
@@ -63,7 +66,7 @@ Item {
   Item { id: contactReview; property bool opened: false }
   TextEdit { id: sidebar; width: 20; height: 20 }
   TextEdit { id: composeField; width: 100; height: 30; y: 25
-    onTextChanged: if (root.active) root.drafts[String(root.active.chat)] = text
+    onTextChanged: if (root.active) Inbox.setDraft(root.hostWidget, String(root.active.chat), text)
   }
 ''' + "\n".join(extract("BlipView.qml", name) for name in (
     "canOpenSmsDraft", "openSmsDraft", "prefillSmsDraft", "isShowing",
@@ -84,8 +87,8 @@ Item {
   function showApp() { raises++ }
   property var windowLoader: ({item: win})
   property var panelLoader: ({item: pop})
-  DraftView { id: win; y: 100; drafts: root.draftCache }
-  DraftView { id: panelView; drafts: root.draftCache }
+  DraftView { id: win; y: 100; hostWidget: root }
+  DraftView { id: panelView; hostWidget: root }
   QtObject {
     id: pop
     property bool opened: false
@@ -116,6 +119,18 @@ Item {
       pop.opened = false; pop.shows = 0; pop.seats = 0
     }
     function open(body) { return root.openSmsDraft({digits: "15551234567", body: body}) }
+    function test_draft_previews_follow_both_surfaces() {
+      win.active = root.thread
+      win.text = "  first  line "
+      compare(panelView.preview, "first line")
+      win.text = "changed"
+      compare(panelView.preview, "changed")
+      win.text = ""
+      compare(panelView.preview, "")
+      panelView.active = root.thread
+      panelView.text = "another"
+      compare(win.preview, "another")
+    }
     function test_visible_window_wins_over_busy_popout() {
       win.active = root.thread; win.peeking = true; root.windowVisible = true
       win.navigationFocusRequested()
@@ -189,6 +204,7 @@ runner = os.environ.get("QMLTESTRUNNER") or shutil.which("qmltestrunner") or "/u
 with tempfile.TemporaryDirectory(prefix="blip-sms-ui-") as d:
     folder = Path(d)
     shutil.copy2(repo / "SmsDraft.mjs", folder)
+    shutil.copy2(repo / "Inbox.mjs", folder)
     (folder / "DraftView.qml").write_text(view)
     (folder / "tst_smsdraft.qml").write_text(qml)
     subprocess.run([runner, "-input", d], check=True,

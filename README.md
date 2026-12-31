@@ -149,6 +149,12 @@ conversations appear in the same order, above the rest of the inbox.
 Drag the line beside the window's sidebar to resize it; pulled all the way in, it becomes a column of avatars.
 Double-click the line for the usual width.
 
+Unsent text appears beside **Draft** in the conversation list. Pinned
+conversations show a Draft label under the name. Choose [**⋯ → Drafts**](docs/img/drafts.png) to
+see unfinished conversations in the current folder, then click **Drafts ×**
+to return. Sending or clearing the last draft ends the filter. The panel and
+window share drafts in memory until the shell restarts.
+
 **In the window**, move through the sidebar with `j` and `k`. Previewing a
 thread leaves its blue dot alone. Press `Enter` to open it, `u` in the list
 to toggle read status, `/` to search or `n` to start a conversation. Blip
