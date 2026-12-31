@@ -1668,8 +1668,9 @@ BarWidget {
   function activeReadChat() {
     var s = readingSurface()
     // a still-LOADING conversation is not yet read (Codex #4), and neither is
-    // one whose load FAILED — nothing was seen (Astra A#2)
-    return (s && s.loading !== true && s.rendered === true) ? String(s.active.chat) : ""
+    // one whose load FAILED — nothing was seen (Astra A#2) — or showed no message:
+    // without a seenTs the collector marks it read through now
+    return (s && s.loading !== true && s.rendered === true && activeSeenTs() !== "") ? String(s.active.chat) : ""
   }
   function activeSeenTs() {
     var s = readingSurface()

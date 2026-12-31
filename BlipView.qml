@@ -1199,8 +1199,10 @@ FocusScope {
     if (!loading && rendered) markRead(String(active.chat), seenTs)
   }
   /** The one gate for "this thread was looked at": a surface that marks read,
-   *  and not a thread merely peeked. */
+   *  and not a thread merely peeked. A load that showed no message has no `seen`,
+   *  and markThreadRead would take the list's own time for it: read, and never shown. */
   function markRead(chat, seen, act) {
+    if (!seen) return
     if (root.historyOpen) return
     if (NewConversation.isDraftChat(chat)) return
     if (hostWidget && readActive && !peeking) hostWidget.markThreadRead(chat, seen, act)

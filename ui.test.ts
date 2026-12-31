@@ -871,6 +871,28 @@ describe("QML safety invariants", () => {
     expect(panel).not.toMatch(/Qt\.darker\((root\.)?foreground/);
   });
 
+  test("a load that showed no message reads nothing", () => {
+    const marked: string[][] = [];
+    const host = { markThreadRead: (...a: string[]) => marked.push(a.slice(0, 2)) };
+    const markRead = new Function("root", "NewConversation", "hostWidget", "readActive", "peeking",
+      `return ${qmlFunction("markRead")}\n}`)({ historyOpen: false }, { isDraftChat: () => false }, host, true, false);
+    markRead("A", "");
+    expect(marked).toEqual([]);
+    markRead("A", "2026-09-01T10:00:00Z");
+    expect(marked).toEqual([["A", "2026-09-01T10:00:00Z"]]);
+
+    // nor does a refresh say it is being read
+    const body = (name: string) => {
+      const start = widget.indexOf(`function ${name}(`);
+      return widget.slice(start, widget.indexOf("\n  }\n", start)) + "\n}";
+    };
+    const readChat = (seenTs: string) => new Function("readingSurface",
+      `${body("activeSeenTs")}\n${body("activeReadChat")}\nreturn activeReadChat()`)(
+      () => ({ loading: false, rendered: true, seenTs, active: { chat: "A" } }));
+    expect(readChat("")).toBe("");
+    expect(readChat("2026-09-01T10:00:00Z")).toBe("A");
+  });
+
   test("a peeked thread is not read until the reader commits", () => {
     // Three read paths, all gated on `peeking`: the two post-load marks in
     // BlipView and readingSurface() in BarWidget (what the collector is told
