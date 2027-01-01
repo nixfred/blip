@@ -1972,6 +1972,8 @@ describe("pushing read state back to the Mac", () => {
       expect(conversationAct("known", id, "$HOME", runner)).toEqual({ ok: true, error: "" });
     expect(conversationAct("known", "TRAILBANK", "$HOME", runner).ok).toBe(false);
     expect(calls).toEqual([["--known", "64276"], ["--known", "+15550100011"], ["--known", "chat900000000000000001"]]);
+    expect(conversationAct("notspam", "49895", "$HOME", runner)).toEqual({ ok: true, error: "" });
+    expect(calls.pop()).toEqual(["--not-spam", "49895"]);
     const no = () => ({ status: 1, stdout: "", stderr: "imsg-read: 'Mark as Known' was not available\n" }) as never;
     expect(conversationAct("known", "64276", "$HOME", no).error).toContain("was not available");
   });

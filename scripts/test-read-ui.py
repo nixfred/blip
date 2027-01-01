@@ -135,7 +135,7 @@ Item {
                     {chat:"C", unread:1, last_ts:"1", folder:"spam"}]
         }
         function lists() { return root.threads.map(function(t) { return t.folder || "messages" }).join(" ") }
-        function landed(list) { root.settleKnown(); root.poll(root.outOfUnknown(list)) }
+        function landed(list) { root.settleKnown(); root.poll(root.outOfList(list)) }
         function test_marked_known_leaves_at_once_and_a_late_poll_does_not_put_it_back() {
             root.markedKnown = ({}); root.actingKnown = ""; root.asked = []
             landed(strangers())
@@ -152,6 +152,19 @@ Item {
             landed(after)
             compare(lists(), "messages unknown spam")
             compare(Object.keys(root.markedKnown).length, 0)
+        }
+        function test_not_spam_leaves_spam_and_a_refusal_puts_it_back() {
+            root.markedKnown = ({}); root.actingKnown = ""; root.asked = []
+            landed(strangers())
+            root.conversationAct("notspam", "C")
+            compare(lists(), "unknown unknown messages")
+            compare(root.asked, ["notspam C"])
+            landed(strangers())                           // the poll that was in flight
+            compare(lists(), "unknown unknown messages")
+            root.runRefresh({act:"notspam", actTarget:"C", readChat:"", deep:true})
+            verify(collector.command.join(" ").indexOf("--act notspam --target C") > 0)
+            landed(strangers())
+            compare(lists(), "unknown unknown spam")
         }
         function test_a_refused_mark_as_known_goes_back() {
             root.markedKnown = ({}); root.actingKnown = ""
@@ -178,7 +191,7 @@ Item {
 '''.replace("@BINDING@", binding).replace("@FUNCTIONS@", "\n".join(
         function(name) for name in ("unreadChatCount", "noteLocalRead", "applyLocalReads",
                                     "markThreadRead", "markAllRead", "runRefresh", "notePoll", "steady",
-                                    "outOfUnknown", "settleKnown", "compareThreads", "conversationAct")
+                                    "outOfList", "settleKnown", "compareThreads", "conversationAct")
     )).replace("@UPDATE@", source[start:end]).replace("@GOTO@", goto)
 
 

@@ -371,7 +371,7 @@ describe("QML safety invariants", () => {
         rows++;
       });
     }
-    expect(rows).toBe(9);
+    expect(rows).toBe(10);
   });
 
   test("pin, mark as unread and hide alerts are offered for every conversation the Mac can select", () => {

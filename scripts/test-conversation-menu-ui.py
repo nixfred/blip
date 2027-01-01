@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-FUNCTIONS = ("isDmChat", "macAddressable", "isGroupThread", "canMarkKnown", "markKnown", "canRename", "blipNotificationsAllowed", "toastsOffered", "menuIcon")
+FUNCTIONS = ("isDmChat", "macAddressable", "isGroupThread", "listOf", "canMarkKnown", "canMarkNotSpam", "markKnown", "canRename", "blipNotificationsAllowed", "toastsOffered", "menuIcon")
 
 
 def function(source, name):
@@ -307,6 +307,31 @@ Rectangle {
       root.allThreads = [person]             // the open conversation's own copy is older than the list
       open(stranger)
       compare(row("Mark as known"), null)
+    }
+    function test_not_spam_is_for_spam() {
+      var junk = {chat: person.chat, handle: person.handle, name: "A", unread: 0, folder: "spam"}
+      open(junk)
+      compare(shown(), ["Review contact", "Pin", "Mark as unread", "Hide alerts", "Not spam", "Allow Blip notifications", "Block…"])
+      root.online = false
+      compare(row("Not spam").enabled, false)
+      root.online = true
+      over(row("Not spam"))
+      mouseClick(row("Not spam"))
+      tryVerify(function() { return !contactMenu.visible })
+      compare(root.asked, ["notspam"])
+      compare(root.named, [person.chat])
+      var others = [person, {chat: person.chat, name: "A", unread: 0, folder: "unknown"},
+                    {chat: sender.chat, name: "Trail Bank", unread: 0, folder: "spam"}]
+      for (var i = 0; i < others.length; i++) {
+        open(others[i])
+        compare(row("Not spam"), null)
+        contactMenu.close()
+        tryVerify(function() { return !contactMenu.visible })
+      }
+      root.folder = "spam"
+      root.showing = junk.chat
+      root.markKnown(junk)                   // being read: the list goes along
+      compare(root.folder, "")
     }
     function test_the_list_follows_a_conversation_being_read_and_not_one_peeked_at() {
       var stranger = {chat: person.chat, name: "A", unread: 0, folder: "unknown"}
