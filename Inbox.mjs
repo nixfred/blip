@@ -172,14 +172,51 @@ function healthRows(app, info, online, healthy, live, sample, read, now, uncerta
     ["Mac tools", info.compatibility]
   ];
 }
+function unreadBoundary(rows, count, oldest) {
+  if (!(count > 0))
+    return "";
+  let match = "";
+  for (let i = rows.length - 1;i >= 0; i--) {
+    const row = rows[i];
+    if (row.from_me || row.pending || row.scheduled || !row.ts)
+      continue;
+    if (oldest && row.ts < oldest)
+      break;
+    if (row.ts === oldest)
+      match = row.guid || "";
+    if (--count === 0 && (!oldest || row.ts === oldest))
+      return row.guid || "";
+  }
+  return match;
+}
+function openingLimit(count) {
+  return Math.min(1600, Math.max(80, count + 20));
+}
+function earlierLimit(rows, oldest, limit, earlier) {
+  return oldest && earlier && rows[0]?.ts && rows[0].ts > oldest ? Math.min(1600, limit * 2) : limit;
+}
+function newMessages(opening, openingOldest, unread, oldest) {
+  if (!(opening > 0) || !(unread > 0))
+    return Math.max(0, opening, unread);
+  return oldest && openingOldest && oldest > openingOldest ? opening + unread : Math.max(opening, unread);
+}
+function jumpLabel(arrived, unread) {
+  if (!arrived)
+    return "↓";
+  return unread > 0 ? "↓ " + unread + (unread === 1 ? " new message" : " new messages") : "↓ New messages";
+}
 export {
   bridgeInfo,
   changeSaved,
+  earlierLimit,
   filterThreads,
   folderStats,
   healthRows,
+  jumpLabel,
   markDue,
   matches,
+  newMessages,
+  openingLimit,
   readStatus,
   recoveries,
   savedRows,
@@ -189,5 +226,6 @@ export {
   sidebarDraftPreview,
   sidebarDraftRows,
   syncSample,
+  unreadBoundary,
   validId
 };

@@ -173,3 +173,43 @@ export function healthRows(app: string, info: ReturnType<typeof bridgeInfo>, onl
     ["Mac tools", info.compatibility],
   ];
 }
+
+// The ledger counts inbound rows, including activity that can be folded into
+// an older bubble. Never walk back into read history for a reaction alone.
+type UnreadRow = { guid?: string; ts?: string; from_me?: boolean; pending?: boolean; scheduled?: boolean };
+export function unreadBoundary(rows: UnreadRow[], count: number, oldest: string): string {
+  if (!(count > 0)) return "";
+  let match = "";
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.from_me || row.pending || row.scheduled || !row.ts) continue;
+    if (oldest && row.ts < oldest) break;
+    if (row.ts === oldest) match = row.guid || "";
+    // Time has second precision. The count breaks ties at the boundary
+    // and covers older hosts with no timestamp.
+    if (--count === 0 && (!oldest || row.ts === oldest)) return row.guid || "";
+  }
+  return match;
+}
+
+export function openingLimit(count: number): number {
+  return Math.min(1600, Math.max(80, count + 20));
+}
+
+export function earlierLimit(rows: UnreadRow[], oldest: string, limit: number, earlier: boolean): number {
+  return oldest && earlier && rows[0]?.ts && rows[0].ts > oldest
+    ? Math.min(1600, limit * 2) : limit;
+}
+
+/** How many new messages the jump button stands for: those the conversation was opened with, until the reader has
+ *  been to the newest, and those since. The live count holds the opening ones as well until the Mac has them read,
+ *  which its oldest unread message says. */
+export function newMessages(opening: number, openingOldest: string, unread: number, oldest: string): number {
+  if (!(opening > 0) || !(unread > 0)) return Math.max(0, opening, unread);
+  return oldest && openingOldest && oldest > openingOldest ? opening + unread : Math.max(opening, unread);
+}
+
+export function jumpLabel(arrived: boolean, unread: number): string {
+  if (!arrived) return "↓";
+  return unread > 0 ? "↓ " + unread + (unread === 1 ? " new message" : " new messages") : "↓ New messages";
+}

@@ -172,6 +172,9 @@ export interface ThreadOutput {
   online: boolean;
   error: string;
   bubbles: Bubble[];
+  /** There are messages before these. Never worked out from the number of bubbles: tapbacks, a
+   *  self-thread's echoes and a message sent again as a text are folded away, so a full page is short. */
+  earlier?: boolean;
   /** Sends for this chat the Mac has not written yet (`--pending-stdin`). */
   pending?: PendingSend[];
   /** What a DM sends on, decided from the rows of the id it sends to
@@ -773,6 +776,8 @@ export function loadThread(
     return {
       ok: true, online: true, error: "",
       bubbles: decorate(foldResent(msgs, true), today, formats),
+      // a Mac tool from before `earlier` leaves only the count of its rows
+      earlier: rows.length >= limit || rows.some((m) => m.earlier === true),
       ...(service ? { service } : {}),
     };
   } catch (e) {

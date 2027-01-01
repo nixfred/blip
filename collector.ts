@@ -74,6 +74,8 @@ export interface ImsgMessage {
   ts: string;
   /** Newest reaction activity folded onto this message by the rich bridge. */
   activity_ts?: string;
+  /** On the oldest row of `thread --chat`: the conversation has earlier messages. */
+  earlier?: boolean;
   from_me: boolean;
   /** True only when the Mac bridge knows this is the configured self chat. */
   self_chat?: boolean;
@@ -279,6 +281,7 @@ export interface BlipOutput {
   ts: string;
   unread: number;
   unreadCounts?: Record<string, number>;
+  unreadOldest?: Record<string, string>;
   threads: Thread[];
   /** Ids outside Messages, and the ids the last list put in Messages. Ids only. */
   folders?: Record<string, FolderName>;
@@ -3856,6 +3859,7 @@ export function collect(deep: boolean, markRead = false, readChat = "", seenTs =
     ts: producedAt,
     unread,
     unreadCounts: remoteReads ? exactCounts : undefined,
+    unreadOldest: exactOldest,
     threads,
     folders: folderMap,
     inbox: inboxIds,

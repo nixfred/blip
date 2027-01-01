@@ -617,6 +617,7 @@ FocusScope {
   property string seenTs: ""
   property string note: ""           // transient status line (send result, errors)
   property int threadLimit: 80
+  property bool hasEarlier: false     // the loaded messages are not the conversation's first (thread.ts)
   property real earlierAnchorH: -1
   property real earlierAnchorY: 0
   onNoteChanged: {
@@ -631,7 +632,7 @@ FocusScope {
     return svc === "RCS" ? "Text Message · RCS" : svc === "SMS" ? "Text Message · SMS" : "iMessage"
   }
   function loadEarlierMessages() {
-    if (!root.inThread || !root.active || root.loading || root.threadLimit >= 1600) return
+    if (!root.inThread || !root.active || root.loading || !root.hasEarlier || root.threadLimit >= 1600) return
     if (NewConversation.isDraftChat(root.active.chat)) return
     root.placeItem = null
     root.earlierAnchorH = flick.contentHeight
@@ -779,7 +780,7 @@ FocusScope {
   property bool bubbleFocused: false // a bubble's TextEdit has focus (text selection in progress)
   property string threadRunningChat: "" // chat owned by the current threadProc
   property string bubblesJson: ""       // last rendered bubbles, for no-op reload detection
-  property bool firstLoad: true         // first load of the open thread pins to bottom
+  property bool firstLoad: true         // choose the unread boundary only on the first load
   property string pendingThreadChat: "" // latest chat requested while it runs
   property string restoredSendId: ""   // identifies an untouched, restored draft
   property int pendingRevision: 0
@@ -1209,7 +1210,12 @@ FocusScope {
     firstLoad = true
     pushPending = false
     newBelow = false
-    threadLimit = 80
+    openingBelow = 0
+    unreadGuid = ""
+    openingUnread = Number(t.unread || 0)
+    openingOldest = openingUnread > 0 ? String(t.unreadOldest || "") : ""
+    threadLimit = Inbox.openingLimit(openingUnread)
+    hasEarlier = false
     earlierAnchorH = -1
     note = ""
     var ftFailed = hostWidget && typeof hostWidget.takeFaceTimeFailure === "function" ? hostWidget.takeFaceTimeFailure(String(t.chat)) : ""
@@ -1280,6 +1286,32 @@ FocusScope {
   // drops off the far end, until the reader scrolls. At the newest message the bottom-stick rules, but
   // for a tapback given there: its pill needs room, and the stick took that from everything above it.
   // The newest row's time goes under the edge instead, until something arrives or the reader scrolls.
+  property int openingUnread: 0
+  property int openingBelow: 0
+  property string openingOldest: ""
+  property string unreadGuid: ""
+  readonly property int unreadIndex: MessageActions.bubbleIndexByGuid(bubbles, unreadGuid)
+  function landAtUnread() {
+    if (unreadIndex < 0) return
+    var row = bubbleRepeater.itemAt(unreadIndex)
+    if (!row) return
+    pinToBottom = false
+    flick.stick = false
+    openingBelow = openingUnread
+    placeAt = flick.headRoom
+    placeItem = row
+    // Wait for the column's first layout. Scrolling or switching threads
+    // releases the anchor, just as for a reload while reading history.
+    Qt.callLater(function() {
+      if (!row || placeItem !== row || pinToBottom) return
+      var end = Math.max(0, flick.contentHeight - flick.height)
+      flick.contentY = Math.max(0, Math.min(end, row.y - placeAt))
+      if (flick.contentY >= end - 4) {
+        placeItem = null
+        flick.stick = true
+      }
+    })
+  }
   property Item placeItem: null
   property real placeAt: 0
   /** Where the reader is. `list`: what is about to be shown, for a reader at the newest message. */
@@ -3675,6 +3707,16 @@ FocusScope {
           var d = JSON.parse(text.trim())
           if (d.ok === true) {
             var list = Array.isArray(d.bubbles) ? d.bubbles : []
+            root.hasEarlier = d.earlier === true
+            if (root.firstLoad) {
+              var wider = Inbox.earlierLimit(list, root.openingOldest, root.threadLimit, root.hasEarlier)
+              if (wider > root.threadLimit) {
+                root.threadLimit = wider
+                root.loading = true
+                root.requestThreadLoad(root.threadRunningChat)
+                return
+              }
+            }
             root.noteThreadService(root.threadRunningChat, d.service)
             var left = MessageQueue.afterLoad(root.acts, root.threadRunningChat, list, root.threadActsDone, TapbackActions.myTapback)
             if (hostWidget && hostWidget.setActs) hostWidget.setActs(left.acts)
@@ -3733,6 +3775,10 @@ FocusScope {
             // Pin only on the thread's FIRST load or when the user was
             // already at the bottom — never while they read history.
             root.pinToBottom = root.firstLoad || (flick.stick && !root.placeItem)
+            if (root.firstLoad) {
+              root.unreadGuid = Inbox.unreadBoundary(list, root.openingUnread, root.openingOldest)
+              root.landAtUnread()
+            }
             root.firstLoad = false
             Qt.callLater(root.autoFetchImages)
             // A dot means "looked at", so clear it only after content loaded —
@@ -6097,6 +6143,7 @@ FocusScope {
           // A reload deferred while the user read history fires the moment
           // they return to the bottom.
           onStickChanged: if (stick) {
+            root.openingBelow = 0
             root.newBelow = false
             if (root.pushPending) {
               root.pushPending = false
@@ -6216,7 +6263,7 @@ FocusScope {
             // ------------------------------------------- CONVERSATION
             RowLayout {
               Layout.fillWidth: true
-              visible: root.inThread && !root.loading && root.bubbles.length >= root.threadLimit && root.threadLimit < 1600
+              visible: root.inThread && !root.loading && root.hasEarlier && root.threadLimit < 1600
               Item { Layout.fillWidth: true }
               Rectangle {
                 implicitWidth: loadEarlierText.implicitWidth + Style.space(20)
@@ -6275,8 +6322,8 @@ FocusScope {
                 readonly property var words: linkRow.visible && modelData.cut ? modelData.cut : modelData
                 readonly property var lastFile: (modelData.attachments || []).slice(-1)[0] || null
                 // So has one where a thread begins or ends under it.
-                readonly property bool parted: MessageActions.threadBreak(root.bubbles, index)
-                readonly property bool parting: index > 0 && MessageActions.threadBreak(root.bubbles, index - 1)
+                readonly property bool parted: index + 1 === root.unreadIndex || MessageActions.threadBreak(root.bubbles, index)
+                readonly property bool parting: index === root.unreadIndex || index > 0 && MessageActions.threadBreak(root.bubbles, index - 1)
                 readonly property string tailOn: (modelData.groupEnd !== true && !parted) || modelData.retracted ? ""
                   : linkRow.visible ? "card"
                   : textBubbleRow.visible ? (bubble.jumbo || bubble.editing ? "" : "text")
@@ -6330,6 +6377,25 @@ FocusScope {
                   font.bold: true
                   topPadding: Style.space(10)
                   bottomPadding: Style.space(4)
+                }
+
+                RowLayout {
+                  id: unreadDivider
+                  visible: index === root.unreadIndex
+                  Layout.fillWidth: true
+                  Layout.topMargin: Style.space(6)
+                  Layout.bottomMargin: Style.space(6)
+                  spacing: Style.space(10)
+                  Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(root.accent, 0.4) }
+                  Text {
+                    text: "New Messages"
+                    textFormat: Text.PlainText
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontBodySmall
+                    font.bold: true
+                    color: root.accent
+                  }
+                  Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(root.accent, 0.4) }
                 }
 
                 // What a reply answers, as Messages shows it (macOS 27.3). Right under it nothing is repeated.
@@ -7569,9 +7635,12 @@ FocusScope {
             id: jumpBottomPill
             objectName: "blipJumpLatestPill"
             parent: flick
+            readonly property bool highlighted: root.newBelow || root.openingBelow > 0
+            readonly property int count: Inbox.newMessages(root.openingBelow, root.openingOldest,
+              Number(root.active && root.active.unread || 0), String(root.active && root.active.unreadOldest || ""))
             z: 20
             visible: root.inThread && !flick.stick && !replyFocus.active
-              && (root.newBelow || flick.contentHeight - flick.height - flick.contentY > Style.space(120))
+              && (jumpBottomPill.highlighted || flick.contentHeight - flick.height - flick.contentY > Style.space(120))
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: Style.space(12)
@@ -7579,20 +7648,20 @@ FocusScope {
             width: jumpBottomLabel.implicitWidth + Style.space(18)
             height: jumpBottomLabel.implicitHeight + Style.space(10)
             radius: height / 2
-            color: root.newBelow ? root.mineFill : Commons.Color.background
-            border.width: root.newBelow ? 0 : 1
+            color: jumpBottomPill.highlighted ? root.mineFill : Commons.Color.background
+            border.width: jumpBottomPill.highlighted ? 0 : 1
             border.color: jumpBottomArea.containsMouse ? root.accent : Qt.alpha(root.foreground, 0.22)
             Accessible.role: Accessible.Button
-            Accessible.name: root.newBelow ? "Jump to new messages" : "Jump to latest message"
+            Accessible.name: jumpBottomPill.highlighted ? "Jump to new messages" : "Jump to latest message"
             Text {
               id: jumpBottomLabel
               anchors.centerIn: parent
-              text: root.newBelow ? "↓ New messages" : "↓"
+              text: Inbox.jumpLabel(jumpBottomPill.highlighted, jumpBottomPill.count)
               textFormat: Text.PlainText
-              color: root.newBelow ? root.mineText : (jumpBottomArea.containsMouse ? root.foreground : root.dim)
+              color: jumpBottomPill.highlighted ? root.mineText : (jumpBottomArea.containsMouse ? root.foreground : root.dim)
               font.family: root.fontFamily
               font.pixelSize: root.fontBodySmall
-              font.bold: root.newBelow
+              font.bold: jumpBottomPill.highlighted
             }
             MouseArea {   // a TapHandler only watches: the picture or link under the button would open as well
               id: jumpBottomArea
@@ -7602,7 +7671,7 @@ FocusScope {
               onClicked: root.scrollConversation(flick.contentHeight)
             }
             PanelToolTip {
-              visible: jumpBottomArea.containsMouse && !root.newBelow
+              visible: jumpBottomArea.containsMouse && !jumpBottomPill.highlighted
               text: "Jump to latest"
               fontFamily: root.fontFamily
             }

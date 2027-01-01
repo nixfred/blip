@@ -32,6 +32,7 @@ def between(first, last):
 
 qml = '''import QtQuick
 import QtTest
+import "Inbox.mjs" as Inbox
 import "MessageActions.mjs" as MessageActions
 Item {
   id: root
@@ -89,6 +90,7 @@ Item {
     contentHeight: content.implicitHeight
     interactive: false
     property bool stick: false
+    property real headRoom: 40
     @HEIGHT@
     @STICK@
     @BUTTON@
@@ -117,6 +119,7 @@ Item {
     function at(guid) { return Math.round(bubbleRepeater.itemAt(MessageActions.bubbleIndexByGuid(root.bubbles, guid)).y - flick.contentY) }
     function lowest() { return Math.max(0, flick.contentHeight - flick.height) }
     function init() {
+      root.openingBelow = 0; root.openingUnread = 0; root.openingOldest = ""; root.unreadGuid = ""; root.active = { chat: "c" }
       root.placeItem = null; root.pinToBottom = false; flick.stick = false; root.replyTarget = null
       root.newBelow = false; root.pushPending = false; root.activeLastTs = stamp(29); root.seenTs = stamp(29)
       root.bubbles = rows(30); wait(30); flick.contentY = 0; root.asked = 0
@@ -221,6 +224,34 @@ Item {
       compare(flick.contentY, lowest()); verify(!button.visible)
       for (var i = 0; i < 30; i++) compare(bubbleRepeater.itemAt(i).presses, 0)   // and not what lay under it
     }
+    function test_unread_landing_and_arrivals() {
+      root.firstLoad = true; root.openingUnread = 20; root.openingOldest = stamp(10)
+      root.install(rows(30)); wait(40)
+      compare(at("g10"), flick.headRoom); verify(!flick.stick)
+      compare(jumpBottomLabel.text, "↓ 20 new messages")
+      root.active = { chat: "c", unread: 2, unreadOldest: stamp(30) }
+      arrives(32); wait(30)
+      compare(jumpBottomLabel.text, "↓ 22 new messages")
+      compare(at("g10"), flick.headRoom)
+      mouseClick(jumpBottomPill); wait(30)
+      verify(flick.stick); compare(root.asked, 1)
+      root.install(rows(32)); wait(30)
+      compare(root.unreadIndex, 10); compare(flick.contentY, lowest())
+    }
+    function test_unread_tail_just_beyond_view() {
+      root.firstLoad = true; root.openingUnread = 7
+      root.install(rows(30)); wait(40)
+      verify(lowest() - flick.contentY < 120)
+      verify(jumpBottomPill.visible)
+      mouseClick(jumpBottomPill); wait(30)
+      verify(!jumpBottomPill.visible)
+    }
+    function test_short_unread_tail_stays_at_end() {
+      root.firstLoad = true; root.openingUnread = 1
+      root.install(rows(30)); wait(40)
+      compare(root.unreadIndex, 29); verify(flick.stick)
+      compare(flick.contentY, lowest())
+    }
     function test_the_first_load_starts_at_the_newest() {
       root.firstLoad = true
       root.install(rows(40)); wait(30)
@@ -230,7 +261,7 @@ Item {
   }
 }
 '''
-functions = '\n'.join([between('  property Item placeItem:', '  /** How large each picture')] + [block(f'  function {name}(') for name in
+functions = '\n'.join([between('  property int openingUnread:', '  /** How large each picture')] + [block(f'  function {name}(') for name in
                        ('scrollConversation', 'pushReload', 'repeaterItems', 'edgeVisible', 'noteActivity', 'startReply', 'clearBubbleCursor', 'jumpToBubbleGuid')])
 qml = qml.replace('@FUNCTIONS@', functions)
 qml = qml.replace('@REPLYROWS@', re.search(r'readonly property var replyRows:.*', source).group(0))
