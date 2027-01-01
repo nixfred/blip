@@ -7,6 +7,9 @@ import { parseScrollAccel, parseScrollGain, parseSmoothScroll, parseTouchpadMome
 // The renderer moved from Panel.qml into BlipView.qml in 1.8.0 (shared with the app window).
 const panel = readFileSync(new URL("./BlipView.qml", import.meta.url), "utf8");
 const widget = readFileSync(new URL("./BarWidget.qml", import.meta.url), "utf8");
+const sendQueue = readFileSync(new URL("./SendQueue.qml", import.meta.url), "utf8");
+/** One function of SendQueue.qml. */
+const part = (start: string) => sendQueue.slice(sendQueue.indexOf(start), sendQueue.indexOf("\n  }", sendQueue.indexOf(start)));
 const window = readFileSync(new URL("./BlipWindow.qml", import.meta.url), "utf8");
 
 function handleTextKeySource() {
@@ -87,7 +90,7 @@ describe("QML safety invariants", () => {
       expect(body).toContain("root.sendTargetFor(root.active, root.sendServiceFor(chat)).args");
       expect(body).not.toMatch(/"--(?:chat-id|to)"/);
     }
-    expect(qmlFunction("pumpSend")).toContain('root.sendChat !== ""');
+    expect(sendQueue).toContain("if (textProc.running || text || texts.length === 0) return");
   });
 
   test("thread results are accepted only for the active chat", () => {
@@ -98,7 +101,7 @@ describe("QML safety invariants", () => {
   test("the compose field is never disabled by an in-flight send", () => {
     // Disabling the exclusive-keyboard-focus holder dismisses the panel the
     // instant Enter is pressed — the send works but all feedback vanishes.
-    expect(panel).not.toContain("!sendProc.running");
+    expect(panel).not.toMatch(/enabled:[^\n]*sends\.text/);
   });
 
   test("compose wraps at the box edge instead of scrolling sideways", () => {
@@ -136,20 +139,20 @@ describe("QML safety invariants", () => {
   });
 
   test("send completion owns immutable chat and draft context", () => {
-    expect(panel).toContain("var completedChat = root.sendChat");
-    expect(panel).toContain("var completedStamp = root.sendStamp");
+    expect(sendQueue).toContain("textEnded(job, failure)");
+    expect(qmlFunction("textEnded")).toContain("if (!root.isShowing(job)) return");
     // the field clears as Enter is pressed; a failure puts the words back
     // only when nothing newer has been typed
-    expect(panel).toContain('if (failure.restore && composeField.text === "" && !root.replyTarget && !root.attachCount) {');
-    expect(panel).toContain("sendProc.settle(code, status)");
+    expect(panel).toContain('if (failure.restore && job.from === root && composeField.text === "" && !root.replyTarget && !root.attachCount) {');
   });
 
   test("a send shows its bubble at once and reloads carry the in-flight ledger on stdin", () => {
     expect(panel).toContain("root.bubbles = root.appendPendingBubble(root.bubbles, text, stamp, localId, reply)");
-    expect(panel).toContain("root.pendingSends = root.pendingSends.concat([pendingSend])");
+    expect(sendQueue).toContain("pending = pending.concat([row])");
     expect(panel).toContain('"--pending-stdin"');
     expect(panel).toContain("threadProc.write(JSON.stringify(pending))");
-    expect(panel).toContain("root.failPending(completedChat, completedId, reason, completedText, completedStamp)");
+    expect(sendQueue).toContain("fail(job.chat, job, failure.reason)");
+    expect(qmlFunction("textEnded")).toContain("root.showFailed(job, failure.reason)");
     expect(panel).toContain('modelData.pending === true ? "Sending…"');
     // the read watermark never takes a pending bubble's local-clock stamp
     expect(panel).toContain("if (list[k].pending === true || list[k].scheduled === true) continue");
@@ -158,9 +161,10 @@ describe("QML safety invariants", () => {
   });
 
   test("message text leaves this machine on stdin, never in argv (audit #4)", () => {
-    expect(panel).toContain('"--text-stdin"');
-    expect(panel).toContain("sendProc.write(job.text)");
-    expect(panel).not.toContain('["--yes", "--", text]');
+    expect(sendQueue).toContain('"--text-stdin"');
+    expect(sendQueue).toContain("textProc.write(text.text)");
+    expect(panel).not.toContain('"imsg-send"');
+    expect(sendQueue).not.toContain('["--yes", "--", text]');
   });
 
   test("a bare URL asks linkpreview.ts and renders the same card", () => {
@@ -1097,7 +1101,7 @@ describe("media renders at its intended scale", () => {
     expect(widget).toContain("function recordFileSendFailure(chat, text)");
     expect(widget).toContain("function takeFileSendFailure(chat)");
     expect(panel).toContain("hostWidget.takeFileSendFailure(String(t.chat))");
-    expect(panel).toContain("root.hostWidget.recordFileSendFailure(root.fileSendChat");
+    expect(widget).toContain("root.recordFileSendFailure(batch.chat, SendState.batchFailure(");
   });
 
   test("failed text bubbles check the same retry conditions at render and at click", () => {
@@ -1780,24 +1784,22 @@ describe("a message can carry several files (multi-file drafts)", () => {
   });
 
   test("files ship one part at a time, and only the first carries the caption", () => {
-    // copyProc on current main is a multi-line Process with onExited; slice
-    // to copyText, the next function after the pump.
-    const pump = source("pumpFileSend", "function copyText");
-    // fileSendProc is a single Process: a second start would clobber the first.
-    expect(pump).toContain("if (fileSendProc.running) return");
-    expect(pump).toContain("root.fileQueue = root.fileQueue.slice(1)");
+    const pump = part("function nextPart(");
+    // fileProc is a single Process: a second start would clobber the first.
+    expect(pump).toContain('if (fileProc.running || !batch || batch.path !== "" || batch.paths.length === 0) return');
+    expect(pump).toContain("paths: b.paths.slice(1)");
     // caption over stdin, never argv (audit #4)
     expect(pump).toContain("--caption-stdin");
-    expect(pump).not.toContain("root.sendCaption]");
+    expect(pump).not.toMatch(/command =[^\n]*caption\b(?!-)/);
     // spent after the first part, so five files do not post one sentence five times
-    expect(pump).toContain('root.sendCaption = ""');
+    expect(pump).toContain('caption: "" })');
   });
 
   test("only the part that shipped is retired; a failure keeps the rest attached", () => {
-    expect(panel).toContain("root.removeAttachment(root.sendDraftPath)");
+    expect(qmlFunction("partEnded")).toContain("root.removeAttachment(batch.path)");
     // mid-batch the field must not clear and focus must not jump
-    expect(panel).toContain("if (root.fileQueue.length > 0)");
-    expect(panel).toContain("still attached");
+    expect(qmlFunction("partEnded")).toContain("if (!over) return");
+    expect(qmlFunction("partEnded")).toContain("SendState.batchFailure(receipt.error, attached, batch.paths.length)");
   });
 
   test("draft chips are one per row, never a RowLayout of N", () => {
@@ -1813,27 +1815,15 @@ describe("a message can carry several files (multi-file drafts)", () => {
   test("switching threads still drops every queued file", () => {
     // a queued file must never survive into another conversation, while an active
     // multi-file batch finishes shipping in the background to its pinned chat
-    const clear = source("clearAttachments", "/** Ship the next queued file");
-    expect(clear).toContain("root.attachDrafts = []");
-    expect(clear).toContain('if (root.fileSendChat === "") root.fileQueue = []');
+    expect(qmlFunction("clearAttachments")).toContain("root.attachDrafts = []");
+    expect(qmlFunction("clearAttachments")).not.toContain("sends");
   });
 
-  test("multi-file send isolates fileSendChat/fileSendText and pumps next part onExited", () => {
-    const fproc = panel.slice(panel.indexOf("function finishFileSend("), panel.indexOf("id: contactProc"));
-    // Never share sendChat/sendText with text sendProc
-    expect(fproc).toContain("root.fileSendChat");
-    expect(fproc).toContain("root.fileSendText");
-    expect(fproc).not.toContain("root.sendChat");
-    expect(fproc).not.toContain("root.sendText");
-    // Next part pumps from onExited via Qt.callLater, never synchronously while running
-    expect(fproc).toContain("part !== fileSendProc.part");
-    expect(fproc).toContain("Qt.callLater(root.finishFileSend, fileSendProc.part)");
-    expect(fproc).toContain("onExited:");
-    expect(fproc).toContain("Qt.callLater(root.pumpFileSend)");
-    expect(fproc).toContain("onRunningChanged:");
-    const pump = source("pumpFileSend", "function copyText");
-    expect(pump).toContain("root.fileSendChat");
-    expect(pump).not.toContain("root.sendChat");
+  test("a batch keeps its own context and starts the next part only after the last one's exit", () => {
+    const ended = part("function endPart(");
+    expect(ended).toContain('if (part !== fileProc.part || fileProc.running || !batch || batch.path === "") return');
+    expect(ended).toContain("Qt.callLater(nextPart)");
+    expect(sendQueue).toContain("Qt.callLater(queue.endPart, fileProc.part)");
   });
 
   test("ContactReview clears stale savingHandle/selectedCard on reopen and resetToList", () => {
@@ -1904,11 +1894,10 @@ describe("a multi-part send is pinned to the thread it started in", () => {
   test("the service is captured once, not re-read per part", () => {
     // root.active can change under a batch; a later part must not go out on a
     // different service from the first (war room #2).
-    expect(panel).toContain("property string sendService");
-    expect(panel).toContain('root.sendService !== "" ? ["--service", root.sendService] : []');
-    expect(panel).toContain('root.sendGroupGuid !== "" ? ["--group-guid", root.sendGroupGuid] : []');
-    const pump = panel.slice(panel.indexOf("function pumpFileSend"), panel.indexOf("function copyText"));
-    expect(pump).not.toContain("root.active.service");
+    const pump = part("function nextPart(");
+    expect(pump).toContain('b.service ? ["--service", b.service] : []');
+    expect(pump).toContain('b.guid ? ["--group-guid", b.guid] : []');
+    expect(qmlFunction("send")).toContain("service: root.sendServiceFor(to)");
   });
 });
 
@@ -2139,7 +2128,7 @@ describe("QML lifecycle hardening and interface polish", () => {
 
   test("share sheet blocks PanelKeyCatcher and peeking is never broken by send/emoji focus", () => {
     expect(popout).toContain('blocked: view.editorActive || view.shareUrl !== ""');
-    expect(panel).toContain("if (belongsHere && root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()");
+    expect(qmlFunction("refocusDraft")).toContain("if (root.surfaceOpen && !root.peeking) composeField.forceActiveFocus()");
     expect(panel).toContain('if (typeof root.keysHome === "function") root.keysHome()');
     expect(panel).toContain("onReadActiveChanged:");
   });

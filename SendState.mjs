@@ -108,6 +108,7 @@ function fileSendReceipt(raw) {
     ok: false,
     fileSent: false,
     captionSent: false,
+    uncertain: true,
     error: "File delivery unconfirmed. Check Messages before sending again."
   };
   try {
@@ -129,21 +130,26 @@ function fileSendReceipt(raw) {
       ok: false,
       fileSent: d.fileSent === true,
       captionSent: d.captionSent === true,
+      uncertain: d.uncertain === true || d.online === false,
       error: d.online === false && !d.uncertain ? missing.error : d.error.slice(0, 240) || missing.error
     };
   } catch (_invalidReceipt) {
     return missing;
   }
 }
+function batchFailure(error, attached, later) {
+  return attached > 0 ? `${error} · ${attached} still attached` : later > 0 ? `${error} · ${later} more not sent` : error;
+}
 function textSendFailure(code, status, detail) {
   const raw = detail.trim();
   if (status === 0 && code === -1)
-    return { reason: "Could not start the send helper", restore: true };
+    return { reason: "Could not start the send helper", restore: true, inMessages: false };
   const refused = [2, 64, 65, 77, 78].includes(code) || code === 1 && (/^(?:error: |No Messages service |Messages is blocked |osascript error: |send failed: text \()/i.test(raw) || /(?:^|[^\d])-(?:10810|1743|1728)(?:\D|$)/.test(raw));
   if (status !== 0 || !refused || !raw || /(?:^|[^\d])-1712(?:\D|$)|timed out|Messages did not answer/i.test(raw)) {
-    return { reason: UNCONFIRMED, restore: false };
+    return { reason: UNCONFIRMED, restore: false, inMessages: false };
   }
-  return { reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
+  const inMessages = /^send failed: text \(/i.test(raw);
+  return { inMessages, reason: friendlySendError(raw).replace(/^error: (.)/, (_all, first) => first.toUpperCase()).slice(0, 240), restore: true };
 }
 function replyExitCode(code, status) {
   return status === 0 ? code : 76;
@@ -197,5 +203,6 @@ export {
   fileSendReceipt,
   canRetryFailedSend,
   UNCONFIRMED,
-  REPLY_NOT_STARTED
+  REPLY_NOT_STARTED,
+  batchFailure
 };
