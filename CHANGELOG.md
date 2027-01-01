@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.13.0 - 2027-01-01 - Host-owned send queue, draft previews & filter, first-unread landing, Not spam, and bare long-number thread fix
+
+Update the plugin and Mac helpers (`imsg`, `imsg-read`) together, then restart the shell.
+
+- **Host-owned send queue (`#293`, `SendQueue.qml`, `BarWidget.qml`, `BlipView.qml`, `send-state.ts`)**: Moves text, file-batch, and new-group sends off the ephemeral view onto `SendQueue.qml` hosted on `BarWidget` so hiding or closing the app window never drops queued texts, remaining batch files, or new-group results. Keeps all payloads in memory and over stdin, never retries uncertain sends, reports background send failures via fixed-word notifications (without duplicating Messages failure rows), and adds `scripts/test-send-queue-ui.py` to CI.
+- **Draft previews and Drafts filter (`#291`, `inbox.ts`, `Inbox.mjs`, `BarWidget.qml`, `BlipView.qml`)**: Displays accent **Draft:** previews on sidebar rows and compact **Draft** labels under pinned tiles from the shared in-memory `draftCache` (`Inbox.setDraft`), and adds **⋯ -> Drafts (N)** with a **Drafts ×** pill to filter the current folder without persisting draft text to disk or rebuilding the list on each keystroke.
+- **Move a conversation out of Spam (`#289`, `bridge/mac/imsg-read --not-spam`, `BarWidget.qml`, `BlipView.qml`, `collector.ts`)**: Adds **Not spam** to the conversation menu for Spam threads. Navigates `View > Spam` on the Mac, matches the unique sender prefix, confirms `junk-<guid>` selection, presses **Not Spam**, clicks only **Move to Messages** (never reporting to Apple; cancels any unexpected sheet), verifies `chat.db`, and restores unread state and the previous Messages list with optimistic UI rollback on refusal.
+- **Open conversations at the first unread message & reliable Load Earlier (`#290`, `bridge/mac/imsg`, `inbox.ts`, `Inbox.mjs`, `thread.ts`, `BlipView.qml`)**: Opens long unread conversations at a **New Messages** divider with a counted floating jump button (`↓ N new messages`) tracking opening unreads plus new arrivals; updates `imsg thread --chat` to fetch `n + 1` rows and flag `earlier: true` on the oldest returned row so **Load Earlier** appears even when tapbacks fold away.
+- **Bare long-number conversation IDs & empty-load read guard (`#292`, `thread.ts`, `BarWidget.qml`, `BlipView.qml`)**: Passes conversation IDs verbatim to `thread.ts` (instead of prefixing 10+ digit bare IDs with `+`), and requires a rendered `seenTs` in `markRead()` and `activeReadChat()` so empty thread loads can never mark unread conversations read unseen.
+
 ## 3.12.0 - 2026-12-30 - Mark as known, Messages screening parity, redesigned Settings & menus, and per-button bar clicks
 
 Update the plugin and Mac helpers (`imsg`, `imsg-read`) together, then restart the shell.
