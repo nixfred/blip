@@ -284,13 +284,24 @@ FocusScope {
   readonly property int unknownUnread: folderStats.unknownUnread
   readonly property int spamUnread: folderStats.spamUnread
   readonly property int folderUnread: folder === "unknown" ? unknownUnread : folder === "spam" ? spamUnread : unread
-  readonly property var threads: Inbox.filterThreads(allThreads, unreadOnly && !searching, searching ? "*" : folder)
-  onFolderChanged: {
+  property bool draftsOnly: false
+  readonly property string sidebarDraftKeys: Inbox.sidebarDraftKeys(drafts)
+  readonly property var draftThreads: Inbox.sidebarDraftRows(allThreads, sidebarDraftKeys, folder)
+  readonly property int draftCount: draftThreads.length
+  onDraftCountChanged: if (!draftCount) draftsOnly = false
+  readonly property var threads: draftsOnly && !searching ? draftThreads
+    : Inbox.filterThreads(allThreads, unreadOnly && !searching, searching ? "*" : folder)
+  onDraftsOnlyChanged: resetListFilter()
+  function resetListFilter() {
     endLanding()
     unreadOnly = false
     cursor = -1
     threadFlick.contentY = 0
     peekTimer.stop()
+  }
+  onFolderChanged: {
+    if (draftsOnly) draftsOnly = false
+    else resetListFilter()
   }
   readonly property bool historyOpen: inbox.visible || settingsSheet.visible || shortcutSheet.visible
   /** bridge.conf, drawn (SettingsPanel.qml): from the ⋯ menu, the bar icon's menu, or Ctrl+comma. */
@@ -900,8 +911,7 @@ FocusScope {
 
   // Unsent compose text per chat id. It lives on the host (BarWidget.draftCache)
   // so the panel and the app window share it, and in memory only: message text
-  // never lands on disk. Written in place: nothing binds to the map, so there
-  // is no copy to make and no change to signal.
+  // never lands on disk. Inbox.setDraft replaces the map to refresh both views.
   readonly property var drafts: hostWidget ? hostWidget.draftCache : ({})
 
   /** Drop the thread on screen, peeked or opened: the pane is empty again, a
@@ -1116,7 +1126,7 @@ FocusScope {
     } else {
       // The ordinary thread open loads its draft from this shared in-memory
       // cache. There is no second validation that could refuse after the switch.
-      root.drafts[String(t.chat)] = body
+      Inbox.setDraft(root.hostWidget, String(t.chat), body)
       root.openThread(t)
     }
     return true
@@ -4392,7 +4402,7 @@ FocusScope {
   // them. Searching and New Message need a field, the unread filter its button and an offline Mac
   // its words, so each has the list back at its narrowest for as long as it lasts.
   readonly property bool railed: splitView && SidebarWidth.isRail(settledSidebarWidth, sidebarUnit)
-    && online && !searching && !searchShowing && !newMode && !unreadOnly && folder === ""
+    && online && !searching && !searchShowing && !newMode && !unreadOnly && !draftsOnly && folder === ""
   readonly property real effectiveSidebarWidth: railed ? settledSidebarWidth
     : Math.max(settledSidebarWidth, Style.space(SidebarWidth.LEAST))
   readonly property bool listShowing: splitView || !inThread
@@ -4481,7 +4491,7 @@ FocusScope {
             readonly property bool syncWordFits: used + syncRow.shortWidth + Style.space(4) + syncWord.implicitWidth <= width
             // the words' own height, not the text's: the ✕ can come from a taller font
             FontMetrics { id: pillFont; font: unreadPillText.font }
-            TextMetrics { id: pillFull; font: unreadPillText.font; text: titleState.shownUnread + " UNREAD" + (root.unreadOnly ? "  ✕" : "") }
+            TextMetrics { id: pillFull; font: unreadPillText.font; text: root.draftsOnly ? "DRAFTS  ✕" : titleState.shownUnread + " UNREAD" + (root.unreadOnly ? "  ✕" : "") }
             // Measured apart from the chip: hiding one must not change the width the fit just used.
             FontMetrics { id: chipFont; font: unreadPillText.font }
             TextMetrics { id: unknownMeasure; font: chipFont.font; text: "Unknown" + (root.unknownUnread > 0 ? " " + root.unknownUnread : "") }
@@ -4492,7 +4502,7 @@ FocusScope {
             Rectangle {
               id: unreadPill
               objectName: "blipUnreadFilter"
-              readonly property bool on: root.unreadOnly
+              readonly property bool on: root.unreadOnly || root.draftsOnly
               readonly property bool full: Math.ceil(pillFull.advanceWidth) + Style.space(16) <= titleState.width
               visible: root.online && !root.newMode && (titleState.shownUnread > 0 || on)
               anchors.verticalCenter: parent.verticalCenter
@@ -4512,7 +4522,8 @@ FocusScope {
               border.color: on ? root.foreground : root.accent
               function press() {
                 if (root.searching) root.exitSearch()
-                root.unreadOnly = !root.unreadOnly
+                if (root.draftsOnly) root.draftsOnly = false
+                else root.unreadOnly = !root.unreadOnly
               }
               Text {
                 id: unreadPillText
@@ -4520,7 +4531,8 @@ FocusScope {
                 width: Math.min(implicitWidth, Math.max(0, parent.width - Style.space(6)))
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: titleState.shownUnread + (unreadPill.full ? " UNREAD" : "") + (unreadPill.on ? (unreadPill.full ? "  ✕" : " ✕") : "")
+                text: unreadPill.full ? pillFull.text
+                  : root.draftsOnly ? "✕" : titleState.shownUnread + (unreadPill.on ? " ✕" : "")
                 textFormat: Text.PlainText
                 color: unreadPill.on ? root.mineText : root.foreground
                 font.family: root.fontFamily
@@ -5137,6 +5149,7 @@ FocusScope {
                   readonly property bool selected: root.splitView && root.isShowing(modelData)
                   onHasCursorChanged: if (hasCursor) root.cursorRow = pinnedTile
                   Layout.fillWidth: true
+                  Layout.alignment: Qt.AlignTop
                   Layout.preferredWidth: Math.max(1, (pinnedGrid.width - pinnedGrid.columnSpacing * (root.pinColumns - 1)) / root.pinColumns)
                   implicitHeight: pinnedColumn.implicitHeight + Style.space(12)
                   radius: Style.cornerRadius
@@ -5273,6 +5286,18 @@ FocusScope {
                       font.family: root.fontFamily
                       font.pixelSize: root.fontBodySmall
                       font.bold: modelData.unread > 0
+                    }
+                    Text {
+                      Layout.fillWidth: true
+                      visible: Inbox.sidebarDraftPreview(root.drafts, String(modelData.chat)) !== ""
+                      text: "Draft"
+                      textFormat: Text.PlainText
+                      horizontalAlignment: Text.AlignHCenter
+                      elide: Text.ElideRight
+                      color: root.accent
+                      font.family: root.fontFamily
+                      font.pixelSize: root.fontBodySmall
+                      font.bold: true
                     }
                   }
                 }
@@ -5439,6 +5464,7 @@ FocusScope {
 
                     ColumnLayout {
                       id: rowTextCol
+                      readonly property string draft: Inbox.sidebarDraftPreview(root.drafts, String(modelData.chat))
                       readonly property bool rowTyping: root.isChatTyping(modelData, root.typingState)
                       Layout.fillWidth: true
                       spacing: Style.space(1)
@@ -5506,12 +5532,40 @@ FocusScope {
                           font.italic: true
                         }
                       }
+                      RowLayout {
+                        visible: !rowTextCol.rowTyping && rowTextCol.draft !== ""
+                        Layout.fillWidth: true
+                        spacing: Style.space(4)
+                        Text {
+                          Layout.alignment: Qt.AlignTop
+                          text: "Draft:"
+                          textFormat: Text.PlainText
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBodySmall
+                          font.bold: true
+                          color: root.accent
+                          lineHeight: 1.15
+                        }
+                        Text {
+                          Layout.fillWidth: true
+                          Layout.minimumWidth: 0
+                          text: rowTextCol.draft
+                          textFormat: Text.PlainText
+                          wrapMode: Text.Wrap
+                          elide: Text.ElideRight
+                          maximumLineCount: 2
+                          color: root.dim
+                          font.family: root.fontFamily
+                          font.pixelSize: root.fontBodySmall
+                          lineHeight: 1.15
+                        }
+                      }
                       // TWO lines, wrapped — the single most recognisable thing
                       // about the Messages sidebar. One elided line reads like a
                       // mail client; two lines of preview reads like Messages.
                       Text {
                         Layout.fillWidth: true
-                        visible: !rowTextCol.rowTyping
+                        visible: !rowTextCol.rowTyping && rowTextCol.draft === ""
                         text: (modelData.last_from_me ? "You: " : "") + String(modelData.last_text || "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -7950,7 +8004,7 @@ FocusScope {
                 // writes the same text back, which is harmless.
                 onTextChanged: {
                   root.restoredSendId = ""
-                  if (root.active) root.drafts[String(root.active.chat)] = text
+                  if (root.active && root.hostWidget) Inbox.setDraft(root.hostWidget, String(root.active.chat), text)
                 }
                 // NEVER disabled: this field is the panel's exclusive keyboard-focus
                 // holder, and disabling the focused editor dismisses the whole
@@ -8724,7 +8778,8 @@ FocusScope {
     readonly property bool offersUnknown: titleState.wantUnknown && !titleState.unknownShown
     readonly property bool offersSpam: titleState.wantSpam
     readonly property bool offersMessages: titleState.wantBack && !titleState.backShown
-    readonly property bool offersFolders: offersUnknown || offersSpam || offersMessages
+    readonly property bool offersDrafts: root.draftCount > 0 && !root.newMode && !root.draftsOnly
+    readonly property bool offersFolders: offersDrafts || offersUnknown || offersSpam || offersMessages
     onAboutToShow: contentItem.forceLayout()
     // the health row's note is drawn over the row, so the row's own width does not count it, and a row that is
     // no MenuItem is not counted at all
@@ -8818,6 +8873,18 @@ FocusScope {
       }
     }
     MenuSeparator { visible: moreMenu.offersFolders; height: moreMenu.offersFolders ? implicitHeight : 0 }
+    MenuItem {
+      objectName: "blipDraftsFilter"
+      visible: moreMenu.offersDrafts
+      activeFocusOnTab: activeFocus || moreMenu.offersDrafts
+      height: moreMenu.offersDrafts ? implicitHeight : 0
+      text: "Drafts (" + root.draftCount + ")"
+      icon.source: root.menuIcon("rename"); icon.color: root.foreground
+      onTriggered: {
+        if (root.searching) root.exitSearch()
+        root.draftsOnly = true
+      }
+    }
     MenuItem {
       objectName: "blipUnknownFolder"
       visible: moreMenu.offersUnknown

@@ -53,7 +53,7 @@ def harness(source, panel):
     menu += cut(source, "\n    objectName: \"blipMoreMenu\"", "\n  }\n")
     menu += cut(source, "  function menuIcon(", "\n")
     ends = "".join(cut(source, f"  {name}: ", "\n") for name in
-                   ("onUnreadChanged", "onUnknownCountChanged", "onSpamCountChanged"))
+                   ("onUnreadChanged", "onUnknownCountChanged", "onSpamCountChanged", "onDraftCountChanged"))
     ends += "\n".join(function(source, name) for name in
                       ("focusedButton", "pressFocused", "tabTo", "catchTab", "leaveButton", "buttonGone")) + "\n"
     stop = cut(source, "    activeFocusOnTab: root.listShowing", "\n")
@@ -107,6 +107,8 @@ Rectangle {
   property int unread: 0
   property bool unreadOnly: false
   property string folder: ""
+  property bool draftsOnly: false
+  property int draftCount: 0
   property int unknownCount: 0
   property int spamCount: 0
   property int unknownUnread: 0
@@ -200,6 +202,7 @@ Rectangle {
       root.online = true; root.splitView = false; root.newMode = false
       root.searching = false; root.searchShowing = false; root.searchTyped = false
       root.unread = 0; root.unreadOnly = false; root.canMarkAllRead = false
+      root.draftsOnly = false; root.draftCount = 0
       root.folder = ""; root.unknownCount = 0; root.spamCount = 0
       root.unknownUnread = 0; root.spamUnread = 0; root.railed = false
       root.readSync = null; root.readSyncExpanded = false
@@ -323,6 +326,18 @@ Rectangle {
       settle()
       compare(unreadPill.visible, false)
       compare(stateText.text, "ALL CAUGHT UP")
+    }
+    function test_drafts_filter_appears_and_can_be_cleared() {
+      root.draftCount = 2
+      openMenu()
+      mouseClick(row("Drafts (2)"))
+      tryCompare(root, "draftsOnly", true)
+      verify(unreadPill.visible)
+      mouseClick(unreadPill)
+      compare(root.draftsOnly, false)
+      root.draftsOnly = true
+      root.draftCount = 0
+      compare(root.draftsOnly, false)
     }
     function test_a_folder_chip_and_its_menu_row_are_one_place() {
       var y = below.y

@@ -47,6 +47,7 @@ def harness(source):
     return '''import QtQuick
 import QtTest
 import "SendState.mjs" as SendState
+import "Inbox.mjs" as Inbox
 import "MessageActions.mjs" as MessageActions
 import "NewConversation.mjs" as NewConversation
 import "SourceId.mjs" as SourceId

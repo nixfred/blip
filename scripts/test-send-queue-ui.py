@@ -86,12 +86,14 @@ CASE = '''import QtQuick
 import QtTest
 import "SendState.mjs" as SendState
 import "NewConversation.mjs" as NewConversation
+import "Inbox.mjs" as Inbox
 Item {
   id: root; width: 100; height: 100
   property string binDir: "/bin"
   property bool linkCardSend: false
   property string collectorPath: "/blip/collector.ts"
   property var draftCache: ({})
+  readonly property string drafted: Inbox.sidebarDraftKeys(draftCache)   // what the list marks as a draft
   property string confText: ""
   property var told: []
   property var reading: null
@@ -182,13 +184,15 @@ Item {
       compare(root.told, [])
     }
     function files() {
-      root.draftCache = {}; root.draftCache[pat] = "caption"
+      Inbox.setDraft(root, pat, "caption")
+      compare(root.drafted, JSON.stringify([pat]))
       shown.item.attachDrafts = [{ path: "/a.png" }, { path: "/b.png" }, { path: "/c.png" }]
       type("caption")
     }
     function test_a_batch_goes_on_without_its_window() {
       files(); hide()
       exit(file, 0, '{"ok":true}')
+      compare(root.drafted, "[]")
       compare(root.draftCache[pat], undefined)               // the caption went, and is no draft any more
       exit(file, 0, '{"ok":true}'); exit(file, 0, '{"ok":true}')
       compare(sent(file), ["caption", "", ""])
@@ -212,11 +216,12 @@ Item {
     function test_a_new_group_is_made_without_its_window() {
       var g = group_(); verify(g)
       open(g); type("hello"); hide()
-      root.draftCache[g.chat] = "typed since"
+      Inbox.setDraft(root, g.chat, "typed since")
       exit(group, 0, JSON.stringify({ ok: true, chat: "chat123", guid: "any;+;chat123", service: "iMessage" }))
       compare(group.runs.length, 1)
       compare(sendQueue.pending.map(function(p) { return [p.chat, p.text] }), [["chat123", "hello"]])
       compare(root.draftCache["chat123"], "typed since")
+      compare(root.drafted, '["chat123"]')
       compare(root.refreshes, 1)
     }
     function test_a_refused_groups_text_waits_for_the_same_people() {

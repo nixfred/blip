@@ -42,6 +42,7 @@ import QtQuick.Controls
 import QtTest
 import "."
 import "EmojiPicker.mjs" as EmojiPicker
+import "Inbox.mjs" as Inbox
 Item {
   id: root
   width: 740; height: 540
@@ -85,6 +86,7 @@ Item {
   function toggleRecording() { recordings++ }
   QtObject {
     id: fakeHost
+    property var draftCache: ({})
     property var emojiRecents: []
     property int saves: 0
     function setEmojiRecents(list) { emojiRecents = list; saves++ }
@@ -1026,7 +1028,7 @@ qml = qml.replace('@RECENTS@', '\n'.join(line(m) for m in [
 qml = qml.replace('@COMPOSER@', composer).replace('@POPUP@', popup)
 runner = os.environ.get('QMLTESTRUNNER') or shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
 with tempfile.TemporaryDirectory(prefix='blip-composer-emoji-') as folder:
-    for name in ['ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiSearchField.qml', 'EmojiCategory.qml', 'EmojiPicker.mjs', 'EmojiText.mjs']:
+    for name in ['Inbox.mjs', 'ComposerInput.qml', 'ComposerEmojiPicker.qml', 'EmojiSearchField.qml', 'EmojiCategory.qml', 'EmojiPicker.mjs', 'EmojiText.mjs']:
         shutil.copy2(repo / name, Path(folder) / name)
     editor = (repo / 'ComposerInput.qml').read_text().replace('import Quickshell.Io\n', '')
     start = editor.index('  Process {')

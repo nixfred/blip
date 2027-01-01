@@ -1529,7 +1529,7 @@ describe("per-conversation drafts", () => {
   });
 
   test("every edit is kept under the open chat and restored on open", () => {
-    expect(panel).toMatch(/onTextChanged:\s*\{\s*root\.restoredSendId = ""\s*if \(root\.active\) root\.drafts\[String\(root\.active\.chat\)\] = text/);
+    expect(panel).toMatch(/onTextChanged:\s*\{\s*root\.restoredSendId = ""\s*if \(root\.active && root\.hostWidget\) Inbox\.setDraft\(root\.hostWidget, String\(root\.active\.chat\), text\)/);
     expect(panel).toContain('composeField.text = drafts[String(t.chat)] || ""');
   });
 

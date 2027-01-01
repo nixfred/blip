@@ -143,7 +143,7 @@ def harness(source, window):
         property bool rendered: true     // a conversation that is shown has loaded
         property bool readActive: true
         property string seenTs: "seen"
-        property var drafts: ({})
+        readonly property var drafts: hostWidget.draftCache
 
         // what the rest of the view was asked to do
         property var shown: []
@@ -193,6 +193,7 @@ def harness(source, window):
           threads = threads.map(function(t) { return String(t.chat) === String(chat) ? Object.assign({}, t, {unread: n}) : t })
         }
         property QtObject hostWidget: QtObject {
+          property var draftCache: ({})
           function markThreadRead(chat, seen, act) {
             root.reads = root.reads.concat([chat]); root.acts = root.acts.concat([String(act || "")])
             root.setUnread(chat, 0)
@@ -330,7 +331,7 @@ Item {
       root.bubbleFocused = false
       root.loading = false
       root.rendered = true
-      root.drafts = ({})
+      root.hostWidget.draftCache = ({})
       messageMenu.visible = false
       root.blockConfirmTarget = null
       root.blockedDrawerOpen = false

@@ -312,7 +312,7 @@ BarWidget {
       if (failure && !failure.inMessages) root.tellSendFailed(job.chat, failure.restore ? "Message not sent" : "Delivery unconfirmed")
     }
     onPartEnded: (batch, receipt, left, over) => {
-      if (receipt.captionSent && batch.text !== "" && root.draftCache[batch.chat] === batch.text) delete root.draftCache[batch.chat]
+      if (receipt.captionSent && batch.text !== "" && root.draftCache[batch.chat] === batch.text) Inbox.setDraft(root, batch.chat, "")
       if (!over || receipt.ok) return
       if (!root.chatHeld(batch.chat))
         root.recordFileSendFailure(batch.chat, SendState.batchFailure(receipt.error, 0, batch.paths.length))
@@ -320,7 +320,7 @@ BarWidget {
     }
     onGroupEnded: (job, created, reason, uncertain) => {
       var chat = String(job.thread.chat)
-      if (created && root.draftCache[chat]) { root.draftCache[created.chat] = root.draftCache[chat]; delete root.draftCache[chat] }
+      if (created && root.draftCache[chat]) Inbox.setDraft(root, created.chat, root.draftCache[chat], chat)
       if (!created && !uncertain) sendQueue.keepRefused(job)
       if (!created) root.tellSendFailed(chat, uncertain ? "New group not confirmed" : "New group not created")
       if (created || uncertain) root.refresh(true, false)
