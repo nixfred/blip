@@ -57,6 +57,7 @@ QuickLook.qml                       a picture opened from a conversation, in Bli
                                     away, Enter hands it to the desktop's viewer (Omaview closes on q alone).
 InboxPanel.qml                      saved messages, search in a conversation, and its photos (a grid, videos too), files and links. A gallery section comes a page
                                     at a time (`search.ts --page`, by time, so no Mac tool changed), and only the pictures on screen are fetched, a few at a time.
+SendQueue.qml                       every send but a reply: texts, a draft's files, a new group's first message. On BarWidget, so a hidden window loses none.
 rename-group.ts                     a group's new name (JSON on stdin) → `imsg-read --rename`, the name on stdin there too.
 RenameGroup.qml                     its card, from the conversation menu; BarWidget owns the ten-second process.
 fetch.ts                            attachment id → ~/.cache/blip/att (0700/0600, 500MB LRU).
@@ -199,7 +200,7 @@ what it is handed. Keep it that way.
   flashed. Same-chat read refreshes coalesce in the queue.
 - **Sends are optimistic.** `send()` draws the bubble (`pending: true`,
   "Sending…") and clears the field BEFORE imsg-send runs; text sends queue.
-  `pendingSends` (view memory, plus host-owned replies) rides every thread reload on
+  `pendingSends` (the host's, plus its replies) rides every thread reload on
   stdin (`--pending-stdin`) and `withPendingSends()` in thread.ts keeps each
   bubble until a real from-me row with the same text lands, resolving one
   send per row. `afterGuid` excludes rows already visible at Enter, even if
@@ -213,6 +214,13 @@ what it is handed. Keep it that way.
   following a failed refresh can redraw a cleared conversation.
   The read watermark (`--seen`) skips pending bubbles: their ts
   is THIS machine's clock. A failed send retains its bubble with a failure reason in memory. Never go back to "wait 1.5 s, then reload".
+- **A send belongs to the host, never to the view it was written in** (2026-12-31). Hiding the window destroys its view,
+  and the queue was in it: a second text that still waited was gone, and nothing said so. `SendQueue.qml`, in BarWidget,
+  has the texts, a draft's files and a new group's first message, each with its own process; the views draw the bubble,
+  read `sends.pending` and hear how it ended. Three things to keep. Only the view that sent it (`from`) gets a refused text
+  back in its draft. A failure nobody is reading is a notification in fixed words, but one Messages has a row for
+  (`inMessages`) is the collector's to tell. And what may have gone is kept as unconfirmed, never sent again.
+  `scripts/test-send-queue-ui.py` destroys the view half-way.
 - **A receipt is words on the line under a bubble, never a line of its own** (Jon, 2026-12-09: "Delivered"
   and "Read" popping in shifted the whole conversation). The newest sent message shows `9:42 AM · Delivered`,
   then `9:42 AM · Read 9:43 AM`, on the time line it already has. As its own row the receipt was 20 px that

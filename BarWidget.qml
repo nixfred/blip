@@ -289,6 +289,44 @@ BarWidget {
     return text
   }
 
+  // Texts, files and a new group's first message are sent here: a view that is hidden takes nothing with it.
+  readonly property alias sends: sendQueue
+  /** A view, on screen or hidden, that has this conversation open. */
+  function chatHeld(chat) {
+    return [panelLoader.item, windowLoader.item].some(function(v) { return !!v && v.inThread === true && String(v.active.chat) === chat })
+  }
+  /** A send that failed where nobody is reading says so, in fixed words. */
+  function tellSendFailed(chat, what) {
+    var s = root.readingSurface()
+    if (s && String(s.active.chat) === chat) return
+    root.fireToasts([{ chat: chat, name: "⚠ " + what, refused: true, stay: Settings.settingValue(root.confText, "notify_stay") === "on" }])
+  }
+  SendQueue {
+    id: sendQueue
+    binDir: root.binDir
+    linkCard: root.linkCardSend
+    fileScript: root.collectorPath.replace(/collector\.ts$/, "send-file.ts")
+    groupScript: root.collectorPath.replace(/collector\.ts$/, "send-group.ts")
+    // One that Messages wrote down as failed is told by the collector.
+    onTextEnded: (job, failure) => {
+      if (failure && !failure.inMessages) root.tellSendFailed(job.chat, failure.restore ? "Message not sent" : "Delivery unconfirmed")
+    }
+    onPartEnded: (batch, receipt, left, over) => {
+      if (receipt.captionSent && batch.text !== "" && root.draftCache[batch.chat] === batch.text) Inbox.setDraft(root, batch.chat, "")
+      if (!over || receipt.ok) return
+      if (!root.chatHeld(batch.chat))
+        root.recordFileSendFailure(batch.chat, SendState.batchFailure(receipt.error, 0, batch.paths.length))
+      root.tellSendFailed(batch.chat, receipt.uncertain ? "Delivery unconfirmed" : left > 1 ? "Files not sent" : "File not sent")
+    }
+    onGroupEnded: (job, created, reason, uncertain) => {
+      var chat = String(job.thread.chat)
+      if (created && root.draftCache[chat]) Inbox.setDraft(root, created.chat, root.draftCache[chat], chat)
+      if (!created && !uncertain) sendQueue.keepRefused(job)
+      if (!created) root.tellSendFailed(chat, uncertain ? "New group not confirmed" : "New group not created")
+      if (created || uncertain) root.refresh(true, false)
+    }
+  }
+
   property var replyQueue: []
   property var replyPending: []
   property var replyJob: null
@@ -951,7 +989,7 @@ BarWidget {
   property var savedRows: []
   property var savedQueue: []
   property bool saveFailed: false
-  property var uncertainSends: []
+  property alias uncertainSends: sendQueue.uncertain
   function saveItem(guid, action) {
     if (!root.leader) return
     savedQueue = savedQueue.concat([{guid:guid, action:action}])
