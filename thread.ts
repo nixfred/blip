@@ -785,20 +785,10 @@ export function loadThread(
   }
 }
 
-/**
- * CLI convenience: `qs ipc call … goto 15550100001` cannot carry a leading
- * "+", so a bare FULL number (10+ digits) is E.164-ified here. Short codes
- * are 3–8 digits and are their own chat_identifier in chat.db ("99123");
- * "+"-prefixing those made every short-code SMS thread load EMPTY (2.2.1).
- * BlipView passes the exact chat id, which must always go through verbatim.
- */
-export function cliChatArg(raw: string): string {
-  const s = String(raw ?? "").trim();
-  return /^[0-9]{10,}$/.test(s) ? "+" + s : s;
-}
-
 if (import.meta.main) {
-  const chat = cliChatArg(process.argv[2] ?? "");
+  // Verbatim: some senders' ids are ten digits or more with no "+", and a "+" put in front found none of
+  // their messages. The bare digits `qs ipc … goto` takes are matched to a conversation in BarWidget.show().
+  const chat = process.argv[2] ?? "";
   const limit = Number(process.argv[3] ?? 80) || 80;
   const today = localToday();
   try {

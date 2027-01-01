@@ -162,6 +162,7 @@ what it is handed. Keep it that way.
   can carry a FUTURE timestamp (tz skew); a mark taken from the global max
   once suppressed unrelated threads until "tomorrow". The panel passes the
   newest VISIBLE activity ts (`--seen`) so mid-round-trip arrivals stay unread.
+  A load that showed no message has no `--seen` and reads nothing.
   Rich reactions carry `activity_ts`; decorated bubbles expose `seen_ts` without
   changing their original display timestamp. Pending sends never advance it.
 - **Every stamp inside Blip is UTC; local time is a DISPLAY concern.** The

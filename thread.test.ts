@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadState, saveState, STATE_PATH, type ImsgMessage } from "./collector";
 import type { Formats } from "./thread";
 import {
@@ -22,7 +24,7 @@ import {
   withPendingSends,
 } from "./thread";
 import type { Bubble, PendingSend } from "./thread";
-import { cliChatArg, threadSendService } from "./thread";
+import { threadSendService } from "./thread";
 
 function msg(over: Partial<ImsgMessage> = {}): ImsgMessage {
   return {
@@ -793,22 +795,27 @@ describe("rich decoration", () => {
   });
 });
 
-describe("cliChatArg (CLI / IPC bare-digit convenience)", () => {
-  test("a short code stays verbatim — it IS the chat_identifier", () => {
-    expect(cliChatArg("99123")).toBe("99123");
-    expect(cliChatArg("878478")).toBe("878478");
-    expect(cliChatArg("29923")).toBe("29923");
-  });
-  test("a bare full number becomes E.164 (qs rejects a leading +)", () => {
-    expect(cliChatArg("15550100001")).toBe("+15550100001");
-    expect(cliChatArg("4402079460958")).toBe("+4402079460958");
-  });
-  test("already-E.164, emails and group ids pass through", () => {
-    expect(cliChatArg("+15550100001")).toBe("+15550100001");
-    expect(cliChatArg("someone@example.com")).toBe("someone@example.com");
-    expect(cliChatArg("ce5a593a78af408282d61461ade89135")).toBe("ce5a593a78af408282d61461ade89135");
-    expect(cliChatArg("chat123456")).toBe("chat123456");
-  });
+describe("the conversation id on the command line", () => {
+  // Some senders' ids are ten digits or more with no "+". Given one, those conversations opened empty.
+  for (const chat of ["1555010001", "15550100001", "+15550100001", "99123"])
+    test(`${chat} is asked for as it is`, async () => {
+      const home = mkdtempSync(join(tmpdir(), "blip-thread-id-"));
+      try {
+        mkdirSync(join(home, "bin"));
+        const row = { ...msg({ chat, handle: chat }), guid: "g-1" };
+        // a Mac that has this one conversation, and answers for its exact id only
+        writeFileSync(join(home, "bin", "imsg"), `#!/bin/sh
+for a in "$@"; do [ "$a" = "${chat}" ] && { echo '${JSON.stringify([row])}'; exit 0; }; done
+echo '[]'
+`, { mode: 0o755 });
+        const proc = Bun.spawn(["bun", join(import.meta.dir, "thread.ts"), chat, "5", "--pending-stdin"], {
+          stdin: new TextEncoder().encode(JSON.stringify([{ chat, text: "hi", ts: new Date().toISOString().replace(/\.\d+/, "") }])),
+          env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: join(home, "none") }, stdout: "pipe",
+        });
+        const out = JSON.parse(await new Response(proc.stdout).text());
+        expect(out.bubbles.map((b: Bubble) => b.text)).toEqual(["hello", "hi"]);
+      } finally { rmSync(home, { recursive: true, force: true }); }
+    });
 });
 
 describe("pending sends (the bubble drawn before the Mac writes the row)", () => {
