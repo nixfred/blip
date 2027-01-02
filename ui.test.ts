@@ -1555,6 +1555,11 @@ describe("per-conversation drafts", () => {
     expect(panel).toContain('composeField.text = drafts[String(t.chat)] || ""');
   });
 
+  test("an open field follows the shared draft, so an older one never replaces or deletes it", () => {
+    expect(panel).toContain("onDraftsChanged: followDraft()");
+    expect(panel).toMatch(/root\.active = Object\.assign\(\{\}, job\.thread, created[^\n]*\n\s*root\.followDraft\(\)/);
+  });
+
   test("drafts never touch disk", () => {
     expect(panel).not.toContain("drafts.json");
     expect(widget).not.toContain("drafts.json");
