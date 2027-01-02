@@ -914,6 +914,17 @@ FocusScope {
   // so the panel and the app window share it, and in memory only: message text
   // never lands on disk. Inbox.setDraft replaces the map to refresh both views.
   readonly property var drafts: hostWidget ? hostWidget.draftCache : ({})
+  // The popout and the window can have one conversation open at the same time. Every edit goes into the map at
+  // once, so a field that differs from it is behind, never ahead: it takes what was written or sent in the other.
+  // Left alone, its older words replaced the newer draft at the next key, and sending them deleted it.
+  onDraftsChanged: followDraft()
+  function followDraft() {
+    if (!active || !hostWidget) return
+    var kept = drafts[String(active.chat)] || ""
+    if (composeField.text === kept) return
+    composeField.text = kept
+    composeField.cursorPosition = composeField.length
+  }
 
   /** Drop the thread on screen, peeked or opened: the pane is empty again, a
    *  load still in flight is ignored when it lands, and a share sheet over it
@@ -3576,6 +3587,7 @@ FocusScope {
     if (!root.isShowing(job.thread)) return
     if (created) {
       root.active = Object.assign({}, job.thread, created, { recipients: undefined })
+      root.followDraft()   // what was typed since has moved to the new conversation
       root.note = ""
       root.requestThreadLoad(created.chat)
     } else {

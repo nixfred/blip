@@ -222,6 +222,11 @@ what it is handed. Keep it that way.
   back in its draft. A failure nobody is reading is a notification in fixed words, but one Messages has a row for
   (`inMessages`) is the collector's to tell. And what may have gone is kept as unconfirmed, never sent again.
   `scripts/test-send-queue-ui.py` destroys the view half-way.
+- **One draft, however many fields show it** (2027-01-02). The popout and the window can have the same conversation open.
+  Every edit goes into `draftCache` at once, so a field that differs from it is behind, never ahead, and `followDraft` takes
+  the shared text. Before, sending from a field with older words deleted the newer draft in the other. A new group's draft
+  moves to its real id before the view does, so `groupEnded` follows once more. Each bar has its own `draftCache`: the
+  popout on another display does not share it.
 - **A receipt is words on the line under a bubble, never a line of its own** (Jon, 2026-12-09: "Delivered"
   and "Read" popping in shifted the whole conversation). The newest sent message shows `9:42 AM · Delivered`,
   then `9:42 AM · Read 9:43 AM`, on the time line it already has. As its own row the receipt was 20 px that

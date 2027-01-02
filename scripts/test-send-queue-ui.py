@@ -43,6 +43,7 @@ import "MessageActions.mjs" as MessageActions
 import "NewConversation.mjs" as NewConversation
 import "SourceId.mjs" as SourceId
 import "MessageQueue.mjs" as MessageQueue
+import "Inbox.mjs" as Inbox
 Item {
   id: root
   property var hostWidget
@@ -76,11 +77,20 @@ Item {
   QtObject { id: flick; property real contentHeight: 0 }
   QtObject { id: reloadTimer; function restart() {} }
   QtObject { id: voiceRecorder; property bool active: false; function finish() {} function cancel() {} }
-  QtObject { id: composeField; property string text: ""; function forceActiveFocus() {} }
+  readonly property var drafts: hostWidget.draftCache
+  onDraftsChanged: followDraft()
+  QtObject {
+    id: composeField
+    property string text: ""
+    readonly property int length: text.length
+    property int cursorPosition: 0
+    function forceActiveFocus() {}
+    onTextChanged: Inbox.setDraft(root.hostWidget, String(root.active.chat), text)
+  }
 ''' + "\n".join(block(view, f"  function {name}(") for name in (
     "sendServiceFor", "sendTargetFor", "isSendable", "isLiveSendable", "send", "sendNewGroup", "isShowing", "showFailed",
     "refocusDraft", "removeAttachment", "wireStamp", "stampMs", "localDay", "appendPendingBubble", "textEnded",
-    "partStarted", "partEnded", "groupEnded")) + "\n" + block(view, "  Connections {\n    target: root.sends") + "\n}\n"
+    "partStarted", "partEnded", "groupEnded", "followDraft")) + "\n" + block(view, "  Connections {\n    target: root.sends") + "\n}\n"
 
 CASE = '''import QtQuick
 import QtTest
@@ -98,7 +108,8 @@ Item {
   property var told: []
   property var reading: null
   property int refreshes: 0
-  QtObject { id: panelLoader; property var item: null }
+  QtObject { id: panelLoader; property alias item: popout.item }
+  Loader { id: popout; active: false; sourceComponent: View { hostWidget: root } }   // the other surface
   QtObject { id: windowLoader; property alias item: shown.item }
   QtObject { id: settings; function settingValue(text, key) { return "" } }
   function readingSurface() { return reading }
@@ -118,7 +129,7 @@ Item {
       for (var i = 0; i < sendQueue.resources.length; i++) if (sendQueue.resources[i].objectName === name) return sendQueue.resources[i]
     }
     function init() {
-      shown.active = false
+      shown.active = false; popout.active = false
       sendQueue.pending = []; sendQueue.uncertain = []; sendQueue.texts = []; sendQueue.refusedGroups = {}
       root.told = []; root.reading = null; root.draftCache = {}; root.fileSendFailures = {}; root.refreshes = 0
       for (var p of [text, file, group]) p.runs = []
@@ -188,6 +199,46 @@ Item {
       compare(root.drafted, JSON.stringify([pat]))
       shown.item.attachDrafts = [{ path: "/a.png" }, { path: "/b.png" }, { path: "/c.png" }]
       type("caption")
+    }
+    function other(t) { popout.active = true; popout.item.active = t; popout.item.followDraft(); return popout.item }
+    function test_sending_from_one_view_empties_the_other() {
+      var second = other({ chat: pat, service: "iMessage" })
+      shown.item.draft = "one"
+      compare(second.draft, "one")
+      second.draft = "one, and newer"
+      shown.item.send()
+      compare(sent(text), ["one, and newer"])                // what both showed
+      compare([shown.item.draft, second.draft], ["", ""])
+      second.draft = "the next"
+      exit(text, 1, "error: synthetic")                      // refused: not over the newer draft
+      compare([shown.item.draft, second.draft], ["the next", "the next"])
+      compare(root.draftCache[pat], "the next")
+    }
+    function test_a_late_receipt_leaves_a_newer_caption() {
+      var second = other({ chat: pat, service: "iMessage" })
+      files()
+      second.draft = "newer"
+      exit(file, 0, '{"ok":true}')
+      compare([shown.item.draft, second.draft, root.draftCache[pat]], ["newer", "newer", "newer"])
+      exit(file, 0, '{"ok":true}'); exit(file, 0, '{"ok":true}')
+      compare(root.draftCache[pat], "newer")
+    }
+    function test_a_sent_caption_goes_from_both() {
+      var second = other({ chat: pat, service: "iMessage" })
+      files()
+      compare(second.draft, "caption")
+      exit(file, 0, '{"ok":true}')
+      compare([shown.item.draft, second.draft], ["", ""])
+      exit(file, 0, '{"ok":true}'); exit(file, 0, '{"ok":true}')
+    }
+    function test_what_was_typed_while_a_group_was_made_stays() {
+      var g = group_()
+      open(g); var second = other(g)
+      type("hello")
+      shown.item.draft = "typed since"
+      exit(group, 0, JSON.stringify({ ok: true, chat: "chat123", guid: "any;+;chat123", service: "iMessage" }))
+      compare([shown.item.draft, second.draft], ["typed since", "typed since"])
+      compare(root.draftCache, { chat123: "typed since" })
     }
     function test_a_batch_goes_on_without_its_window() {
       files(); hide()
